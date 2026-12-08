@@ -30,7 +30,7 @@ import difflib
 import os
 
 
-BOM = "﻿"
+BOM = "\ufeff"
 
 
 class Doc(object):
