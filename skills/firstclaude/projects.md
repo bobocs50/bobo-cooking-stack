@@ -30,7 +30,7 @@ Every command but `path` prints one JSON line. Exit 4: the registry file cannot 
 2. Show the projects, one line each with the name, the folder and whether a crew already works there (`has_state`). A project whose folder is gone (`exists: false`) is said as such and gets no task.
 3. Ask which of the user's checkouts to add: the ones listed stay, and the user names more by their folder. Add each with `add`, the user's words for it as `--desc`. Clone nothing and create no repo; a folder that is not a checkout (exit 2) is told back to the user as the script says it. When a folder's name is an everyday word (notes, app, web, docs, test), suggest a distinct `--name` (`notes-app`, `shop-web`): step 2 matches a name standing as a word of its own, so with a project called `notes` the request "count the words in the notes" goes to it without a question, and "write release notes for tally" asks between tally and notes.
 4. From now on "the repo root" in every page means the root of the task's project. Every script call names it: `cd "<project root>" && python <skill>/scripts/<script> ... --repo "<project root>"` (the `fc_launch.py` calls too, since `--repo` works from any folder, [launch.md](launch.md)); every git call is `git -C "<project root>"`. Nothing is written into the first mate's own folder.
-5. The crew is chosen once (SKILL.md steps 1.1 to 1.6) and serves every project. If `~/.claude/firstclaude/crew.md` (or, from before, a registered project's `crew.md`) already has a crew, show it and ask "same crew?" once for all. The Crew table and `Launch up to <N>` are written once, into `~/.claude/firstclaude/crew.md` (config dir: `CLAUDE_CONFIG_DIR`, else `~/.claude`), and each project's `crew.md` holds its `First mate:` line, Tasks, Backlog and History and no Crew table (SKILL.md step 1.7). Only `python <skill>/scripts/fc_crew.py` writes that file: `add --name <crewmate> [--ref <ref>] [--session-id <id>] [--opened user|launched]` per crewmate (again with only the cells that change, such as `--tasks-done <n>`), `set-cap <N>` for the Launch line, `remove --name <crewmate>` (refused while it holds an open task), `list`. The first time a project gets a task, write its `crew.md` without a Crew section, and ask its landing mode for that project (SKILL.md step 1.8); hide its `.firstclaude/` as SKILL.md "State" says.
+5. The crew is chosen once (SKILL.md steps 1.1 to 1.6) and serves every project. If `~/.claude/firstclaude/crew.md` (or, from before, a registered project's `crew.md`) already has a crew, show it and ask "same crew?" once for all. The Crew table and `Launch up to <N>` are written once, into `~/.claude/firstclaude/crew.md` (config dir: `CLAUDE_CONFIG_DIR`, else `~/.claude`), and each project's `crew.md` holds its `First mate:` line, Tasks, Backlog and History and no Crew table (SKILL.md step 1.7). Only `python <skill>/scripts/fc_crew.py` writes that file: `add --name <crewmate> [--ref <ref>] [--session-id <id>] [--opened user|launched]` per crewmate (again with only the cells that change, such as `--tasks-done <n>`), `set-cap <N>` for the Launch line, `remove --name <crewmate>` (refused while it holds an open task), `list`. The first time a project gets a task, ask its landing mode for that project (SKILL.md step 1.8), then set it up with `python <skill>/scripts/fc_init.py --repo "<project root>" --first-mate <your name> --crew global` and the landing answers: it writes the project's `crew.md` without a Crew section, `config.md`, `decisions.md` and the exclude line that hides `.firstclaude/`, never overwriting a file (SKILL.md step 1.7).
 
    The two files, in short. `~/.claude/firstclaude/crew.md`, the one crew; `fc_fill.py` finds the table by its `# Crew` heading:
 
@@ -44,7 +44,7 @@ Every command but `path` prints one JSON line. Exit 4: the registry file cannot 
    Launch up to 0
    ```
 
-   A project's `<project root>/.firstclaude/crew.md`: `First mate:` under `# Crew` and no table, then Tasks, Backlog and History in the shape of SKILL.md step 1.7:
+   A project's `<project root>/.firstclaude/crew.md`, as `fc_init.py --crew global` writes it: `First mate:` under `# Crew` and no table, then Tasks, Backlog and History in the shape of SKILL.md step 1.7:
 
    ```markdown
    # Crew
@@ -98,7 +98,7 @@ The board, the backlog, the decisions, a restart and `/stow` each read every pro
 
 ## Limits
 
-- Left to the first mate by the scripts: `Launch up to <N>` is read, not enforced; `fc_board.py` without `--first-mate` shows every registered project, also one whose `crew.md` names another first mate. Tasks done is counted in the project where the task ran, for the record only.
+- Left to the first mate by the scripts: `fc_board.py` without `--first-mate` shows every registered project, also one whose `crew.md` names another first mate. Tasks done is counted in the project where the task ran, for the record only.
 - No clones and no new repos: firstmate can create a project; here the user names a checkout that exists.
 - One landing mode per project, in its own `config.md`.
 - Not yet run with real terminals: two projects, one order each, and several watchers at once.

@@ -14,13 +14,13 @@ Read `.firstclaude/crew.md`. If it is missing, or its crew table is empty and it
 ## What to do
 
 1. The message is the go. Ask nothing back.
-2. Enter away mode as [ahoy.md](../firstclaude/ahoy.md) step 6 says: write `.firstclaude/away.md` with the time and the user's words unchanged, then tell the user in one message what keeps running and that decisions wait for them. A second `/afk` while away replaces the words and keeps the first time.
+2. Enter away mode as [ahoy.md](../firstclaude/ahoy.md) step 6 says: `python <skill>/scripts/fc_decisions.py away on --repo "<repo root>" --note "<the user's words, unchanged>"` writes `.firstclaude/away.md` with the time, then tell the user in one message what keeps running and that decisions wait for them. A second `/afk` while away runs it again: the words are replaced, the first time is kept.
 3. If a task is `sent` or `working`, or a `reported` row has a URL in its PR cell, and no watcher runs, start it as [watch.md](../firstclaude/watch.md) "Start it" says. A watcher runs when `python <skill>/scripts/fc_watch.py --repo <repo root> --once` prints a `watcher_pid` that is not null. Without it nothing wakes you while the user is gone.
 4. While away, supervise as [SKILL.md](../firstclaude/SKILL.md) step 6 says, with the holds of [ahoy.md](../firstclaude/ahoy.md) step 6.3 to 6.5.
 
 ## Coming back
 
-The user's next real message ends away mode, whatever it says: run [ahoy.md](../firstclaude/ahoy.md) step 1.2. It notes the time in `away.md`, deletes the file, then gives the recap from that time and walks the held decisions. Then answer the message itself.
+The user's next real message ends away mode, whatever it says: run [ahoy.md](../firstclaude/ahoy.md) step 1.2. `fc_decisions.py away off` prints the time away began and deletes `away.md`; then comes the recap from that time and walks the held decisions. Then answer the message itself.
 
 ## What it never does
 

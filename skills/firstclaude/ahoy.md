@@ -13,7 +13,7 @@ A real user message is one the user typed. A crewmate's message, a background co
 A fresh first mate session (a start, a resume, a /clear or a compaction) starts from the start-up digest when its hook is installed ([compaction.md](compaction.md) "Install"): `scripts/fc_digest.py` puts the open tasks with state and age, the Backlog count, the open decisions, away mode, the watcher and the crewmates at or over `fresh-at` into the session's context; for a first mate outside every repo it ends with the crewmates at or over `fresh-at`, once for the whole crew, then the projects registered without a crew, then the registered folders that are missing. It is a summary for orientation; the board and the recap below still read the files. Its first line names the installed commit (`fc_install.py version`). A session forked from the first mate's gets the digest with a line saying it is a fork; only one of the two may go on as the first mate. Any other forked session gets nothing.
 
 1. Check that `ListAgents` and `SendMessage` are available, as SKILL.md says before its step 1. If not, say so and stop.
-2. If `.firstclaude/away.md` exists, the user is back. Note the time in it, then delete `away.md` first, so that step 4 may ask again. Then do step 3 (recap) with that time as the starting point, then step 4.
+2. If `.firstclaude/away.md` exists, the user is back. `python <skill>/scripts/fc_decisions.py away off --repo "<repo root>"` prints the time away began and deletes `away.md` first, so that step 4 may ask again. Then do step 3 (recap) with that time as the starting point, then step 4.
 3. If `.firstclaude/crew.md` does not exist, or its Crew table is empty and its `Launch up to` line is missing or `0`: say in one line that there is no crew yet and continue with step 1 of SKILL.md (choose the crew). No board, no recap.
 4. If you can see the whole session and it holds no earlier real user message, do step 2 (board), then step 4.
 5. If the session was compacted, you cannot know whether an earlier message existed. Do not guess: do step 2 (board), say in one line that the earlier part of the session is no longer visible, then step 4. The board is right in both cases because it is read from disk.
@@ -62,7 +62,7 @@ Crew: <name> (busy), <name> (idle: <why it has no task>), <name> (not reachable)
    4. `events.log`, for watcher events only (`report`, `stalled`, `gone`, `never-started`, `pr`). Its times carry seconds (`YYYY-MM-DD HH:MM:SS`). A `pr` line says that GitHub showed a pull request merged or closed; it never says that a task landed or that anything was decided.
 3. Do not call `ListAgents`, `git` or `gh` for the recap. It reports what happened, up to the last thing recorded, and does not guess beyond it. The crew-busy check after it (step 2, first paragraph) calls `ListAgents` on its own account.
 4. The starting point in the files. You cannot see the clock time of a user message, so do not compare times with it. Use instead:
-   - after away mode: the time you noted from `away.md` before you deleted it (step 1.2);
+   - after away mode: the time `away off` printed (step 1.2);
    - otherwise: every History line, decision row and log line that you did not already report to the user in a visible earlier turn of this session. What you can see yourself having reported is before the boundary; the rest is after it.
 5. Say, in this order and only where something happened: what was finished, what landed, what failed, which decisions the first mate made itself, which new decisions wait for the user, what is still running.
 6. Use outcome language: "the export now writes one file per month, the tests pass", not "the crewmate sent its report". Keep every pull request URL in full.
@@ -71,7 +71,7 @@ Crew: <name> (busy), <name> (idle: <why it has no task>), <name> (not reachable)
 
 ## Step 4: The decision walk
 
-1. Read `.firstclaude/decisions.md` (with several projects, every project's) and take every row with state `open` or `held`; a decision of another project than the one in hand is shown with its project's name. Add any decision that was put to the user earlier in this session, is not answered, and has no row yet; write its row first.
+1. Read `.firstclaude/decisions.md` (with several projects, every project's) and take every row with state `open` or `held`; a decision of another project than the one in hand is shown with its project's name. Add any decision that was put to the user earlier in this session, is not answered, and has no row yet: its row first, with `fc_decisions.py add` (step 5).
 2. Count each decision once. Two wordings of the same question are one decision.
 3. Before showing a decision, check that its subject still exists. Close it as `moot` (step 5), and say so in one line, only when one of these holds: its task is a ship task that is now `landed`; its task was `dropped`; the question itself no longer arises. A scout that reached `reported` never makes its questions moot: they are what the scout was for.
 4. None left: say that no decision is open, and stop.
@@ -104,7 +104,7 @@ Recommendation: <option>, because <reason>
 Evidence: <path to the report or brief, or the pull request URL>
 ```
 
-State is one of `open` (the user was asked), `held` (noted while the user is away, not asked yet), `answered`, `declined`, `moot`. Ids count up and are never reused. Rows are changed in place and never deleted. Times are local, `YYYY-MM-DD HH:MM` (`date "+%Y-%m-%d %H:%M"`).
+State is one of `open` (the user was asked), `held` (noted while the user is away, not asked yet), `answered`, `declined`, `moot`. Ids count up and are never reused. Rows are changed in place and never deleted, and only by `python <skill>/scripts/fc_decisions.py` with `--repo "<repo root>"`, never by hand: `add --question "<one sentence>" [--task <slug>] [--state held] [--options <text>] [--recommendation <text>] [--evidence <text>]` (the next id, and the `## D<n>` block when one of the last three is given; the same question still open or held is refused, exit 3); `state --id D<n> --to answered|declined|moot --answer "<the user's words, or the reason for moot>"` (Closed gets the time); `state --id D<n> --to open` when a held one is shown, or with `--answer` for a "later"; `list`. Times are local, `YYYY-MM-DD HH:MM` (`date "+%Y-%m-%d %H:%M"`).
 
 The first mate writes to it at the moment the thing happens, because the recap after a compaction has nothing else to go by:
 1. in the same turn in which it puts a decision to the user, before the question is sent;
@@ -119,11 +119,11 @@ A decision the first mate may settle itself gets no row here. It gets a line in 
 Firstmate's away mode changes two things only, and both carry over: how the user is told, and what happens when a decision is theirs. It gives no extra permission.
 
 1. The user says they are away ("afk", "back in two hours", "I am away"). That message is the go; do not ask anything back.
-2. Write `.firstclaude/away.md`: the time in the format of step 5, and the user's words unchanged. Tell the user in one message what keeps running, that decisions will be held for their return, and that nothing will be merged unless `yolo` is on.
+2. `python <skill>/scripts/fc_decisions.py away on --repo "<repo root>" --note "<the user's words, unchanged>"` writes `.firstclaude/away.md` with the time; a second one while away replaces the words and keeps the first time. Tell the user in one message what keeps running, that decisions will be held for their return, and that nothing will be merged unless `yolo` is on.
 3. While `away.md` exists: keep supervising as in step 6 of SKILL.md. Never call `AskUserQuestion` and never end a turn on a question.
-4. A decision for the user comes up: if the words in `away.md` already answer it plainly, apply that answer and record the row as `answered` with those words. Otherwise write it as `held` and go on with every task that does not depend on it. A task that depends on it waits. Two things are never applied from the away words and are always `held`: a merge (point 5), and the offer for a launched crewmate that died again after its one relaunch (relaunch, hand over or drop; SKILL.md step 6.3). That one relaunch of a dead launched crewmate is no decision: it runs while the user is away too, with one line in the recap.
+4. A decision for the user comes up: if the words in `away.md` already answer it plainly, apply that answer and record the row as `answered` with those words (`add`, then `state --to answered --answer`). Otherwise `add --state held` and go on with every task that does not depend on it. A task that depends on it waits. Two things are never applied from the away words and are always `held`: a merge (point 5), and the offer for a launched crewmate that died again after its one relaunch (relaunch, hand over or drop; SKILL.md step 6.3). That one relaunch of a dead launched crewmate is no decision: it runs while the user is away too, with one line in the recap.
 5. Landing rules do not loosen, and point 4 never overrides this one. While `away.md` exists, nothing is merged without `yolo: on` in `config.md`, neither a local merge nor a pull request, even when the away words say "merge it". With `yolo: on`, [landing.md](landing.md) steps 4 and 6 apply as always. A permission prompt in a crewmate's terminal still waits for the user.
-6. The user's next real message ends away mode: run step 1, point 2, which deletes `away.md` before the decision walk. Held decisions become `open` as they are shown.
+6. The user's next real message ends away mode: run step 1, point 2, whose `away off` deletes `away.md` before the decision walk. Held decisions become `open` as they are shown.
 
 Firstmate's quiet mode needs nothing here: the first mate already stays silent while it waits (step 6.1 of SKILL.md).
 

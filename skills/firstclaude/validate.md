@@ -10,7 +10,7 @@ Two optional rows in the Config table of `.firstclaude/config.md` ([landing.md](
 | ship-command | python tools/ship.py |
 ```
 
-`validate` may appear several times; the rows run in file order. `ship-command` appears once (step 3 below). Ask the user for them when you write `config.md`, and take them from the repo's `AGENTS.md` or `CLAUDE.md` where those name the checks. Never invent a command the repo does not have.
+`validate` may appear several times; the rows run in file order. `ship-command` appears once (step 3 below). Ask the user for them at the first start (`fc_init.py --validate <command>` per row, `--ship-command <command>`) or later (`fc_config.py add validate <command>`, `set ship-command <command>`), and take them from the repo's `AGENTS.md` or `CLAUDE.md` where those name the checks. Never invent a command the repo does not have.
 
 ## Step 1: Run it
 

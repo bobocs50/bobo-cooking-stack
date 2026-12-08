@@ -11,7 +11,7 @@ Reading the firstclaude column:
 - `not possible`: needs something those tools cannot do.
 - `not applicable`: only exists because of tmux, other harnesses, or firstmate's own repository and install.
 
-Counts over the 132 rows below: 23 `same`, 27 `this round`, 21 `partly`, 48 `not yet`, 7 `not possible`, 6 `not applicable`.
+Counts over the 132 rows below: 23 `same`, 27 `this round`, 22 `partly`, 47 `not yet`, 7 `not possible`, 6 `not applicable`.
 
 Every row marked `same`, `this round` or `partly` was checked on 2026-12-08 against firstmate's files (default branch of that day) and firstclaude's pages. In firstmate most of these behaviours are scripts that refuse; in firstclaude most are instructions the first mate follows. Where that difference matters to the user, the row says so. Nothing was run for the check: firstmate was read, not started. The three rows on several projects (one under Tasks and briefs, two under Scale) were moved to `partly` later the same day from firstclaude's pages and scripts only; firstmate's side of them was not read again.
 
@@ -64,7 +64,7 @@ Most important `not yet` here: the note inbox. Without it the user can reach the
 | Ten terminal backends (tmux, Herdr, Zellij, cmux, Orca, Paseo, Rex, T3 Code, tern, hc) | `bin/fm-backend.sh` | not applicable | firstclaude has one transport and no multiplexer |
 | Workers on other agents (Codex, Pi, Grok, OpenCode, Cursor and more) | `docs/configuration.md` | not applicable | Claude Code sessions only |
 | Rules that pick model and effort per task | `bin/fm-dispatch-resolve.sh` | not yet | `--model` at launch, rules in `.firstclaude/config.md` |
-| A declared cap on parallel workers per project, and a host headroom report | `bin/fm-capacity.sh` | not yet | A number in `config.md`; today the first mate asks the user |
+| A declared cap on parallel workers per project, and a host headroom report | `bin/fm-capacity.sh` | partly | `Launch up to <N>`, asked once in `SKILL.md` step 1.5 and kept by `fc_crew.py`, caps the terminals the first mate opens; `fc_launch.py spawn` and `relaunch` refuse over it (exit 9, `launch.md`). Differs: it counts launched terminals only, across all projects for the one global crew, not per project; the user's own terminals are not capped; no headroom report |
 | Worker tool exclusions and a pinned account per worker | `docs/configuration.md` | not yet | Launch flags; account pinning is unverified |
 | Worker folders are registered as trusted before launch, so the trust dialog does not appear | `.agents/skills/harness-adapters/references/harness/claude.md` | not yet | The trust question for a new worktree folder is answered by the user in that tab (`launch.md` "To prove in the live test"). Whether a launcher may register a folder beforehand is unverified |
 
@@ -181,7 +181,7 @@ Most important `not yet` here: the session lock. Two terminals that both start f
 
 | firstmate capability | source | firstclaude | how |
 |---|---|---|---|
-| One first mate for all of the user's projects, with a registry and clones | `.agents/skills/project-management/SKILL.md` | partly | `projects.md`, `scripts/fc_projects.py`: a registry in `~/.claude/firstclaude/projects.md`, a first mate in its own folder outside every project, `--repo` on every script call, one crew for all projects in `~/.claude/firstclaude/crew.md`, kept by `scripts/fc_crew.py`, with `fc_fill.py --free` and `--all`, the crewmate's pointer kept by `fc_pointer.py` and `fc_launch.py spawn`, which refuse a second open task, one board over all projects (`scripts/fc_board.py`, `ahoy.md`), the watcher guard and the start-up digest over every registered project. State stays per repo. Missing: clones (the user's own checkouts only), a single home, a cap that enforces `Launch up to`, and a live test with two projects |
+| One first mate for all of the user's projects, with a registry and clones | `.agents/skills/project-management/SKILL.md` | partly | `projects.md`, `scripts/fc_projects.py`: a registry in `~/.claude/firstclaude/projects.md`, a first mate in its own folder outside every project, `--repo` on every script call, one crew for all projects in `~/.claude/firstclaude/crew.md`, kept by `scripts/fc_crew.py`, with `fc_fill.py --free` and `--all`, the crewmate's pointer kept by `fc_pointer.py` and `fc_launch.py spawn`, which refuse a second open task, one board over all projects (`scripts/fc_board.py`, `ahoy.md`), the watcher guard and the start-up digest over every registered project. State stays per repo. Missing: clones (the user's own checkouts only), a single home, and a live test with two projects |
 | Add, create and remove projects, with consent before anything public and a preflight before removal | `.agents/skills/project-management/SKILL.md` | partly | `projects.md` steps 1 and 5: `add` registers an existing checkout, `remove` runs only on the user's word and refuses while the project has open tasks. Missing: creating a project (`gh repo create`) |
 | Delivery mode stored per project | `bin/fm-project-mode.sh` | this round | `landing.md`, one mode in `.firstclaude/config.md` for the one repo |
 | Secondmates: persistent sub-first-mates with their own home, queue and scope | `.agents/skills/secondmate-provisioning/SKILL.md` | not yet | A peer session running firstclaude in another repo, reporting by SendMessage |

@@ -17,11 +17,11 @@ Go through the visible session once and compare it with the files. Write only wh
 
 | In the chat | Goes to |
 |---|---|
-| A state change, report, proof, merge, stop or own decision per task with no history line | `crew.md`, the task's history, as [SKILL.md](../firstclaude/SKILL.md) step 1 shows; a wrong State cell is corrected in place |
-| A question put to the user with no row, or an answer not recorded | `decisions.md`, as [ahoy.md](../firstclaude/ahoy.md) step 5 says |
+| A state change, report, proof, merge, stop or own decision per task with no history line | `crew.md`, through `fc_task.py history` or `state` ([SKILL.md](../firstclaude/SKILL.md) step 1.7); a State cell that is wrong gets the allowed move with a `--note` that says so |
+| A question put to the user with no row, or an answer not recorded | `decisions.md`, through `fc_decisions.py add` or `state` ([ahoy.md](../firstclaude/ahoy.md) step 5) |
 | A change of the ask the user made for a running task | that task's brief, under "The ask", in the user's words ([SKILL.md](../firstclaude/SKILL.md) step 4) |
-| A landing choice the user made (mode, yolo, base, merge method) | `config.md` ([landing.md](../firstclaude/landing.md) step 2) |
-| Work agreed with the user, or that appeared since (a remark, a finding, a follow-up), but not dispatched | a row in the Backlog table of `crew.md` ([crew-busy.md](../firstclaude/crew-busy.md)) |
+| A landing choice the user made (mode, yolo, base, merge method) | `config.md`, through `fc_config.py set <key> <value>` ([landing.md](../firstclaude/landing.md) step 2) |
+| Work agreed with the user, or that appeared since (a remark, a finding, a follow-up), but not dispatched | a Backlog row, through `fc_task.py backlog-add` ([crew-busy.md](../firstclaude/crew-busy.md)) |
 | A wish of the user about how to work, in their words | `preferences.md`, dated ([memory.md](../firstclaude/memory.md)) |
 | A fact about the repo the crew found (a command that works, a trap) | `learned.md`, dated, with the task it came from ([memory.md](../firstclaude/memory.md)) |
 

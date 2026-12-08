@@ -53,7 +53,7 @@ One first mate can work for several of your projects: started in a folder of its
 
 ## Limits
 
-- **Less than firstmate.** [PARITY.md](PARITY.md) compares row by row: of 132 rows, 23 match as before, 27 were built in this round, 21 are partly there, 48 are not built yet, 7 cannot be built with these tools and 6 do not apply.
+- **Less than firstmate.** [PARITY.md](PARITY.md) compares row by row: of 132 rows, 23 match as before, 27 were built in this round, 22 are partly there, 47 are not built yet, 7 cannot be built with these tools and 6 do not apply.
 - **Seen in a real session so far:** the watcher guard staying silent for a crewmate, and one terminal opened by the first mate. **Not seen yet:** a real compaction bringing a crewmate back, the digest printing for a first mate, a pull request landed by it, and `fc_install.py` run against a real config folder.
 - **One machine.** The crew is the Claude Code sessions on this machine. A message to a busy crewmate waits until its turn ends.
 - **No shared context.** A crewmate knows only its brief and the repo.
