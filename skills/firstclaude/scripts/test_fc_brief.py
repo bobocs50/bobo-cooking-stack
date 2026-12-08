@@ -113,6 +113,19 @@ def main():
         check("scout: branch -", "Branch: -\n" in text)
         check("scout: report file defaults under reports/", "Report file: %s/.firstclaude/reports/tz.md" % repo in text)
         check("scout: the Scout rule, no Ship rule", "- Scout: change no file except your report" in text and "- Ship:" not in text)
+        check("scout: no commit, push or worktree rule", "Commit on your branch" not in text and "Do not push" not in text and "remove the worktree" not in text, text)
+        check("scout: no wait rule", "fc_wait.py" not in text, text)
+        check("scout: the rules files are read in the repo, if present", "- Read AGENTS.md and CLAUDE.md in %s first, if present: they are this project's rules." % repo in text, text)
+        check("scout: the Report section names the report file as the deliverable",
+              text.split("## Report", 1)[-1].find("`%s/.firstclaude/reports/tz.md`, is your deliverable" % repo) > 0, text.split("## Report", 1)[-1])
+        code, data = run("new", "--repo", conf, "--slug", "look", "--kind", "scout", "--report-to", "mate",
+                         "--ask", "where is the cache", "--step", "list it", "--done-when", "the report names it", "--proof", "type report")
+        text = read(brief_file(conf, "look"))
+        check("scout in a repo with ship-command and validate: passes check", code == 0 and data.get("check", {}).get("ok"), data)
+        check("scout in that repo: no ship step, no push rule, no commit-everything rule", "python ship.py" not in text and "Commit everything" not in text and "Commit on your branch" not in text, text)
+        text = read(brief_file(repo, "dates"))
+        check("ship: the rules files are read in the worktree, if present", "- Read AGENTS.md and CLAUDE.md in %s-fc-dates first, if present: they are this project's rules." % repo in text, text)
+        check("ship: the wait rule names the slug, and the Report section has no deliverable line", "--slug dates --minutes" in text and "is your deliverable" not in text)
 
         # --- bad input
         for label, args in (
@@ -179,6 +192,7 @@ def main():
         tail = after.split("## Promoted to ship (%s)" % T1, 1)[-1]
         check("promote: new done when, Ship rule and commit rule, with the replace line",
               "proven by: `python test_tz.py`" in tail and "These rules replace the Scout rule above:" in tail and "- Ship: before the first edit" in tail and "- Commit on your branch." in tail, tail)
+        check("promote: the wait rule comes with it, filled in", "fc_wait.py\" declare --repo \"%s\" --slug tz --minutes" % repo in tail and "{" not in tail, tail)
         code, data = run("append", "--repo", repo, "--slug", "dates", "--heading", "P", "--promote", "--worktree", wt, "--done-when", "d", "--proof", "p", "--text", "x")
         check("promote on a ship brief: exit 3", code == 3, data)
 

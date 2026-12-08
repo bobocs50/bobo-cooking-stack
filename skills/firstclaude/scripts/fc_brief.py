@@ -80,7 +80,7 @@ EXIT_EXISTS = 5
 SAFE_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
 CONDITIONS = ("ship", "scout", "ship-command", "no-ship-command", "validate", "model")
-AGENTS_LINE = "Read AGENTS.md and CLAUDE.md in the worktree first"
+AGENTS_LINE = "Read AGENTS.md and CLAUDE.md in "
 REREAD_LINE = "read this brief again from the top"
 
 
@@ -241,7 +241,8 @@ def new(args):
         raise BriefError(EXIT_EXISTS, "the brief %s is already there; change it with append or retarget" % path)
     conditions = {kind}
     ship_command = found.get("ship-command") if kind == "ship" else None
-    conditions.add("ship-command" if ship_command else "no-ship-command")
+    if kind == "ship":
+        conditions.add("ship-command" if ship_command else "no-ship-command")
     validate = found.get("validate") or []
     if validate and kind == "ship":
         conditions.add("validate")
@@ -393,7 +394,7 @@ def append(args):
             raise BriefError(EXIT_BAD_INPUT, "--promote needs --done-when and --proof")
         ship_command = found.get("ship-command")
         conditions = {"ship", "ship-command" if ship_command else "no-ship-command"}
-        fields = {"worktree_path": worktree, "ship_command": ship_command or ""}
+        fields = {"worktree_path": worktree, "ship_command": ship_command or "", "repo": repo, "slug": slug, "skill": slash(SKILL_DIR)}
         rules = []
         for line in template_lines():
             if line.startswith("?ship ") or line.startswith("?ship-command - ") or line.startswith("?no-ship-command - "):
