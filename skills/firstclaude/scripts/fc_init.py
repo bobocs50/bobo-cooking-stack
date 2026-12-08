@@ -31,8 +31,10 @@ It never touches .gitignore.
 It never overwrites a file. Run on a repo that is set up, it changes nothing and
 says so; the config options are then not applied (the reply lists them: change
 a key with fc_config.py set). One exception, the restart of SKILL.md step 8:
---first-mate on an existing crew.md rewrites only its "First mate:" line, every
-other line byte for byte.
+--first-mate on an existing crew.md rewrites only its "First mate:" line in
+the Crew part (under "# Crew", or before the first heading or table of a file
+without that heading), or puts one there; a look-alike line elsewhere, such as
+under History, is left alone. Every other line stays byte for byte.
 
 Prints one JSON line: what each file is now ("created", "kept", "first mate
 updated"), whether info/exclude changed, and "changed".
@@ -117,18 +119,24 @@ def replace_first_mate(path, line):
         raise InitError(EXIT_FAILED, "cannot read %s: %s" % (path, error))
     ending = "\r\n" if "\r\n" in raw else "\n"
     lines = raw.splitlines()
-    for index, current in enumerate(lines):
-        if FIRST_MATE.match(current.strip()):
-            if current == line:
-                return False
-            lines[index] = line
+    heading = next((i for i, current in enumerate(lines) if current.strip().lstrip("#").strip().lower() == "crew" and current.strip().startswith("#")), None)
+    start = 0 if heading is None else heading + 1
+    found = None
+    for index in range(start, len(lines)):
+        stripped = lines[index].strip()
+        if stripped.startswith("#") or (heading is None and stripped.startswith("|")):
             break
+        if FIRST_MATE.match(stripped):
+            found = index
+            break
+    if found is not None:
+        if lines[found] == line:
+            return False
+        lines[found] = line
+    elif heading is None:
+        lines[0:0] = ["# Crew", "", line, ""]
     else:
-        heading = next((i for i, current in enumerate(lines) if current.strip().lstrip("#").strip().lower() == "crew" and current.strip().startswith("#")), None)
-        if heading is None:
-            lines[0:0] = ["# Crew", "", line, ""]
-        else:
-            lines[heading + 1:heading + 1] = ["", line]
+        lines[heading + 1:heading + 1] = ["", line]
     tmp = "%s.%d.tmp" % (path, os.getpid())
     try:
         with open(tmp, "w", encoding="utf-8", newline="") as handle:

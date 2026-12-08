@@ -140,6 +140,15 @@ def main():
         check("and the rest of .firstclaude/ is as it was", {k: v for k, v in tree(state).items() if k != "crew.md"} == {k: v for k, v in before.items() if k != "crew.md"})
         code, data, out, _ = run("fc_init.py", "--repo", repo)
         check("without --first-mate on a set-up repo: nothing changes", code == 0 and data.get("changed") is False, out)
+        saved = open(crew_path, "rb").read()
+        history = "# History\n\n## t1\n- 2026-12-01 10:00 handed over\nFirst mate: old handed over\n"
+        with open(crew_path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("# Crew\n\n| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |\n|---|---|---|---|---|---|\n\nLaunch up to 0\n\n" + history)
+        code, data, out, _ = run("fc_init.py", "--repo", repo, "--first-mate", "newfm")
+        got = open(crew_path, encoding="utf-8").read()
+        check("a First mate look-alike under History is left alone; the line goes under # Crew", code == 0 and got.endswith(history) and got.startswith("# Crew\n\nFirst mate: newfm\n\n| Crewmate |"), got)
+        with open(crew_path, "wb") as fh:
+            fh.write(saved)
 
         print("-- a repo with a remote, one in the registry, one that ignores .firstclaude/ already")
         shop = new_repo(os.path.join(tmp, "shop"), branch="trunk")
