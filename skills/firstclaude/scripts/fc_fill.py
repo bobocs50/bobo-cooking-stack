@@ -64,8 +64,9 @@ def crew_names(repo):
     for line in lines:
         stripped = line.strip()
         if stripped.startswith("#"):
+            if found:
+                break
             in_crew = stripped.lstrip("#").strip().lower() == "crew"
-            header = None
             continue
         if not in_crew or not stripped.startswith("|"):
             continue

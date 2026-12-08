@@ -108,6 +108,18 @@ def main():
         check("table: stale crewmate shows no number", any(r.startswith("| crew-b | - |") for r in rows), out)
         check("table: damaged crewmate shows no number", any(r.startswith("| crew-c | - |") for r in rows), out)
 
+        sys.path.insert(0, HERE)
+        from fc_crew_fixture import full_crew
+
+        full = os.path.join(root, "full")
+        os.makedirs(os.path.join(full, ".firstclaude"))
+        later = "# Crew\n\n| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |\n|---|---|---|---|---|---|\n| ghost | x | y | user | 2026-12-08 11:00 | 0 |\n"
+        with open(os.path.join(full, ".firstclaude", "crew.md"), "w", encoding="utf-8") as handle:
+            handle.write(full_crew() + later)
+        code, out, _ = run(config, "--repo", full)
+        names = [r.split("|")[1].strip() for r in out.splitlines()[2:]]
+        check("full step 1.7 shape: the Crew table's crewmates, nothing from later sections", code == 0 and names == ["crew-a", "crew-b"], out)
+
         code, out, _ = run(config, "--repo", os.path.join(root, "nothing"))
         check("table without crew.md: exit 4", code == 4, out)
 

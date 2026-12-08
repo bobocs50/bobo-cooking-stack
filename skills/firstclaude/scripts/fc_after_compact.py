@@ -84,8 +84,9 @@ def task_state(lines, slug):
     for line in lines:
         stripped = line.strip()
         if stripped.startswith("#"):
+            if header is not None:
+                break
             in_tasks = stripped.lstrip("#").strip().lower() == "tasks"
-            header = None
             continue
         if not in_tasks or not stripped.startswith("|"):
             continue

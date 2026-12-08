@@ -173,6 +173,18 @@ def main():
 
         code, out, _ = run(home, event())
         check("back to an open task: reminder printed again", brief in out, out)
+
+        sys.path.insert(0, HERE)
+        from fc_crew_fixture import full_crew
+
+        write(os.path.join(repo, ".firstclaude", "crew.md"), full_crew())
+        code, out, _ = run(home, event())
+        check("full step 1.7 shape (Backlog and History after Tasks): reminder printed, first mate named", brief in out and "mate-1" in out, out)
+        later = "# Tasks\n\n| Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |\n|---|---|---|---|---|---|---|---|\n| fix-date | ship | crew-a | - | - | working | 2026-12-08 11:00 | |\n"
+        rows = [("other", "ship", "crew-b", "-", "-", "working", "2026-12-08 10:05", "")]
+        write(os.path.join(repo, ".firstclaude", "crew.md"), full_crew(task_rows=rows) + later)
+        code, out, _ = run(home, event())
+        check("a task only in a second Tasks table later in the file: nothing (the first table wins)", code == 0 and out == "", out)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
