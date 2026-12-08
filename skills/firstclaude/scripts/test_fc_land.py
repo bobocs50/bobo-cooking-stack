@@ -128,6 +128,22 @@ def test_local(tmp):
     task = fc.load_task(repo, "ff")
     check("the row is found with Backlog and History after the Tasks table", task["branch"] == "fc/ff" and task["state"] == "reported" and fc.same_path(task["worktree"], work["ff"]), str(task))
     check("config gives base, mode and prefix", task["config"] == {"base": "main", "mode": "local-only", "prefix": "fc/"}, str(task["config"]))
+    config_path = os.path.join(repo, ".firstclaude", "config.md")
+    with open(config_path, encoding="utf-8") as fh:
+        good_config = fh.read()
+    write(config_path, good_config.replace("# Config\n\n", ""))
+    try:
+        fc.load_task(repo, "ff")
+        check("a config.md without its # Config heading is refused", False, "no refusal")
+    except fc.LandError as error:
+        check("a config.md without its # Config heading: exit 4, and the message names the missing heading, not the base branch", error.code == fc.EXIT_NO_STATE and "# Config" in error.message and "names no base branch" not in error.message, error.message)
+    write(config_path, good_config.replace("| base | main |\n", ""))
+    try:
+        fc.load_task(repo, "ff")
+        check("a Config table without a base row is refused", False, "no refusal")
+    except fc.LandError as error:
+        check("a Config table that is there but has no base row still says so", error.code == fc.EXIT_NO_STATE and "names no base branch" in error.message, error.message)
+    write(config_path, good_config)
     tables = fc.read_tables(os.path.join(repo, ".firstclaude", "crew.md"))
     check("the Crew, Tasks and Backlog tables are each read with their own rows", len(tables["tasks"]) == 8 and len(tables["crew"]) == 1 and len(tables["backlog"]) == 1, str(sorted(tables)))
     refused("a scout row is bad input (exit 2)", fc.EXIT_BAD_INPUT, lambda: fc.check(repo, "look"))

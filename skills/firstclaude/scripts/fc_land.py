@@ -195,6 +195,9 @@ def read_config(repo):
         tables = read_tables(path)
     except (OSError, UnicodeDecodeError) as error:
         raise LandError(EXIT_NO_STATE, "cannot read .firstclaude/config.md: %s" % error)
+    if "config" not in tables:
+        raise LandError(EXIT_NO_STATE, ".firstclaude/config.md has no table under a `# Config` heading, so mode and base cannot be read; "
+                        "it needs the line `# Config` above its `| Key | Value |` table")
     config = {}
     for row in tables.get("config", []):
         key = row.get("key", "").lower()
