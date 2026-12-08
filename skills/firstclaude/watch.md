@@ -19,7 +19,7 @@ Exit codes: `0` `--once` or `--guard` finished. `2` bad arguments. `3` refused, 
 
 ## What it samples
 
-For every task in state `sent` or `working`: the worktree's HEAD, the tip of the task branch, a digest of `git status --porcelain`, the newest file time in the worktree (it skips `.git`, `node_modules`, virtual environments, build folders), whether `.firstclaude/reports/<slug>.md` exists, and whether the pid in `.firstclaude/pids/<slug>.json` is alive, if that file exists. The row's State cell counts as a signal too: setting `sent` to `working` resets the quiet clock.
+For every task in state `sent` or `working`: the worktree's HEAD, the tip of the task branch, a digest of `git status --porcelain`, the newest file time in the worktree (it skips `.git`, `node_modules`, virtual environments, build folders), whether `.firstclaude/reports/<slug>.md` exists, and whether the pid in `.firstclaude/pids/<slug>.json` is alive, if that file exists. A pid whose start time differs from the recorded `pid_token` belongs to another process and counts as dead. The row's State cell counts as a signal too: setting `sent` to `working` resets the quiet clock.
 
 A task without a worktree (a read-only scout) has nothing to go quiet on. It can fire `report`, `gone` and `never-started`, never `stalled`.
 
@@ -31,12 +31,14 @@ A wake-up says that something happened, not what is true now. Read the worktree 
 
 | Event | Meaning | Evidence | What you do next |
 |---|---|---|---|
-| `report` | A report file appeared, or a new commit is on the task branch. | `old_commit`, `new_commit`, `report_file` | Read the diff `old_commit..new_commit` (a scout: read the report file). Run the brief's proving command yourself. If it holds and the crewmate's report has arrived, set the row to `reported`. If the commit is an intermediate one, leave the row and restart the watcher. If the proof fails, send the failing output to the same crewmate. |
+| `report` | A report file appeared or was rewritten (its modification time changed), or a new commit is on the task branch. | `old_commit`, `new_commit`, `report_file` | Read the diff `old_commit..new_commit` (a scout: read the report file). Run the brief's proving command yourself. If it holds and the crewmate's report has arrived, set the row to `reported`. If the commit is an intermediate one, leave the row and restart the watcher. If the proof fails, send the failing output to the same crewmate. |
 | `stalled` | A `working` task changed nothing for `--stall` minutes. | `minutes_quiet`, `repeat`, `head`, `dirty_files` | Read the worktree. `repeat` 1: send one nudge with `SendMessage` ("Any blocker on <slug>? Reply with a question or your report."). `repeat` 2 or more: do not nudge again. Tell the user to look at that terminal; a permission prompt waiting for a click is the usual cause. |
-| `gone` | The recorded pid is dead and there is no report file. | `pid`, `minutes_quiet` | Read the worktree; commits and uncommitted files are still there. Offer the user a relaunch in the same worktree with the same brief (see `launch.md`), or taking the task back, or dropping it. Never create a second worktree for the task. |
+| `gone` | The recorded pid is dead, there is no report file, and `fc_launch.py stop` did not end it (no `stop_requested` in the record). | `pid`, `minutes_quiet`, `ended`, `exit_code` (both null: the wrapper itself was killed, for example its terminal was closed) | Read the worktree; commits and uncommitted files are still there. Offer the user a relaunch in the same worktree with the same brief (see `launch.md`), or taking the task back, or dropping it. Never create a second worktree for the task. |
 | `never-started` | A `sent` task changed nothing for `--start-grace` minutes. | `minutes_quiet`, `repeat` | `repeat` 1: check `ListAgents`, then resend the dispatch line once. `repeat` 2: do not resend. Tell the user that terminal has not picked the task up. |
 | `no-tasks` | No task is `sent` or `working`. | none | Do not restart the watcher. Go on to landing or report to the user. |
 | `timeout` | `--max-minutes` passed with nothing to report. | `minutes_watched` | Restart the watcher. Say nothing to the user. |
+
+A report fires again only when a new commit lands on the task branch or the report file is rewritten, so a task sent back for a fix can report again.
 
 `stalled` and `never-started` fire once per quiet stretch and then again only after another full limit without change, with `repeat` one higher. Any change in the task resets the count.
 
@@ -54,7 +56,7 @@ All under `.firstclaude/` in the repo:
 
 - `events.log`: every event as one JSON line with its time, appended. Never truncated by the watcher.
 - `watch-state.json`: the last sample per task, when it last changed, and what was already reported. Because of it a restarted watcher does not fire the same commit, report file or dead pid twice, and quiet minutes keep counting across restarts. Do not edit it. Deleting it is safe: the next watcher reports commits that are ahead of the branch point once more.
-- `watch.lock`: the running watcher's pid. Removed on exit. A lock whose pid is dead, or that was not touched for five sample intervals (at least 2 minutes), is stale and the next watcher replaces it.
+- `watch.lock`: the running watcher's pid. Removed on exit. A lock whose pid is dead, or that was not touched for five sample intervals (at least 2 minutes), is stale and the next watcher replaces it. The lock is created whole in one step. If two watchers start at the same moment over a stale lock, both can run for up to one interval; the one that lost the lock then exits `5` and fires nothing.
 
 ## When your own session ends
 

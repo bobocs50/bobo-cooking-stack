@@ -280,6 +280,49 @@ def case_gone():
     check("dead pid with a report file: report (10), not gone", code == 10 and "other" not in data, (code, data))
 
 
+def case_pid_record():
+    print("\n[gone] pid token and deliberate stops, as fc_launch records them")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    with open(fc(repo, "pids", "alpha.json"), "w") as fh:
+        json.dump({"pid": os.getpid(), "pid_token": "another-process"}, fh)
+    code, data, _ = run(repo, "--max-minutes", "0.5")
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("live pid with another start-time token reads as gone (reused pid)", code == 12 and ev.get("pid") == os.getpid(), (code, data))
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    pid = dead_pid()
+    with open(fc(repo, "pids", "alpha.json"), "w") as fh:
+        json.dump({"pid": pid, "stop_requested": "2026-01-01 10:00:00", "ended": "2026-01-01 10:00:01", "exit_code": 1}, fh)
+    code, data, _ = run(repo, "--max-minutes", "0.02", "--stall", "0.005")
+    check("dead pid after fc_launch stop (stop_requested): no gone, no stall (timeout)", code == 15, (code, data))
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    with open(fc(repo, "pids", "alpha.json"), "w") as fh:
+        json.dump({"pid": pid, "ended": "2026-01-01 10:00:01", "exit_code": 3}, fh)
+    code, data, _ = run(repo, "--max-minutes", "0.5")
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("ended without stop_requested is still gone, with ended and exit_code as evidence", code == 12 and ev.get("ended") == "2026-01-01 10:00:01" and ev.get("exit_code") == 3, (code, data))
+
+
+def case_report_refire():
+    print("\n[report] a rewritten report file fires again; an unchanged one does not")
+    repo = make_repo([("gamma", "scout", "working", False)])
+    path = fc(repo, "reports", "gamma.md")
+    with open(path, "w") as fh:
+        fh.write("# first\n")
+    code, data, _ = run(repo, "--max-minutes", "0.5")
+    check("first report file fires report", code == 10, (code, data))
+    code, data, _ = run(repo, "--max-minutes", "0.02")
+    check("same file, same mtime: not re-fired (timeout)", code == 15, (code, data))
+    with open(path, "w") as fh:
+        fh.write("# second, after a fix\n")
+    later = time.time() + 5
+    os.utime(path, (later, later))
+    code, data, _ = run(repo, "--max-minutes", "0.5")
+    ev = data.get("evidence", {}).get("gamma", {})
+    check("rewritten report (new mtime) fires report again", code == 10 and ev.get("report_file") == ".firstclaude/reports/gamma.md", (code, data))
+
+
 def case_two_events():
     print("\n[two events] one sample, two tasks, two different events")
     repo = make_repo([("alpha", "ship", "working", True), ("beta", "ship", "working", True)])
@@ -315,6 +358,28 @@ def case_lock():
     check("--takeover: old watcher exits 5 (superseded), fires nothing", code_old == 5 and data_old.get("event") == "superseded", (code_old, data_old))
     check("--takeover: new watcher runs on (timeout 15)", code_new == 15, (code_new, data_new))
     check("superseded is not written to events.log", "superseded" not in [e["event"] for e in log_events(repo)])
+
+
+def case_create_lock():
+    print("\n[lock] the lock is created whole, in one step")
+    sys.path.insert(0, HERE)
+    import fc_watch
+
+    folder = tempfile.mkdtemp(prefix="fcwatch-lock-")
+    ROOTS.append(folder)
+    path = os.path.join(folder, "watch.lock")
+    fc_watch.create_lock(path, {"pid": 11, "interval": 30})
+    with open(path, encoding="utf-8") as fh:
+        check("new lock holds the full record", json.load(fh) == {"pid": 11, "interval": 30})
+    try:
+        fc_watch.create_lock(path, {"pid": 22})
+        refused = False
+    except FileExistsError:
+        refused = True
+    with open(path, encoding="utf-8") as fh:
+        kept = json.load(fh)
+    check("a second create is refused and leaves the first record", refused and kept.get("pid") == 11, kept)
+    check("no temp file is left behind", sorted(os.listdir(folder)) == ["watch.lock"], os.listdir(folder))
 
 
 def case_guard():
@@ -372,8 +437,11 @@ def main():
         case_stalled()
         case_never_started()
         case_gone()
+        case_pid_record()
+        case_report_refire()
         case_two_events()
         case_lock()
+        case_create_lock()
         case_guard()
     finally:
         cleanup()

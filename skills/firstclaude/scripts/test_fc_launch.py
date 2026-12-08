@@ -140,6 +140,22 @@ def test_refusals(tmp):
     fc.write_record(state, "t4", {"slug": "t4", "worktree": work, "pid": os.getpid(), "pid_token": fc.probe(os.getpid())[1]})
     refused("spawn for a slug with a live session", fc.EXIT_CONFLICT, lambda: fc.spawn(state, "t4", work, brief, opener=never))
 
+    for bad in (
+        "claude --dangerously-skip-permissions",
+        "claude --allow-dangerously-skip-permissions",
+        "claude --permission-mode bypassPermissions",
+        "claude --permission-mode dontAsk",
+        "claude --allowedTools Bash",
+        "claude --allowed-tools Edit",
+        "claude --permission-prompt-tool x",
+    ):
+        refused("command override refused: %s" % bad.split(" ", 1)[1], fc.EXIT_BAD_INPUT, lambda b=bad: fc.spawn(state, "t6", work, brief, command=b, opener=never))
+    check("a refused override opened nothing", opened == ["windows-terminal", "console-window"], str(opened))
+    check("a refused override wrote no record", fc.read_record(state, "t6") is None)
+    env = dict(os.environ, FC_LAUNCH_COMMAND="claude --dangerously-skip-permissions")
+    done = subprocess.run([sys.executable, SCRIPT, "spawn", "--slug", "zz", "--state", state, "--worktree", work, "--brief", brief], capture_output=True, text=True, env=env)
+    check("cli: FC_LAUNCH_COMMAND with a skipping flag exits 2, launched false", done.returncode == 2 and json.loads(done.stdout)["launched"] is False, done.stdout.strip())
+
     done = subprocess.run([sys.executable, SCRIPT, "stop", "--slug", "zz", "--state", state], capture_output=True, text=True)
     line = json.loads(done.stdout)
     check("cli: stop without a record exits 5 with one JSON line", done.returncode == 5 and line["exit"] == 5, done.stdout.strip())
@@ -184,6 +200,44 @@ def test_wrapper(tmp):
     check("status is gone after stop", fc.status(state, "t5")["state"] == "gone")
     check("second wrapper ended with exit 0", wrappers[1].wait(timeout=10) == 0)
     check("a second stop says it was already gone", fc.stop(state, "t5")["stopped"] is False)
+
+    print("-- the claude path: no --command, the wrapper starts record['argv']")
+    marker = os.path.join(tmp, "argv-ran.txt")
+    stub = [sys.executable, "-c", "import sys, time; open(sys.argv[1], 'w').write('ran'); time.sleep(60)", marker]
+    real_build = fc.build_claude_argv
+    built = []
+
+    def stub_build(claude, name, prompt, permission_mode=None, continue_session=False):
+        built.append(real_build(claude, name, prompt, permission_mode, continue_session))
+        return stub
+
+    fc.build_claude_argv = stub_build
+    try:
+        result = fc.spawn(state, "t7", work, brief, platform="linux", which=which_from({"xterm": "xterm", "claude": "/bin/claude"}), env=env, opener=headless, check_in_seconds=5)
+    except fc.LaunchError as error:
+        result = {"launched": False, "error": error.message}
+    finally:
+        fc.build_claude_argv = real_build
+    record = fc.read_record(state, "t7")
+    check("spawn without --command records argv and no command", record["command"] is None and record["argv"] == stub)
+    check("the claude argv was built from which('claude'), the name and the prompt", bool(built) and built[0][:3] == ["/bin/claude", "--name", "fc-t7"] and os.path.abspath(brief) in built[0][-1], str(built)[:120])
+    launched = result["launched"] is True and bool(record.get("child_pid"))
+    check("the wrapper started the recorded argv as its child", launched and fc.probe(record["child_pid"])[0] is True and wait_file(marker), json.dumps(result)[:120])
+    if launched:
+        stopped = fc.stop(state, "t7")
+        check("stop ends the argv session", stopped["stopped"] is True and fc.probe(record["child_pid"])[0] is not True)
+        check("its wrapper ended with exit 0", wrappers[-1].wait(timeout=10) == 0)
+    else:
+        wrappers[-1].wait(timeout=30)
+
+
+def wait_file(path, seconds=15):
+    end = time.time() + seconds
+    while time.time() < end:
+        if os.path.isfile(path):
+            return True
+        time.sleep(0.1)
+    return False
 
 
 def main():

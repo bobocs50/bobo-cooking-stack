@@ -47,8 +47,19 @@ EXIT_STOP_FAILED = 6
 EXIT_CONFLICT = 7
 
 SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-# Modes that answer permission prompts without the user are never passed on.
+# bypassPermissions and dontAsk are never passed. auto is allowed because it is only
+# ever the user's explicit choice for a launch, never the default.
 ALLOWED_PERMISSION_MODES = ("manual", "plan", "acceptEdits", "auto")
+# A --command override holding any of these (case ignored) is refused: each one lets
+# actions run without the user approving them (from `claude --help` 2.1.339).
+SKIPPING_TOKENS = (
+    "dangerously-skip-permissions",
+    "bypasspermissions",
+    "dontask",
+    "allowedtools",
+    "allowed-tools",
+    "permission-prompt-tool",
+)
 LINUX_TERMINALS = ("x-terminal-emulator", "gnome-terminal", "konsole", "xterm")
 CHECK_IN_SECONDS = 20.0
 
@@ -278,6 +289,17 @@ def build_claude_argv(claude, name, prompt, permission_mode=None, continue_sessi
     return argv
 
 
+def check_command(command):
+    """Refuse a command override that would skip permission prompts."""
+    lowered = command.lower()
+    for token in SKIPPING_TOKENS:
+        if token in lowered:
+            raise LaunchError(
+                EXIT_BAD_INPUT,
+                "command override refused: it contains %r, which skips permission prompts" % token,
+            )
+
+
 def build_inner_argv(python, script, state_dir, slug):
     """What the new terminal runs: this file's check-in wrapper. No user text in it."""
     return [python, script, "_run", "--state", state_dir, "--slug", slug]
@@ -394,6 +416,8 @@ def spawn(
         raise LaunchError(EXIT_BAD_INPUT, "worktree does not exist: " + worktree)
     if not os.path.isfile(brief):
         raise LaunchError(EXIT_BAD_INPUT, "brief does not exist: " + brief)
+    if command:
+        check_command(command)
 
     old = read_record(state_dir, slug)
     if old:
@@ -619,7 +643,8 @@ def build_parser():
     p.add_argument(
         "--command",
         default=os.environ.get("FC_LAUNCH_COMMAND"),
-        help="run this shell command instead of claude (smoke tests; also FC_LAUNCH_COMMAND)",
+        help="run this shell command instead of claude; for tests and for other harnesses "
+        "(also FC_LAUNCH_COMMAND). Refused with exit 2 if it holds a permission-skipping flag",
     )
 
     p = sub.add_parser("status", help="alive, gone or unknown from the recorded pid")

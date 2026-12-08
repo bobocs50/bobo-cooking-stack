@@ -46,7 +46,9 @@ The permission mode is the user's choice. `spawn` passes no permission flag by d
 
 - The user sets a standing default in Claude Code settings (`permissions.defaultMode` in `.claude/settings.json` or the user settings), or switches inside the session with Shift+Tab.
 - When the user names a mode for a launch, pass `--permission-mode <mode>`. Accepted: `manual`, `plan`, `acceptEdits`, `auto`. Pass it only on the user's word for that crew.
-- `bypassPermissions` and `dontAsk` are refused with exit 2. The script never passes a flag that skips permission prompts. Do not work around this with `--command`.
+- `auto` is accepted because it is only ever the user's explicit choice for a launch, never the default.
+- `bypassPermissions` and `dontAsk` are refused with exit 2. The script never passes a flag that skips permission prompts.
+- A `--command` override is refused with exit 2, and nothing is launched, if it contains `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `bypassPermissions`, `dontAsk`, `--allowedTools`/`--allowed-tools` or `--permission-prompt-tool`.
 - A permission prompt in a launched tab is answered there by the user, as in any crewmate terminal.
 
 ## Finding the launched session
@@ -76,7 +78,7 @@ Use it when a launched crewmate is gone, stuck, or confused past one nudge.
 
 ## State added to `.firstclaude/`
 
-`pids/<slug>.json`, one per launched crewmate, rewritten on every launch: `slug`, `worktree`, `brief`, `name`, `permission_mode`, `argv` (the claude command), `command` (an override, else null), `platform`, `terminal`, `terminal_command`, `requested`, `started`, `ended`, `pid`, `pid_token`, `child_pid`, `launches`, `relaunch`, `exit_code`, `stop_requested`, `error`.
+`pids/<slug>.json`, one per launched crewmate, rewritten on every launch: `slug`, `worktree`, `brief`, `name`, `permission_mode`, `argv` (the claude command), `command` (an override, else null), `platform`, `terminal`, `terminal_command`, `requested`, `started`, `ended`, `pid`, `pid_token`, `child_pid`, `launches`, `relaunch`, `exit_code`, `stop_requested`, `stopped_by`, `error`.
 
 The terminal runs the script's own wrapper, not `claude` directly. The wrapper starts `claude` as its child and writes both pids into the record. `pid` is the wrapper, `child_pid` is the session. `pid_token` is the process start time; with it a reused pid number reads as `gone` and is never stopped.
 
@@ -86,5 +88,5 @@ The terminal runs the script's own wrapper, not `claude` directly. The wrapper s
 - **macOS.** Terminal.app through `osascript`. The first use asks the user to allow automation. After a stop the window may stay open, depending on the Terminal profile. Command construction is tested; a real launch is **unverified**.
 - **Linux.** The first found of `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xterm`, and only with `DISPLAY` or `WAYLAND_DISPLAY` set. Over SSH or in a container there is no terminal: exit 3. Command construction is tested; a real launch is **unverified**.
 - **All.** A folder Claude Code has not seen may show a trust question before the first prompt runs (**unverified** here). The user answers it in that tab. You cannot type or click in a launched terminal, and nothing interrupts a running turn; `stop` is the only control besides `SendMessage`.
-- `--command "<shell command>"` (or the environment variable `FC_LAUNCH_COMMAND`) runs that command in place of `claude`. It is for smoke tests of the terminal only.
+- `--command "<shell command>"` (or the environment variable `FC_LAUNCH_COMMAND`) runs that command in place of `claude`. It exists for tests and for other harnesses, and it is refused if it holds a permission-skipping flag (see Permission mode).
 - Tests: `python <skill>/scripts/test_fc_launch.py`. Offline; opens no terminal and starts no Claude session.

@@ -186,17 +186,51 @@ def pid_alive(pid):
     return True
 
 
-def read_pid(fc_dir, slug):
+def read_pid_record(fc_dir, slug):
+    """The parts of fc_launch's pid record the watcher uses, or None without a record."""
     path = os.path.join(fc_dir, "pids", slug + ".json")
     try:
         with open(path, "r", encoding="utf-8") as fh:
-            pid = json.load(fh).get("pid")
-    except (OSError, ValueError, AttributeError):
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
         return None
     try:
-        return int(pid)
+        pid = int(data.get("pid"))
     except (TypeError, ValueError):
+        pid = None
+    return {
+        "pid": pid,
+        "pid_token": data.get("pid_token"),
+        "stop_requested": data.get("stop_requested"),
+        "ended": data.get("ended"),
+        "exit_code": data.get("exit_code"),
+    }
+
+
+def process_token(pid):
+    """The process start time as fc_launch records it, or None when it cannot be read."""
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import fc_launch
+
+        return fc_launch.probe(pid)[1]
+    except Exception:
         return None
+    finally:
+        sys.path.pop(0)
+
+
+def task_pid_alive(pid, token):
+    """Alive only if the pid runs and, when a token was recorded, is the same process."""
+    if not pid_alive(pid):
+        return False
+    if token:
+        current = process_token(pid)
+        if current and current != token:
+            return False
+    return True
 
 
 def sample_task(repo, fc_dir, row):
@@ -216,12 +250,27 @@ def sample_task(repo, fc_dir, row):
         "status_digest": None,
         "dirty_files": None,
         "newest_mtime": None,
-        "report": os.path.isfile(os.path.join(fc_dir, "reports", slug + ".md")),
-        "pid": read_pid(fc_dir, slug),
+        "report": False,
+        "report_mtime": None,
+        "pid": None,
         "pid_alive": None,
+        "pid_stopped": False,
+        "pid_ended": None,
+        "pid_exit_code": None,
     }
-    if sample["pid"] is not None:
-        sample["pid_alive"] = pid_alive(sample["pid"])
+    try:
+        sample["report_mtime"] = round(os.stat(os.path.join(fc_dir, "reports", slug + ".md")).st_mtime, 3)
+        sample["report"] = True
+    except OSError:
+        pass
+    record = read_pid_record(fc_dir, slug)
+    if record is not None:
+        sample["pid"] = record["pid"]
+        sample["pid_stopped"] = bool(record["stop_requested"])
+        sample["pid_ended"] = record["ended"]
+        sample["pid_exit_code"] = record["exit_code"]
+    if record is not None and sample["pid"] is not None:
+        sample["pid_alive"] = task_pid_alive(sample["pid"], record["pid_token"])
     if branch and branch.lower() not in NO_WORKTREE:
         tip = git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch)
         sample["branch_tip"] = tip.strip() if tip else None
@@ -237,7 +286,18 @@ def sample_task(repo, fc_dir, row):
 
 
 def signature(sample):
-    keys = ("state", "head", "branch_tip", "status_digest", "newest_mtime", "report", "pid", "pid_alive")
+    keys = (
+        "state",
+        "head",
+        "branch_tip",
+        "status_digest",
+        "newest_mtime",
+        "report",
+        "report_mtime",
+        "pid",
+        "pid_alive",
+        "pid_stopped",
+    )
     return [sample[k] for k in keys]
 
 
@@ -280,16 +340,31 @@ def evaluate(repo, sample, st, now, stall_s, grace_s):
         evidence["old_commit"] = st["commit"]
         evidence["new_commit"] = tip
         st["commit"] = tip
-    if sample["report"] and not st.get("report_fired"):
-        evidence["report_file"] = ".firstclaude/reports/%s.md" % sample["slug"]
-        st["report_fired"] = True
+    if sample["report"]:
+        if st.get("report_fired") and st.get("report_mtime") is None:
+            st["report_mtime"] = sample["report_mtime"]
+        if sample["report_mtime"] != st.get("report_mtime"):
+            evidence["report_file"] = ".firstclaude/reports/%s.md" % sample["slug"]
+            st["report_fired"] = True
+            st["report_mtime"] = sample["report_mtime"]
     if evidence:
         events.append(("report", evidence))
 
     dead = sample["pid"] is not None and sample["pid_alive"] is False
-    if dead and not sample["report"] and st.get("gone_pid") != sample["pid"]:
+    deliberate = dead and sample["pid_stopped"]
+    if dead and not deliberate and not sample["report"] and st.get("gone_pid") != sample["pid"]:
         st["gone_pid"] = sample["pid"]
-        events.append(("gone", {"pid": sample["pid"], "minutes_quiet": minutes(quiet)}))
+        events.append(
+            (
+                "gone",
+                {
+                    "pid": sample["pid"],
+                    "minutes_quiet": minutes(quiet),
+                    "ended": sample["pid_ended"],
+                    "exit_code": sample["pid_exit_code"],
+                },
+            )
+        )
 
     if events or dead or sample["report"]:
         return events
@@ -324,6 +399,7 @@ def new_entry(now):
         "last_change": now,
         "commit": None,
         "report_fired": False,
+        "report_mtime": None,
         "gone_pid": None,
         "stalled_at": None,
         "stalled_n": 0,
@@ -385,24 +461,50 @@ def lock_holder(lock_path):
     return data
 
 
+def create_lock(lock_path, record):
+    """Create the lock with its content in one step; FileExistsError if it exists.
+
+    The record is written to a temp file and hard-linked into place, so no other
+    watcher can ever read the lock half-written and take it for stale.
+    """
+    tmp = "%s.%d.tmp" % (lock_path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(record, fh)
+    try:
+        try:
+            os.link(tmp, lock_path)
+        except FileExistsError:
+            raise
+        except (OSError, AttributeError, NotImplementedError):
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                json.dump(record, fh)
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
 def acquire_lock(lock_path, interval, takeover):
     """Take the lock. Return None on success, else the live holder's record."""
     holder = None
+    record = {"pid": os.getpid(), "started": stamp(time.time()), "interval": interval}
     for _ in range(5):
         try:
-            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            create_lock(lock_path, record)
+            return None
         except FileExistsError:
+            judged = load_json(lock_path, None)
             holder = lock_holder(lock_path)
             if holder is not None and not takeover:
                 return holder
+            if load_json(lock_path, None) != judged:
+                continue
             try:
                 os.remove(lock_path)
             except OSError:
                 time.sleep(0.1)
-            continue
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump({"pid": os.getpid(), "started": stamp(time.time()), "interval": interval}, fh)
-        return None
     return holder or {"pid": None}
 
 
