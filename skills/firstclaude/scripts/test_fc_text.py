@@ -159,6 +159,41 @@ def main():
         code, out = run("fc_crew.py", "add", "--name", "carol")
         check("fc_crew.py add on a global crew.md in UTF-16 without a mark: exit 4, no second table written into it", code == 4 and get_bytes(global_crew_16) == raw, out[-200:])
 
+        print("-- a name, slug, id or time ending in a line break is refused (fullmatch)")
+        names_repo = os.path.join(tmp, "namesrepo")
+        names_state = os.path.join(names_repo, ".firstclaude")
+        for name in ("crew.md", "config.md", "decisions.md"):
+            put(os.path.join(names_state, name), texts[name])
+        put(os.path.join(names_state, "briefs", "s.md"), "# s\n")
+        if shutil.which("git"):
+            subprocess.run(["git", "init", "-q", names_repo], check=True)
+        snapshot = dict((name, get_bytes(os.path.join(names_state, name))) for name in ("crew.md", "config.md", "decisions.md"))
+        for command in (("fc_crew.py", "add", "--name", "bob\n", "--repo", names_repo), ("fc_crew.py", "remove", "--name", "alice\n", "--repo", names_repo),
+                        ("fc_decisions.py", "add", "--repo", names_repo, "--question", "Ship it?", "--time", "2026-12-08 10:00\n"),
+                        ("fc_decisions.py", "list", "--repo", names_repo, "--time", "2026-12-08 10:00\n"),
+                        ("fc_init.py", "--repo", names_repo, "--first-mate", "mate\n"), ("fc_init.py", "--repo", names_repo, "--first-mate", "mate", "--first-mate-ref", "ab12\n"),
+                        ("fc_config.py", "set", "base", "main\n", "--repo", names_repo),
+                        ("fc_pointer.py", "set", "--name", "pat\n", "--repo", names_repo, "--slug", "s"), ("fc_pointer.py", "set", "--name", "pat", "--repo", names_repo, "--slug", "s\n"),
+                        ("fc_pointer.py", "clear", "--name", "pat\n"), ("fc_pointer.py", "show", "--name", "pat\n")):
+            code, out = run(*command)
+            shown = " ".join(part.replace("\n", "\\n") for part in command[:6])
+            check("%s: exit 2, nothing written" % shown, code == 2 and all(get_bytes(os.path.join(names_state, name)) == snapshot[name] for name in snapshot)
+                  and not os.path.exists(os.path.join(tmp, "config", "firstclaude", "crew", "pat.json")), out[-200:])
+        put(os.path.join(names_state, "decisions.md"), texts["decisions.md"].rstrip("\n") + "\n| D1 | 2026-12-08 10:00 | - | Old? | open |  |  |\n")
+        before = get_bytes(os.path.join(names_state, "decisions.md"))
+        code, out = run("fc_decisions.py", "state", "--repo", names_repo, "--id", "D1\n", "--to", "moot", "--answer", "x")
+        check("fc_decisions.py state --id 'D1\\n': exit 2, nothing written", code == 2 and get_bytes(os.path.join(names_state, "decisions.md")) == before, out[-200:])
+        import fc_install  # type: ignore[import-not-found]
+
+        for call, label in ((lambda: fc_install.split_keep("firstclaude\n/SKILL.md"), "--keep 'firstclaude\\n/SKILL.md'"),
+                            (lambda: fc_install.install(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), target=os.path.join(tmp, "skills-out"), skills=["firstclaude\n"]), "--skill 'firstclaude\\n'")):
+            try:
+                call()
+                code = 0
+            except fc_install.InstallError as error:
+                code = error.code
+            check("fc_install.py %s: exit 2, nothing installed" % label, code == 2 and not os.path.exists(os.path.join(tmp, "skills-out")), str(code))
+
         print("-- fc_text.py in process")
         import fc_text  # type: ignore[import-not-found]
 

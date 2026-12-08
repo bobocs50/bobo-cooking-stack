@@ -234,7 +234,7 @@ def state(path, rows, cap, **extra):
 
 
 def add(name, ref=None, session_id=None, opened=None, tasks_done=None, repo=None, path=None):
-    if not SAFE_NAME.match(name or ""):
+    if not fc_text.whole(SAFE_NAME, name or ""):
         raise CrewError(EXIT_BAD_INPUT, "not a crewmate name: %r (letters, digits, . _ - only)" % name)
     if opened is not None and opened not in ("user", "launched"):
         raise CrewError(EXIT_BAD_INPUT, "--opened is user or launched, not %r" % opened)
@@ -268,7 +268,7 @@ def add(name, ref=None, session_id=None, opened=None, tasks_done=None, repo=None
 
 
 def remove(name, with_open_task=False, repo=None):
-    if not SAFE_NAME.match(name or ""):
+    if not fc_text.whole(SAFE_NAME, name or ""):
         raise CrewError(EXIT_BAD_INPUT, "not a crewmate name: %r" % name)
     path = crew_file(repo)
     lines, columns, rows, cap, span, launch = load(path)

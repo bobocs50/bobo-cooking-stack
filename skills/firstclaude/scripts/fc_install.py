@@ -103,7 +103,7 @@ def read_version(skill_dir=None):
         key, _, value = line.strip().partition(" ")
         if key and value.strip() and key not in found:
             found[key] = value.strip()
-    return found if re.match(r"^[0-9a-f]{7,64}$", found.get("commit", "")) else None
+    return found if re.fullmatch(r"[0-9a-f]{7,64}", found.get("commit", "")) else None
 
 
 def version_text(version):
@@ -161,7 +161,7 @@ def read_keep(folder):
 def split_keep(entry):
     """(skill, path) of a --keep value, or InstallError."""
     parts = [part for part in str(entry).replace("\\", "/").split("/")]
-    if len(parts) < 2 or not SKILL_NAME.match(parts[0]) or any(part in ("", ".", "..") for part in parts[1:]):
+    if len(parts) < 2 or not SKILL_NAME.fullmatch(parts[0]) or any(part in ("", ".", "..") for part in parts[1:]):
         raise InstallError(EXIT_BAD_INPUT, "--keep is <skill>/<path inside it>, like glendonize/templates/hooks/ship_briefs/fix.md: not %r" % entry)
     if "/".join(parts[1:]) in (VERSION_FILE, KEEP_FILE):
         raise InstallError(EXIT_BAD_INPUT, "%s is written by the install itself and cannot be kept" % entry)
@@ -185,7 +185,7 @@ def install(source, commit="HEAD", target=None, skills=None, keep=None):
     if inside(target, top) or inside(top, target):
         raise InstallError(EXIT_BAD_INPUT, "the target %s and the checkout %s hold one another; an install goes into the config dir's skills folder" % (target, top))
     for name in skills or []:
-        if not SKILL_NAME.match(name):
+        if not SKILL_NAME.fullmatch(name if isinstance(name, str) else ""):
             raise InstallError(EXIT_BAD_INPUT, "not a skill name: %r" % name)
     asked = {}
     for entry in keep or []:

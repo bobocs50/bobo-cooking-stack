@@ -56,6 +56,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import fc_fill  # type: ignore[import-not-found]  # noqa: E402
+import fc_text  # type: ignore[import-not-found]  # noqa: E402
 
 EXIT_OK = 0
 EXIT_NONE = 1
@@ -124,9 +125,9 @@ def check(name, repo, slug, force=False):
 
     Nothing is written. fc_launch.py spawn calls it before it opens a terminal.
     """
-    if not SAFE_NAME.match(name or ""):
+    if not fc_text.whole(SAFE_NAME, name or ""):
         raise PointerError(EXIT_BAD_INPUT, "not a crewmate name: %r" % name)
-    if not SLUG_RE.match(slug or ""):
+    if not fc_text.whole(SLUG_RE, slug or ""):
         raise PointerError(EXIT_BAD_INPUT, "bad slug %r: letters, digits, . _ - only" % slug)
     if not repo or not os.path.isdir(repo):
         raise PointerError(EXIT_BAD_INPUT, "no such repo folder: %s" % repo)
@@ -196,7 +197,7 @@ def clear(name, slug=None, repo=None, force=False):
 
     A pointer that cannot be read may name another task, so it is removed only with force.
     """
-    if not SAFE_NAME.match(name or ""):
+    if not fc_text.whole(SAFE_NAME, name or ""):
         raise PointerError(EXIT_BAD_INPUT, "not a crewmate name: %r" % name)
     path = pointer_path(name)
     present, exists = read_pointer(name)
@@ -216,7 +217,7 @@ def clear(name, slug=None, repo=None, force=False):
 
 
 def show(name):
-    if not SAFE_NAME.match(name or ""):
+    if not fc_text.whole(SAFE_NAME, name or ""):
         raise PointerError(EXIT_BAD_INPUT, "not a crewmate name: %r" % name)
     present, exists = read_pointer(name)
     if not exists:

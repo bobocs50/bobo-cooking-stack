@@ -163,7 +163,7 @@ def shown(row):
 def now_or(stamp):
     if stamp is None:
         return time.strftime("%Y-%m-%d %H:%M")
-    if not TIME_RE.match(stamp):
+    if not fc_text.whole(TIME_RE, stamp):
         raise DecisionError(EXIT_BAD_INPUT, "--time is YYYY-MM-DD HH:MM, not %r" % stamp)
     return stamp
 
@@ -171,7 +171,7 @@ def now_or(stamp):
 def next_id(lines, rows):
     highest = 0
     for row in rows:
-        found = ID_RE.match(row["id"])
+        found = fc_text.whole(ID_RE, row["id"])
         if found:
             highest = max(highest, int(found.group(1)))
     for line in lines:
@@ -210,7 +210,7 @@ def add(repo, question, task=None, state="open", options=None, recommendation=No
 
 
 def set_state(repo, ident, to, answer=None, stamp=None):
-    if not ID_RE.match(ident or ""):
+    if not fc_text.whole(ID_RE, ident or ""):
         raise DecisionError(EXIT_BAD_INPUT, "an id is D<number>, not %r" % ident)
     if to not in STATES:
         raise DecisionError(EXIT_BAD_INPUT, "a state is one of %s, not %r" % (", ".join(STATES), to))

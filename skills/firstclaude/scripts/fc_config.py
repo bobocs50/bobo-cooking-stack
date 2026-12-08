@@ -119,11 +119,11 @@ def check_value(key, value):
             raise ConfigError(EXIT_BAD_INPUT, "%s is a whole number from %d to %d, not %r" % (key, spec["low"], spec["high"], value))
         return str(int(value))
     if kind == "prefix":
-        if not PREFIX_RE.match(value) or value[-1] not in "/-" or value.startswith(("-", "/")) or ".." in value:
+        if not fc_text.whole(PREFIX_RE, value) or value[-1] not in "/-" or value.startswith(("-", "/")) or ".." in value:
             raise ConfigError(EXIT_BAD_INPUT, "branch-prefix is letters, digits, . _ - /, ending in / or -, like fc/: not %r" % value)
         return value
     if kind == "branch":
-        if not BRANCH_RE.match(value) or value.endswith(".lock"):
+        if not fc_text.whole(BRANCH_RE, value) or value.endswith(".lock"):
             raise ConfigError(EXIT_BAD_INPUT, "base is a branch name like main: not %r" % value)
         return value
     try:
