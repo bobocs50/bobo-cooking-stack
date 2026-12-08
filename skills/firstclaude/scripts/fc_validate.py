@@ -289,14 +289,13 @@ def run_command(argv, cwd, timeout):
     if problem:
         record["error"] = problem
         return record
-    kwargs = {}
+    flags = 0
     if os.name == "nt":
-        kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    else:
-        kwargs["start_new_session"] = True
+        flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     started = time.time()
     try:
-        process = subprocess.Popen([program] + argv[1:], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **kwargs)
+        process = subprocess.Popen([program] + argv[1:], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                   creationflags=flags, start_new_session=os.name != "nt")
     except (OSError, ValueError) as error:
         record["error"] = "could not start: %s" % error
         return record
