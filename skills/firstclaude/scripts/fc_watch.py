@@ -19,11 +19,19 @@ Exit codes:
   13  never-started  a sent task changed nothing for --start-grace minutes
   14  no-tasks       no task is in state sent or working
   15  timeout        --max-minutes passed with nothing to report
-  16  pr             the pull request in a `reported` row's PR cell was merged or closed
+  16  pr             the pull request in a `reported` row's PR cell was merged or closed,
+                     or, while open, turned red, ran into a conflict or got changes requested
 
-The `pr` check runs `gh pr view <url> --json state` at most once every
---pr-interval seconds per row. Without gh, without a login or on any error it
-skips that row for the sample and never fails. The hidden option --gh-command, a
+The `pr` check runs `gh pr view <url> --json
+state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision` at most once every
+--pr-interval seconds per row. MERGED and CLOSED fire once each. While the pull
+request is OPEN its health is `ok`, `red` (a check failed, was cancelled, timed out
+or needs action), `conflict` (mergeable CONFLICTING or merge state DIRTY) or
+`changes-requested`; pending checks count as ok. A bad health fires when the last
+reading was ok or there was none, and fires again only after an ok in between; the
+evidence then carries `state: OPEN`, `health` and `failed_checks` (at most 10 names).
+Without gh, without a login or on any error it skips that row for the sample, never
+fails, never fires and keeps the last health. The hidden option --gh-command, a
 JSON list, replaces the `gh` command; only the tests use it, to inject a fake.
 
 A wait a crewmate declared with fc_wait.py shows in three places: `--once` prints it
@@ -67,6 +75,10 @@ PRIORITY = ["report", "gone", "pr", "never-started", "stalled"]
 WATCHED_STATES = ("sent", "working")
 PR_STATE = "reported"
 PR_DONE = ("MERGED", "CLOSED")
+PR_FIELDS = "state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision"
+PR_HEALTHS = ("ok", "red", "conflict", "changes-requested")
+CHECK_BAD = ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR")
+FAILED_CHECKS_MAX = 10
 # A report file counts once it has not changed for this long: a file still being
 # written would otherwise fire once half-written and again when finished.
 REPORT_SETTLE_S = 2.0
@@ -742,8 +754,8 @@ def gh_command(override=None):
     return [found] if found else None
 
 
-def pr_state(url, gh_override=None):
-    """MERGED, CLOSED, OPEN, ... from gh, or None on any problem (no gh, no login, offline)."""
+def pr_fields(url, gh_override=None):
+    """The pull request's fields from gh as a dict, or None on any problem (no gh, no login, offline)."""
     prefix = gh_command(gh_override)
     if prefix is None:
         return None
@@ -752,7 +764,7 @@ def pr_state(url, gh_override=None):
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         out = subprocess.run(
-            prefix + ["pr", "view", url, "--json", "state", "--jq", ".state"],
+            prefix + ["pr", "view", url, "--json", PR_FIELDS],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL,
@@ -763,8 +775,44 @@ def pr_state(url, gh_override=None):
         return None
     if out.returncode != 0:
         return None
-    text = out.stdout.decode("utf-8", "replace").strip().upper()
-    return text or None
+    try:
+        fields = json.loads(out.stdout.decode("utf-8", "replace"))
+    except ValueError:
+        return None
+    if not isinstance(fields, dict) or not isinstance(fields.get("state"), str) or not fields["state"]:
+        return None
+    return fields
+
+
+def health(fields):
+    """(health, failed check names) of an open pull request's gh fields; pure.
+
+    red: a check run concluded FAILURE, CANCELLED, TIMED_OUT, ACTION_REQUIRED or
+    STARTUP_FAILURE, or a status context is FAILURE or ERROR. conflict: mergeable
+    CONFLICTING or mergeStateStatus DIRTY. changes-requested: reviewDecision
+    CHANGES_REQUESTED. Else ok; pending checks are ok. Red wins over conflict, conflict
+    over changes-requested."""
+    failed = []
+    checks = fields.get("statusCheckRollup")
+    if not isinstance(checks, list):
+        checks = []
+    for item in checks:
+        if not isinstance(item, dict):
+            continue
+        verdict = item.get("conclusion") or item.get("state") or ""
+        if str(verdict).upper() in CHECK_BAD:
+            name = item.get("name") or item.get("context") or "?"
+            if name not in failed:
+                failed.append(str(name))
+    if failed:
+        return "red", failed[:FAILED_CHECKS_MAX]
+    if str(fields.get("mergeable") or "").upper() == "CONFLICTING":
+        return "conflict", []
+    if str(fields.get("mergeStateStatus") or "").upper() == "DIRTY":
+        return "conflict", []
+    if str(fields.get("reviewDecision") or "").upper() == "CHANGES_REQUESTED":
+        return "changes-requested", []
+    return "ok", []
 
 
 def valid_pr_entry(entry):
@@ -773,11 +821,17 @@ def valid_pr_entry(entry):
         and isinstance(entry.get("url"), str)
         and (entry.get("checked") is None or isinstance(entry.get("checked"), NUMBER))
         and (entry.get("fired") is None or isinstance(entry.get("fired"), str))
+        and (entry.get("health") is None or entry.get("health") in PR_HEALTHS)
+        and (
+            entry.get("failed_checks") is None
+            or (isinstance(entry.get("failed_checks"), list) and all(isinstance(n, str) for n in entry["failed_checks"]))
+        )
     )
 
 
 def check_prs(rows, state, now, pr_interval, gh_override=None, resets=None, touch=None):
-    """Return {slug: evidence} for pull requests that were merged or closed."""
+    """Return {slug: evidence} for pull requests that were merged or closed, or that
+    turned bad while open (red, conflict, changes-requested) after an ok or no reading."""
     fired = {}
     book = state.get("_pr")
     if not isinstance(book, dict):
@@ -797,18 +851,52 @@ def check_prs(rows, state, now, pr_interval, gh_override=None, resets=None, touc
         if entry["checked"] is not None and now - entry["checked"] < pr_interval:
             continue
         entry["checked"] = now
-        current = pr_state(url, gh_override)
+        fields = pr_fields(url, gh_override)
         if touch is not None:
             touch()
-        if current in PR_DONE and entry.get("fired") != current:
-            entry["fired"] = current
-            fired[slug] = {"url": url, "state": current}
+        if fields is None:
+            continue
+        current = fields["state"].upper()
+        if current in PR_DONE:
+            if entry.get("fired") != current:
+                entry["fired"] = current
+                fired[slug] = {"url": url, "state": current}
+            continue
+        if current != "OPEN":
+            continue
+        reading, failed = health(fields)
+        before = entry.get("health")
+        entry["health"] = reading
+        entry["failed_checks"] = failed
+        if reading != "ok" and before in (None, "ok"):
+            fired[slug] = {"url": url, "state": "OPEN", "health": reading, "failed_checks": failed}
     return fired
 
 
 def emit(record):
     sys.stdout.write(json.dumps(record, sort_keys=True) + "\n")
     sys.stdout.flush()
+
+
+def once_prs(rows, state):
+    """The watched pull requests with their last remembered health; --once calls no gh."""
+    book = state.get("_pr") if isinstance(state, dict) else None
+    if not isinstance(book, dict):
+        book = {}
+    listed = []
+    for r in pr_rows(rows):
+        url = r["pr"].strip()
+        entry = book.get(r["task"])
+        known = valid_pr_entry(entry) and entry.get("url") == url
+        listed.append(
+            {
+                "slug": r["task"],
+                "url": url,
+                "health": entry.get("health") if known else None,
+                "failed_checks": (entry.get("failed_checks") or []) if known else [],
+            }
+        )
+    return listed
 
 
 def run_once(repo, fc_dir, lock_path):
@@ -837,7 +925,7 @@ def run_once(repo, fc_dir, lock_path):
             "repo": repo,
             "watcher_pid": holder.get("pid") if holder else None,
             "tasks": tasks,
-            "prs": [{"slug": r["task"], "url": r["pr"].strip()} for r in pr_rows(rows)],
+            "prs": once_prs(rows, state),
         }
     )
     return 0
@@ -1039,7 +1127,7 @@ def main(argv=None):
         description="Watch the firstclaude crew without a model call. Exits with one JSON "
         "line and a distinct exit code when a task needs the first mate.",
         epilog="Exit codes: 0 once/guard, 3 locked, 4 no crew.md, 5 superseded, 10 report, "
-        "11 stalled, 12 gone, 13 never-started, 14 no-tasks, 15 timeout, 16 pr.",
+        "11 stalled, 12 gone, 13 never-started, 14 no-tasks, 15 timeout, 16 pr (merged, closed, or open and red/conflict/changes-requested).",
     )
     parser.add_argument("--repo", default=os.getcwd(), help="repo that holds .firstclaude/ (default: cwd)")
     parser.add_argument("--interval", type=float, default=30.0, help="seconds between samples (default 30)")

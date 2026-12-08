@@ -692,7 +692,10 @@ with open(count_file, "a") as fh:
 text = open(state_file).read().strip()
 if text == "FAIL":
     sys.exit(1)
-print(text)
+if text.startswith("{"):
+    print(text)
+else:
+    print('{"state": "%s"}' % text)
 """
 
 
@@ -732,7 +735,7 @@ def case_pr():
         fh.write("OPEN")
     code, data, _ = finish(start(repo, "--max-minutes", "0.03", *gh))
     check("open PR on a reported row: no no-tasks, ends in timeout", code == 15 and data.get("slugs") == ["delta"], (code, data))
-    check("gh asked once per --pr-interval (default 120 s) over ~9 samples, only for the reported row", calls() == ["pr view %s --json state --jq .state" % url], calls())
+    check("gh asked once per --pr-interval (default 120 s) over ~9 samples, only for the reported row", calls() == ["pr view %s --json state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision" % url], calls())
 
     with open(state_file, "w") as fh:
         fh.write("MERGED")
@@ -761,6 +764,176 @@ def case_pr():
     write_pr_crew(repo, [("fox", "reported", "#12"), ("gulf", "landed", url)])
     code, data, _ = finish(start(repo, *gh))
     check("a PR cell without a URL and a landed row are not watched: no-tasks (14)", code == 14, (code, data))
+
+
+def gh_body(state="OPEN", checks=None, mergeable="MERGEABLE", merge_state="CLEAN", review=""):
+    return json.dumps(
+        {
+            "state": state,
+            "mergeable": mergeable,
+            "mergeStateStatus": merge_state,
+            "statusCheckRollup": checks or [],
+            "reviewDecision": review,
+        }
+    )
+
+
+GREEN = [{"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "SUCCESS"}]
+RED = [
+    {"__typename": "CheckRun", "name": "test", "status": "COMPLETED", "conclusion": "FAILURE"},
+    {"__typename": "CheckRun", "name": "lint", "status": "COMPLETED", "conclusion": "SUCCESS"},
+]
+PENDING = [{"__typename": "CheckRun", "name": "test", "status": "IN_PROGRESS", "conclusion": ""}]
+
+
+def case_health_pure():
+    print("\n[pr-health] health(fields) reads one gh answer, no process")
+    import fc_watch
+
+    check("green checks, mergeable, no review: ok", fc_watch.health(json.loads(gh_body(checks=GREEN))) == ("ok", []))
+    check("pending checks only count as ok", fc_watch.health(json.loads(gh_body(checks=PENDING))) == ("ok", []))
+    check("one failed check: red with its name only", fc_watch.health(json.loads(gh_body(checks=RED))) == ("red", ["test"]))
+    for verdict in ("CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE"):
+        got = fc_watch.health({"state": "OPEN", "statusCheckRollup": [{"name": "c", "conclusion": verdict}]})
+        check("conclusion %s is red" % verdict, got == ("red", ["c"]), got)
+    got = fc_watch.health({"state": "OPEN", "statusCheckRollup": [{"__typename": "StatusContext", "context": "ci/legacy", "state": "ERROR"}]})
+    check("a status context in ERROR is red under its context name", got == ("red", ["ci/legacy"]), got)
+    many = [{"name": "c%d" % i, "conclusion": "FAILURE"} for i in range(14)]
+    got = fc_watch.health({"state": "OPEN", "statusCheckRollup": many})
+    check("at most 10 failed check names", got[0] == "red" and len(got[1]) == 10, got)
+    check("mergeable CONFLICTING: conflict", fc_watch.health(json.loads(gh_body(mergeable="CONFLICTING"))) == ("conflict", []))
+    check("mergeStateStatus DIRTY: conflict", fc_watch.health(json.loads(gh_body(mergeable="UNKNOWN", merge_state="DIRTY"))) == ("conflict", []))
+    check("CHANGES_REQUESTED: changes-requested", fc_watch.health(json.loads(gh_body(review="CHANGES_REQUESTED"))) == ("changes-requested", []))
+    check("red wins over conflict", fc_watch.health(json.loads(gh_body(checks=RED, mergeable="CONFLICTING")))[0] == "red")
+    check("missing fields read as ok, not a crash", fc_watch.health({"state": "OPEN", "statusCheckRollup": None}) == ("ok", []))
+    old = {"url": "u", "checked": 1.0, "fired": None}
+    check("an old _pr entry without health is still valid", fc_watch.valid_pr_entry(old))
+    check("an unknown health word is not valid", not fc_watch.valid_pr_entry(dict(old, health="purple")))
+
+
+def case_pr_health():
+    print("\n[pr-health] an open pull request that turns red or conflicts fires once, again only after ok (gh injected)")
+    repo = make_repo([])
+    url = "https://github.com/example/repo/pull/21"
+    write_pr_crew(repo, [("hotel", "reported", url)])
+    state_file = fc(repo, "fake-gh-state.txt")
+    count_file = fc(repo, "fake-gh-calls.txt")
+    fake = fc(repo, "fake_gh.py")
+    with open(fake, "w") as fh:
+        fh.write(FAKE_GH)
+    gh = ("--gh-command", json.dumps([sys.executable, fake, state_file, count_file]))
+
+    def answer(body):
+        with open(state_file, "w") as fh:
+            fh.write(body)
+
+    def quiet():
+        return finish(start(repo, "--max-minutes", "0.02", "--pr-interval", "0", *gh))
+
+    def loud():
+        return finish(start(repo, "--max-minutes", "0.5", "--pr-interval", "0", *gh))
+
+    def entry():
+        return load_state(repo).get("_pr", {}).get("hotel", {})
+
+    answer(gh_body(checks=GREEN))
+    code, data, _ = quiet()
+    check("ok: no event (timeout), health ok remembered", code == 15 and entry().get("health") == "ok", (code, data, entry()))
+
+    answer(gh_body(checks=RED))
+    code, data, _ = loud()
+    ev = data.get("evidence", {}).get("hotel", {})
+    check(
+        "ok then red: exit 16, event pr, state OPEN, health red, failed_checks [test]",
+        code == 16 and data.get("event") == "pr" and ev == {"url": url, "state": "OPEN", "health": "red", "failed_checks": ["test"]},
+        (code, data),
+    )
+    check("the pr line is in events.log", [e["event"] for e in log_events(repo)][-1:] == ["pr"])
+    code, data, _ = quiet()
+    check("stays red: no second event (timeout)", code == 15, (code, data))
+    answer(gh_body(checks=RED, mergeable="CONFLICTING"))
+    code, data, _ = quiet()
+    check("red then conflict, with no ok between: no event (the rule is bad after ok)", code == 15 and entry().get("health") == "red", (code, data, entry()))
+
+    answer(gh_body(checks=GREEN))
+    code, data, _ = quiet()
+    check("back to ok: no event", code == 15 and entry().get("health") == "ok", (code, data))
+    answer(gh_body(checks=RED))
+    code, data, _ = loud()
+    check("red again after ok: fires again", code == 16 and data.get("evidence", {}).get("hotel", {}).get("health") == "red", (code, data))
+
+    answer(gh_body(checks=GREEN))
+    quiet()
+    answer(gh_body(checks=GREEN, mergeable="CONFLICTING", merge_state="DIRTY"))
+    code, data, _ = loud()
+    ev = data.get("evidence", {}).get("hotel", {})
+    check("ok then conflict: fires with health conflict, no failed checks", code == 16 and ev.get("health") == "conflict" and ev.get("failed_checks") == [], (code, data))
+
+    answer(gh_body(checks=GREEN))
+    quiet()
+    answer(gh_body(checks=GREEN, review="CHANGES_REQUESTED"))
+    code, data, _ = loud()
+    check("ok then changes requested: fires with health changes-requested", code == 16 and data.get("evidence", {}).get("hotel", {}).get("health") == "changes-requested", (code, data))
+
+    answer(gh_body(checks=GREEN))
+    quiet()
+    answer(gh_body(checks=PENDING))
+    code, data, _ = quiet()
+    check("pending checks only: no event, health ok", code == 15 and entry().get("health") == "ok", (code, data, entry()))
+
+    answer(gh_body(checks=RED))
+    loud()
+    answer("FAIL")
+    code, data, _ = quiet()
+    check("red, then a gh error: no event, health stays red", code == 15 and entry().get("health") == "red", (code, data, entry()))
+    answer(gh_body(checks=RED))
+    code, data, _ = quiet()
+    check("red after the error: still no second event (an error is no ok)", code == 15, (code, data))
+
+    answer(gh_body(checks=GREEN))
+    quiet()
+    answer("FAIL")
+    code, data, _ = quiet()
+    check("ok, then a gh error: no event, health stays ok", code == 15 and entry().get("health") == "ok", (code, data, entry()))
+    answer(gh_body(checks=RED))
+    code, data, _ = loud()
+    check("then red: fires, the error did not hide the earlier ok", code == 16, (code, data))
+
+    code, data, _ = finish(start(repo, "--once", *gh))
+    prs = data.get("prs", [])
+    check(
+        "--once lists the remembered health and failed check names, and calls no gh",
+        code == 0 and prs == [{"slug": "hotel", "url": url, "health": "red", "failed_checks": ["test"]}],
+        (code, data),
+    )
+
+    write_pr_crew(repo, [("india", "reported", url + "0")])
+    with open(fc(repo, "watch-state.json")) as fh:
+        st = json.load(fh)
+    st["_pr"]["india"] = {"url": url + "0", "checked": 1.0, "fired": None}
+    with open(fc(repo, "watch-state.json"), "w") as fh:
+        json.dump(st, fh)
+    answer(gh_body(checks=RED))
+    code, data, _ = loud()
+    check("an old _pr entry without health: read as unknown, red fires", code == 16 and data.get("slugs") == ["india"], (code, data))
+    check("and it was not reset: no state-reset line", "state-reset" not in [e["event"] for e in log_events(repo)], log_events(repo))
+
+    write_pr_crew(repo, [("juliet", "reported", url + "1")])
+    answer(gh_body(state="MERGED", checks=RED))
+    code, data, _ = loud()
+    check("MERGED with a red check still fires as merged, no health", code == 16 and data.get("evidence", {}).get("juliet") == {"url": url + "1", "state": "MERGED"}, (code, data))
+    write_pr_crew(repo, [("kilo", "reported", url + "2")])
+    answer(gh_body(state="CLOSED", mergeable="CONFLICTING"))
+    code, data, _ = loud()
+    check("CLOSED with a conflict still fires as closed, no health", code == 16 and data.get("evidence", {}).get("kilo") == {"url": url + "2", "state": "CLOSED"}, (code, data))
+
+
+def load_state(repo):
+    try:
+        with open(fc(repo, "watch-state.json")) as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return {}
 
 
 def case_report_window():
@@ -941,6 +1114,8 @@ def main():
         case_pid_record()
         case_report_refire()
         case_pr()
+        case_health_pure()
+        case_pr_health()
         case_full_shape()
         case_scout_by_kind()
         case_report_window()
