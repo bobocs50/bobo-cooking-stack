@@ -19,7 +19,7 @@ After your own proof passed and before the row is set to `reported`:
 `python <skill>/scripts/fc_validate.py --repo "<repo root>" --slug <slug>`
 
 1. It refuses before running anything when the task's worktree has changed or untracked files or is not at the branch tip (`dirty`), or when the branch has no commit over the base (`no commits`). Untracked Python byte code (`__pycache__/` folders and `*.pyc` files), such as running the proof in the worktree leaves behind, does not make a worktree dirty; the JSON line lists it under `ignored`. Any other untracked or changed file is still `dirty`.
-2. It writes the committed files of the branch tip into a new temp folder (`git archive`: no `.git` folder, nothing untracked, nothing ignored) and runs each `validate` row there. It stops at the first row that does not exit 0. One command may run 15 minutes (`--timeout <seconds>`); past that it is stopped with everything it started.
+2. It writes the committed files of the branch tip into a new temp folder (a temp index and `git checkout-index`: every committed file, also one the branch's own `.gitattributes` marks `export-ignore`; no `.git` folder, nothing untracked, nothing ignored) and runs each `validate` row there. It stops at the first row that does not exit 0. One command may run 15 minutes (`--timeout <seconds>`); past that it is stopped with everything it started.
 3. The temp folder is removed afterwards; `--keep` leaves it and prints its path, to look at a failure.
 4. It prints one JSON line: `verdict`, `why`, `tip` (the commit that was checked), and per command its words, exit code, seconds and last 20 lines of output.
 

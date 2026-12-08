@@ -18,8 +18,10 @@ What it checks first, without running anything:
     new folder that so far holds only byte code, and never a tracked file.
   - the branch has at least one commit that is not on the base: else "no commits"
 
-Then it writes the files of the branch tip (git archive: committed files only, no
-.git folder, nothing untracked or ignored) into a new temp folder and runs every
+Then it writes the files of the branch tip (git read-tree into a temp index, then
+checkout-index: every committed file, also one the branch's own .gitattributes
+marks export-ignore; no .git folder, nothing untracked or ignored) into a new
+temp folder and runs every
 `validate` row of config.md there, in file order, stopping at the first one that
 does not exit 0. The crewmate's worktree and the main checkout are never the
 working folder of a command, and the temp folder is removed afterwards
@@ -65,7 +67,6 @@ It never pushes, merges, commits or deletes anything outside its own temp folder
 """
 
 import argparse
-import io
 import os
 import re
 import shlex
@@ -74,7 +75,6 @@ import signal
 import stat
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 
@@ -165,22 +165,6 @@ def cmd_problem(program, argv):
 # ---------------------------------------------------------------- clean copy
 
 
-def safe_members(archive, target):
-    """The members of a tar that stay inside target; anything else stops the run."""
-    root = os.path.realpath(target)
-    for member in archive.getmembers():
-        dest = os.path.realpath(os.path.join(target, member.name))
-        if dest != root and not dest.startswith(root + os.sep):
-            raise fc_land.LandError(EXIT_ERROR, "the archive holds a path outside the copy: %s" % member.name)
-        if member.islnk() or member.issym():
-            link = os.path.realpath(os.path.join(os.path.dirname(dest), member.linkname))
-            if link != root and not link.startswith(root + os.sep):
-                continue
-        if member.isdev():
-            continue
-        yield member
-
-
 def is_byte_code(path):
     """Is this untracked path Python byte code: a __pycache__ folder, something in one, or a *.pyc file?"""
     path = path.strip().strip('"').replace("\\", "/")
@@ -206,22 +190,20 @@ def worktree_changes(worktree):
 
 
 def clean_copy(repo, tip, target):
-    """Write the committed files of tip into target. Raises LandError when git fails."""
+    """Write every committed file of tip into target through a temp index. Raises LandError when git fails."""
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
-    try:
-        out = subprocess.run(["git", "-C", repo, "archive", "--format=tar", tip], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             stdin=subprocess.DEVNULL, timeout=fc_land.GIT_TIMEOUT_S, creationflags=flags)
-    except (OSError, subprocess.SubprocessError) as error:
-        raise fc_land.LandError(EXIT_ERROR, "git archive did not run: %s" % error)
-    if out.returncode != 0:
-        raise fc_land.LandError(EXIT_ERROR, "git archive failed: %s" % fc_land.last_line(out.stderr.decode("utf-8", "replace")))
-    with tarfile.open(fileobj=io.BytesIO(out.stdout), mode="r:") as archive:
-        members = list(safe_members(archive, target))
-        if hasattr(tarfile, "data_filter"):
-            # the same files; named so that Python does not warn about its changing default
-            archive.extractall(target, members=members, filter="data")
-        else:
-            archive.extractall(target, members=members)
+    # git archive would obey export-ignore in the branch's own .gitattributes and leave
+    # committed files out; read-tree and checkout-index write every file of the commit
+    env = dict(os.environ, GIT_INDEX_FILE=os.path.abspath(target.rstrip("/\\") + ".index"))
+    prefix = os.path.abspath(target).replace("\\", "/").rstrip("/") + "/"
+    for args in (["read-tree", tip], ["checkout-index", "--all", "--force", "--prefix=" + prefix]):
+        try:
+            out = subprocess.run(["git", "-C", repo] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL,
+                                 timeout=fc_land.GIT_TIMEOUT_S, creationflags=flags, env=env)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise fc_land.LandError(EXIT_ERROR, "git %s did not run: %s" % (args[0], error))
+        if out.returncode != 0:
+            raise fc_land.LandError(EXIT_ERROR, "git %s failed: %s" % (args[0], fc_land.last_line(out.stderr.decode("utf-8", "replace"))))
 
 
 def remove_tree(path):

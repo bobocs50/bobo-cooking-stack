@@ -103,6 +103,7 @@ def refused(label, code, call):
 
 OK = "import os, sys\nprint('files:', sorted(os.listdir('.')))\nopen('marker.txt', 'w').write('ran')\nsys.exit(0)\n"
 BAD = "import sys\nprint('line one')\nprint('the check found a problem')\nsys.exit(3)\n"
+SEEN = "import os, sys\nprint('tests:', sorted(os.listdir('tests')) if os.path.isdir('tests') else 'missing')\nsys.exit(0 if os.path.isfile(os.path.join('tests', 'bad.txt')) else 1)\n"
 HANG = "import time\nprint('starting', flush=True)\ntime.sleep(120)\n"
 
 
@@ -114,7 +115,7 @@ def main():
         g(repo, "config", "core.autocrlf", "false")
         commit(repo, "base.txt", "base\n", "base")
         write(os.path.join(repo, ".git", "info", "exclude"), ".firstclaude/\n")
-        slugs = ["green", "red", "hang", "dirty", "empty", "moved"]
+        slugs = ["green", "red", "hang", "dirty", "empty", "moved", "hidden"]
         set_crew(repo, slugs + ["ghost"])
         work = {}
         work["green"] = task(repo, "green", [("check.py", OK), ("second.py", "print('second ran')\n")])
@@ -123,6 +124,7 @@ def main():
         work["dirty"] = task(repo, "dirty", [("check.py", OK)])
         work["empty"] = task(repo, "empty", [])
         work["moved"] = task(repo, "moved", [("check.py", OK)])
+        work["hidden"] = task(repo, "hidden", [("seen.py", SEEN), ("tests/bad.txt", "FAIL\n"), (".gitattributes", "tests export-ignore\n")])
         write(os.path.join(work["dirty"], "scratch.txt"), "not committed\n")
         write(os.path.join(work["green"], ".gitignore"), "")  # placeholder removed below; keeps the helper honest
         os.remove(os.path.join(work["green"], ".gitignore"))
@@ -209,6 +211,11 @@ def main():
             rec, code = fv.validate(repo, "green")
             check("the same .bat with plain words runs, and its exit 1 is a failure", code == 1 and rec["verdict"] == "failed" and rec["commands"][0]["exit"] == 1, str(rec.get("why")))
 
+        print("-- the clean copy holds every committed file")
+        set_config(repo, validate=[PY + " seen.py"])
+        rec, code = fv.validate(repo, "hidden")
+        check("a branch whose .gitattributes marks tests/ export-ignore still gets tests/ in the copy", code == 0 and rec["verdict"] == "passed" and "bad.txt" in rec["commands"][0]["output_tail"], str(rec.get("why")) + " " + (rec["commands"][0]["output_tail"] if rec["commands"] else ""))
+
         print("-- a command that hangs")
         set_config(repo, validate=[PY + " check.py", PY + " second.py"])
         started = time.time()
@@ -226,7 +233,7 @@ def main():
         proc = subprocess.run([sys.executable, SCRIPT, "--repo", repo, "--slug", "green"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         lines = proc.stdout.decode("utf-8").strip().splitlines()
         check("the script prints one JSON line and exits 0 for passed", proc.returncode == 0 and len(lines) == 1 and json.loads(lines[0])["verdict"] == "passed", str(proc.returncode))
-        check("nothing on stderr: no warning from the archive copy", proc.stderr == b"", proc.stderr.decode("utf-8", "replace")[:200])
+        check("nothing on stderr: no warning from the clean copy", proc.stderr == b"", proc.stderr.decode("utf-8", "replace")[:200])
         proc = subprocess.run([sys.executable, "-W", "error", SCRIPT, "--repo", repo, "--slug", "green"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         check("with every Python warning turned into an error it still passes", proc.returncode == 0 and proc.stderr == b"", proc.stderr.decode("utf-8", "replace")[-200:])
 
