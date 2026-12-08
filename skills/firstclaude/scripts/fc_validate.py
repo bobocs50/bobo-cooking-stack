@@ -9,7 +9,9 @@ The first mate runs it on a ship task before landing. It reads
 <root>/.firstclaude/config.md and the task's row in <root>/.firstclaude/crew.md,
 and prints one JSON line: what ran, each exit code, and a verdict.
 
-What it checks first, without running anything:
+What it checks first, without running anything ("dirty_check" in the JSON line
+says "clean", or "skipped: ..." with the reason when the row names no worktree or
+its folder is gone, so uncommitted work could not be looked for):
   - the task's worktree has no changed or untracked file (else the branch tip is
     not what the crewmate has in front of it): verdict "dirty". Python byte code
     is left out of this: an untracked *.pyc file, or an untracked __pycache__
@@ -324,7 +326,11 @@ def validate(repo, slug, timeout=DEFAULT_TIMEOUT_S, keep=False):
     record["tip"] = tip
 
     worktree = task["worktree"]
-    if worktree is not None and os.path.isdir(worktree):
+    if worktree is None:
+        record["dirty_check"] = "skipped: the row names no worktree, so no uncommitted work could be looked for"
+    elif not os.path.isdir(worktree):
+        record["dirty_check"] = "skipped: the worktree %s does not exist, so no uncommitted work could be looked for" % worktree
+    else:
         files, ignored = worktree_changes(worktree)
         if files is None:
             raise fc_land.LandError(EXIT_NO_STATE, "git status failed in the worktree %s" % worktree)
@@ -340,6 +346,7 @@ def validate(repo, slug, timeout=DEFAULT_TIMEOUT_S, keep=False):
             record["verdict"] = "dirty"
             record["why"] = "the worktree is at %s, the branch %s at %s" % ((head or "?")[:12], branch, tip[:12])
             return record, EXIT_REFUSED
+        record["dirty_check"] = "clean"
 
     base_ref = None
     if fc_land.rev(repo, "refs/heads/" + base) is not None:

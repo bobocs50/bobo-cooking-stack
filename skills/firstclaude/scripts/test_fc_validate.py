@@ -115,7 +115,7 @@ def main():
         g(repo, "config", "core.autocrlf", "false")
         commit(repo, "base.txt", "base\n", "base")
         write(os.path.join(repo, ".git", "info", "exclude"), ".firstclaude/\n")
-        slugs = ["green", "red", "hang", "dirty", "empty", "moved", "hidden"]
+        slugs = ["green", "red", "hang", "dirty", "empty", "moved", "hidden", "nowt"]
         set_crew(repo, slugs + ["ghost"])
         work = {}
         work["green"] = task(repo, "green", [("check.py", OK), ("second.py", "print('second ran')\n")])
@@ -124,6 +124,7 @@ def main():
         work["dirty"] = task(repo, "dirty", [("check.py", OK)])
         work["empty"] = task(repo, "empty", [])
         work["moved"] = task(repo, "moved", [("check.py", OK)])
+        work["nowt"] = task(repo, "nowt", [("check.py", OK)])
         work["hidden"] = task(repo, "hidden", [("seen.py", SEEN), ("tests/bad.txt", "FAIL\n"), (".gitattributes", "tests export-ignore\n")])
         write(os.path.join(work["dirty"], "scratch.txt"), "not committed\n")
         write(os.path.join(work["green"], ".gitignore"), "")  # placeholder removed below; keeps the helper honest
@@ -215,6 +216,21 @@ def main():
         set_config(repo, validate=[PY + " seen.py"])
         rec, code = fv.validate(repo, "hidden")
         check("a branch whose .gitattributes marks tests/ export-ignore still gets tests/ in the copy", code == 0 and rec["verdict"] == "passed" and "bad.txt" in rec["commands"][0]["output_tail"], str(rec.get("why")) + " " + (rec["commands"][0]["output_tail"] if rec["commands"] else ""))
+
+        print("-- the dirty check says when it did not run")
+        set_config(repo, validate=[PY + " check.py"])
+        rec, code = fv.validate(repo, "green")
+        check("a worktree that was looked at: dirty_check clean", code == 0 and rec.get("dirty_check") == "clean", str(rec.get("dirty_check")))
+        g(repo, "worktree", "remove", work["nowt"])
+        rec, code = fv.validate(repo, "nowt")
+        check("the row's worktree folder is gone: it still runs, and dirty_check says skipped and why", code == 0 and rec.get("dirty_check", "").startswith("skipped") and "does not exist" in rec["dirty_check"], str(rec.get("dirty_check")))
+        crew = os.path.join(repo, ".firstclaude", "crew.md")
+        with open(crew, encoding="utf-8") as fh:
+            crew_text = fh.read()
+        write(crew, crew_text.replace("| ../repo-fc-nowt |", "| - |"))
+        rec, code = fv.validate(repo, "nowt")
+        write(crew, crew_text)
+        check("the row names no worktree: dirty_check says skipped and why", code == 0 and rec.get("dirty_check", "").startswith("skipped") and "no worktree" in rec["dirty_check"], str(rec.get("dirty_check")))
 
         print("-- a command that hangs")
         set_config(repo, validate=[PY + " check.py", PY + " second.py"])
