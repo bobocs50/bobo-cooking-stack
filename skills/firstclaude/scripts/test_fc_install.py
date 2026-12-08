@@ -204,6 +204,36 @@ def main():
         os.remove(os.path.join(skills, "firstclaude", "new-page.md"))
         code, data, out, _ = run("install", "--from", src)
         check("a kept file that is missing is written from the commit", code == 0 and tree(skills).get("firstclaude/new-page.md") == b"new\n", out[:200])
+        print("-- a write that fails half way leaves no cut file")
+        write(os.path.join(src, "skills", "firstclaude", "SKILL.md"), "# firstclaude, third version\n")
+        write(os.path.join(src, "skills", "ahoy", "SKILL.md"), "# ahoy, third version\n")
+        g(src, "add", "-A")
+        g(src, "commit", "-q", "-m", "third")
+        sys.path.insert(0, HERE)
+        import fc_install  # type: ignore[import-not-found]
+
+        before = tree(skills)
+        real_replace = fc_install.os.replace
+        calls = []
+
+        def replace_fails(*args):
+            calls.append(args)
+            raise OSError("no space left on the device")
+
+        fc_install.os.replace = replace_fails
+        os.environ["CLAUDE_CONFIG_DIR"] = config
+        try:
+            fc_install.install(src)
+            failed = None
+        except fc_install.InstallError as error:
+            failed = error.code
+        finally:
+            fc_install.os.replace = real_replace
+        check("the failed rename is exit 4, and the files are written through a rename", failed == 4 and calls, str(failed))
+        check("every installed file, VERSION included, is as it was, and no temp file is left", tree(skills) == before, sorted(set(tree(skills)) ^ set(before))[:6])
+        code, data, out, _ = run("install", "--from", src)
+        check("the next install that can write brings the third version", code == 0 and tree(skills)["firstclaude/SKILL.md"] == b"# firstclaude, third version\n" and tree(skills)["ahoy/SKILL.md"] == b"# ahoy, third version\n", out[:200])
+
         before = tree(skills)
         for keep, label in (("firstclaude/../x", "a path with .."), ("firstclaude", "no path"), ("firstclaude/VERSION", "VERSION"), ("other-skill/SKILL.md", "a skill this install does not touch")):
             code, data, out, err = run("install", "--from", src, "--keep", keep)

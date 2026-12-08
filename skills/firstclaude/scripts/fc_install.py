@@ -35,6 +35,10 @@ version prints the VERSION of the skill folder this script sits in (or
 start-up digest (fc_digest.py) names the same hash in its first line. A folder
 without a VERSION file is a working copy or a hand copy: exit 1.
 
+Each file is written to a temp file beside it and renamed over the old one, so
+a failed write leaves the old file whole, never a cut one; the temp file is
+removed. A failure stops the install with exit 4: skills before it are done.
+
 install prints one JSON line. It runs git only to read: rev-parse, show, archive.
 
 Exit codes:
@@ -113,6 +117,22 @@ def inside(path, folder):
     path = os.path.normcase(os.path.realpath(path))
     folder = os.path.normcase(os.path.realpath(folder))
     return path == folder or path.startswith(folder + os.sep)
+
+
+def write_file(path, content):
+    """Write bytes to a temp file beside path, then rename it over path: a failed write never leaves a cut file."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        with open(tmp, "wb") as handle:
+            handle.write(content)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        raise
 
 
 def read_keep(folder):
@@ -230,9 +250,7 @@ def install(source, commit="HEAD", target=None, skills=None, keep=None):
                 if same:
                     unchanged += 1
                     continue
-                os.makedirs(os.path.dirname(path), exist_ok=True)
-                with open(path, "wb") as handle:
-                    handle.write(content)
+                write_file(path, content)
                 written += 1
             left = []
             for base, folders, names in os.walk(folder):
@@ -241,8 +259,7 @@ def install(source, commit="HEAD", target=None, skills=None, keep=None):
                     relative = os.path.relpath(os.path.join(base, one), folder).replace(os.sep, "/")
                     if relative not in (VERSION_FILE, KEEP_FILE) and relative not in files[name] and not one.endswith(".pyc"):
                         left.append(relative)
-            with open(os.path.join(folder, VERSION_FILE), "w", encoding="utf-8", newline="\n") as handle:
-                handle.write(stamp)
+            write_file(os.path.join(folder, VERSION_FILE), stamp.encode("utf-8"))
             report.append({"skill": name, "folder": folder, "files": len(files[name]), "written": written, "unchanged": unchanged, "left": len(left), "left_files": sorted(left)[:20],
                            "kept": kept, "keep_list": kept_list})
     except OSError as error:
