@@ -222,21 +222,18 @@ def install(source, commit="HEAD", target=None, skills=None, keep=None):
             kept_list = read_keep(folder)
             added = [relative for relative in asked.get(name, []) if relative not in kept_list]
             if added:
-                os.makedirs(folder, exist_ok=True)
                 keep_path = os.path.join(folder, KEEP_FILE)
-                fresh = not os.path.isfile(keep_path) or os.path.getsize(keep_path) == 0
-                if not fresh:
+                try:
                     with open(keep_path, "rb") as handle:
-                        handle.seek(-1, os.SEEK_END)
-                        fresh_line = handle.read(1) != b"\n"
-                    if fresh_line:
-                        with open(keep_path, "ab") as handle:
-                            handle.write(b"\n")
-                with open(keep_path, "a", encoding="utf-8", newline="\n") as handle:
-                    if fresh:
-                        handle.write("# files fc_install.py never writes over: the owner changed them on purpose\n")
-                    for relative in added:
-                        handle.write(relative + "\n")
+                        old = handle.read()
+                except FileNotFoundError:
+                    old = b""
+                new = old + (b"\n" if old and not old.endswith(b"\n") else b"")
+                if not old:
+                    new += b"# files fc_install.py never writes over: the owner changed them on purpose\n"
+                for relative in added:
+                    new += relative.encode("utf-8") + b"\n"
+                write_file(keep_path, new)
                 kept_list = kept_list + added
             kept = []
             for relative, content in sorted(files[name].items()):

@@ -242,6 +242,15 @@ def main():
             fc_install.os.replace = real_replace
         check("the failed rename is exit 4, and the files are written through a rename", failed == 4 and calls, str(failed))
         check("every installed file, VERSION included, is as it was, and no temp file is left", tree(skills) == before, sorted(set(tree(skills)) ^ set(before))[:6])
+        fc_install.os.replace = replace_fails
+        try:
+            fc_install.install(src, keep=["ahoy/SKILL.md"])
+            failed = None
+        except fc_install.InstallError as error:
+            failed = error.code
+        finally:
+            fc_install.os.replace = real_replace
+        check("--keep with a rename that fails: exit 4, the KEEP file and every other file as they were, no temp file", failed == 4 and tree(skills) == before, sorted(set(tree(skills)) ^ set(before))[:6] or [n for n in tree(skills) if tree(skills)[n] != before.get(n)][:4])
         code, data, out, _ = run("install", "--from", src)
         check("the next install that can write brings the third version", code == 0 and tree(skills)["firstclaude/SKILL.md"] == b"# firstclaude, third version\n" and tree(skills)["ahoy/SKILL.md"] == b"# ahoy, third version\n", out[:200])
 
