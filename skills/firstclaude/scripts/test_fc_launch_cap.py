@@ -259,6 +259,27 @@ def main():
         fc.stop(state_e, "e", clear=True)
         result = fc.spawn(odd, "loose", wt_a, brief_a, **options)
         check("once there is room: launched, no Crew row, and the result says why", result["launched"] is True and result["crew_row"] is None and "not a .firstclaude folder" in result.get("crew_note", "") and "fc-loose" not in crew_rows(global_crew), json.dumps(result)[:300])
+
+        print("-- an unreadable pid record of another slug")
+        junk = os.path.join(state, "pids", "junk.json")
+        with open(junk, "w") as fh:
+            fh.write("{not json")
+        run("fc_crew.py", "set-cap", "3")
+        state_i, wt_i, brief_i = task(tally, "i")
+        try:
+            result = fc.spawn(state_i, "i", wt_i, brief_i, **options)
+            got = 0
+        except fc.LaunchError as error:
+            result, got = {"error": error.message}, error.code
+        check("it does not block a spawn: launched, the record named as unreadable and counted as alive (1 of 3)",
+              got == 0 and result.get("launched") is True and result["cap"]["alive"] == 1 and any("junk" in item and "unreadable" in item for item in result["cap"].get("unreadable", [])), "exit %s %s" % (got, json.dumps(result.get("cap", result))[:400]))
+        run("fc_crew.py", "set-cap", "2")
+        state_j, wt_j, brief_j = task(tally, "j")
+        message = refused("with Launch up to 2 it fills a place beside fc-i: the next spawn is refused (exit 9)", lambda: fc.spawn(state_j, "j", wt_j, brief_j, **options))
+        check("and the refusal names it as unreadable", "junk" in message and "unreadable" in message, message)
+        fc.stop(state_i, "i")
+        os.remove(junk)
+        run("fc_crew.py", "set-cap", "1")
         for state_dir, slug in ((odd, "loose"), (state_s, "c")):
             fc.stop(state_dir, slug)
         for wrapper in wrappers:

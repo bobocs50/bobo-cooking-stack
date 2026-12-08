@@ -34,7 +34,9 @@ dir and in the .firstclaude/ of every registered project. The task's own slug
 is not counted. A launch in flight counts too: a record written by spawn that
 has no pid, no error and no end yet, requested less than 60 s ago (three times
 the 20 s check-in); an older one without a pid no longer blocks. N of them
-already is a refusal, exit 9, and the line names them. Without the line, or with N = 0, it refuses too, unless
+already is a refusal, exit 9, and the line names them. A pid record that cannot be
+read is counted as alive, since whether it runs cannot be told, and is named under
+"unreadable"; it never blocks a launch on its own. Without the line, or with N = 0, it refuses too, unless
 --allow-once, which the first mate passes only on the user's word for this one
 launch; --allow-once never passes a cap that is set.
 
@@ -393,7 +395,12 @@ def alive_launched(state_dir, slug, every_project):
                 continue
             if other == slug and fill.same_path(folder, state_dir):
                 continue
-            record = read_record(folder, other)
+            try:
+                record = read_record(folder, other)
+            except LaunchError:
+                # it cannot be told whether it runs: counted as alive, the safe side, and named
+                alive.append("fc-%s (%s, record unreadable: %s)" % (other, other, record_path(folder, other)))
+                continue
             if record and state_of(record) == "alive":
                 alive.append("%s (%s)" % (record.get("name") or "fc-" + other, other))
             elif record and in_flight(record):
@@ -421,6 +428,9 @@ def check_cap(state_dir, slug, allow_once=False):
     local = not fill.same_path(path, fill.global_crew_path())
     alive = alive_launched(state_dir, slug, every_project=not local)
     counted = {"cap": cap, "cap_file": path, "alive": len(alive)}
+    unreadable = [item for item in alive if "record unreadable" in item]
+    if unreadable:
+        counted["unreadable"] = unreadable
     if cap <= 0:
         if allow_once:
             return dict(counted, allowed_once=True)
