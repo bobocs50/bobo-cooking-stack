@@ -27,6 +27,8 @@ The user's own terminals are the normal way. Ask second, as an option, whether y
 
 ## Start a crewmate
 
+Launching is how a task gets done sooner when every crewmate is busy; the first mate never does it itself instead ([SKILL.md](SKILL.md), the rule at the top).
+
 1. The worktree exists (step 3) and the brief is written (step 4). `spawn` does not create either. A launched scout needs a worktree too (SKILL.md step 3.2): `spawn` opens the terminal in it.
 2. Run:
    ```
