@@ -47,7 +47,9 @@ Exit codes:
   0  done (check: every part found)
   1  check: a required part is missing
   2  bad input: bad slug or kind, a ship without --worktree, an empty step, a
-     relative path, a line break in a one-line value
+     relative path, a line break in a one-line value, a --repo that is not a
+     folder, a backtick in --proof; new: a brief that would fail its own check
+     (an ask line starting with "## " ends the ask section), so nothing is written
   3  append or retarget: no such brief; --promote on a brief that is not a scout
   4  a file cannot be read or written; the template is missing
   5  new: the brief is already there; nothing was written
@@ -281,6 +283,10 @@ def new(args):
         "skill": slash(SKILL_DIR),
     }
     text = "\n".join(render(template_lines(), conditions, fields)) + "\n"
+    result = check_text(text)
+    if not result["ok"]:
+        raise BriefError(EXIT_BAD_INPUT, "the brief would fail its own check, missing %s; a line starting with '## ' in --ask "
+                         "or --step ends a section: reword it" % ", ".join(result["missing"]))
     write_atomic(path, text)
     record = {"command": "new", "file": slash(path), "kind": kind, "branch": branch,
               "ship_command": bool(ship_command), "validate": len(validate) if kind == "ship" else 0}

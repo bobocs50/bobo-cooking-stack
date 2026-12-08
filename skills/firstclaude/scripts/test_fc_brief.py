@@ -211,6 +211,14 @@ def main():
         code, data = run("retarget", "--repo", crlf, "--slug", "c", "--report-to", "mate 3")
         check("retarget --report-to with U+2028: exit 2", code == 2 and read(brief_file(crlf, "c")) == before, data)
 
+        # --- review 2, #16: an ask whose line starts a new section
+        code, data = run("new", "--repo", repo, "--slug", "hd", "--kind", "scout", "--report-to", "m", "--ask", "## Context\nfix the date parser",
+                         "--step", "s", "--done-when", "d", "--proof", "p")
+        check("an ask with a '## ' line: exit 2, it names the ask, nothing written", code == 2 and "the ask" in data.get("error", "") and not os.path.exists(brief_file(repo, "hd")), data)
+        code, data = run("new", "--repo", repo, "--slug", "hd", "--kind", "scout", "--report-to", "m", "--ask", "# Context\nfix the date parser",
+                         "--step", "s", "--done-when", "d", "--proof", "p")
+        check("an ask with a '# ' line is the user's words and passes", code == 0 and data.get("check", {}).get("ok") is True, data)
+
         # --- review 2, #24: a backtick in the proof of a promotion
         run("new", "--repo", repo, "--slug", "tz2", "--kind", "scout", "--report-to", "mate", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p")
         before = read(brief_file(repo, "tz2"))
