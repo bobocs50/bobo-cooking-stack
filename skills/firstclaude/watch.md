@@ -49,6 +49,12 @@ After a deliberate `fc_launch.py stop` or a dead pid, the task fires no `stalled
 
 `stalled` and `never-started` fire once per quiet stretch and then again only after another full limit without change, with `repeat` one higher. Any change in the task resets the count.
 
+While `.firstclaude/away.md` exists, every "offer", "tell" and "ask" in this table becomes a held row in `decisions.md` ([ahoy.md](ahoy.md) steps 6.3 and 6.4); nothing is asked. When you do ask the user, the question gets its `decisions.md` row first ([SKILL.md](SKILL.md) step 6.6).
+
+An open pull request keeps the watcher alive: with only `reported` rows waiting on a pull request, it still ends with `timeout` every `--max-minutes`, so each open pull request costs one silent wake-up and restart per `--max-minutes` (two hours by default). While only pull requests are open, you may start the watcher with a larger `--max-minutes`, for example `600`.
+
+A message from a crewmate also wakes you while the watcher is still running. Handle the message. Do not start a second watcher; if you try, the lock refuses it.
+
 ## A declared wait is not a stall
 
 A crewmate that starts something long and will change nothing in its worktree meanwhile (a build, a full test run, a download) declares the wait. Until the wait ends, the watcher fires no `stalled` for that task. Everything else fires as usual: `report`, `gone`, `pr`.
@@ -83,12 +89,6 @@ A declared wait is not a message to the user and needs no answer from you. A bro
 
 Known limits. A wait holds off `stalled` only; the watcher does not check that the build or test run is still alive, so a step that died early is noticed at the end of the wait plus `--stall` minutes, at the latest after the cap. Commit times have whole seconds: a commit made in the same second as the declaration, just after it, does not end the wait; the wait then ends at its time.
 
-While `.firstclaude/away.md` exists, every "offer", "tell" and "ask" in this table becomes a held row in `decisions.md` ([ahoy.md](ahoy.md) steps 6.3 and 6.4); nothing is asked. When you do ask the user, the question gets its `decisions.md` row first ([SKILL.md](SKILL.md) step 6.6).
-
-An open pull request keeps the watcher alive: with only `reported` rows waiting on a pull request, it still ends with `timeout` every `--max-minutes`, so each open pull request costs one silent wake-up and restart per `--max-minutes` (two hours by default). While only pull requests are open, you may start the watcher with a larger `--max-minutes`, for example `600`.
-
-A message from a crewmate also wakes you while the watcher is still running. Handle the message. Do not start a second watcher; if you try, the lock refuses it.
-
 ## Waiting is silent
 
 1. After you start the watcher, tell the user once what is running, then end the turn.
@@ -120,6 +120,8 @@ A restarted first mate does this, in this order:
 Start the watcher first and read the log second. In the other order an old watcher could log an event between the two steps, and the new watcher would not repeat it.
 
 ## Turn-end guard (optional, the user installs it)
+
+The blocking guard `fc_watch_guard.py` ([launch.md](launch.md) "The watcher guard") replaces this one; install one of the two, not both. This older one only warns the user.
 
 Without a watcher, nothing wakes you. This guard warns at the end of a turn when tasks are open and no watcher is alive. It is a Claude Code Stop hook. Offer it; do not install it without the user's word.
 

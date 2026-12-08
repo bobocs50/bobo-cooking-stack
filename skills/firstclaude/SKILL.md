@@ -40,7 +40,7 @@ All state lives in `.firstclaude/` in the repo root; with several projects, in e
 | `pids/<slug>.json` | Process record of a launched crewmate | `fc_launch.py` |
 | `events.log` | Every watcher event, one JSON line each, appended | `fc_watch.py` |
 | `watch-state.json`, `watch.lock` | The watcher's last sample per task, do not edit; the running watcher's pid | `fc_watch.py` |
-| `waits/<slug>.json` | A crewmate's declared wait: reason and end time | The crewmate, through `fc_wait.py`; the watcher removes it at the next report ([watch.md](watch.md)) |
+| `waits/<slug>.json` | A crewmate's declared wait: reason and end time | The crewmate, through `fc_wait.py`; the watcher removes it at the next report ([watch.md](watch.md#a-declared-wait-is-not-a-stall)) |
 | `~/.claude/firstclaude/projects.md`, `~/.claude/firstclaude/crew.md` | Outside every repo (config dir: `CLAUDE_CONFIG_DIR`, else `~/.claude`): the registry, one line per project; and, for a first mate of several projects, the one Crew table with `Launch up to <N>` and nothing else, so each repo's `crew.md` then holds its `First mate:` line, Tasks, Backlog and History and no Crew table | `fc_projects.py`; `fc_crew.py` ([projects.md](projects.md)) |
 | `~/.claude/firstclaude/crew/<crewmate>.json` | Outside the repo: one pointer per crewmate with an open task, read by the after-compaction hook | `fc_pointer.py`; `fc_launch.py spawn` for a launched one ([compaction.md](compaction.md)) |
 
