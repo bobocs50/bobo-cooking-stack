@@ -332,10 +332,50 @@ def test_remote(tmp):
     check("its merged local branch and worktree are cleaned up (exit 0)", code == fc.EXIT_OK and step(out, "branch") == "deleted" and not exists_branch(repo, "fc/mv") and not os.path.isdir(work_mv), str(code))
 
 
+def test_protected(tmp):
+    print("-- cleanup never deletes the base, the checked-out branch or a branch outside the prefix")
+    root = os.path.join(tmp, "c")
+    bare = os.path.join(root, "origin.git")
+    os.makedirs(bare)
+    g(bare, "init", "-q", "--bare", "-b", "main")
+    seed = os.path.join(root, "seed")
+    new_repo(seed)
+    g(seed, "remote", "add", "origin", bare)
+    g(seed, "push", "-q", "origin", "main")
+    repo = os.path.join(root, "repo")
+    g(root, "clone", "-q", bare, repo)
+    g(repo, "config", "core.autocrlf", "false")
+    g(repo, "checkout", "-q", "-b", "feature/x")
+    commit(repo, "odd.txt", "odd\n", "a branch outside the prefix")
+    g(repo, "push", "-q", "-u", "origin", "feature/x")
+    g(repo, "checkout", "-q", "main")
+    g(repo, "merge", "-q", "--ff-only", "feature/x")
+    g(repo, "checkout", "-q", "-b", "fc/cur")
+    commit(repo, "cur.txt", "cur\n", "the branch the main checkout is on")
+    g(repo, "push", "-q", "-u", "origin", "fc/cur")
+    g(repo, "branch", "-f", "main", "fc/cur")
+    g(repo, "push", "-q", "origin", "main")
+    rows = [["oops", "ship", "one", "-", "main", "reported", "2026-01-01 10:00", ""],
+            ["cur", "ship", "one", "-", "fc/cur", "reported", "2026-01-01 10:00", ""],
+            ["odd", "ship", "one", "-", "feature/x", "reported", "2026-01-01 10:00", ""]]
+    setup_state(repo, "direct-PR", rows)
+    for slug, branch, what in (("oops", "main", "the base branch"), ("cur", "fc/cur", "the branch the main checkout is on"), ("odd", "feature/x", "a branch without the fc/ prefix")):
+        before = snapshot(repo)
+        remote_before = g(repo, "ls-remote", "--heads", "origin")
+        out, code = fc.cleanup(repo, slug, dry_run=True, use_gh=False)
+        check("dry run on %s: refused with exit 7, no step" % what, code == fc.EXIT_PROTECTED and out["steps"] == [] and "refused" in out, str(out))
+        out, code = fc.cleanup(repo, slug, use_gh=False)
+        check("cleanup on %s: refused with exit 7, no step" % what, code == fc.EXIT_PROTECTED and out["steps"] == [], str(out))
+        check("%s is still there, here and on the remote" % branch, exists_branch(repo, branch) and snapshot(repo) == before and g(repo, "ls-remote", "--heads", "origin") == remote_before and "refs/heads/" + branch in remote_before)
+    proc = subprocess.run([sys.executable, SCRIPT, "cleanup", "--repo", repo, "--slug", "oops", "--no-gh"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    check("the command line exits 7 for it", proc.returncode == 7 and "refused" in json.loads(proc.stdout.decode("utf-8")), str(proc.returncode))
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         test_local(tmp)
         test_remote(tmp)
+        test_protected(tmp)
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 

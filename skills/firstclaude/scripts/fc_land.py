@@ -29,7 +29,10 @@ only when the main checkout is on the base and clean. Otherwise it says what is 
 the way and leaves the checkout and the local base as they are (the fetch itself
 only moves <remote>/<base>). Without a remote there is nothing to do.
 
-cleanup: runs check first and stops unless it says landed. Then: remove the
+cleanup: refuses first, with exit 7 and no step, a branch it must never delete:
+the base branch, the branch the main checkout is on, or a branch whose name does
+not start with the branch-prefix (fc/ without one). Then it runs check and stops
+unless it says landed. Then: remove the
 worktree (never --force; changed or untracked files stop it), delete the local
 branch with -d (never -D; if git does not see it merged, as after a squash, the
 branch is kept and the user's word is needed), delete the remote branch only in
@@ -45,6 +48,8 @@ Exit codes:
   4  .firstclaude/config.md or crew.md is missing or unreadable, or has no row for the slug
   6  cleanup: done except the local branch, which git does not see as merged; the
      user's word is needed before it is deleted
+  7  cleanup: refused, nothing changed: the row's branch is protected (the base,
+     the branch the main checkout is on, or outside the branch-prefix)
 """
 
 import argparse
@@ -61,6 +66,7 @@ EXIT_BAD_INPUT = 2
 EXIT_REFUSED = 3
 EXIT_NO_STATE = 4
 EXIT_BRANCH_KEPT = 6
+EXIT_PROTECTED = 7
 
 SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 NO_VALUE = ("", "-", "none")
@@ -488,6 +494,21 @@ def worktree_registered(repo, path):
     return False
 
 
+def protected(repo, task):
+    """Why the task's branch must never be deleted, or None."""
+    branch = task["branch"]
+    base = task["config"]["base"]
+    prefix = task["config"]["prefix"]
+    if branch == base:
+        return "%s is the base branch" % branch
+    current = git_out(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
+    if current and current == branch:
+        return "%s is the branch the main checkout is on" % branch
+    if not branch.startswith(prefix) or branch == prefix:
+        return "%s does not start with the branch-prefix %s, so it is not a task branch" % (branch, prefix)
+    return None
+
+
 def cleanup(repo, slug, dry_run=False, use_gh=True, gh_override=None):
     record, task = check(repo, slug, use_gh=use_gh, gh_override=gh_override)
     out = {
@@ -498,6 +519,10 @@ def cleanup(repo, slug, dry_run=False, use_gh=True, gh_override=None):
         "rule": record["rule"],
         "steps": [],
     }
+    reason = protected(repo, task)
+    if reason:
+        out["refused"] = "never deleted here: %s; fix the row's Branch cell" % reason
+        return out, EXIT_PROTECTED
     if not record["landed"]:
         out["refused"] = "not landed: %s" % record.get("why", "")
         return out, EXIT_REFUSED
