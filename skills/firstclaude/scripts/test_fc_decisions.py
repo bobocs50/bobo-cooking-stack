@@ -161,6 +161,34 @@ def main():
             fh.write("# Decisions\n\n| Id | Question |\n|---|---|\n")
         code, data, out, _ = run("fc_decisions.py", "add", "--repo", repo, "--question", "q")
         check("a table with other columns: exit 4, nothing written", code == 4 and open(path).read() == "# Decisions\n\n| Id | Question |\n|---|---|\n", out)
+
+        print("-- ids never come back, and a failed save leaves the file (in process)")
+        import fc_decisions  # type: ignore[import-not-found]
+
+        orphan = ("# Decisions\n\n| Id | Asked | Task | Question | State | Answer | Closed |\n|---|---|---|---|---|---|---|\n"
+                  "| D1 | 2026-12-08 10:00 | - | Kept? | open |  |  |\n\n## D5\nOptions: a row taken out by hand, its block left\n")
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(orphan)
+        code, data, out, _ = run("fc_decisions.py", "add", "--repo", repo, "--question", "Next?", "--time", "2026-12-08 13:00")
+        check("a ## D5 block without its row: the next decision is D6, never D5 again", code == 0 and data["decision"]["id"] == "D6", out)
+        before = text()
+        real_replace = fc_decisions.os.replace
+
+        def failing_replace(src, dst):
+            raise OSError(13, "denied")
+
+        for call, label in ((lambda: fc_decisions.add(repo, "Another?", stamp="2026-12-08 13:05"), "add"),
+                            (lambda: fc_decisions.set_state(repo, "D1", "moot", answer="gone", stamp="2026-12-08 13:05"), "state")):
+            fc_decisions.os.replace = failing_replace
+            try:
+                failed = None
+                try:
+                    call()
+                except fc_decisions.DecisionError as error:
+                    failed = error.code
+            finally:
+                fc_decisions.os.replace = real_replace
+            check("%s with a rename that fails: exit 4, decisions.md as it was, no temp file left" % label, failed == 4 and text() == before and os.listdir(state) == sorted(os.listdir(state)) and not [n for n in os.listdir(state) if n.endswith(".tmp")], str((failed, os.listdir(state))))
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 
