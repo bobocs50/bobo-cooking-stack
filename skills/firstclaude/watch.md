@@ -15,7 +15,7 @@ Exit codes: `0` `--once` or `--guard` finished. `2` bad arguments. `3` refused, 
 2. Start one watcher per repo. A second start prints `{"event": "locked", "pid": ...}` and exits `3`. That means a watcher is already running; do nothing.
 3. Do not wrap it in a loop, do not add `&`, do not poll its output. End your turn. The exit brings you back.
 4. Defaults: a sample every 30 seconds (`--interval`), `stalled` after 15 quiet minutes (`--stall`), `never-started` after 5 (`--start-grace`), `timeout` after 120 (`--max-minutes`), a pull request checked at most every 120 seconds (`--pr-interval`). Change them only when the user asks.
-5. To look without waiting: `python ".../fc_watch.py" --repo "<repo root>" --once`. It prints the current sample of every open task (HEAD, branch tip, dirty files, newest file time, report file, pid, minutes quiet, the running watcher's pid), the reported rows with a pull request URL under `prs`, and writes nothing. It does not call `gh`.
+5. To look without waiting: `python ".../fc_watch.py" --repo "<repo root>" --once`. It prints the current sample of every open task (HEAD, branch tip, dirty files, newest file time, report file, pid, minutes quiet, a declared wait under `wait`, the running watcher's pid), the reported rows with a pull request URL under `prs`, and writes nothing. It does not call `gh`.
 
 ## What it samples
 
@@ -33,8 +33,8 @@ A wake-up says that something happened, not what is true now. Read the worktree 
 
 | Event | Meaning | Evidence | What you do next |
 |---|---|---|---|
-| `report` | A report file appeared or was rewritten (its modification time changed), or a new commit is on the task branch. | `old_commit`, `new_commit`, `report_file` | Read the diff `old_commit..new_commit` (a scout: read the report file). Run the brief's proving command yourself, inside the task's worktree (`cd "<worktree>" && <command>`; a scout's from where its brief says), never from the main checkout. If it holds and the crewmate's report has arrived, `fc_task.py state --slug <slug> --to reported` ([SKILL.md](SKILL.md) step 6.4). If the commit is an intermediate one, leave the row and restart the watcher. If the proof fails, send the failing output to the same crewmate. |
-| `stalled` | A `working` task changed nothing for `--stall` minutes. | `minutes_quiet`, `repeat`, `head`, `dirty_files` | Read the worktree. `repeat` 1: send one nudge with `SendMessage` ("Any blocker on <slug>? Reply with a question or your report."). `repeat` 2 or more: do not nudge again. Tell the user to look at that terminal; a permission prompt waiting for a click is the usual cause. |
+| `report` | A report file appeared or was rewritten (its modification time changed), or a new commit is on the task branch. | `old_commit`, `new_commit`, `report_file`, `wait_cleared` (this report ended a declared wait) | Read the diff `old_commit..new_commit` (a scout: read the report file). Run the brief's proving command yourself, inside the task's worktree (`cd "<worktree>" && <command>`; a scout's from where its brief says), never from the main checkout. If it holds and the crewmate's report has arrived, `fc_task.py state --slug <slug> --to reported` ([SKILL.md](SKILL.md) step 6.4). If the commit is an intermediate one, leave the row and restart the watcher. If the proof fails, send the failing output to the same crewmate. |
+| `stalled` | A `working` task changed nothing for `--stall` minutes, outside a declared wait. | `minutes_quiet`, `repeat`, `head`, `dirty_files`, `wait_ended` (the task stalled after a declared wait that ended then) | Read the worktree. `repeat` 1: send one nudge with `SendMessage` ("Any blocker on <slug>? Reply with a question or your report."). `repeat` 2 or more: do not nudge again. Tell the user to look at that terminal; a permission prompt waiting for a click is the usual cause. |
 | `gone` | The recorded pid is dead, there is no report file, and `fc_launch.py stop` did not end it (no `stop_requested` in the record; a failed stop clears it). | `pid`, `minutes_quiet`, `ended`, `exit_code` (both null: the wrapper itself was killed, for example its terminal was closed) | Read the worktree; commits and uncommitted files are still there. Relaunch once without asking, also while the user is away, and tell the user in one line (`launch.md` "Relaunch"). Only when that relaunch fails or the task is gone a second time: offer the user a relaunch in the same worktree with the same brief, taking the task back, or dropping it. Three relaunches without progress stop. Never create a second worktree for the task. |
 | `never-started` | A `sent` task changed nothing for `--start-grace` minutes. | `minutes_quiet`, `repeat` | A launched crewmate: run `fc_launch.py status` first. `alive`: a prompt most likely waits on its screen; tell the user once which tab (`fc-<slug>`) to look at, and do not relaunch. Not `alive`: relaunch it once, as for `gone`. A user-opened crewmate: `repeat` 1: check `ListAgents`, then resend the dispatch line once. `repeat` 2: do not resend. Tell the user that terminal has not picked the task up. |
 | `pr` | The pull request of a `reported` row was merged or closed. | `url`, `state` (`MERGED` or `CLOSED`) | `MERGED`: follow [landing.md](landing.md) step 8, "After landing". `CLOSED`: a decision for the user as [landing.md](landing.md) step 5.9 says (redo, reopen or drop, with its `decisions.md` row); clean nothing up before the answer. Each URL fires once per state. |
@@ -48,6 +48,40 @@ A report fires again only when a new commit lands on the task branch or the repo
 After a deliberate `fc_launch.py stop` or a dead pid, the task fires no `stalled` and no `never-started` for that pid and that crewmate. When the row is `sent` or `working` again with a new pid in its record (a relaunch) or another name in its Crewmate cell, it is watched again as usual.
 
 `stalled` and `never-started` fire once per quiet stretch and then again only after another full limit without change, with `repeat` one higher. Any change in the task resets the count.
+
+## A declared wait is not a stall
+
+A crewmate that starts something long and will change nothing in its worktree meanwhile (a build, a full test run, a download) declares the wait. Until the wait ends, the watcher fires no `stalled` for that task. Everything else fires as usual: `report`, `gone`, `pr`.
+
+What a crewmate does:
+
+1. Before it starts the long step, one command, with the first mate's repo root (the checkout that holds `.firstclaude/`, not the task's worktree):
+
+   ```
+   python "<this skill's folder>/scripts/fc_wait.py" declare --repo "<repo root>" --slug <slug> --minutes <n> --reason "<what you wait on>"
+   ```
+
+   It writes `.firstclaude/waits/<slug>.json` and prints one JSON line with the end time. Nobody writes that file by hand. A second `declare` replaces the first, so a wait that takes longer is declared again.
+2. `--minutes` is the crewmate's honest estimate. More than the cap is cut to the cap, and the answer says `"capped": true`. The cap is 60 minutes, or the `wait-cap` row (minutes) in `.firstclaude/config.md`.
+3. When the long step is over it goes on working. It may end the wait at once with `fc_wait.py clear --repo "<repo root>" --slug <slug>`, and need not: the wait ends by itself.
+4. A wait is for a step that runs by itself. A crewmate that needs an answer asks the first mate with `SendMessage`; a question is never declared as a wait.
+
+How a wait ends, whichever comes first:
+
+- Its time passes. The stall clock starts at that moment, so `stalled` fires `--stall` minutes after the end of the wait, not at once.
+- The task reports: a commit on the task branch or the report file, made after the declaration. The watcher removes the wait file and the `report` evidence carries `wait_cleared`. A commit or report file from before the declaration does not end it, so "commit, then declare, then run the tests" works.
+- `fc_wait.py clear`. The stall clock starts at the clearing.
+
+What you, the first mate, see:
+
+- `--once`: the task's sample has `wait` with `reason`, `declared`, `until`, `capped`, `running` and `minutes_left`, or `null`. `wait_broken: true` marks a wait file the watcher could not read.
+- `python ".../fc_wait.py" status --repo "<repo root>"`: every wait on file, running or ended, the cap, and the slugs with a broken file under `broken`.
+- `events.log`: one `wait` line when the watcher first sees a declaration. It is a note, not a wake-up; the watcher never exits for a wait.
+- A `stalled` after a wait carries `wait_ended`. A new declaration starts the `repeat` count again at 1, because a crewmate that declares a wait is alive.
+
+A declared wait is not a message to the user and needs no answer from you. A broken wait file (not JSON, a time that is not a number, an end before its start, a start more than five minutes ahead of the clock) is ignored: the task is watched as if it had declared nothing, and the watcher does not crash on it. A wait on a `sent` row or a scout row changes nothing, because those rows never fire `stalled`.
+
+Known limits. A wait holds off `stalled` only; the watcher does not check that the build or test run is still alive, so a step that died early is noticed at the end of the wait plus `--stall` minutes, at the latest after the cap. Commit times have whole seconds: a commit made in the same second as the declaration, just after it, does not end the wait; the wait then ends at its time.
 
 While `.firstclaude/away.md` exists, every "offer", "tell" and "ask" in this table becomes a held row in `decisions.md` ([ahoy.md](ahoy.md) steps 6.3 and 6.4); nothing is asked. When you do ask the user, the question gets its `decisions.md` row first ([SKILL.md](SKILL.md) step 6.6).
 
@@ -65,7 +99,8 @@ A message from a crewmate also wakes you while the watcher is still running. Han
 
 All under `.firstclaude/` in the repo:
 
-- `events.log`: every event as one JSON line, appended, with `time` in local time as `YYYY-MM-DD HH:MM:SS`. Never truncated by the watcher.
+- `events.log`: every event as one JSON line, appended, with `time` in local time as `YYYY-MM-DD HH:MM:SS`. Never truncated by the watcher. Two kinds of line are notes and never a wake-up: `state-reset` and `wait`.
+- `waits/<slug>.json`: a crewmate's declared wait, written by `fc_wait.py`. The watcher only reads it, and removes it when the task reports after the declaration. A file left over after its time is harmless; the next `declare` replaces it.
 - `watch-state.json`: the last sample per task, when it last changed, and what was already reported. Because of it a restarted watcher does not fire the same commit, report file or dead pid twice, and quiet minutes keep counting across restarts. Do not edit it. Deleting it is safe: the next watcher reports commits that are ahead of the branch point once more. A damaged entry (a task's, or a pull request's under `_pr`) is reset for that slug with a `state-reset` line in `events.log`; the watcher does not crash on it, and that task's quiet clock starts again.
 - Known limits. The event is written to `events.log` before `watch-state.json` is saved, so a watcher killed between the two fires that event once more on the next start; handle it as a repeat. A pull request closed, reopened and closed again fires `CLOSED` only the first time, so a reopened pull request is checked by hand. On a file system without hard links the lock file is created empty and then written, and a second watcher may in that moment read it as damaged; between a watcher's last read of a stale lock and its removal, another watcher may have replaced it, and the fresh lock is then removed. Both need two watchers starting within the same second; the loser exits `5` at its next sample.
 - `watch.lock`: the running watcher's pid. Removed on exit. A lock whose pid is dead, or that was not touched for five sample intervals (at least 2 minutes), is stale and the next watcher replaces it. The lock is created whole in one step. If two watchers start at the same moment over a stale lock, both can run for up to one interval; the one that lost the lock then exits `5` and fires nothing.
