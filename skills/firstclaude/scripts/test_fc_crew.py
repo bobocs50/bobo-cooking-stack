@@ -187,6 +187,27 @@ def main():
         check("set-cap writes its line under the Crew table and leaves History as it was", code == 0 and got.endswith(history) and "| a |  |  | user |  |  |\n\nLaunch up to 1\n\n# Tasks" in got, got)
         check("fc_fill.py then reads 1", fc_fill.launch_cap(odd_file) == 1)
 
+        print("-- applies_to never falls back from a repo crew.md it cannot read")
+        sys.path.insert(0, os.path.dirname(CREW))
+        import fc_crew  # type: ignore[import-not-found]
+
+        os.environ["CLAUDE_CONFIG_DIR"] = config
+        try:
+            check("applies_to: the repo's own crew.md while it is UTF-8", fc_fill.same_path(fc_crew.applies_to(odd), odd_file))
+            good = open(odd_file, "rb").read()
+            with open(odd_file, "ab") as fh:
+                fh.write("A café note.\n".encode("latin-1"))
+            try:
+                fc_crew.applies_to(odd)
+                code, message = 0, ""
+            except fc_crew.CrewError as error:
+                code, message = error.code, error.message
+            check("one Latin-1 byte in it: exit 4 naming that file, never the global crew file", code == 4 and odd_file in message and "UTF-8" in message, "%s %s" % (code, message))
+            with open(odd_file, "wb") as fh:
+                fh.write(good)
+        finally:
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+
         print("-- a save whose rename fails leaves crew.md as it was (in process)")
         sys.path.insert(0, os.path.dirname(CREW))
         import fc_crew  # type: ignore[import-not-found]

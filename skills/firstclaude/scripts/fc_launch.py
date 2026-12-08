@@ -64,7 +64,8 @@ Exit codes:
   8  a crewmate of that name already holds another open task (the line names it),
      or its present pointer cannot be checked; nothing was launched
   9  the launch cap is reached, or there is none (no "Launch up to" line, or 0)
-     and no --allow-once; nothing was launched
+     and no --allow-once, or the repo's crew.md that would hold it cannot be read;
+     nothing was launched
 
 How the pid is obtained: the terminal does not run `claude` directly. It runs
 this file's hidden `_run` subcommand, which reads the record, starts the
@@ -423,7 +424,10 @@ def check_cap(state_dir, slug, allow_once=False):
     """Raise EXIT_CAP when this launch would pass "Launch up to N"; returns what was counted."""
     crew, fill = crew_modules()
     repo = pointer_repo(state_dir)
-    path = crew.applies_to(repo)
+    try:
+        path = crew.applies_to(repo)
+    except crew.CrewError as error:
+        raise LaunchError(EXIT_CAP, "the cap cannot be told: %s; nothing was launched" % error.message)
     cap = fill.launch_cap(path)
     local = not fill.same_path(path, fill.global_crew_path())
     alive = alive_launched(state_dir, slug, every_project=not local)

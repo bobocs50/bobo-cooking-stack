@@ -260,6 +260,20 @@ def main():
         result = fc.spawn(odd, "loose", wt_a, brief_a, **options)
         check("once there is room: launched, no Crew row, and the result says why", result["launched"] is True and result["crew_row"] is None and "not a .firstclaude folder" in result.get("crew_note", "") and "fc-loose" not in crew_rows(global_crew), json.dumps(result)[:300])
 
+        print("-- a repo crew.md that cannot be read is no reason to use the global cap")
+        solo_good = open(solo_crew, "rb").read()
+        with open(solo_crew, "ab") as fh:
+            fh.write("A café note.\n".encode("latin-1"))
+        state_k, wt_k, brief_k = task(solo, "k")
+        try:
+            fc.spawn(state_k, "k", wt_k, brief_k, **options)
+            got, message = 0, ""
+        except fc.LaunchError as error:
+            got, message = error.code, error.message
+        check("spawn: exit 9 naming the repo's crew.md as unreadable, nothing launched", got == fc.EXIT_CAP and solo_crew in message and "UTF-8" in message and fc.read_record(state_k, "k") is None, "exit %s %s" % (got, message))
+        with open(solo_crew, "wb") as fh:
+            fh.write(solo_good)
+
         print("-- an unreadable pid record of another slug")
         junk = os.path.join(state, "pids", "junk.json")
         with open(junk, "w") as fh:

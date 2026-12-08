@@ -123,14 +123,13 @@ def crew_file(repo=None):
 
 def applies_to(repo):
     """The crew.md whose Crew table and Launch line count for a task in repo:
-    the repo's own when its crew.md holds a Crew table, else the global one."""
+    the repo's own when its crew.md holds a Crew table, else the global one. A repo
+    crew.md that exists but cannot be read raises CrewError (exit 4) naming it: whether
+    it holds a Crew table, and so which cap counts, cannot be told."""
     if repo:
         path = os.path.join(os.path.abspath(repo), ".firstclaude", "crew.md")
-        try:
-            if os.path.isfile(path) and load(path)[4] is not None:
-                return path
-        except CrewError:
-            pass
+        if os.path.isfile(path) and load(path)[4] is not None:
+            return path
     return fc_fill.global_crew_path()
 
 
