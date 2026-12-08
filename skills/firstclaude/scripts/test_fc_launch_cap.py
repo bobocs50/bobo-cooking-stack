@@ -156,6 +156,26 @@ def main():
         odd = os.path.join(tmp, "odd-state")
         refused("it counts against the global cap too (fc-b alive): exit 9", lambda: fc.spawn(odd, "loose", wt_a, brief_a, **options))
         fc.stop(state_b, "b")
+
+        print("-- the Crew row cannot be written at a confirmed launch")
+        import fc_crew  # type: ignore[import-not-found]
+
+        real_add = fc_crew.add
+
+        def full_disk(*args, **kwargs):
+            raise fc_crew.CrewError(4, "cannot write %s: no space left on the device" % global_crew)
+
+        state_e, wt_e, brief_e = task(tally, "e")
+        crew_before = open(global_crew, "rb").read()
+        fc_crew.add = full_disk
+        try:
+            result = fc.spawn(state_e, "e", wt_e, brief_e, **options)
+        finally:
+            fc_crew.add = real_add
+        check("the launch still counts: launched, the session is alive, the pointer is written", result["launched"] is True and fc.status(state_e, "e")["state"] == "alive" and result.get("pointer") is not None, json.dumps(result)[:300])
+        check("the result says the Crew row is missing, and why", result["crew_row"] is None and "could not be written" in result.get("crew_note", "") and "no space left" in result.get("crew_note", ""), json.dumps(result)[:300])
+        check("the crew file is as it was", open(global_crew, "rb").read() == crew_before)
+        fc.stop(state_e, "e", clear=True)
         result = fc.spawn(odd, "loose", wt_a, brief_a, **options)
         check("once there is room: launched, no Crew row, and the result says why", result["launched"] is True and result["crew_row"] is None and "not a .firstclaude folder" in result.get("crew_note", "") and "fc-loose" not in crew_rows(global_crew), json.dumps(result)[:300])
         for state_dir, slug in ((odd, "loose"), (state_s, "c")):
