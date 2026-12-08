@@ -101,6 +101,30 @@ def main():
         else:
             check("git is on PATH for the fc_init.py case", False)
 
+        print("-- a UTF-8 byte order mark is read as none and kept")
+        BOM = "﻿"
+        table = "| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |\n|---|---|---|---|---|---|\n| alice |  |  | user |  |  |\n"
+        global_crew = os.path.join(tmp, "config", "firstclaude", "crew.md")
+        put(global_crew, BOM + "# Crew\n\n" + table + "\nLaunch up to 2\n")
+        code, out = run("fc_crew.py", "add", "--name", "bob")
+        got = get(global_crew)
+        check("fc_crew.py add on a global crew file with a BOM: one Crew table, alice kept, the BOM kept", code == 0 and got.startswith(BOM + "# Crew\n") and got.count("| Crewmate |") == 1 and "| alice |" in got and "| bob |" in got, got)
+        bom_repo = os.path.join(tmp, "bomrepo")
+        put(os.path.join(bom_repo, ".firstclaude", "crew.md"), BOM + "# Crew\n\nFirst mate: mate\n\n" + table + "\nLaunch up to 1\n")
+        code, out = run("fc_crew.py", "list", "--repo", bom_repo)
+        check("fc_crew.py list --repo on a crew.md with a BOM finds its Crew table", code == 0 and '"launch_up_to": 1' in out and "alice" in out, out)
+        import fc_fill  # type: ignore[import-not-found]
+
+        check("fc_fill.py reads the cap and the crew of a file with a BOM", fc_fill.launch_cap(global_crew) == 2 and "alice" in fc_fill.crew_names_in(global_crew), str((fc_fill.launch_cap(global_crew), fc_fill.crew_names_in(global_crew))))
+        put(os.path.join(bom_repo, ".firstclaude", "config.md"), BOM + "# Config\n\n| Key | Value |\n|---|---|\n| mode | local-only |\n")
+        code, out = run("fc_config.py", "get", "mode", "--repo", bom_repo)
+        check("fc_config.py get on a config.md with a BOM", code == 0 and out == "local-only", out)
+        code, out = run("fc_config.py", "set", "yolo", "on", "--repo", bom_repo)
+        check("fc_config.py set keeps the BOM and changes nothing else", code == 0 and get(os.path.join(bom_repo, ".firstclaude", "config.md")) == BOM + "# Config\n\n| Key | Value |\n|---|---|\n| mode | local-only |\n| yolo | on |\n", get(os.path.join(bom_repo, ".firstclaude", "config.md")))
+        import fc_pointer  # type: ignore[import-not-found]
+
+        check("fc_pointer.py reads the First mate line of a crew.md with a BOM", fc_pointer.first_mate_of(bom_repo) == "mate", str(fc_pointer.first_mate_of(bom_repo)))
+
         print("-- fc_text.py in process")
         import fc_text  # type: ignore[import-not-found]
 

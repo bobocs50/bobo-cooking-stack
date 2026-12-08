@@ -9,6 +9,7 @@ module keeps the promise their docstrings make:
     separator stays inside its line;
   - each line keeps its own ending, "\\r\\n" or "\\n", so a file with mixed endings
     keeps them; a missing final newline stays missing; trailing blank lines stay;
+  - a UTF-8 byte order mark at the start is read as none and written back;
   - a line the writer added gets the file's usual ending (CRLF when most lines
     end in CRLF, else LF); a line it replaced keeps the ending of the line it
     replaced.
@@ -29,10 +30,14 @@ import difflib
 import os
 
 
+BOM = "﻿"
+
+
 class Doc(object):
-    def __init__(self, lines, ends):
+    def __init__(self, lines, ends, bom=False):
         self.lines = lines
         self.ends = ends
+        self.bom = bom
 
     def default_end(self):
         crlf = sum(1 for end in self.ends if end == "\r\n")
@@ -59,15 +64,18 @@ class Doc(object):
                 ends[-1] = ""
             elif ends[-1] == "":
                 ends[-1] = default
-        return "".join(line + end for line, end in zip(new_lines, ends))
+        return (BOM if self.bom else "") + "".join(line + end for line, end in zip(new_lines, ends))
 
 
 def parse(text):
-    """A Doc from the decoded text of a file."""
+    """A Doc from the decoded text of a file. A leading byte order mark is kept aside, not read as text."""
     lines = []
     ends = []
+    bom = text.startswith(BOM)
+    if bom:
+        text = text[len(BOM):]
     if text == "":
-        return Doc(lines, ends)
+        return Doc(lines, ends, bom)
     pieces = text.split("\n")
     for index, piece in enumerate(pieces):
         last = index == len(pieces) - 1
@@ -82,7 +90,7 @@ def parse(text):
         else:
             lines.append(piece)
             ends.append("\n")
-    return Doc(lines, ends)
+    return Doc(lines, ends, bom)
 
 
 def read(path):
