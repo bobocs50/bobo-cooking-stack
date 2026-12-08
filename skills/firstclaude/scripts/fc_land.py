@@ -73,7 +73,7 @@ EXIT_NO_STATE = 4
 EXIT_BRANCH_KEPT = 6
 EXIT_PROTECTED = 7
 
-SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 NO_VALUE = ("", "-", "none")
 GIT_TIMEOUT_S = 120
 GH_TIMEOUT_S = 20

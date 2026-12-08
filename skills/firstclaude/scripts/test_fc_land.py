@@ -150,6 +150,7 @@ def test_local(tmp):
     refused("a scout row is bad input (exit 2)", fc.EXIT_BAD_INPUT, lambda: fc.check(repo, "look"))
     refused("a slug with no row is exit 4", fc.EXIT_NO_STATE, lambda: fc.check(repo, "nobody"))
     refused("a bad slug is exit 2", fc.EXIT_BAD_INPUT, lambda: fc.check(repo, "../x"))
+    refused("a slug ending in a line break is exit 2, not a lookup of that name", fc.EXIT_BAD_INPUT, lambda: fc.check(repo, "ff\n"))
     refused("a folder that is no repository is exit 2", fc.EXIT_BAD_INPUT, lambda: fc.check(tmp, "ff"))
 
     print("-- check")

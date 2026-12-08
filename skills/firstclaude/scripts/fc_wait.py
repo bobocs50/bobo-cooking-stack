@@ -42,7 +42,7 @@ import fc_watch  # noqa: E402
 
 EXIT_USAGE = 2
 EXIT_NO_STATE = 4
-SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
 REASON_MAX = 200
 
 
