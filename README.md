@@ -39,7 +39,7 @@ Opens a hand-drawn board in your browser. You draw the structure, Claude reads i
 <td width="50%" align="center" valign="top">
 <img src="assets/firstclaude.svg" width="64" alt=""><br>
 <h3><a href="skills/firstclaude/README.md">firstclaude</a></h3>
-<b>One session, a whole crew.</b> The Claude Code terminals you already have open become the crew. No tmux, works on Windows.<br><br>
+<b>One session, a whole crew.</b> The Claude Code terminals you have open, or ones it opens itself, become the crew. No tmux, works on Windows.<br><br>
 <code>/firstclaude</code>
 </td>
 </tr>

@@ -1,0 +1,631 @@
+#!/usr/bin/env python3
+"""fc_watch.py - sleep on the crew, exit when something needs the first mate.
+
+Start it as a background command. It samples cheap signals for every task in
+state `sent` or `working` in `.firstclaude/crew.md`, makes no model call, and
+exits with one JSON line on stdout as soon as an event holds. The exit is the
+wake-up: a background command that exits re-invokes the session that started it.
+
+Exit codes:
+   0  --once or --guard finished
+   2  bad arguments
+   3  refused: another watcher holds the lock for this repo
+   4  error: .firstclaude/crew.md is missing or has no Tasks table
+   5  superseded: another watcher took the lock over (--takeover); no event
+  10  report         a report file appeared or a new commit is on the task branch
+  11  stalled        a working task changed nothing for --stall minutes
+  12  gone           the recorded pid is dead and there is no report file
+  13  never-started  a sent task changed nothing for --start-grace minutes
+  14  no-tasks       no task is in state sent or working
+  15  timeout        --max-minutes passed with nothing to report
+
+Files it writes under <repo>/.firstclaude/ (it never writes anywhere else):
+  events.log        one JSON line per event, appended
+  watch-state.json  last sample and what was already reported, per task
+  watch.lock        pid of the running watcher, removed on exit
+
+Standard library only. Runs on Windows, macOS and Linux.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import subprocess
+import sys
+import time
+
+EXIT = {
+    "report": 10,
+    "stalled": 11,
+    "gone": 12,
+    "never-started": 13,
+    "no-tasks": 14,
+    "timeout": 15,
+}
+EXIT_LOCKED = 3
+EXIT_ERROR = 4
+EXIT_SUPERSEDED = 5
+PRIORITY = ["report", "gone", "never-started", "stalled"]
+WATCHED_STATES = ("sent", "working")
+SKIP_DIRS = {
+    ".git",
+    ".firstclaude",
+    "node_modules",
+    ".venv",
+    "venv",
+    "__pycache__",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".next",
+    ".turbo",
+    ".cache",
+    "dist",
+    "build",
+    "target",
+}
+NO_WORKTREE = {"", "-", "none", "n/a"}
+
+
+# ---------------------------------------------------------------- crew.md
+
+
+def split_row(line):
+    cells = line.strip().strip("|").split("|")
+    return [c.strip().strip("`").strip() for c in cells]
+
+
+def parse_tasks(crew_path):
+    """Return the rows of the Tasks table as dicts keyed by lower-case header.
+
+    Returns None when the file has no Tasks table.
+    """
+    with open(crew_path, "r", encoding="utf-8") as fh:
+        lines = fh.read().splitlines()
+    in_tasks = False
+    header = None
+    rows = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            in_tasks = stripped.lstrip("#").strip().lower() == "tasks"
+            header = None
+            continue
+        if not in_tasks or not stripped.startswith("|"):
+            continue
+        cells = split_row(stripped)
+        if header is None:
+            header = [c.lower() for c in cells]
+            continue
+        if all(set(c) <= set("-: ") for c in cells):
+            continue
+        row = {}
+        for i, name in enumerate(header):
+            row[name] = cells[i] if i < len(cells) else ""
+        if row.get("task"):
+            rows.append(row)
+    if header is None:
+        return None
+    return rows
+
+
+def resolve_worktree(repo, cell):
+    if cell.strip().lower() in NO_WORKTREE:
+        return None
+    path = os.path.expanduser(cell)
+    if not os.path.isabs(path):
+        path = os.path.join(repo, path)
+    return os.path.normpath(path)
+
+
+# ---------------------------------------------------------------- signals
+
+
+def git(cwd, *args):
+    flags = 0
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        out = subprocess.run(
+            ["git", "-C", cwd] + list(args),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            timeout=60,
+            creationflags=flags,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    return out.stdout.decode("utf-8", "replace")
+
+
+def newest_mtime(root):
+    newest = 0.0
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+        for name in filenames + [""]:
+            try:
+                m = os.stat(os.path.join(dirpath, name)).st_mtime
+            except OSError:
+                continue
+            if m > newest:
+                newest = m
+    return round(newest, 3)
+
+
+def pid_alive(pid):
+    if not isinstance(pid, int) or pid <= 0:
+        return False
+    if os.name == "nt":
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel32.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return ctypes.get_last_error() == 5
+        code = wintypes.DWORD()
+        ok = kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+        kernel32.CloseHandle(handle)
+        return bool(ok) and code.value == 259
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def read_pid(fc_dir, slug):
+    path = os.path.join(fc_dir, "pids", slug + ".json")
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            pid = json.load(fh).get("pid")
+    except (OSError, ValueError, AttributeError):
+        return None
+    try:
+        return int(pid)
+    except (TypeError, ValueError):
+        return None
+
+
+def sample_task(repo, fc_dir, row):
+    slug = row["task"]
+    worktree = resolve_worktree(repo, row.get("worktree", ""))
+    branch = row.get("branch", "").strip()
+    sample = {
+        "slug": slug,
+        "kind": row.get("kind", ""),
+        "crewmate": row.get("crewmate", ""),
+        "state": row.get("state", "").lower(),
+        "worktree": worktree,
+        "worktree_exists": bool(worktree) and os.path.isdir(worktree),
+        "branch": branch,
+        "head": None,
+        "branch_tip": None,
+        "status_digest": None,
+        "dirty_files": None,
+        "newest_mtime": None,
+        "report": os.path.isfile(os.path.join(fc_dir, "reports", slug + ".md")),
+        "pid": read_pid(fc_dir, slug),
+        "pid_alive": None,
+    }
+    if sample["pid"] is not None:
+        sample["pid_alive"] = pid_alive(sample["pid"])
+    if branch and branch.lower() not in NO_WORKTREE:
+        tip = git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/" + branch)
+        sample["branch_tip"] = tip.strip() if tip else None
+    if sample["worktree_exists"]:
+        head = git(worktree, "rev-parse", "HEAD")
+        sample["head"] = head.strip() if head else None
+        status = git(worktree, "--no-optional-locks", "status", "--porcelain")
+        if status is not None:
+            sample["status_digest"] = hashlib.sha1(status.encode("utf-8")).hexdigest()[:12]
+            sample["dirty_files"] = len([ln for ln in status.splitlines() if ln.strip()])
+        sample["newest_mtime"] = newest_mtime(worktree)
+    return sample
+
+
+def signature(sample):
+    keys = ("state", "head", "branch_tip", "status_digest", "newest_mtime", "report", "pid", "pid_alive")
+    return [sample[k] for k in keys]
+
+
+def base_commit(repo, sample):
+    """The commit the task started from, for a task seen for the first time."""
+    tip = sample["branch_tip"] or sample["head"]
+    if sample["branch_tip"]:
+        base = git(repo, "merge-base", "HEAD", sample["branch_tip"])
+        if base and base.strip():
+            return base.strip()
+    return tip
+
+
+# ---------------------------------------------------------------- events
+
+
+def minutes(seconds):
+    return round(seconds / 60.0, 2)
+
+
+def evaluate(repo, sample, st, now, stall_s, grace_s):
+    """Update the task's state entry and return the events that hold now."""
+    events = []
+    sig = signature(sample)
+    if st.get("sig") != sig:
+        if st.get("sig") is not None:
+            st["last_change"] = now
+            st["stalled_at"] = None
+            st["stalled_n"] = 0
+            st["never_at"] = None
+            st["never_n"] = 0
+        st["sig"] = sig
+    quiet = now - st["last_change"]
+
+    evidence = {}
+    tip = sample["branch_tip"] or sample["head"]
+    if st.get("commit") is None:
+        st["commit"] = base_commit(repo, sample)
+    if tip and st.get("commit") and tip != st["commit"]:
+        evidence["old_commit"] = st["commit"]
+        evidence["new_commit"] = tip
+        st["commit"] = tip
+    if sample["report"] and not st.get("report_fired"):
+        evidence["report_file"] = ".firstclaude/reports/%s.md" % sample["slug"]
+        st["report_fired"] = True
+    if evidence:
+        events.append(("report", evidence))
+
+    dead = sample["pid"] is not None and sample["pid_alive"] is False
+    if dead and not sample["report"] and st.get("gone_pid") != sample["pid"]:
+        st["gone_pid"] = sample["pid"]
+        events.append(("gone", {"pid": sample["pid"], "minutes_quiet": minutes(quiet)}))
+
+    if events or dead or sample["report"]:
+        return events
+
+    if sample["state"] == "sent":
+        since = now - (st.get("never_at") or st["last_change"])
+        if since >= grace_s:
+            st["never_at"] = now
+            st["never_n"] = st.get("never_n", 0) + 1
+            events.append(("never-started", {"minutes_quiet": minutes(quiet), "repeat": st["never_n"]}))
+    elif sample["state"] == "working" and sample["worktree"]:
+        since = now - (st.get("stalled_at") or st["last_change"])
+        if since >= stall_s:
+            st["stalled_at"] = now
+            st["stalled_n"] = st.get("stalled_n", 0) + 1
+            ev = {
+                "minutes_quiet": minutes(quiet),
+                "repeat": st["stalled_n"],
+                "head": sample["head"],
+                "dirty_files": sample["dirty_files"],
+            }
+            if not sample["worktree_exists"]:
+                ev["worktree_missing"] = True
+            events.append(("stalled", ev))
+    return events
+
+
+def new_entry(now):
+    return {
+        "sig": None,
+        "first_seen": now,
+        "last_change": now,
+        "commit": None,
+        "report_fired": False,
+        "gone_pid": None,
+        "stalled_at": None,
+        "stalled_n": 0,
+        "never_at": None,
+        "never_n": 0,
+    }
+
+
+# ---------------------------------------------------------------- files
+
+
+def load_json(path, default):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return default
+
+
+def save_json(path, data):
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(data, fh, indent=1, sort_keys=True)
+    for _ in range(5):
+        try:
+            os.replace(tmp, path)
+            return
+        except OSError:
+            time.sleep(0.05)
+    os.replace(tmp, path)
+
+
+def stamp(now):
+    return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now))
+
+
+def append_event(fc_dir, record):
+    with open(os.path.join(fc_dir, "events.log"), "a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, sort_keys=True) + "\n")
+
+
+# ---------------------------------------------------------------- lock
+
+
+def lock_holder(lock_path):
+    """Return the lock's record if a live watcher holds it, else None."""
+    data = load_json(lock_path, None)
+    if not isinstance(data, dict):
+        return None
+    try:
+        age = time.time() - os.stat(lock_path).st_mtime
+    except OSError:
+        return None
+    limit = max(120.0, 5.0 * float(data.get("interval") or 30))
+    if age > limit:
+        return None
+    if not pid_alive(data.get("pid")):
+        return None
+    return data
+
+
+def acquire_lock(lock_path, interval, takeover):
+    """Take the lock. Return None on success, else the live holder's record."""
+    holder = None
+    for _ in range(5):
+        try:
+            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            holder = lock_holder(lock_path)
+            if holder is not None and not takeover:
+                return holder
+            try:
+                os.remove(lock_path)
+            except OSError:
+                time.sleep(0.1)
+            continue
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            json.dump({"pid": os.getpid(), "started": stamp(time.time()), "interval": interval}, fh)
+        return None
+    return holder or {"pid": None}
+
+
+def lock_is_mine(lock_path):
+    data = load_json(lock_path, None)
+    return isinstance(data, dict) and data.get("pid") == os.getpid()
+
+
+def release_lock(lock_path):
+    if lock_is_mine(lock_path):
+        try:
+            os.remove(lock_path)
+        except OSError:
+            pass
+
+
+# ---------------------------------------------------------------- modes
+
+
+def read_watched(repo, fc_dir):
+    """Return (all rows, rows in a watched state), or (None, None) without a table."""
+    try:
+        rows = parse_tasks(os.path.join(fc_dir, "crew.md"))
+    except OSError:
+        return None, None
+    if rows is None:
+        return None, None
+    watched = [r for r in rows if r.get("state", "").lower() in WATCHED_STATES]
+    return rows, watched
+
+
+def emit(record):
+    sys.stdout.write(json.dumps(record, sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def run_once(repo, fc_dir, lock_path):
+    rows, watched = read_watched(repo, fc_dir)
+    if rows is None:
+        emit({"event": "error", "error": "no Tasks table in .firstclaude/crew.md", "repo": repo})
+        return EXIT_ERROR
+    state = load_json(os.path.join(fc_dir, "watch-state.json"), {})
+    now = time.time()
+    tasks = []
+    for row in watched:
+        sample = sample_task(repo, fc_dir, row)
+        st = state.get(sample["slug"])
+        if isinstance(st, dict) and st.get("sig") == signature(sample):
+            sample["minutes_quiet"] = minutes(now - st["last_change"])
+        else:
+            sample["minutes_quiet"] = 0.0
+        tasks.append(sample)
+    holder = lock_holder(lock_path)
+    emit(
+        {
+            "event": "sample",
+            "time": stamp(now),
+            "repo": repo,
+            "watcher_pid": holder.get("pid") if holder else None,
+            "tasks": tasks,
+        }
+    )
+    return 0
+
+
+def find_repo_upward(start):
+    path = os.path.abspath(start)
+    while True:
+        if os.path.isfile(os.path.join(path, ".firstclaude", "crew.md")):
+            return path
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        path = parent
+
+
+def run_guard(start):
+    """Stop-hook mode: warn when tasks are open and no watcher is alive."""
+    repo = find_repo_upward(start)
+    if repo is None:
+        return 0
+    fc_dir = os.path.join(repo, ".firstclaude")
+    rows, watched = read_watched(repo, fc_dir)
+    if not watched:
+        return 0
+    if lock_holder(os.path.join(fc_dir, "watch.lock")) is not None:
+        return 0
+    slugs = ", ".join(r["task"] for r in watched)
+    emit(
+        {
+            "systemMessage": "firstclaude: %d task(s) open (%s) and no watcher is running. "
+            "Nothing will wake the first mate. Start fc_watch.py in the background "
+            "(see skills/firstclaude/watch.md)." % (len(watched), slugs)
+        }
+    )
+    return 0
+
+
+def run_watch(args, repo, fc_dir, lock_path):
+    rows, watched = read_watched(repo, fc_dir)
+    if rows is None:
+        emit({"event": "error", "error": "no Tasks table in .firstclaude/crew.md", "repo": repo})
+        return EXIT_ERROR
+    holder = acquire_lock(lock_path, args.interval, args.takeover)
+    if holder is not None:
+        emit({"event": "locked", "pid": holder.get("pid"), "started": holder.get("started"), "repo": repo})
+        return EXIT_LOCKED
+
+    state_path = os.path.join(fc_dir, "watch-state.json")
+    started = time.time()
+    stall_s = args.stall * 60.0
+    grace_s = args.start_grace * 60.0
+    max_s = args.max_minutes * 60.0
+
+    def finish(now, primary, slugs, evidence, other):
+        record = {
+            "event": primary,
+            "time": stamp(now),
+            "slugs": slugs,
+            "evidence": evidence,
+            "watcher_pid": os.getpid(),
+        }
+        if other:
+            record["other"] = other
+        emit(record)
+        return EXIT[primary]
+
+    try:
+        while True:
+            if not lock_is_mine(lock_path):
+                emit({"event": "superseded", "time": stamp(time.time())})
+                return EXIT_SUPERSEDED
+            now = time.time()
+            rows, watched = read_watched(repo, fc_dir)
+            if rows is not None and not watched:
+                rec = {"event": "no-tasks", "time": stamp(now), "slugs": [], "evidence": {}}
+                rec["watcher_pid"] = os.getpid()
+                append_event(fc_dir, rec)
+                return finish(now, "no-tasks", [], {}, [])
+
+            fired = {}
+            if watched:
+                state = load_json(state_path, {})
+                if not isinstance(state, dict):
+                    state = {}
+                for row in watched:
+                    sample = sample_task(repo, fc_dir, row)
+                    st = state.get(sample["slug"])
+                    if not isinstance(st, dict) or "last_change" not in st:
+                        st = new_entry(now)
+                        state[sample["slug"]] = st
+                    for name, evidence in evaluate(repo, sample, st, now, stall_s, grace_s):
+                        fired.setdefault(name, {})[sample["slug"]] = evidence
+                if fired and not lock_is_mine(lock_path):
+                    emit({"event": "superseded", "time": stamp(time.time())})
+                    return EXIT_SUPERSEDED
+                for name in PRIORITY:
+                    if name in fired:
+                        append_event(
+                            fc_dir,
+                            {
+                                "event": name,
+                                "time": stamp(now),
+                                "slugs": sorted(fired[name]),
+                                "evidence": fired[name],
+                                "watcher_pid": os.getpid(),
+                            },
+                        )
+                save_json(state_path, state)
+
+            if fired:
+                order = [n for n in PRIORITY if n in fired]
+                other = [{"event": n, "slugs": sorted(fired[n]), "evidence": fired[n]} for n in order[1:]]
+                return finish(now, order[0], sorted(fired[order[0]]), fired[order[0]], other)
+
+            if now - started >= max_s:
+                slugs = sorted(r["task"] for r in (watched or []))
+                evidence = {"minutes_watched": minutes(now - started)}
+                rec = {"event": "timeout", "time": stamp(now), "slugs": slugs, "evidence": evidence}
+                rec["watcher_pid"] = os.getpid()
+                append_event(fc_dir, rec)
+                return finish(now, "timeout", slugs, evidence, [])
+
+            try:
+                os.utime(lock_path, None)
+            except OSError:
+                pass
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        release_lock(lock_path)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Watch the firstclaude crew without a model call. Exits with one JSON "
+        "line and a distinct exit code when a task needs the first mate.",
+        epilog="Exit codes: 0 once/guard, 3 locked, 4 no crew.md, 5 superseded, 10 report, "
+        "11 stalled, 12 gone, 13 never-started, 14 no-tasks, 15 timeout.",
+    )
+    parser.add_argument("--repo", default=os.getcwd(), help="repo that holds .firstclaude/ (default: cwd)")
+    parser.add_argument("--interval", type=float, default=30.0, help="seconds between samples (default 30)")
+    parser.add_argument("--stall", type=float, default=15.0, help="minutes without change on a working task (default 15)")
+    parser.add_argument("--start-grace", type=float, default=5.0, help="minutes without change on a sent task (default 5)")
+    parser.add_argument("--max-minutes", type=float, default=120.0, help="exit with timeout after this long (default 120)")
+    parser.add_argument("--once", action="store_true", help="print the current sample and exit; writes nothing")
+    parser.add_argument("--takeover", action="store_true", help="replace a running watcher; the old one exits with 5")
+    parser.add_argument("--guard", action="store_true", help="Stop-hook mode: warn if tasks are open and no watcher runs")
+    args = parser.parse_args(argv)
+
+    if args.guard:
+        return run_guard(args.repo)
+    repo = os.path.abspath(args.repo)
+    fc_dir = os.path.join(repo, ".firstclaude")
+    lock_path = os.path.join(fc_dir, "watch.lock")
+    if not os.path.isfile(os.path.join(fc_dir, "crew.md")):
+        emit({"event": "error", "error": ".firstclaude/crew.md not found", "repo": repo})
+        return EXIT_ERROR
+    if args.once:
+        return run_once(repo, fc_dir, lock_path)
+    return run_watch(args, repo, fc_dir, lock_path)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

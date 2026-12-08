@@ -1,0 +1,387 @@
+#!/usr/bin/env python3
+"""test_fc_watch.py - checks every fc_watch.py event on a throwaway git repo.
+
+Run: python test_fc_watch.py
+Offline, no model call, no Claude session. Builds a temporary repo with one
+worktree per task and a crew.md, runs the watcher with tiny intervals, prints
+what it checked and exits non-zero on the first failure count.
+"""
+
+import json
+import os
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WATCH = os.path.join(HERE, "fc_watch.py")
+FAILS = []
+ROOTS = []
+
+
+def check(label, ok, detail=""):
+    print("%s  %s%s" % ("ok  " if ok else "FAIL", label, ("  [" + str(detail) + "]") if detail and not ok else ""))
+    if not ok:
+        FAILS.append(label)
+
+
+def git(cwd, *args):
+    cmd = ["git", "-C", cwd, "-c", "user.name=fc-test", "-c", "user.email=fc-test@example.invalid"]
+    out = subprocess.run(cmd + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if out.returncode != 0:
+        raise RuntimeError("git %s: %s" % (" ".join(args), out.stderr.decode("utf-8", "replace")))
+    return out.stdout.decode("utf-8", "replace").strip()
+
+
+def make_repo(tasks):
+    """tasks: list of (slug, kind, state, with_worktree). Returns the repo path."""
+    root = tempfile.mkdtemp(prefix="fcwatch-")
+    ROOTS.append(root)
+    repo = os.path.join(root, "proj")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main")
+    with open(os.path.join(repo, "a.txt"), "w") as fh:
+        fh.write("one\n")
+    with open(os.path.join(repo, ".gitignore"), "w") as fh:
+        fh.write(".firstclaude/\n")
+    git(repo, "add", ".")
+    git(repo, "commit", "-q", "-m", "first")
+    os.makedirs(os.path.join(repo, ".firstclaude", "reports"))
+    os.makedirs(os.path.join(repo, ".firstclaude", "pids"))
+    for slug, kind, state, with_wt in tasks:
+        if with_wt:
+            git(repo, "worktree", "add", "-q", "../proj-fc-" + slug, "-b", "fc/" + slug)
+    write_crew(repo, tasks)
+    return repo
+
+
+def write_crew(repo, tasks):
+    lines = [
+        "# Crew",
+        "",
+        "First mate: mate [r0]",
+        "",
+        "| Crewmate | Ref | Chosen |",
+        "|---|---|---|",
+        "| one | r1 | 2026-01-01 10:00 |",
+        "",
+        "# Tasks",
+        "",
+        "| Task | Kind | Crewmate | Worktree | Branch | State | Time |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for slug, kind, state, with_wt in tasks:
+        wt = "../proj-fc-" + slug if with_wt else ""
+        br = "fc/" + slug if with_wt else ""
+        lines.append("| %s | %s | one | %s | %s | %s | 2026-01-01 10:00 |" % (slug, kind, wt, br, state))
+    with open(os.path.join(repo, ".firstclaude", "crew.md"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def wt(repo, slug):
+    return os.path.normpath(os.path.join(repo, "..", "proj-fc-" + slug))
+
+
+def commit_in(repo, slug, text):
+    path = wt(repo, slug)
+    with open(os.path.join(path, "a.txt"), "a") as fh:
+        fh.write(text + "\n")
+    git(path, "commit", "-q", "-am", text)
+    return git(path, "rev-parse", "HEAD")
+
+
+def start(repo, *extra):
+    cmd = [sys.executable, WATCH, "--repo", repo, "--interval", "0.2"] + list(extra)
+    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+def finish(proc, timeout=40):
+    try:
+        out, err = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        out, err = proc.communicate()
+        return -999, {"event": "TEST-TIMEOUT"}, out.decode("utf-8", "replace")
+    text = out.decode("utf-8", "replace").strip()
+    lines = [ln for ln in text.splitlines() if ln.strip()]
+    try:
+        data = json.loads(lines[-1]) if lines else {}
+    except ValueError:
+        data = {"event": "NOT-JSON", "raw": text, "stderr": err.decode("utf-8", "replace")}
+    data["_lines"] = len(lines)
+    return proc.returncode, data, text
+
+
+def run(repo, *extra):
+    return finish(start(repo, *extra))
+
+
+def wait_for(path, seconds=15):
+    end = time.time() + seconds
+    while time.time() < end:
+        if os.path.isfile(path):
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def log_events(repo):
+    path = os.path.join(repo, ".firstclaude", "events.log")
+    if not os.path.isfile(path):
+        return []
+    with open(path, encoding="utf-8") as fh:
+        return [json.loads(ln) for ln in fh if ln.strip()]
+
+
+def fc(repo, *parts):
+    return os.path.join(repo, ".firstclaude", *parts)
+
+
+def dead_pid():
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    return proc.pid
+
+
+# ------------------------------------------------------------------ cases
+
+
+def case_once():
+    print("\n[once] --once prints the sample and writes nothing")
+    repo = make_repo([("alpha", "ship", "working", True), ("done", "ship", "landed", True)])
+    code, data, _ = run(repo, "--once")
+    check("exit 0", code == 0, code)
+    check("event is sample with exactly the one open task", data.get("event") == "sample" and [t["slug"] for t in data.get("tasks", [])] == ["alpha"], data)
+    task = (data.get("tasks") or [{}])[0]
+    head = git(wt(repo, "alpha"), "rev-parse", "HEAD")
+    check("sample carries the worktree HEAD and the branch tip", task.get("head") == head and task.get("branch_tip") == head, task)
+    check("sample carries status digest, mtime, report=False, pid=None", bool(task.get("status_digest")) and task.get("newest_mtime", 0) > 0 and task.get("report") is False and task.get("pid") is None, task)
+    check("no state, lock or log file written", not os.path.exists(fc(repo, "watch-state.json")) and not os.path.exists(fc(repo, "watch.lock")) and not os.path.exists(fc(repo, "events.log")))
+
+
+def case_no_tasks_and_errors():
+    print("\n[no-tasks] nothing in sent/working; missing crew.md")
+    repo = make_repo([("done", "ship", "landed", True), ("old", "scout", "reported", False)])
+    code, data, _ = run(repo)
+    check("exit 14, event no-tasks", code == 14 and data.get("event") == "no-tasks", (code, data))
+    check("no-tasks is in events.log with a time", [e["event"] for e in log_events(repo)] == ["no-tasks"] and "time" in log_events(repo)[0])
+    check("lock removed on exit", not os.path.exists(fc(repo, "watch.lock")))
+    os.remove(fc(repo, "crew.md"))
+    code, data, _ = run(repo)
+    check("missing crew.md: exit 4, event error", code == 4 and data.get("event") == "error", (code, data))
+
+
+def case_report_commit_and_restart():
+    print("\n[report] a commit lands on the task branch; restart does not re-fire")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    old = git(wt(repo, "alpha"), "rev-parse", "HEAD")
+    proc = start(repo)
+    check("watcher wrote its lock", wait_for(fc(repo, "watch.lock")))
+    wait_for(fc(repo, "watch-state.json"))
+    check("watcher still asleep before the commit", proc.poll() is None)
+    new = commit_in(repo, "alpha", "two")
+    code, data, _ = finish(proc)
+    check("exit 10, event report, one JSON line", code == 10 and data.get("event") == "report" and data.get("_lines") == 1, (code, data))
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("slug and old/new commit are the evidence", data.get("slugs") == ["alpha"] and ev.get("old_commit") == old and ev.get("new_commit") == new, data)
+    check("events.log has one report line", [e["event"] for e in log_events(repo)] == ["report"])
+    code, data, _ = run(repo, "--max-minutes", "0.02")
+    check("restart: same commit not re-fired, ends in timeout (15)", code == 15 and data.get("event") == "timeout", (code, data))
+    newer = commit_in(repo, "alpha", "three")
+    code, data, _ = run(repo, "--max-minutes", "0.5")
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("restart: a commit made while no watcher ran fires report, old = last reported", code == 10 and ev.get("old_commit") == new and ev.get("new_commit") == newer, (code, data))
+    check("events.log order: report, timeout, report", [e["event"] for e in log_events(repo)] == ["report", "timeout", "report"])
+
+
+def case_report_before_first_watch():
+    print("\n[report] commit already on the branch before any watcher saw the task")
+    repo = make_repo([("beta", "ship", "working", True)])
+    base = git(repo, "rev-parse", "HEAD")
+    new = commit_in(repo, "beta", "early")
+    code, data, _ = run(repo, "--max-minutes", "0.5")
+    ev = data.get("evidence", {}).get("beta", {})
+    check("exit 10 at the first sample, old = branch point", code == 10 and ev.get("old_commit") == base and ev.get("new_commit") == new, (code, data))
+
+
+def case_report_file():
+    print("\n[report] a scout without a worktree writes its report file")
+    repo = make_repo([("gamma", "scout", "working", False)])
+    proc = start(repo, "--stall", "0.01")
+    wait_for(fc(repo, "watch-state.json"))
+    time.sleep(1.2)
+    check("no worktree: never stalled, still asleep", proc.poll() is None)
+    with open(fc(repo, "reports", "gamma.md"), "w") as fh:
+        fh.write("# gamma\n")
+    code, data, _ = finish(proc)
+    ev = data.get("evidence", {}).get("gamma", {})
+    check("exit 10, evidence names the report file", code == 10 and ev.get("report_file") == ".firstclaude/reports/gamma.md", (code, data))
+    code, data, _ = run(repo, "--max-minutes", "0.02", "--stall", "0.01")
+    check("restart: report file not re-fired, no stall after a report", code == 15, (code, data))
+
+
+def case_stalled():
+    print("\n[stalled] working task, nothing changes; quiet time survives restarts")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    code, data, _ = run(repo, "--stall", "0.03")
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("exit 11, event stalled, repeat 1", code == 11 and data.get("event") == "stalled" and ev.get("repeat") == 1, (code, data))
+    check("minutes_quiet >= the stall limit", ev.get("minutes_quiet", 0) >= 0.03, ev)
+    code, data, _ = run(repo, "--stall", "0.03", "--max-minutes", "0.01")
+    check("restart: stalled not re-fired at once (timeout 15)", code == 15, (code, data))
+    code, data, _ = run(repo, "--stall", "0.03")
+    ev2 = data.get("evidence", {}).get("alpha", {})
+    check("still quiet a full limit later: stalled again with repeat 2", code == 11 and ev2.get("repeat") == 2, (code, data))
+    check("quiet time kept counting across the restarts", ev2.get("minutes_quiet", 0) >= 0.06, ev2)
+    with open(os.path.join(wt(repo, "alpha"), "new.txt"), "w") as fh:
+        fh.write("x\n")
+    code, data, _ = run(repo, "--stall", "0.05", "--max-minutes", "0.02")
+    check("an edited file resets the quiet clock (timeout, not stalled)", code == 15, (code, data))
+    code, data, _ = run(repo, "--stall", "0.03")
+    ev3 = data.get("evidence", {}).get("alpha", {})
+    check("after a change the count starts again at repeat 1, dirty_files 1", code == 11 and ev3.get("repeat") == 1 and ev3.get("dirty_files") == 1, (code, data))
+
+
+def case_never_started():
+    print("\n[never-started] sent task, nothing changes")
+    repo = make_repo([("alpha", "ship", "sent", True)])
+    code, data, _ = run(repo, "--start-grace", "0.02", "--stall", "0.01")
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("exit 13, event never-started (not stalled)", code == 13 and data.get("event") == "never-started" and ev.get("repeat") == 1, (code, data))
+    write_crew(repo, [("alpha", "ship", "working", True)])
+    code, data, _ = run(repo, "--start-grace", "0.02", "--stall", "5", "--max-minutes", "0.02")
+    check("row set to working: clock resets, timeout", code == 15, (code, data))
+
+
+def case_gone():
+    print("\n[gone] recorded pid is dead and there is no report")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    with open(fc(repo, "pids", "alpha.json"), "w") as fh:
+        json.dump({"pid": os.getpid()}, fh)
+    code, data, _ = run(repo, "--max-minutes", "0.02")
+    check("live pid: not gone (timeout)", code == 15, (code, data))
+    pid = dead_pid()
+    with open(fc(repo, "pids", "alpha.json"), "w") as fh:
+        json.dump({"pid": pid}, fh)
+    code, data, _ = run(repo, "--max-minutes", "0.5")
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("dead pid: exit 12, event gone, evidence names the pid", code == 12 and data.get("event") == "gone" and ev.get("pid") == pid, (code, data))
+    code, data, _ = run(repo, "--max-minutes", "0.02", "--stall", "0.005")
+    check("restart: gone not re-fired, and a dead task is not also stalled", code == 15, (code, data))
+    repo2 = make_repo([("alpha", "ship", "working", True)])
+    with open(fc(repo2, "pids", "alpha.json"), "w") as fh:
+        json.dump({"pid": pid}, fh)
+    with open(fc(repo2, "reports", "alpha.md"), "w") as fh:
+        fh.write("# alpha\n")
+    code, data, _ = run(repo2, "--max-minutes", "0.5")
+    check("dead pid with a report file: report (10), not gone", code == 10 and "other" not in data, (code, data))
+
+
+def case_two_events():
+    print("\n[two events] one sample, two tasks, two different events")
+    repo = make_repo([("alpha", "ship", "working", True), ("beta", "ship", "working", True)])
+    commit_in(repo, "alpha", "two")
+    with open(fc(repo, "pids", "beta.json"), "w") as fh:
+        json.dump({"pid": dead_pid()}, fh)
+    code, data, _ = run(repo, "--max-minutes", "0.5")
+    other = data.get("other", [])
+    check("primary is report for alpha, gone for beta rides in 'other'", code == 10 and data.get("slugs") == ["alpha"] and len(other) == 1 and other[0]["event"] == "gone" and other[0]["slugs"] == ["beta"], (code, data))
+    check("both are in events.log as two lines", [e["event"] for e in log_events(repo)] == ["report", "gone"])
+
+
+def case_lock():
+    print("\n[lock] a second watcher is refused; a stale lock is replaced; takeover")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    first = start(repo)
+    check("first watcher holds the lock", wait_for(fc(repo, "watch.lock")))
+    code, data, _ = run(repo)
+    check("second watcher: exit 3, event locked, names the first pid", code == 3 and data.get("event") == "locked" and data.get("pid") == first.pid, (code, data))
+    check("first watcher untouched and its lock still there", first.poll() is None and os.path.isfile(fc(repo, "watch.lock")))
+    code, data, _ = run(repo, "--once")
+    check("--once works beside a running watcher and names its pid", code == 0 and data.get("watcher_pid") == first.pid, (code, data))
+    first.kill()
+    first.wait()
+    check("killed watcher left its lock behind", os.path.isfile(fc(repo, "watch.lock")))
+    code, data, _ = run(repo, "--max-minutes", "0.02")
+    check("stale lock (dead pid) is replaced: watcher runs to timeout", code == 15, (code, data))
+    old = start(repo)
+    wait_for(fc(repo, "watch.lock"))
+    new = start(repo, "--takeover", "--max-minutes", "0.05")
+    code_old, data_old, _ = finish(old)
+    code_new, data_new, _ = finish(new)
+    check("--takeover: old watcher exits 5 (superseded), fires nothing", code_old == 5 and data_old.get("event") == "superseded", (code_old, data_old))
+    check("--takeover: new watcher runs on (timeout 15)", code_new == 15, (code_new, data_new))
+    check("superseded is not written to events.log", "superseded" not in [e["event"] for e in log_events(repo)])
+
+
+def case_guard():
+    print("\n[guard] Stop-hook mode warns only when tasks are open and no watcher lives")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    sub = os.path.join(repo, "sub")
+    os.makedirs(sub)
+    out = subprocess.run([sys.executable, WATCH, "--guard", "--repo", sub], stdout=subprocess.PIPE)
+    text = out.stdout.decode("utf-8", "replace").strip()
+    check("open task, no watcher: exit 0 and a systemMessage naming the task", out.returncode == 0 and "alpha" in json.loads(text or "{}").get("systemMessage", ""), text)
+    proc = start(repo)
+    wait_for(fc(repo, "watch.lock"))
+    out = subprocess.run([sys.executable, WATCH, "--guard", "--repo", repo], stdout=subprocess.PIPE)
+    check("watcher alive: silent", out.returncode == 0 and out.stdout.strip() == b"", out.stdout)
+    proc.kill()
+    proc.wait()
+    write_crew(repo, [("alpha", "ship", "landed", True)])
+    out = subprocess.run([sys.executable, WATCH, "--guard", "--repo", repo], stdout=subprocess.PIPE)
+    check("no open task: silent", out.returncode == 0 and out.stdout.strip() == b"", out.stdout)
+    empty = tempfile.mkdtemp(prefix="fcwatch-none-")
+    ROOTS.append(empty)
+    out = subprocess.run([sys.executable, WATCH, "--guard", "--repo", empty], stdout=subprocess.PIPE)
+    check("folder without .firstclaude: silent", out.returncode == 0 and out.stdout.strip() == b"", out.stdout)
+
+
+def case_help():
+    print("\n[help] --help works")
+    out = subprocess.run([sys.executable, WATCH, "--help"], stdout=subprocess.PIPE)
+    check("exit 0 and lists the exit codes", out.returncode == 0 and b"never-started" in out.stdout)
+
+
+def cleanup():
+    def on_error(func, path, exc):
+        try:
+            os.chmod(path, stat.S_IWRITE)
+            func(path)
+        except OSError:
+            pass
+
+    for root in ROOTS:
+        shutil.rmtree(root, onerror=on_error)
+
+
+def main():
+    started = time.time()
+    print("fc_watch.py under test: %s" % WATCH)
+    print("python %s on %s" % (sys.version.split()[0], sys.platform))
+    try:
+        case_help()
+        case_once()
+        case_no_tasks_and_errors()
+        case_report_commit_and_restart()
+        case_report_before_first_watch()
+        case_report_file()
+        case_stalled()
+        case_never_started()
+        case_gone()
+        case_two_events()
+        case_lock()
+        case_guard()
+    finally:
+        cleanup()
+    print("\n%d failed, %.0f s" % (len(FAILS), time.time() - started))
+    for label in FAILS:
+        print("FAILED: " + label)
+    return 1 if FAILS else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

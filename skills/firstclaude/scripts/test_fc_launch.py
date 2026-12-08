@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+"""test_fc_launch.py - offline checks for fc_launch.py. Run: python test_fc_launch.py
+
+Starts no Claude session and opens no terminal. The one real process it starts
+is a sleeping Python child behind the check-in wrapper, to prove status and stop.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import fc_launch as fc  # noqa: E402
+
+SCRIPT = os.path.join(HERE, "fc_launch.py")
+FAILED = []
+
+
+def check(label, condition, detail=""):
+    print("%s  %s%s" % ("ok  " if condition else "FAIL", label, ("  [%s]" % detail) if detail else ""))
+    if not condition:
+        FAILED.append(label)
+
+
+def refused(label, code, call):
+    try:
+        call()
+    except fc.LaunchError as error:
+        check(label, error.code == code, "exit %d: %s" % (error.code, error.message[:70]))
+        return
+    check(label, False, "no refusal")
+
+
+def which_from(table):
+    return lambda name: table.get(name)
+
+
+def test_commands():
+    print("-- command construction per platform")
+    inner = fc.build_inner_argv("PY", "S.py", "/st", "t1")
+    check("inner command is the wrapper and holds no prompt text", inner == ["PY", "S.py", "_run", "--state", "/st", "--slug", "t1"])
+
+    found = fc.find_terminals("win32", which_from({"wt": "C:/x/wt.exe"}), {})
+    check("windows: wt on PATH comes first, console window is the fallback", found == [("windows-terminal", "C:/x/wt.exe"), ("console-window", None)])
+    found = fc.find_terminals("win32", which_from({}), {"LOCALAPPDATA": "C:/L"}, exists=lambda p: True)
+    check("windows: wt found under LOCALAPPDATA/Microsoft/WindowsApps", found[0][0] == "windows-terminal" and found[0][1].replace("\\", "/") == "C:/L/Microsoft/WindowsApps/wt.exe", found[0][1])
+    found = fc.find_terminals("win32", which_from({}), {"LOCALAPPDATA": "C:/L"}, exists=lambda p: False)
+    check("windows: without wt only the console window is left", found == [("console-window", None)])
+    argv = fc.build_terminal_argv("windows-terminal", "wt.exe", inner, "C:/w t", "fc-t1")
+    check("windows: wt opens a new tab in the worktree", argv == ["wt.exe", "-w", "0", "new-tab", "--title", "fc-t1", "-d", "C:/w t"] + inner)
+    check("windows: console window has no argv of its own", fc.build_terminal_argv("console-window", None, inner, "C:/w", "n") is None)
+
+    found = fc.find_terminals("darwin", which_from({"osascript": "/usr/bin/osascript"}), {})
+    check("macos: Terminal.app through osascript", found == [("terminal-app", "/usr/bin/osascript")])
+    argv = fc.build_terminal_argv("terminal-app", "/usr/bin/osascript", ["py", "s p.py", "_run"], '/w "t"', "n")
+    check("macos: do script with the path quoted for sh and for AppleScript", argv[0] == "/usr/bin/osascript" and argv[2] == 'tell application "Terminal" to do script "cd \'/w \\"t\\"\' && exec py \'s p.py\' _run"', argv[2])
+    check("macos: no osascript, no terminal", fc.find_terminals("darwin", which_from({}), {}) == [])
+
+    table = {"konsole": "/usr/bin/konsole", "xterm": "/usr/bin/xterm"}
+    found = fc.find_terminals("linux", which_from(table), {"DISPLAY": ":0"})
+    check("linux: first terminal found in the fixed order", found[0] == ("konsole", "/usr/bin/konsole") and found[1][0] == "xterm")
+    check("linux: no display, no terminal", fc.find_terminals("linux", which_from(table), {}) == [])
+    check("linux: gnome-terminal argv", fc.build_terminal_argv("gnome-terminal", "g", inner, "/w", "n") == ["g", "--working-directory", "/w", "--title", "n", "--"] + inner)
+    check("linux: konsole argv", fc.build_terminal_argv("konsole", "k", inner, "/w", "n") == ["k", "--workdir", "/w", "-e"] + inner)
+    check("linux: xterm argv", fc.build_terminal_argv("xterm", "x", inner, "/w", "n") == ["x", "-T", "n", "-e"] + inner)
+    check("linux: x-terminal-emulator argv", fc.build_terminal_argv("x-terminal-emulator", "x", inner, "/w", "n") == ["x", "-e"] + inner)
+
+    print("-- the claude command")
+    prompt = fc.build_prompt("/b/t1.md", "/w")
+    check("prompt names the brief and the worktree", "/b/t1.md" in prompt and "/w" in prompt)
+    check("prompt has no shell-special characters", not any(c in prompt for c in '`"&%|<>^'))
+    again = fc.build_prompt("/b/t1.md", "/w", relaunch=True)
+    check("relaunch prompt adds git log and git status first", "git log" in again and "git status" in again and again.startswith(prompt))
+    argv = fc.build_claude_argv("claude", "fc-t1", prompt)
+    check("claude argv: name, then the prompt, nothing else", argv == ["claude", "--name", "fc-t1", prompt])
+    check("no permission flag unless asked", not any("permission" in a for a in argv[:-1]))
+    argv = fc.build_claude_argv("claude", "n", "p", permission_mode="acceptEdits", continue_session=True)
+    check("permission mode and --continue are passed when asked", argv == ["claude", "--name", "n", "--permission-mode", "acceptEdits", "--continue", "p"])
+    for mode in ("bypassPermissions", "dontAsk", "nonsense"):
+        refused("permission mode %s is refused" % mode, fc.EXIT_BAD_INPUT, lambda m=mode: fc.build_claude_argv("claude", "n", "p", permission_mode=m))
+
+
+def test_records(tmp):
+    print("-- pid record")
+    state = os.path.join(tmp, ".firstclaude")
+    data = {"slug": "t1", "pid": 123, "worktree": "/w", "argv": ["claude", "x y"]}
+    fc.write_record(state, "t1", data)
+    check("record round-trip", fc.read_record(state, "t1") == data)
+    check("record lives at pids/<slug>.json", os.path.isfile(os.path.join(state, "pids", "t1.json")))
+    check("missing record reads as None", fc.read_record(state, "nope") is None)
+    check("update keeps the other fields", fc.update_record(state, "t1", {"pid": 5}) == dict(data, pid=5))
+
+    print("-- status")
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    time.sleep(0.3)
+    check("a dead pid is gone", fc.state_of({"pid": dead.pid}) == "gone")
+    check("no pid on record is unknown", fc.state_of({"pid": None}) == "unknown")
+    alive, token = fc.probe(os.getpid())
+    check("this process is alive and has a start-time token", alive is True and bool(token), str(token))
+    check("live pid with the right token is alive", fc.state_of({"pid": os.getpid(), "pid_token": token}) == "alive")
+    check("live pid with another token is gone (reused pid)", fc.state_of({"pid": os.getpid(), "pid_token": "other"}) == "gone")
+    check("a record marked ended is gone", fc.state_of({"pid": os.getpid(), "ended": "x"}) == "gone")
+
+
+def test_refusals(tmp):
+    print("-- refusals")
+    state = os.path.join(tmp, "refuse", ".firstclaude")
+    work = os.path.join(tmp, "work")
+    other = os.path.join(tmp, "other")
+    os.makedirs(work)
+    os.makedirs(other)
+    brief = os.path.join(tmp, "brief.md")
+    open(brief, "w").write("# t\n")
+    opened = []
+
+    def never(terminal, argv, inner, worktree):
+        opened.append(terminal)
+        return "test: refused to open"
+
+    refused("stop without a record", fc.EXIT_NO_RECORD, lambda: fc.stop(state, "t2"))
+    refused("status without a record", fc.EXIT_NO_RECORD, lambda: fc.status(state, "t2"))
+    refused("relaunch without a record", fc.EXIT_NO_RECORD, lambda: fc.relaunch(state, "t2"))
+    refused("spawn with a missing worktree", fc.EXIT_BAD_INPUT, lambda: fc.spawn(state, "t2", work + "-no", brief, opener=never))
+    refused("spawn with a missing brief", fc.EXIT_BAD_INPUT, lambda: fc.spawn(state, "t2", work, brief + "-no", opener=never))
+    refused("spawn with a bad slug", fc.EXIT_BAD_INPUT, lambda: fc.spawn(state, "../x", work, brief, opener=never))
+    refused("spawn with no terminal on the platform", fc.EXIT_NO_TERMINAL, lambda: fc.spawn(state, "t2", work, brief, platform="linux", which=which_from({}), env={}, opener=never))
+    check("nothing was opened so far", opened == [])
+    refused("spawn when every terminal fails to open", fc.EXIT_NO_TERMINAL, lambda: fc.spawn(state, "t2", work, brief, platform="win32", which=which_from({"wt": "wt.exe"}), env={}, opener=never))
+    check("both windows terminals were tried in order", opened == ["windows-terminal", "console-window"], str(opened))
+    left = fc.read_record(state, "t2")
+    check("the failed launch is on record with no pid", left["pid"] is None and "refused to open" in left["error"])
+    refused("stop with a record but no pid", fc.EXIT_STOP_FAILED, lambda: fc.stop(state, "t2"))
+    refused("spawn that opens but never checks in is unconfirmed", fc.EXIT_UNCONFIRMED, lambda: fc.spawn(state, "t3", work, brief, platform="linux", which=which_from({"xterm": "xterm"}), env={"DISPLAY": ":0"}, opener=lambda *a: None, check_in_seconds=0.6))
+    refused("spawn for a slug recorded with another worktree", fc.EXIT_CONFLICT, lambda: fc.spawn(state, "t2", other, brief, opener=never))
+    fc.write_record(state, "t4", {"slug": "t4", "worktree": work, "pid": os.getpid(), "pid_token": fc.probe(os.getpid())[1]})
+    refused("spawn for a slug with a live session", fc.EXIT_CONFLICT, lambda: fc.spawn(state, "t4", work, brief, opener=never))
+
+    done = subprocess.run([sys.executable, SCRIPT, "stop", "--slug", "zz", "--state", state], capture_output=True, text=True)
+    line = json.loads(done.stdout)
+    check("cli: stop without a record exits 5 with one JSON line", done.returncode == 5 and line["exit"] == 5, done.stdout.strip())
+    done = subprocess.run([sys.executable, SCRIPT, "spawn", "--slug", "zz", "--state", state, "--worktree", work + "-no", "--brief", brief], capture_output=True, text=True)
+    check("cli: failed spawn says launched false", done.returncode == 2 and json.loads(done.stdout)["launched"] is False, done.stdout.strip())
+    done = subprocess.run([sys.executable, SCRIPT, "--help"], capture_output=True, text=True)
+    check("cli: --help works and hides _run", done.returncode == 0 and "relaunch" in done.stdout and "_run" not in done.stdout)
+
+
+def test_wrapper(tmp):
+    print("-- wrapper, status, stop, relaunch on a real sleeping process (no terminal)")
+    state = os.path.join(tmp, "live", ".firstclaude")
+    work = os.path.join(tmp, "livework")
+    os.makedirs(work)
+    brief = os.path.join(tmp, "brief2.md")
+    open(brief, "w").write("# t\n")
+    sleeper = '"%s" -c "import time; time.sleep(60)"' % sys.executable
+    wrappers = []
+
+    def headless(terminal, argv, inner, worktree):
+        wrappers.append(subprocess.Popen(inner, cwd=worktree))
+        return None
+
+    env = {"DISPLAY": ":0"}
+    table = which_from({"xterm": "xterm"})
+    result = fc.spawn(state, "t5", work, brief, command=sleeper, platform="linux", which=table, env=env, opener=headless)
+    check("spawn reports launched with the wrapper's pid", result["launched"] is True and result["pid"] == fc.read_record(state, "t5")["pid"], json.dumps(result)[:90])
+    record = fc.read_record(state, "t5")
+    check("record holds pid, child pid, time, platform, terminal, command", all(record.get(k) for k in ("pid", "child_pid", "started", "platform", "terminal", "command", "terminal_command")))
+    check("status is alive", fc.status(state, "t5")["state"] == "alive")
+    first_child = record["child_pid"]
+
+    result = fc.relaunch(state, "t5", platform="linux", which=table, env=env, opener=headless)
+    record = fc.read_record(state, "t5")
+    check("relaunch stopped the old session first", result["stopped_first"] is True and fc.probe(first_child)[0] is not True)
+    check("relaunch kept worktree and brief, counted the launch", record["worktree"] == os.path.abspath(work) and record["brief"] == os.path.abspath(brief) and record["launches"] == 2 and record["relaunch"] is True)
+    check("first wrapper ended with exit 0 after stop", wrappers[0].wait(timeout=10) == 0)
+    check("status is alive again", fc.status(state, "t5")["state"] == "alive")
+
+    stopped = fc.stop(state, "t5")
+    check("stop ends the tree", stopped["stopped"] is True and fc.probe(record["child_pid"])[0] is not True, json.dumps(stopped)[:100])
+    check("status is gone after stop", fc.status(state, "t5")["state"] == "gone")
+    check("second wrapper ended with exit 0", wrappers[1].wait(timeout=10) == 0)
+    check("a second stop says it was already gone", fc.stop(state, "t5")["stopped"] is False)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        test_commands()
+        test_records(tmp)
+        test_refusals(tmp)
+        test_wrapper(tmp)
+    print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

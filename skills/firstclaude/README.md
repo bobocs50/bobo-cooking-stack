@@ -6,7 +6,7 @@
 
 **One session, a whole crew.**
 
-You talk to one Claude Code session, the first mate. It hands tasks to the other terminals you already have open, checks what comes back and reports.
+You talk to one Claude Code session, the first mate. It hands tasks to other terminals, ones you have open or ones it opens itself, checks what comes back and reports.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../../LICENSE) [![Claude Code skill](https://img.shields.io/badge/Claude%20Code-skill-orange.svg)](SKILL.md)
 
@@ -18,30 +18,33 @@ You talk to one Claude Code session, the first mate. It hands tasks to the other
 
 <p align="center"><sub>With several terminals open you become the dispatcher: you switch tabs, retype context and forget which one waits on you.</sub></p>
 
-[firstmate](https://github.com/kunchenguid/firstmate) solves this by running each crewmate in a tmux window, and Windows has no tmux. firstclaude needs no extra tool: it reaches the crew with `ListAgents` and `SendMessage`. Run it with `/firstclaude` or "run a crew".
+[firstmate](https://github.com/kunchenguid/firstmate) solves this by running each crewmate in a tmux window, and Windows has no tmux. firstclaude needs no extra tool: it reaches the crew with `ListAgents` and `SendMessage`. Run it with `/firstclaude <what the crew should do>`; say "ahoy" for where things stand.
 
 ## How it works
 
 | Step | What happens |
 |---|---|
-| 1. Choose the crew | Always first. It lists every reachable terminal with name, ref and busy or idle. You click the ones to use or paste their names: 3 crewmates means 3 names. A name with no match is asked for once more, never guessed |
-| 2. Take the order | Your request is split into independent tasks. A `ship` task changes code and ends in a commit on its own branch. A `scout` task reads only and ends in a report file. A task with an open decision is not sent |
-| 3. Worktree and brief | Each ship task gets its own git worktree and branch `fc/<slug>`. The brief is a file: your ask in your words, steps, out of scope, "done when" and the command that proves it |
-| 4. Dispatch | One line plus the brief's path goes to an idle crewmate |
-| 5. Supervise | A report is a claim: the first mate reads the diff and runs the proving command itself. A quiet crewmate gets one nudge, then you are asked to look at that terminal |
-| 6. Land | Nothing is merged or pushed without your word, and the repo's own rules come first |
+| 1. Choose the crew | Always first. It lists every reachable terminal and asks which ones: click them, or paste names or session IDs, 3 crewmates means 3 entries. A pasted ID is matched by asking each terminal for its name and ID; no match is asked once more, never guessed. It also asks whether it may open terminals itself |
+| 2. Hello round | Every crewmate gets a hello and must answer before any work is sent. One that stays silent is reported to you |
+| 3. Landing mode | First start only: `local-only`, `direct-PR`, either with `+yolo` (it merges itself once its own check passed) |
+| 4. Take the order | Your request is split into independent tasks. A `ship` task changes code and ends in a commit on its own branch and worktree. A `scout` task reads only and ends in a report file. A task with an open decision is not sent |
+| 5. Brief and dispatch | The brief is a file: your ask in your words, steps, out of scope, "done when" and the command that proves it. An open terminal gets it by message; a terminal the first mate opens starts with it |
+| 6. Watcher | A background script watches every worktree at no token cost and wakes the first mate only on a report, a stall, a crewmate gone or one that never started |
+| 7. Supervise | A report is a claim: the first mate reads the diff and runs the proving command itself. Decisions for you are written down before they are asked |
+| 8. Land | By the mode: a local merge, or a pull request with its checks. Nothing is merged or pushed without your word or `+yolo`, and the repo's own rules come first |
+
+Say "ahoy" at any time: the first time a board of what needs you, what landed, what runs and what waits; later a recap since your last message, then the open decisions one at a time. Say you are away and decisions are held until you are back.
 
 ## Example
 
 ```
 You:    /firstclaude  fix the flaky date test, and find out where we parse time zones
-Mate:   3 terminals reachable: api (idle), web (idle), docs (busy). How many crewmates?
-You:    2 -> api, web
-Mate:   ship "flaky-date-test" -> api, worktree ../shop-fc-flaky-date-test, branch fc/flaky-date-test
-        scout "timezone-parsing" -> web, report in .firstclaude/reports/timezone-parsing.md
+Mate:   Captain, 3 terminals reachable: api (idle), web (idle), docs (busy). Which ones?
+You:    api, web
+Mate:   Both answered. ship "flaky-date-test" -> api, scout "timezone-parsing" -> web. Watching.
         ...
-Mate:   api reported. I ran the test command 20 times: green. One commit on its branch.
-        web reported: time zones are parsed in 3 files, listed in the report. Merge the fix?
+Mate:   The date test is fixed: I ran it 20 times, green. One commit on fc/flaky-date-test.
+        Time zones are parsed in 3 files, listed in the report. Merge the fix?
 ```
 
 ## State on disk
@@ -50,9 +53,18 @@ Everything lives in `.firstclaude/` in your repo root, so a restarted first mate
 
 | Topic | Description |
 |---|---|
-| `.firstclaude/crew.md` | The crew, and per task: kind, crewmate, worktree, branch, state, time |
-| `.firstclaude/briefs/<slug>.md` | One brief per task; a crewmate knows nothing else |
-| `.firstclaude/reports/<slug>.md` | What a scout found; it recommends, it starts nothing |
+| `crew.md` | The crew (who opened each terminal, its session ID), the tasks with state and PR link, and each task's history |
+| `config.md` | Landing mode, yolo, branch prefix, base branch, merge method |
+| `decisions.md` | Every decision put to you, open until you answer it |
+| `away.md` | Exists only while you are away |
+| `briefs/<slug>.md` | One brief per task; a crewmate knows nothing else |
+| `reports/<slug>.md` | What a scout found; it recommends, it starts nothing |
+| `pids/<slug>.json` | The process record of a terminal the first mate opened |
+| `events.log`, `watch-state.json`, `watch.lock` | The watcher's event log, its memory across restarts, its lock |
+
+## Compared with firstmate
+
+firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 115 rows, 52 are done here (30 as before, 22 built in this round), 54 are not built yet, 4 cannot be built with these tools and 5 do not apply without tmux.
 
 ## Limits
 

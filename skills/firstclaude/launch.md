@@ -1,0 +1,90 @@
+# Launch: the first mate starts, stops and relaunches a crewmate
+
+Script: `scripts/fc_launch.py` (Python 3, standard library, one file). Run it from the repo root, so that `.firstclaude/` is the state folder; otherwise pass `--state <path to .firstclaude>`.
+
+Every subcommand prints one JSON line. Exit codes:
+
+| Code | Meaning |
+|---|---|
+| 0 | Done. For `status`, read the `state` field: `alive`, `gone` or `unknown`. |
+| 2 | Bad input: worktree or brief missing, bad slug, refused permission mode. |
+| 3 | No terminal could be opened. Nothing was launched. |
+| 4 | A terminal command ran, but the session never checked in. Launch unconfirmed. |
+| 5 | No pid record for this slug. |
+| 6 | Stop failed, or the record holds no pid to stop. |
+| 7 | The slug already has a live session, or is recorded with another worktree. |
+
+Only exit 0 with `"launched": true` is a launch. On any other result, say what the JSON line says. Never report a crewmate as started without it.
+
+## Two kinds of crewmate
+
+In step 1 the user chooses, per crew or per crewmate:
+
+- **Opened by the user.** A terminal the user already has open. You reach it with `SendMessage` and never start or stop it. This file does not apply to it.
+- **Launched by you.** A new visible terminal that you open with `spawn`. You may stop and relaunch it.
+
+Ask once: "Shall I open the crewmate terminals myself, or do you want to use terminals you have open?" Both can be mixed in one crew. Write the answer into the crew table as `launched` or `user` so a restart knows which rows you may stop. Never run `stop` on a terminal the user opened; it has no pid record, and the script refuses.
+
+## Start a crewmate
+
+1. The worktree exists (step 3) and the brief is written (step 4). `spawn` does not create either.
+2. Run:
+   ```
+   python <skill>/scripts/fc_launch.py spawn --worktree <abs worktree> --slug <slug> --brief <abs brief path>
+   ```
+   Optional: `--name <session name>` (default `fc-<slug>`).
+3. Read the JSON line. `"launched": true` with a `pid`: a terminal is open in the worktree and `claude` was started in it with a first prompt that says to read and follow the brief and to send "started".
+4. Set the task's row to `sent`. Set it to `working` when "started" arrives, as for any crewmate.
+5. No "started" after a few minutes: run `status`. `alive` means the session waits on something you cannot see, usually a prompt on its screen. Ask the user to look at the tab named `fc-<slug>`.
+6. Exit 3 or 4: tell the user, and offer the other way: the user opens a terminal in the worktree, and you send the brief with `SendMessage`.
+
+What `spawn` runs is `claude --name <name> "<prompt>"`. These flags were read from `claude --help`, version 2.1.339.
+
+## Permission mode
+
+The permission mode is the user's choice. `spawn` passes no permission flag by default, so the session starts in the mode the user's settings give it.
+
+- The user sets a standing default in Claude Code settings (`permissions.defaultMode` in `.claude/settings.json` or the user settings), or switches inside the session with Shift+Tab.
+- When the user names a mode for a launch, pass `--permission-mode <mode>`. Accepted: `manual`, `plan`, `acceptEdits`, `auto`. Pass it only on the user's word for that crew.
+- `bypassPermissions` and `dontAsk` are refused with exit 2. The script never passes a flag that skips permission prompts. Do not work around this with `--command`.
+- A permission prompt in a launched tab is answered there by the user, as in any crewmate terminal.
+
+## Finding the launched session
+
+- `status --slug <slug>` answers from the recorded pid: `alive`, `gone`, or `unknown` (no pid on record, or the check failed).
+- `ListAgents`: the session is started with `--name fc-<slug>`. Whether a launched session appears in `ListAgents` under that name is **unverified**. After a launch, call `ListAgents` and look for the name. If it is listed, use it as the crewmate's name and ref. If it is not, wait for its "started" message and take the sender from that.
+- The pid is the process, not the conversation. `alive` does not mean the crewmate is making progress. Read the worktree as in step 6.
+
+## Stop
+
+1. Stop only a crewmate you launched, and only when the task is taken back, dropped, landed, or about to be relaunched. Tell the user before you stop a session that is mid-task.
+2. Run `python <skill>/scripts/fc_launch.py stop --slug <slug>`. It asks nothing. It ends the session's process tree.
+3. `"stopped": true`: the session is gone. `"stopped": false` with `"state": "gone"`: it had already ended.
+4. Exit 5: there is no record; this is not a session you launched. Exit 6: the process is still there or no pid was recorded; ask the user to close that tab.
+5. Stopping ends the conversation, not the work. Commits and uncommitted files stay in the worktree. Never clean, reset or remove the worktree as part of a stop.
+
+## Relaunch
+
+Use it when a launched crewmate is gone, stuck, or confused past one nudge.
+
+1. First read the worktree: `git -C <worktree> log --oneline -5` and `git -C <worktree> status --short`. If the task is in fact done, go to the report check instead.
+2. Run `python <skill>/scripts/fc_launch.py relaunch --slug <slug>`. It stops the old session if it is alive, then starts a new one in the same worktree with the same brief. The first prompt adds: read `git log` and `git status` first, keep every commit and every uncommitted change, continue from there.
+3. The default is a fresh conversation. `--continue` adds `claude --continue`, which resumes the most recent conversation in that directory. Use it only when the old session ended by accident, not when it was confused. `--continue` together with a first prompt is **unverified** on this version.
+4. One task, one worktree. `relaunch` takes the worktree from the record. `spawn` with the same slug and a different worktree is refused with exit 7. Never create a second worktree to get around a stuck session.
+5. Uncommitted work in the worktree is kept. It belongs to the task, and the new session is told to continue from it.
+6. Keep the row's state; add the time. Three relaunches of one task without progress: stop, and take the question to the user.
+
+## State added to `.firstclaude/`
+
+`pids/<slug>.json`, one per launched crewmate, rewritten on every launch: `slug`, `worktree`, `brief`, `name`, `permission_mode`, `argv` (the claude command), `command` (an override, else null), `platform`, `terminal`, `terminal_command`, `requested`, `started`, `ended`, `pid`, `pid_token`, `child_pid`, `launches`, `relaunch`, `exit_code`, `stop_requested`, `error`.
+
+The terminal runs the script's own wrapper, not `claude` directly. The wrapper starts `claude` as its child and writes both pids into the record. `pid` is the wrapper, `child_pid` is the session. `pid_token` is the process start time; with it a reused pid number reads as `gone` and is never stopped.
+
+## Limits per platform
+
+- **Windows.** Windows Terminal (`wt.exe`, from PATH or `%LOCALAPPDATA%\Microsoft\WindowsApps`) as a new tab in the most recently used window, or a new window if none is open. Without it, a new console window. Verified on Windows 11 with a harmless command: tab opened, pid captured, `stop` ended the tree and the tab closed. Not verified with a real `claude` session.
+- **macOS.** Terminal.app through `osascript`. The first use asks the user to allow automation. After a stop the window may stay open, depending on the Terminal profile. Command construction is tested; a real launch is **unverified**.
+- **Linux.** The first found of `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xterm`, and only with `DISPLAY` or `WAYLAND_DISPLAY` set. Over SSH or in a container there is no terminal: exit 3. Command construction is tested; a real launch is **unverified**.
+- **All.** A folder Claude Code has not seen may show a trust question before the first prompt runs (**unverified** here). The user answers it in that tab. You cannot type or click in a launched terminal, and nothing interrupts a running turn; `stop` is the only control besides `SendMessage`.
+- `--command "<shell command>"` (or the environment variable `FC_LAUNCH_COMMAND`) runs that command in place of `claude`. It is for smoke tests of the terminal only.
+- Tests: `python <skill>/scripts/test_fc_launch.py`. Offline; opens no terminal and starts no Claude session.
