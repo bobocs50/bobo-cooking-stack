@@ -252,6 +252,54 @@ def main():
             check("damaged (%s): history refused with exit 4" % name, code == 4, data)
             check("damaged (%s): the file is byte for byte as before" % name, read(crew_path(bad)) == before)
 
+        # --- review 2: line breaks, look-alike separators, blank cells, encodings
+        r2 = repo_with(tmp, "r2-slug", FULL)
+        before = read(crew_path(r2))
+        code, data = run(r2, "add", "--slug", "evil\n", "--kind", "scout", "--crewmate", "api")
+        check("review 2 #1: a slug ending in a line break is refused with exit 2, file unchanged",
+              code == 2 and read(crew_path(r2)) == before, data)
+        code, data = run(r2, "state", "--slug", "old", "--to", "dropped", "--time", "2026-12-08 11:00\n", no_time=True)
+        check("review 2 #2: a --time ending in a line break is refused with exit 2, file unchanged",
+              code == 2 and read(crew_path(r2)) == before, data)
+
+        ff = repo_with(tmp, "r2-ff", FULL.replace("| reported | 2026-12-07 09:00 | |\n", "| reported | 2026-12-07 09:00 | |\x0c\n| two | ship | api | - | - | sent | 2026-12-07 09:00 | |\n"))
+        before = read(crew_path(ff))
+        code, data = run(ff, "add", "--slug", "two", "--kind", "ship", "--crewmate", "api")
+        check("review 2 #12: a form feed after a row does not end the table: the slug already there is refused (3)",
+              code == 3 and read(crew_path(ff)) == before, data)
+        ls = repo_with(tmp, "r2-ls", FULL.replace("| old | scout | api |", "| old | scout | a\u2028pi |"))
+        code, data = run(ls, "add", "--slug", "nu", "--kind", "ship", "--crewmate", "api")
+        text = read(crew_path(ls))
+        check("review 2 #12: a U+2028 inside a row is no line break: that row kept whole, the new row added",
+              code == 0 and "| old | scout | a\u2028pi | - | - | reported | 2026-12-07 09:00 | |\n" in text and "| nu | ship | api |" in text, repr((code, data)))
+
+        blank = repo_with(tmp, "r2-blank", FULL)
+        before = read(crew_path(blank))
+        code, data = run(blank, "set", "--slug", "old", "--crewmate", " ")
+        check("review 2 #11: set --crewmate ' ' is refused with exit 2, file unchanged",
+              code == 2 and read(crew_path(blank)) == before, data)
+        code, data = run(blank, "state", "--slug", "old", "--to", "sent", "--kind", "ship", "--worktree", " ", "--branch", " ")
+        check("review 2 #11: a promotion with blank --worktree and --branch is refused, file unchanged",
+              code in (2, 3) and read(crew_path(blank)) == before, data)
+        code, data = run(blank, "backlog-wait", "--item", "\u00b2", "--waits-on", "x")
+        check("review 2 #15: --item with a non-ASCII digit is refused with exit 3, no traceback",
+              code == 3 and "error" in data, data)
+
+        bom = repo_with(tmp, "r2-bom", "\ufeff# Tasks\n\n" + HEAD + "| old | scout | api | - | - | reported | 2026-12-07 09:00 | |\n")
+        code, data = run(bom, "add", "--slug", "nu", "--kind", "ship", "--crewmate", "api")
+        raw = open(crew_path(bom), "rb").read()
+        check("BOM: a crew.md opening with a BOM and # Tasks gets the row in that table, one Tasks heading",
+              code == 0 and raw.count(b"# Tasks") == 1 and b"| nu | ship | api |" in raw, repr((code, data, raw[:60])))
+        check("BOM: the BOM is kept on write", raw.startswith(b"\xef\xbb\xbf# Tasks"), repr(raw[:20]))
+        u16 = os.path.join(tmp, "r2-u16")
+        os.makedirs(os.path.join(u16, ".firstclaude"))
+        with open(crew_path(u16), "wb") as fh:
+            fh.write(FULL.encode("utf-16"))
+        before = open(crew_path(u16), "rb").read()
+        code, data = run(u16, "add", "--slug", "nu", "--kind", "ship", "--crewmate", "api")
+        check("encoding: a UTF-16 crew.md is refused with exit 4 and says so, file unchanged",
+              code == 4 and "UTF-16" in data.get("error", "") and open(crew_path(u16), "rb").read() == before, data)
+
         # --- no crew.md
         empty = os.path.join(tmp, "empty")
         os.makedirs(empty)

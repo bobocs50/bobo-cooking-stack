@@ -51,15 +51,18 @@ The file is <repo>/.firstclaude/crew.md and must exist: its "First mate:" line
 and its Crew table (in a repo of its own) are not this script's; it never
 touches them. Missing "# Tasks", "# Backlog" or "# History" sections are added
 in the shape of SKILL.md step 1.7, in that order. Every line it does not change
-is written back byte for byte, with its own line ending; a new line takes the
+is written back byte for byte, with its own line ending (lines end at a
+line feed only); a new line takes the
 file's ending (CRLF when the file has one, else LF). A heading ends a table.
 
 Exit codes:
   0  done
-  2  bad input: bad slug, kind, state, a cell with | or a line break in it
+  2  bad input: bad slug, kind, state or time (a trailing line break included), a cell
+     with | or a line break in it, an empty Crewmate, Worktree or Branch
   3  refused: a move the list above does not allow, a slug that is already there
      or is not, a Backlog item that is missing, ambiguous or still waits
-  4  crew.md is missing, cannot be read or written, or a table in it is damaged
+  4  crew.md is missing, cannot be read or written, is not UTF-8 (UTF-16 included;
+     a UTF-8 BOM is fine and kept), or a table in it is damaged
      (wrong columns, a row with another number of cells, a slug twice);
      nothing was changed
 
@@ -94,7 +97,10 @@ MOVES = {
     "dropped": (),
 }
 POINTER_STATES = ("landed", "dropped", "taken back")
-SAFE_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+SAFE_SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+TIME = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
+# Every pattern check is a fullmatch: re.match with $ also passes a value ending in a
+# line break, which then splits the row (review 2, findings 1 and 2).
 SECTIONS = ("tasks", "backlog", "history")
 
 
@@ -111,7 +117,7 @@ def config_dir():
 
 def now(given):
     if given:
-        if not re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$", given):
+        if not TIME.fullmatch(given):
             raise TaskError(EXIT_BAD_INPUT, "--time must be YYYY-MM-DD HH:MM, got %r" % given)
         return given
     return time.strftime("%Y-%m-%d %H:%M")
@@ -129,7 +135,7 @@ def cell(label, value):
 
 
 def check_slug(slug):
-    if not SAFE_SLUG.match(slug or ""):
+    if not SAFE_SLUG.fullmatch(slug or ""):
         raise TaskError(EXIT_BAD_INPUT, "not a slug: %r (letters, digits, . _ -, at most 64)" % slug)
     return slug
 
@@ -155,14 +161,29 @@ class CrewFile(object):
             raise TaskError(EXIT_FILE, "no %s: write its First mate line first (SKILL.md step 1.7)" % self.path)
         except OSError as error:
             raise TaskError(EXIT_FILE, "cannot read %s: %s" % (self.path, error))
+        if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+            raise TaskError(EXIT_FILE, "cannot read %s: it is UTF-16, not UTF-8; save it as UTF-8" % self.path)
         try:
             text = raw.decode("utf-8")
         except UnicodeDecodeError as error:
-            raise TaskError(EXIT_FILE, "cannot read %s: %s" % (self.path, error))
+            raise TaskError(EXIT_FILE, "cannot read %s: it is not UTF-8 (byte %d); save it as UTF-8" % (self.path, error.start))
+        # A UTF-8 BOM is no part of the first line; it is put back on write.
+        self.bom = text.startswith("\ufeff")
+        if self.bom:
+            text = text[1:]
+        # Lines end at \n only: str.splitlines would also break at a form feed,
+        # U+2028 and other separators inside a cell (review 2, finding 12).
         self.lines = []
-        for piece in text.splitlines(True):
-            body = piece.rstrip("\r\n")
-            self.lines.append([body, piece[len(body):]])
+        pieces = text.split("\n")
+        for number, piece in enumerate(pieces):
+            if number == len(pieces) - 1:
+                if piece:
+                    self.lines.append([piece, ""])
+                break
+            if piece.endswith("\r"):
+                self.lines.append([piece[:-1], "\r\n"])
+            else:
+                self.lines.append([piece, "\n"])
         self.eol = "\r\n" if "\r\n" in text else "\n"
 
     # -- structure
@@ -280,7 +301,7 @@ class CrewFile(object):
     def save(self):
         for name in SECTIONS:
             self.ensure_section(name)
-        data = "".join(text + ending for text, ending in self.lines)
+        data = ("\ufeff" if self.bom else "") + "".join(text + ending for text, ending in self.lines)
         tmp = "%s.%d.tmp" % (self.path, os.getpid())
         try:
             with open(tmp, "wb") as handle:
@@ -328,7 +349,7 @@ class CrewFile(object):
 
     def find_item(self, item):
         rows = self.backlog()
-        if item and item.isdigit():
+        if item and re.fullmatch(r"[0-9]+", item):
             number = int(item)
             if 1 <= number <= len(rows):
                 return rows[number - 1]
@@ -444,6 +465,9 @@ def change_cells(cells, crewmate, worktree, branch, pr):
         value = cell("--" + column, value)
         if value is None:
             continue
+        if not value and column != "pr":
+            # A Crewmate, Worktree or Branch cell is never blanked (review 2, finding 11).
+            raise TaskError(EXIT_BAD_INPUT, "--%s cannot be empty" % column)
         position = [c.lower() for c in TASK_COLUMNS].index(column)
         if cells[position] != value:
             cells[position] = value
