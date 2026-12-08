@@ -32,7 +32,7 @@ def run(stdin, home, config=None):
     if config:
         env["CLAUDE_CONFIG_DIR"] = config
     return subprocess.run(
-        [sys.executable, SCRIPT], input=stdin, env=env, capture_output=True, text=True
+        [sys.executable, SCRIPT], input=stdin, env=env, capture_output=True, text=True, encoding="utf-8"
     )
 
 
@@ -131,6 +131,34 @@ def main():
         else:
             print("skipped: git not found, branch case not run")
 
+
+        # the tokens beside the percentage, from the input only (docs: used_percentage is of the auto-compact window)
+        dot = "\u00b7"
+        for window, want, label in (
+            ({"used_percentage": 73, "total_input_tokens": 219000, "context_window_size": 1000000},
+             "ctx 73% to compact " + dot + " 219k of 1M", "both fields, percentage of the compact window: 'to compact' and the tokens"),
+            ({"used_percentage": 22, "total_input_tokens": 219000, "context_window_size": 1000000},
+             "ctx 22% " + dot + " 219k of 1M", "both fields, percentage of the full window: the tokens, no 'to compact'"),
+            ({"used_percentage": 8, "total_input_tokens": 15500, "context_window_size": 200000},
+             "ctx 8% " + dot + " 16k of 200k", "the docs' own example"),
+            ({"used_percentage": 73, "total_input_tokens": 219000}, "ctx 73%", "no window size: plain"),
+            ({"used_percentage": 73, "context_window_size": 1000000}, "ctx 73%", "no token count: plain"),
+            ({"used_percentage": 0, "total_input_tokens": 0, "context_window_size": 1000000}, "ctx 0%", "0 tokens before the first answer: plain"),
+            ({"used_percentage": 73, "total_input_tokens": -5, "context_window_size": 1000000}, "ctx 73%", "negative tokens: plain"),
+            ({"used_percentage": 73, "total_input_tokens": "219000", "context_window_size": 1000000}, "ctx 73%", "tokens as a string: plain"),
+            ({"used_percentage": 73, "total_input_tokens": True, "context_window_size": 1000000}, "ctx 73%", "tokens as a bool: plain"),
+            ({"used_percentage": 73, "total_input_tokens": 219000, "context_window_size": 0}, "ctx 73%", "window size 0: plain"),
+            ({"used_percentage": 73, "total_input_tokens": 219000.5, "context_window_size": 1000000}, "ctx 73%", "a fraction of a token: plain"),
+            ({"used_percentage": None, "total_input_tokens": 219000, "context_window_size": 1000000}, "ctx ?", "no percentage: ctx ? as before"),
+            ({"used_percentage": 92, "total_input_tokens": 276000, "context_window_size": 1000000},
+             "ctx 92% compacts by itself soon " + dot + " 276k of 1M", "90% and above: the suffix unchanged, right after the percentage"),
+            ({"used_percentage": 95}, "ctx 95% compacts by itself soon", "90% without tokens: exactly as before"),
+        ):
+            res = status(home, cwd=nogit, context_window=window)
+            expect(res.returncode == 0 and res.stdout.endswith("| " + want), "%s (got %r)" % (label, res.stdout))
+        res = run(json.dumps({"context_window": {"used_percentage": 73, "total_input_tokens": float("nan"), "context_window_size": 1000000}}).replace("NaN", "NaN"), home)
+        expect(res.returncode == 0 and res.stdout.endswith("| ctx 73%"), "NaN tokens: plain (got %r)" % res.stdout)
+
         res = status(home, session_id="id-api", cwd=os.path.join(tmp, "gone", "away"))
         expect(res.returncode == 0 and res.stdout == "api | Model X | away | ctx 12%", "a folder that does not exist: no branch, no error")
 
@@ -168,6 +196,13 @@ def main():
         status(fill_home, session_id="id-crew", cwd=nogit, context_window={"used_percentage": 80})
         again = json.load(open(fill_file, encoding="utf-8"))
         expect(again.get("used_percentage") == 80 and "marker" not in again, "fill: a new value is written")
+
+        status(fill_home, session_id="id-crew", cwd=nogit, context_window={"used_percentage": 81, "total_input_tokens": 243000, "context_window_size": 1000000})
+        again = json.load(open(fill_file, encoding="utf-8"))
+        expect(again.get("total_input_tokens") == 243000 and again.get("context_window_size") == 1000000, "fill: the token count and window size are recorded when present (got %r)" % again)
+        status(fill_home, session_id="id-crew", cwd=nogit, context_window={"used_percentage": 82})
+        again = json.load(open(fill_file, encoding="utf-8"))
+        expect(again.get("used_percentage") == 82 and "total_input_tokens" not in again and "context_window_size" not in again, "fill: without them, none are recorded (got %r)" % again)
 
         os.remove(fill_file)
         status(fill_home, session_id="id-unknown", cwd=nogit)
