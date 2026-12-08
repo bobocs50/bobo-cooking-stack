@@ -108,10 +108,11 @@ def main():
         for used, want in (
             (0, "ctx 0%"),
             (39.4, "ctx 39%"),
-            (40, "ctx 40% compact soon"),
-            (59, "ctx 59% compact soon"),
-            (60, "ctx 60% COMPACT NOW"),
-            (100, "ctx 100% COMPACT NOW"),
+            (40, "ctx 40%"),
+            (60, "ctx 60%"),
+            (89, "ctx 89%"),
+            (90, "ctx 90% compacts by itself soon"),
+            (100, "ctx 100% compacts by itself soon"),
             (None, "ctx ?"),
         ):
             res = status(home, cwd=nogit, context_window={"used_percentage": used})
@@ -142,7 +143,7 @@ def main():
         fill_file = os.path.join(fill_dir, "crew-a.json")
 
         res = status(fill_home, session_id="id-crew", cwd=nogit, context_window={"used_percentage": 73.5})
-        expect(res.returncode == 0 and res.stdout == "crew-a | Model X | shop | ctx 74% COMPACT NOW", "fill: the line is unchanged (got %r)" % res.stdout)
+        expect(res.returncode == 0 and res.stdout == "crew-a | Model X | shop | ctx 74%", "fill: the line is unchanged (got %r)" % res.stdout)
         record = json.load(open(fill_file, encoding="utf-8")) if os.path.isfile(fill_file) else {}
         expect(
             record.get("name") == "crew-a" and record.get("session_id") == "id-crew" and record.get("used_percentage") == 73.5

@@ -1,7 +1,10 @@
 """Claude Code status line: session name, model, folder, branch and context fill.
 
 Reads the status-line JSON on stdin and prints one line, for example
-"api | Opus | shop | main | ctx 50% compact soon". The name is the one other sessions
+"api | Opus | shop | main | ctx 50%". The fill is a plain "ctx N%" at every level:
+no advice and no capitals, because nobody has to act on it. Claude Code compacts
+a session by itself near the full window; from 90% the line adds "compacts by
+itself soon". The name is the one other sessions
 see; it is found by matching session_id against the "sessionId" field of the *.json
 files in <config dir>/sessions, an undocumented location: if it moves, the line is
 printed without the name. The documented field session_name is the fallback.
@@ -23,8 +26,7 @@ import subprocess
 import sys
 import tempfile
 
-SOON = 40
-NOW = 60
+NEAR_FULL = 90
 SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 
 
@@ -77,9 +79,9 @@ def context_text(data):
         used = int(round(float(data["context_window"]["used_percentage"])))
     except Exception:
         return "ctx ?"
-    if used < SOON:
+    if used < NEAR_FULL:
         return "ctx %d%%" % used
-    return "ctx %d%% %s" % (used, "compact soon" if used < NOW else "COMPACT NOW")
+    return "ctx %d%% compacts by itself soon" % used
 
 
 def used_percentage(data):
