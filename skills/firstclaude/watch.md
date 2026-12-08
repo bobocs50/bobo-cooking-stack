@@ -35,15 +35,21 @@ A wake-up says that something happened, not what is true now. Read the worktree 
 |---|---|---|---|
 | `report` | A report file appeared or was rewritten (its modification time changed), or a new commit is on the task branch. | `old_commit`, `new_commit`, `report_file` | Read the diff `old_commit..new_commit` (a scout: read the report file). Run the brief's proving command yourself. If it holds and the crewmate's report has arrived, set the row to `reported`. If the commit is an intermediate one, leave the row and restart the watcher. If the proof fails, send the failing output to the same crewmate. |
 | `stalled` | A `working` task changed nothing for `--stall` minutes. | `minutes_quiet`, `repeat`, `head`, `dirty_files` | Read the worktree. `repeat` 1: send one nudge with `SendMessage` ("Any blocker on <slug>? Reply with a question or your report."). `repeat` 2 or more: do not nudge again. Tell the user to look at that terminal; a permission prompt waiting for a click is the usual cause. |
-| `gone` | The recorded pid is dead, there is no report file, and `fc_launch.py stop` did not end it (no `stop_requested` in the record). | `pid`, `minutes_quiet`, `ended`, `exit_code` (both null: the wrapper itself was killed, for example its terminal was closed) | Read the worktree; commits and uncommitted files are still there. Offer the user a relaunch in the same worktree with the same brief (see `launch.md`), or taking the task back, or dropping it. Never create a second worktree for the task. |
+| `gone` | The recorded pid is dead, there is no report file, and `fc_launch.py stop` did not end it (no `stop_requested` in the record; a failed stop clears it). | `pid`, `minutes_quiet`, `ended`, `exit_code` (both null: the wrapper itself was killed, for example its terminal was closed) | Read the worktree; commits and uncommitted files are still there. Offer the user a relaunch in the same worktree with the same brief (see `launch.md`), or taking the task back, or dropping it. Never create a second worktree for the task. |
 | `never-started` | A `sent` task changed nothing for `--start-grace` minutes. | `minutes_quiet`, `repeat` | `repeat` 1: check `ListAgents`, then resend the dispatch line once. `repeat` 2: do not resend. Tell the user that terminal has not picked the task up. |
 | `pr` | The pull request of a `reported` row was merged or closed. | `url`, `state` (`MERGED` or `CLOSED`) | `MERGED`: follow [landing.md](landing.md) step 8, "After landing". `CLOSED`: a decision for the user as [landing.md](landing.md) step 5.9 says (redo, reopen or drop, with its `decisions.md` row); clean nothing up before the answer. Each URL fires once per state. |
 | `no-tasks` | No task is `sent` or `working`, and no `reported` row has a pull request URL. | none | Do not restart the watcher. Go on to landing or report to the user. |
 | `timeout` | `--max-minutes` passed with nothing to report. | `minutes_watched` | Restart the watcher. Say nothing to the user. |
 
-A report fires again only when a new commit lands on the task branch or the report file is rewritten, so a task sent back for a fix can report again. A report file counts once it has been unchanged for 2 seconds, so a file still being written does not fire twice.
+A report fires again only when a new commit lands on the task branch or the report file is rewritten, so a task sent back for a fix can report again. A report file counts once it has been unchanged for the settle window, and after a report file fired, a rewrite fires again at most once per settle window. The window is 2 seconds or one `--interval`, whichever is longer (30 seconds by default). A crewmate that writes its report and then edits it within the window wakes you once; an edit after the window wakes you a second time.
+
+After a deliberate `fc_launch.py stop` or a dead pid, the task fires no `stalled` and no `never-started` for that pid and that crewmate. When the row is `sent` or `working` again with a new pid in its record (a relaunch) or another name in its Crewmate cell, it is watched again as usual.
 
 `stalled` and `never-started` fire once per quiet stretch and then again only after another full limit without change, with `repeat` one higher. Any change in the task resets the count.
+
+While `.firstclaude/away.md` exists, every "offer", "tell" and "ask" in this table becomes a held row in `decisions.md` ([ahoy.md](ahoy.md) steps 6.3 and 6.4); nothing is asked. When you do ask the user, the question gets its `decisions.md` row first ([SKILL.md](SKILL.md) step 6.6).
+
+An open pull request keeps the watcher alive: with only `reported` rows waiting on a pull request, it still ends with `timeout` every `--max-minutes`, so each open pull request costs one silent wake-up and restart per `--max-minutes` (two hours by default). While only pull requests are open, you may start the watcher with a larger `--max-minutes`, for example `600`.
 
 A message from a crewmate also wakes you while the watcher is still running. Handle the message. Do not start a second watcher; if you try, the lock refuses it.
 
@@ -58,7 +64,8 @@ A message from a crewmate also wakes you while the watcher is still running. Han
 All under `.firstclaude/` in the repo:
 
 - `events.log`: every event as one JSON line, appended, with `time` in local time as `YYYY-MM-DD HH:MM:SS`. Never truncated by the watcher.
-- `watch-state.json`: the last sample per task, when it last changed, and what was already reported. Because of it a restarted watcher does not fire the same commit, report file or dead pid twice, and quiet minutes keep counting across restarts. Do not edit it. Deleting it is safe: the next watcher reports commits that are ahead of the branch point once more.
+- `watch-state.json`: the last sample per task, when it last changed, and what was already reported. Because of it a restarted watcher does not fire the same commit, report file or dead pid twice, and quiet minutes keep counting across restarts. Do not edit it. Deleting it is safe: the next watcher reports commits that are ahead of the branch point once more. A damaged entry (a task's, or a pull request's under `_pr`) is reset for that slug with a `state-reset` line in `events.log`; the watcher does not crash on it, and that task's quiet clock starts again.
+- Known limits. The event is written to `events.log` before `watch-state.json` is saved, so a watcher killed between the two fires that event once more on the next start; handle it as a repeat. A pull request closed, reopened and closed again fires `CLOSED` only the first time, so a reopened pull request is checked by hand. On a file system without hard links the lock file is created empty and then written, and a second watcher may in that moment read it as damaged; between a watcher's last read of a stale lock and its removal, another watcher may have replaced it, and the fresh lock is then removed. Both need two watchers starting within the same second; the loser exits `5` at its next sample.
 - `watch.lock`: the running watcher's pid. Removed on exit. A lock whose pid is dead, or that was not touched for five sample intervals (at least 2 minutes), is stale and the next watcher replaces it. The lock is created whole in one step. If two watchers start at the same moment over a stale lock, both can run for up to one interval; the one that lost the lock then exits `5` and fires nothing.
 
 The watcher reads the Tasks table of `crew.md` (the table under the heading `# Tasks`) by its header, case ignored: `Task` (the slug), `Kind`, `Crewmate`, `Worktree`, `Branch`, `State` and `PR`. A column it does not know, such as `Time`, is ignored; the order of the columns does not matter.
@@ -70,7 +77,7 @@ The watcher is a child of your session's background shell. Whether it dies with 
 A restarted first mate does this, in this order:
 
 1. Start the watcher with `--takeover` added to the command in step 1, in the background. If an old watcher survived, it exits with code `5` and fires nothing; nobody was listening to it. If none survived, the flag changes nothing.
-2. Read `.firstclaude/events.log` from the last line you can account for (the Time cells in `crew.md` tell you when you last acted). Every later event was missed: handle it by the table above.
+2. Read `.firstclaude/events.log` as [SKILL.md](SKILL.md) step 8.2 says: take the newest History time as `YYYY-MM-DD HH:MM:00` and read every log line at or after it. Every such event may have been missed: handle it by the table above.
 3. Continue with the restart step in `SKILL.md`.
 
 Start the watcher first and read the log second. In the other order an old watcher could log an event between the two steps, and the new watcher would not repeat it.
@@ -91,4 +98,4 @@ The user adds this to `.claude/settings.local.json` in the repo (or merges it in
 }
 ```
 
-`--guard` looks for `.firstclaude/crew.md` in `--repo` or a folder above it. With open tasks and no live watcher it prints `{"systemMessage": "..."}` naming the tasks and exits `0`. In every other case it prints nothing. It only warns: it never blocks the turn and never starts a watcher itself. When you see the warning, start the watcher (step 1).
+`--guard` looks for `.firstclaude/crew.md` in `--repo` or a folder above it. With open tasks (`sent`, `working`, or a `reported` row with a pull request URL) and no live watcher it prints `{"systemMessage": "..."}` naming the tasks and exits `0`. In every other case it prints nothing. It only warns: it never blocks the turn and never starts a watcher itself. When you see the warning, start the watcher (step 1).

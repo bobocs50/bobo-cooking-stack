@@ -7,9 +7,9 @@ Every subcommand prints one JSON line. Exit codes:
 | Code | Meaning |
 |---|---|
 | 0 | Done. For `status`, read the `state` field: `alive`, `gone` or `unknown`. |
-| 2 | Bad input: worktree or brief missing, bad slug, refused permission mode. |
+| 2 | Bad input or refused: worktree or brief missing, bad slug or session name, refused permission mode, refused command (see Permission mode). Nothing was launched. |
 | 3 | No terminal could be opened. Nothing was launched. |
-| 4 | A terminal command ran, but the session never checked in. Launch unconfirmed. |
+| 4 | A terminal command ran, but the session never checked in, or it ended within 2 seconds of checking in. Launch unconfirmed. |
 | 5 | No pid record for this slug. |
 | 6 | Stop failed, or the record holds no pid to stop. |
 | 7 | The slug already has a live session, or is recorded with another worktree. |
@@ -21,9 +21,9 @@ Only exit 0 with `"launched": true` is a launch. On any other result, say what t
 In step 1 the user chooses, per crew or per crewmate:
 
 - **Opened by the user.** A terminal the user already has open. You reach it with `SendMessage` and never start or stop it. This file does not apply to it.
-- **Launched by you.** A new visible terminal that you open with `spawn`. You may stop and relaunch it.
+- **Launched by you.** A new visible terminal that you open with `spawn`. You may stop and relaunch it. A launched terminal serves one task. A fix for that task goes back to it while it is alive; a new task never goes to it, it gets a fresh spawn. Tasks done is `-` in a launched crewmate's Crew row; the /clear ask of SKILL.md step 5.2 is for user-opened terminals only.
 
-Ask once: "Shall I open the crewmate terminals myself, or do you want to use terminals you have open?" Both can be mixed in one crew. Ask also how many you may open; that cap is the line `Launch up to <N>` under the Crew table ([SKILL.md](SKILL.md) step 1.5). A launched crewmate's row gets `launched` in the Opened column of the Crew table in `crew.md` when its "started" arrives (`user` for one the user opened), so a restart knows which rows you may stop. Never run `stop` on a terminal the user opened; it has no pid record, and the script refuses.
+The user's own terminals are the normal way. Ask second, as an option, whether you may also open terminals yourself and how many at once ([SKILL.md](SKILL.md) step 1.5). That cap is the line `Launch up to <N>` under the Crew table. A launched crewmate's row gets `launched` in the Opened column of the Crew table in `crew.md` when its "started" arrives (`user` for one the user opened), so a restart knows which rows you may stop. Never run `stop` on a terminal the user opened; it has no pid record, and the script refuses.
 
 ## Start a crewmate
 
@@ -32,9 +32,9 @@ Ask once: "Shall I open the crewmate terminals myself, or do you want to use ter
    ```
    python <skill>/scripts/fc_launch.py spawn --worktree <abs worktree> --slug <slug> --brief <abs brief path>
    ```
-   Optional: `--name <session name>` (default `fc-<slug>`).
-3. Read the JSON line. `"launched": true` with a `pid`: a terminal is open in the worktree and `claude` was started in it with a first prompt that says to read and follow the brief and to send "started".
-4. Set the task's row to `sent`. Set it to `working` when "started" arrives, as for any crewmate.
+   Optional: `--name <session name>` (default `fc-<slug>`). The name follows the slug's rule: letters, digits, `.`, `_`, `-`, at most 64, not starting with `-`; any other is refused with exit 2.
+3. Read the JSON line. `"launched": true` with a `pid`: a terminal is open in the worktree and `claude` was started in it and was still running 2 seconds after it checked in. A session that ends at once (a refused flag, a bad mode) gives exit 4 with a first prompt that says to read and follow the brief and to send "started".
+4. Set the task's row to `sent`. Set it to `working` when "started" arrives, as for any crewmate. Write the pointer `~/.claude/firstclaude/crew/<name>.json` for the launched session, keyed by its `--name` (default `fc-<slug>`), as for any crewmate ([compaction.md](compaction.md)). Claude Code passes that name to the after-compaction hook as `session_title`.
 5. No "started": the `never-started` row of the event table in [watch.md](watch.md) is the one answer (resend once, then tell the user). For a launched crewmate, run `status` first, as the check before the resend: `alive` usually means a prompt waits on its screen, in the tab named `fc-<slug>`.
 6. Exit 3 or 4: tell the user, and offer the other way: the user opens a terminal in the worktree, and you send the brief with `SendMessage`.
 
@@ -47,8 +47,18 @@ The permission mode is the user's choice. `spawn` passes no permission flag by d
 - The user sets a standing default in Claude Code settings (`permissions.defaultMode` in `.claude/settings.json` or the user settings), or switches inside the session with Shift+Tab.
 - When the user names a mode for a launch, pass `--permission-mode <mode>`. Accepted: `manual`, `plan`, `acceptEdits`, `auto`. Pass it only on the user's word for that crew.
 - `auto` is accepted because it is only ever the user's explicit choice for a launch, never the default.
-- `bypassPermissions` and `dontAsk` are refused with exit 2. The script never passes a flag that skips permission prompts.
-- A `--command` override is refused with exit 2, and nothing is launched, if it contains `--dangerously-skip-permissions`, `--allow-dangerously-skip-permissions`, `bypassPermissions`, `dontAsk`, `--allowedTools`/`--allowed-tools` or `--permission-prompt-tool`.
+- `bypassPermissions` and `dontAsk` are refused with exit 2.
+
+What the refusal is for: it stops you, the first mate, from launching through this script a crewmate that approves its own actions, by accident or through a crafted argument. It is not a sandbox against someone who can already run any command on this machine.
+
+How it holds:
+
+- No shell ever runs. A `--command` override (or `FC_LAUNCH_COMMAND`) is split into an argument list the way a POSIX shell splits words (on Windows a backslash is kept as it is) and started directly.
+- The program must be one of: `claude`; Python (`python`, `python3`, `py`, `pythonw`, or the interpreter running the script); `cmd /c echo ...` for smoke tests. Anything else, such as a `.bat`, `.sh` or `.ps1` file, `pwsh`, `node` or `sh`, is refused.
+- No argument may hold `|`, `&`, `<`, `>`, `^`, `%`, `$` or a backtick, because only a shell would read them.
+- For `claude`, only what the launcher builds itself is allowed: `--name` with a valid name, `--permission-mode` with `manual`, `plan`, `acceptEdits` or `auto`, `--continue`, and the prompt as the last argument. Every other flag is refused, so a flag a later Claude Code version adds is refused too.
+- For Python and `cmd /c echo`, an argument that holds a permission-skipping word (`dangerously-skip-permissions`, `bypassPermissions`, `dontAsk`, `allowedTools`, `allowed-tools`, `permission-prompt-tool`, `permission-prompts`, case, quotes and carets ignored) is refused.
+- The wrapper in the new terminal runs every check again on the record it reads, right before it starts anything. On a refusal it writes the error into the record, starts nothing and exits 2, and `spawn` reports exit 4 with that error.
 - A permission prompt in a launched tab is answered there by the user, as in any crewmate terminal.
 
 ## Finding the launched session
@@ -59,10 +69,10 @@ The permission mode is the user's choice. `spawn` passes no permission flag by d
 
 ## Stop
 
-1. Stop only a crewmate you launched, and only when the task is taken back, dropped, landed, or about to be relaunched. Tell the user before you stop a session that is mid-task.
+1. Stop only a crewmate you launched. Close it when its task ends: landed, dropped or taken back (a scout: reported), or before a relaunch. Set the row's state first ([SKILL.md](SKILL.md) step 6.8). Delete the pointer when the task ends, before `stop` ([SKILL.md](SKILL.md) step 6.8). A relaunch keeps it, because the name, task and brief stay the same. Tell the user before you stop a session that is mid-task.
 2. Run `python <skill>/scripts/fc_launch.py stop --slug <slug>`. It asks nothing. It ends the session's process tree.
 3. `"stopped": true`: the session is gone. `"stopped": false` with `"state": "gone"`: it had already ended.
-4. Exit 5: there is no record; this is not a session you launched. Exit 6: the process is still there or no pid was recorded; ask the user to close that tab.
+4. Exit 5: there is no record; this is not a session you launched. Exit 6: the process is still there or no pid was recorded; ask the user to close that tab. A failed stop clears `stop_requested` and writes `stop_failed`, so if the session dies later the watcher still fires `gone`.
 5. Stopping ends the conversation, not the work. Commits and uncommitted files stay in the worktree. Never clean, reset or remove the worktree as part of a stop.
 
 ## Relaunch
@@ -78,7 +88,7 @@ Relaunch only after the user chose it (the `gone` row of [watch.md](watch.md)); 
 
 ## State added to `.firstclaude/`
 
-`pids/<slug>.json`, one per launched crewmate, rewritten on every launch: `slug`, `worktree`, `brief`, `name`, `permission_mode`, `argv` (the claude command), `command` (an override, else null), `platform`, `terminal`, `terminal_command`, `requested`, `started`, `ended`, `pid`, `pid_token`, `child_pid`, `launches`, `relaunch`, `exit_code`, `stop_requested`, `stopped_by`, `error`.
+`pids/<slug>.json`, one per launched crewmate, rewritten on every launch: `slug`, `worktree`, `brief`, `name`, `permission_mode`, `argv` (the claude command), `command` (an override, else null), `platform`, `terminal`, `terminal_command`, `requested`, `started`, `ended`, `pid`, `pid_token`, `child_pid`, `launches`, `relaunch`, `exit_code`, `stop_requested`, `stop_failed`, `stopped_by`, `error`.
 
 The terminal runs the script's own wrapper, not `claude` directly. The wrapper starts `claude` as its child and writes both pids into the record. `pid` is the wrapper, `child_pid` is the session. `pid_token` is the process start time; with it a reused pid number reads as `gone` and is never stopped.
 
@@ -88,5 +98,5 @@ The terminal runs the script's own wrapper, not `claude` directly. The wrapper s
 - **macOS.** Terminal.app through `osascript`. The first use asks the user to allow automation. After a stop the window may stay open, depending on the Terminal profile. Command construction is tested; a real launch is **unverified**.
 - **Linux.** The first found of `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xterm`, and only with `DISPLAY` or `WAYLAND_DISPLAY` set. Over SSH or in a container there is no terminal: exit 3. Command construction is tested; a real launch is **unverified**.
 - **All.** A folder Claude Code has not seen may show a trust question before the first prompt runs (**unverified** here). The user answers it in that tab. You cannot type or click in a launched terminal, and nothing interrupts a running turn; `stop` is the only control besides `SendMessage`.
-- `--command "<shell command>"` (or the environment variable `FC_LAUNCH_COMMAND`) runs that command in place of `claude`. It exists for tests and for other harnesses, and it is refused if it holds a permission-skipping flag (see Permission mode).
+- `--command "<command>"` (or the environment variable `FC_LAUNCH_COMMAND`) runs that command in place of the built `claude` command, without a shell. It exists for tests and smoke tests; what it may hold is in Permission mode. A smoke test that opens a real tab: `--command "cmd /c echo hello"` on Windows, or a Python one-liner such as `--command "python -c \"import time; time.sleep(30)\""`.
 - Tests: `python <skill>/scripts/test_fc_launch.py`. Offline; opens no terminal and starts no Claude session.
