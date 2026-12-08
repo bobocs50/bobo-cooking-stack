@@ -20,7 +20,7 @@ Read `.firstclaude/crew.md`. If it is missing, or its crew table is empty and it
 
 ## Coming back
 
-The user's next real message ends away mode, whatever it says: run [ahoy.md](../firstclaude/ahoy.md) step 1.2, which gives the recap from the time in `away.md` and then the held decisions. Then answer the message itself.
+The user's next real message ends away mode, whatever it says: run [ahoy.md](../firstclaude/ahoy.md) step 1.2. It notes the time in `away.md`, deletes the file, then gives the recap from that time and walks the held decisions. Then answer the message itself.
 
 ## What it never does
 

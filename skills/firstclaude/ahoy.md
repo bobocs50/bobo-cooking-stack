@@ -9,7 +9,7 @@ A real user message is one the user typed. A crewmate's message, a background co
 ## Step 1: Which ahoy is this
 
 1. Check that `ListAgents` and `SendMessage` are available, as SKILL.md says before its step 1. If not, say so and stop.
-2. If `.firstclaude/away.md` exists, the user is back. Do step 3 (recap) with the time in that file as the starting point, then step 4, then delete `away.md`.
+2. If `.firstclaude/away.md` exists, the user is back. Note the time in it, then delete `away.md` first, so that step 4 may ask again. Then do step 3 (recap) with that time as the starting point, then step 4.
 3. If `.firstclaude/crew.md` does not exist, or its Crew table is empty and its `Launch up to` line is missing or `0`: say in one line that there is no crew yet and continue with step 1 of SKILL.md (choose the crew). No board, no recap.
 4. If you can see the whole session and it holds no earlier real user message, do step 2 (board), then step 4.
 5. If the session was compacted, you cannot know whether an earlier message existed. Do not guess: do step 2 (board), say in one line that the earlier part of the session is no longer visible, then step 4. The board is right in both cases because it is read from disk.
@@ -23,7 +23,7 @@ The board is a full picture of now, never a list of changes since some earlier b
 2. Call `ListAgents`, then judge each crewmate by how it was opened (the Opened column), as in step 8.4 of SKILL.md:
    - Opened is `user`: not listed means gone. Set its open tasks to `orphaned`.
    - Opened is `launched`: run `python <skill>/scripts/fc_launch.py status --slug <slug>` for each of its open tasks. Only `gone` sets the task to `orphaned`. `alive` leaves it as it is, listed or not. `unknown` leaves it as it is and is shown on the board as "state unknown"; if `.firstclaude/pids/<slug>.json` holds an `error` and no `pid`, the launch failed: show "launch failed: <error>" instead.
-3. For each task that is not `landed` or `dropped` and has a worktree: `git -C <worktree> log --oneline -5` and `git -C <worktree> status --short`.
+3. For each task that is not `landed` or `dropped` and has a worktree: `git -C "<worktree>" log --oneline -5` and `git -C "<worktree>" status --short`.
 4. For each task with a URL in its PR cell: `gh pr view <url> --json state,mergedAt,mergeStateStatus,url` and `gh pr checks <url>`. Exit 0: every reported check passed. Exit 8: still running. Anything else: a check failed or there are none; read the output. A pull request is "ready to merge" on the board only by the rule in [landing.md](landing.md) step 6.2. If `state` is `MERGED` and the row is not `landed` yet, say so on the board; landing.md step 8 is done after the board, not during it.
 5. Read the last 50 lines of `.firstclaude/events.log` if it exists (`tail -n 50`). It holds watcher events only, and it shows what happened, not what is true now. Points 2 to 4 do.
 6. Show the board in exactly this shape. Every section is always there; an empty one gets its one sentence.
@@ -58,7 +58,7 @@ Crew: <name> (busy), <name> (idle: <why it has no task>), <name> (not reachable)
    4. `events.log`, for watcher events only (`report`, `stalled`, `gone`, `never-started`, `pr`). Its times carry seconds (`YYYY-MM-DD HH:MM:SS`). A `pr` line says that GitHub showed a pull request merged or closed; it never says that a task landed or that anything was decided.
 3. Do not call `ListAgents`, `git` or `gh` for the recap. It reports what happened, up to the last thing recorded, and does not guess beyond it.
 4. The starting point in the files. You cannot see the clock time of a user message, so do not compare times with it. Use instead:
-   - after away mode: the time written in `away.md`;
+   - after away mode: the time you noted from `away.md` before you deleted it (step 1.2);
    - otherwise: every History line, decision row and log line that you did not already report to the user in a visible earlier turn of this session. What you can see yourself having reported is before the boundary; the rest is after it.
 5. Say, in this order and only where something happened: what was finished, what landed, what failed, which decisions the first mate made itself, which new decisions wait for the user, what is still running.
 6. Use outcome language: "the export now writes one file per month, the tests pass", not "the crewmate sent its report". Keep every pull request URL in full.
@@ -119,7 +119,7 @@ Firstmate's away mode changes two things only, and both carry over: how the user
 3. While `away.md` exists: keep supervising as in step 6 of SKILL.md. Never call `AskUserQuestion` and never end a turn on a question.
 4. A decision for the user comes up: if the words in `away.md` already answer it plainly, apply that answer and record the row as `answered` with those words. Otherwise write it as `held` and go on with every task that does not depend on it. A task that depends on it waits. Two things are never applied from the away words and are always `held`: a merge (point 5), and the offer for a dead launched crewmate (relaunch, hand over or drop; SKILL.md step 6.3). The first mate does not relaunch on its own.
 5. Landing rules do not loosen, and point 4 never overrides this one. While `away.md` exists, nothing is merged without `yolo: on` in `config.md`, neither a local merge nor a pull request, even when the away words say "merge it". With `yolo: on`, [landing.md](landing.md) steps 4 and 6 apply as always. A permission prompt in a crewmate's terminal still waits for the user.
-6. The user's next real message ends away mode: run step 1, point 2. Held decisions become `open` as they are shown.
+6. The user's next real message ends away mode: run step 1, point 2, which deletes `away.md` before the decision walk. Held decisions become `open` as they are shown.
 
 Firstmate's quiet mode needs nothing here: the first mate already stays silent while it waits (step 6.1 of SKILL.md).
 
