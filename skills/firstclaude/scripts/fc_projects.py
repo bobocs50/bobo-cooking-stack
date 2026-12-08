@@ -20,17 +20,24 @@ its own <path>/.firstclaude/ folder with its landing mode and its tasks. This
 script only reads the projects (is the folder there, does it hold a .git, does
 its crew.md list open tasks); it never writes into one and runs no git.
 
-find follows one rule: go on with one confident match, ask when two or none fit.
-  1. A project whose name is the query, or stands in the query as a word of its
-     own ("the flag in tally" names tally), is a match by "name". Two or more
-     such names: ask.
-  2. Otherwise a project whose name or folder name begins with a query word of
-     three or more letters, or the other way round ("tal" or "tally-cli" for
-     tally), is a match by "partial" when it is the only one. Two or more: ask.
-     Everyday words (the, add, fix, for, ...) are not used for this.
-  3. Otherwise projects whose description shares a word of four or more letters
-     with the query are offered as candidates, never chosen: ask.
-  4. Nothing fits: ask, with every project as a candidate.
+find follows one rule: a project is chosen only when the request names it, and
+only one (review 2, #26).
+  1. A project is named when its name stands in the request as a whole word, in
+     any letter case (a word ends at anything but a letter, a digit, - or _:
+     "application" never names app, "tally-cli" never names tally), "how":
+     "name"; or when its name or folder name is a folder in a path in the
+     request (C:/work/tally/src), "how": "path". Exactly one project named: the
+     match, exit 0. Two or more: ask, those offered.
+  2. A name of letters only ("tally", "app", "notes") may be an everyday word, so
+     a match by it is marked "guess": true, and the first mate confirms it with
+     the user, unless the request also names the project plainly: the request is
+     the name alone, a path holds it, or it reads "in <name>" or "the <name>
+     repo" (or project, repository). A name with a digit, a dash, a dot or an
+     underscore ("shop-web") is no everyday word: "guess": false.
+  3. No project named: ask. Offered are the projects whose name a word of the
+     request contains or begins ("shop" for shop-api and shop-web, "application"
+     for app), else those whose description shares a word of four or more letters
+     with the request, else every project. Never chosen.
 
 Every subcommand but path prints one JSON line; path prints the bare path, for
 use as --repo "$(python fc_projects.py path <name>)".
@@ -78,6 +85,8 @@ NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 LINE_RE = re.compile(r"^-\s+(\S+)\s+(?:\[[^\]]*\]\s+)?`([^`]+)`(?:\s+-\s+(.*?))?(?:\s+\(added\s+([0-9-]+)\))?\s*$")
 WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 CLOSED_STATES = ("landed", "dropped")
+# A name of letters only may be an everyday word ("tally", "app"): a match by it is a guess.
+EVERYDAY_NAME_RE = re.compile(r"[a-z]+")
 # Words of a request that say nothing about which project is meant.
 COMMON_WORDS = frozenset("the and for add fix new with from that this into make please can you our use get set put run all not out now how why what where when its".split())
 HEADER = "# Projects\n\nOne line per project the first mate works for. Written by fc_projects.py; the paths are the user's own checkouts.\n\n"
@@ -296,6 +305,22 @@ def words(text):
     return [w.lower().strip("._-") for w in WORD_RE.findall(text or "")]
 
 
+def whole_word(name):
+    """A pattern for name standing alone: no letter, digit, - or _ right before or after it."""
+    return r"(?<![\w-])" + re.escape(name) + r"(?![\w-])"
+
+
+def path_folders(text):
+    """The folder names of every path in text (a word holding / or \\), lower case."""
+    folders = set()
+    for token in text.split():
+        if "/" in token or "\\" in token:
+            for part in re.split(r"[\\/]+", token.strip("\"'`()<>,;")):
+                if part:
+                    folders.add(part.lower())
+    return folders
+
+
 def find(query, projects=None):
     """(record, exit code): one match, or the candidates to ask the user about."""
     projects = read_projects() if projects is None else projects
@@ -307,26 +332,34 @@ def find(query, projects=None):
         record.update({"ask": True, "why": "no project is registered"})
         return record, EXIT_ASK
 
-    whole = query.strip().lower()
-    named = [p for p in projects if p["name"].lower() == whole or p["name"].lower().strip("._-") in asked]
+    text = query.strip().lower()
+    folders = path_folders(text)
+    named = []
+    for project in projects:
+        name = project["name"].lower()
+        folder = os.path.basename(os.path.normpath(project["path"])).lower()
+        if name in folders or folder in folders:
+            named.append((project, "path", False))
+        elif re.search(whole_word(name), text):
+            plain = text == name or re.search(r"(?<![\w-])in\s+" + re.escape(name) + r"(?![\w-])", text) or re.search(
+                r"(?<![\w-])the\s+" + re.escape(name) + r"\s+(?:repo|repository|project)(?![\w-])", text)
+            named.append((project, "name", not plain and EVERYDAY_NAME_RE.fullmatch(name) is not None))
     if len(named) == 1:
-        record.update({"match": describe(named[0]), "how": "name"})
+        project, how, guess = named[0]
+        record.update({"match": describe(project), "how": how, "guess": guess})
         return record, EXIT_OK
     if len(named) > 1:
-        record.update({"ask": True, "why": "the request names more than one project", "candidates": [describe(p) for p in named]})
+        record.update({"ask": True, "why": "the request names more than one project", "candidates": [describe(p) for p, _, _ in named]})
         return record, EXIT_ASK
 
     long_words = [w for w in asked if len(w) >= 3 and w not in COMMON_WORDS]
-    partial = []
+    inside = []
     for project in projects:
         labels = [project["name"].lower(), os.path.basename(os.path.normpath(project["path"])).lower()]
-        if any(label.startswith(w) or (len(label) >= 3 and w.startswith(label)) for w in long_words for label in labels):
-            partial.append(project)
-    if len(partial) == 1:
-        record.update({"match": describe(partial[0]), "how": "partial"})
-        return record, EXIT_OK
-    if len(partial) > 1:
-        record.update({"ask": True, "why": "more than one project name fits", "candidates": [describe(p) for p in partial]})
+        if any(label.startswith(w) or (len(label) >= 3 and label in w) for w in long_words for label in labels):
+            inside.append(project)
+    if inside:
+        record.update({"ask": True, "why": "no project is named as a whole word; a word of the request contains or begins these names", "candidates": [describe(p) for p in inside]})
         return record, EXIT_ASK
 
     longer = set(w for w in asked if len(w) >= 4)

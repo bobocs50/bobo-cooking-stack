@@ -194,11 +194,11 @@ def main():
         code, data, _ = run(config, "find", "tally")
         check("the name itself", code == 0 and data["match"]["name"] == "tally" and data["how"] == "name", str(data))
         code, data, _ = run(config, "find", "--", "add", "a", "--version", "flag", "to", "Tally", "please")
-        check("the name as a word inside a request", code == 0 and data["match"]["name"] == "tally" and data["how"] == "name", str(data))
+        check("the name as a word inside a request: matched, a guess to confirm (an everyday word)", code == 0 and data["match"]["name"] == "tally" and data["how"] == "name" and data.get("guess") is True, str(data))
         code, data, _ = run(config, "find", "the checkout page of shop-web is slow")
         check("a name with a dash, in one quoted request", code == 0 and data["match"]["name"] == "shop-web", str(data))
         code, data, _ = run(config, "find", "fix", "the", "tally-cli", "export")
-        check("a word that begins with the name: partial, the only one", code == 0 and data["match"]["name"] == "tally" and data["how"] == "partial", str(data))
+        check("a longer word that begins with the name is no match: ask, tally offered (review 2, #26)", code == 1 and data["match"] is None and "tally" in names(data), str(data))
         code, data, _ = run(config, "find", "not")
         check("an everyday word that begins a name (not / notes) is no match", code == 1 and data["match"] is None, str(data))
 
@@ -226,7 +226,7 @@ def main():
         code, data, _ = run(config, "list")
         check("the list no longer holds it, the others are as before", [p["name"] for p in data["projects"]] == ["tally", "shop-api", "notes"])
         code, data, _ = run(config, "find", "the", "shop", "is", "slow")
-        check("after the removal the same request has one match", code == 0 and data["match"]["name"] == "shop-api" and data["how"] == "partial", str(data))
+        check("after the removal 'shop' still names no project: ask, shop-api offered (review 2, #26)", code == 1 and data["match"] is None and names(data) == ["shop-api"], str(data))
         code, data, _ = run(config, "remove", "--name", "tally", "--with-open-tasks")
         check("--with-open-tasks removes it and says which tasks were open", code == 0 and data["removed"] is True and data["open_tasks"] == ["flag"], str(data))
 
@@ -265,6 +265,45 @@ def main():
         check("a stale lock (2 min old) is taken over: add works and says so in lock_note",
               code == 0 and "stale" in data.get("lock_note", ""), str(data))
         check("the lock is gone after the write", not os.path.exists(lock_reg + ".lock"))
+        print("-- find: a name decides only as a whole word, an everyday one is a guess (review 2, #26)")
+        fw_cfg = os.path.join(tmp, "find-config")
+        fw_work = os.path.join(tmp, "find-work")
+        for name in ("tally", "app", "api", "shop-web", "notes"):
+            run(fw_cfg, "add", "--path", make_checkout(fw_work, name))
+
+        def found(*words):
+            code, data, _ = run(fw_cfg, "find", "--", *words)
+            return code, data or {}
+
+        code, data = found("fix the flag parsing in the tally cli")
+        check("#26 'the tally cli': tally as a whole word, exit 0, marked a guess to confirm",
+              code == 0 and data["match"]["name"] == "tally" and data.get("guess") is True, str(data))
+        code, data = found("Tally CLI")
+        check("#26 'Tally CLI': tally, any letter case, a guess", code == 0 and data["match"]["name"] == "tally" and data.get("guess") is True, str(data))
+        code, data = found("the application settings page is broken")
+        check("#26 'application' never matches app: ask (exit 1), app offered, not chosen",
+              code == 1 and data["match"] is None and "app" in names(data), str(data))
+        code, data = found("rename apiary in the docs")
+        check("#26 'apiary' never matches api: ask (exit 1), nothing chosen", code == 1 and data["match"] is None, str(data))
+        code, data = found("move the app login into api")
+        check("two projects named as whole words: ask, both offered", code == 1 and data["match"] is None and names(data) == ["api", "app"], str(data))
+        code, data = found("the test in C:/work/tally/src/main.py fails")
+        check("a name as a folder in a path: that project, by path, no guess", code == 0 and data["match"]["name"] == "tally" and data["how"] == "path" and data.get("guess") is False, str(data))
+        code, data = found(r"see D:\code\app\README.md")
+        check("a name as a folder in a Windows path: that project, no guess", code == 0 and data["match"]["name"] == "app" and data.get("guess") is False, str(data))
+        code, data = found("fix the flag in tally")
+        check("'in tally' names the project: no guess", code == 0 and data["match"]["name"] == "tally" and data.get("guess") is False, str(data))
+        code, data = found("the tally repo is slow")
+        check("'the tally repo' names the project: no guess", code == 0 and data.get("guess") is False, str(data))
+        code, data = found("the app crashes on start")
+        check("an everyday name (app) as a bare word: matched, a guess", code == 0 and data["match"]["name"] == "app" and data.get("guess") is True, str(data))
+        code, data = found("tidy up the notes")
+        check("an everyday name (notes) as a bare word: matched, a guess", code == 0 and data["match"]["name"] == "notes" and data.get("guess") is True, str(data))
+        code, data = found("the checkout of shop-web is slow")
+        check("a name with a dash is no everyday word: no guess", code == 0 and data["match"]["name"] == "shop-web" and data.get("guess") is False, str(data))
+        code, data = found("fix the shop-web-legacy export")
+        check("a name inside a longer dashed word never matches: ask", code == 1 and data["match"] is None, str(data))
+
         proc = subprocess.run([sys.executable, SCRIPT, "--help"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         check("--help works", proc.returncode == 0 and b"remove" in proc.stdout)
         with open(SCRIPT, encoding="utf-8") as fh:
