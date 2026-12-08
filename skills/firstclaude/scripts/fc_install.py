@@ -8,7 +8,7 @@
 install takes the files under skills/ exactly as they are in the commit (default
 HEAD; uncommitted changes in the checkout are not installed) and writes them over
 the same paths in <config dir>/skills (config dir: CLAUDE_CONFIG_DIR, else
-~/.claude; or --to). It copies over and never deletes: a file that is in the
+~/.claude; a CLAUDE_CONFIG_DIR set but empty is refused; or --to). It copies over and never deletes: a file that is in the
 target but not in the commit stays, and is counted under "left". Without --skill
 every folder under skills/ in that commit is installed. Then it writes a file
 VERSION into each installed skill folder:
@@ -77,7 +77,13 @@ class InstallError(Exception):
 
 
 def config_dir():
-    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    """CLAUDE_CONFIG_DIR, else ~/.claude. Set but blank is refused: the install would land in ~/.claude unasked."""
+    value = os.environ.get("CLAUDE_CONFIG_DIR")
+    if value is None:
+        return os.path.join(os.path.expanduser("~"), ".claude")
+    if not value.strip():
+        raise InstallError(EXIT_BAD_INPUT, "CLAUDE_CONFIG_DIR is set but empty; unset it to install into ~/.claude, set it to the config folder, or pass --to")
+    return value
 
 
 def own_skill_dir():

@@ -177,6 +177,17 @@ def main():
             code, data, out, err = run("install", *args)
             check("install with %s: exit 2, nothing written, no traceback" % label, code == 2 and "error" in data and tree(skills) == before and "Traceback" not in err, "exit %d %s %s" % (code, out[:160], err[-160:]))
 
+        print("-- CLAUDE_CONFIG_DIR set but empty")
+        home = os.path.join(tmp, "empty home")
+        for blank in ("", "   "):
+            env["CLAUDE_CONFIG_DIR"] = blank
+            code, data, out, err = run("install", "--from", src)
+            check("CLAUDE_CONFIG_DIR=%r: exit 2, the variable named, nothing written into the home folder" % blank, code == 2 and "CLAUDE_CONFIG_DIR" in data.get("error", "") and not os.path.exists(home) and "Traceback" not in err, out + err)
+        elsewhere = os.path.join(tmp, "elsewhere")
+        code, data, out, _ = run("install", "--from", src, "--to", elsewhere)
+        check("with --to the empty variable does not matter: exit 0", code == 0 and os.path.isfile(os.path.join(elsewhere, "firstclaude", "SKILL.md")), out)
+        env["CLAUDE_CONFIG_DIR"] = config
+
         print("-- files the owner changed on purpose: --keep and KEEP")
         g(src, "checkout", "-q", "main")
         run("install", "--from", src)
