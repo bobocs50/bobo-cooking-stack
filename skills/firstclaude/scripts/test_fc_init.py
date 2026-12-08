@@ -199,6 +199,68 @@ def main():
         code, data, out, _ = run("fc_init.py", "--repo", fresh, "--first-mate", "mate", "--base", "main")
         check("the detached HEAD with --base: exit 0", code == 0 and "| base | main |" in open(os.path.join(fresh, ".firstclaude", "config.md")).read(), out)
         check("nothing was written into the home folder the test pointed away from", not os.path.exists(os.path.join(tmp, "empty home")))
+
+        print("-- a write that fails leaves no cut file (in process)")
+        sys.path.insert(0, HERE)
+        import fc_init  # type: ignore[import-not-found]
+
+        target = os.path.join(tmp, "atomic", "config.md")
+        os.makedirs(os.path.dirname(target))
+        real_open = open
+
+        class CutWrite(object):
+            def __init__(self, handle):
+                self.handle = handle
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                self.handle.close()
+                return False
+
+            def write(self, text):
+                self.handle.write(text[: len(text) // 2])
+                raise OSError(28, "No space left on device")
+
+        def cut_open(path, *args, **kwargs):
+            return CutWrite(real_open(path, *args, **kwargs))
+
+        fc_init.open = cut_open
+        try:
+            failed = None
+            try:
+                fc_init.write_new(target, ["# Config", "", "| Key | Value |", "|---|---|", "| mode | local-only |"])
+            except fc_init.InitError as error:
+                failed = error
+        finally:
+            del fc_init.open
+        check("write_new with a write that fails half way: InitError, no config.md, no temp file left", failed is not None and not os.path.exists(target) and os.listdir(os.path.dirname(target)) == [], str(os.listdir(os.path.dirname(target))))
+        with real_open(target, "w") as fh:
+            fh.write("theirs\n")
+        check("write_new on a file that exists: False, the file untouched, no temp file left", fc_init.write_new(target, ["mine"]) is False and real_open(target).read() == "theirs\n" and os.listdir(os.path.dirname(target)) == ["config.md"], str(os.listdir(os.path.dirname(target))))
+        bare = os.path.join(tmp, "bare-exclude")
+        new_repo(bare)
+        exclude_file = os.path.join(bare, ".git", "info", "exclude")
+        with real_open(exclude_file, "wb") as fh:
+            fh.write(b"# mine\r\n*.log")
+        before = real_open(exclude_file, "rb").read()
+        real_replace = fc_init.os.replace
+
+        def failing_replace(src, dst):
+            raise OSError(13, "denied")
+
+        fc_init.os.replace = failing_replace
+        try:
+            failed = None
+            try:
+                fc_init.exclude(bare)
+            except fc_init.InitError as error:
+                failed = error
+        finally:
+            fc_init.os.replace = real_replace
+        check("exclude with a rename that fails: InitError, info/exclude unchanged, no temp file left", failed is not None and real_open(exclude_file, "rb").read() == before and os.listdir(os.path.dirname(exclude_file)) == ["exclude"], str(os.listdir(os.path.dirname(exclude_file))))
+        check("exclude adds the line after a last line without a newline, every old byte kept", fc_init.exclude(bare) == "added" and real_open(exclude_file, "rb").read() == before + b"\n.firstclaude/\n", repr(real_open(exclude_file, "rb").read()))
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 

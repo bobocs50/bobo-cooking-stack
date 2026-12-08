@@ -100,12 +100,36 @@ def first_mate_line(name, ref):
 
 
 def write_new(path, lines):
-    """Write a file that does not exist yet; never replaces one."""
-    try:
-        with open(path, "x", encoding="utf-8", newline="\n") as handle:
-            handle.write("\n".join(lines).rstrip("\n") + "\n")
-    except FileExistsError:
+    """Write a file that does not exist yet; never replaces one, never leaves half of one.
+
+    The text goes to a temp file beside it, which is then hard-linked to the path:
+    the link appears whole or not at all, and refuses a path that exists. Where
+    the file system has no hard links, Windows' rename, which also refuses an
+    existing path, stands in.
+    """
+    if os.path.lexists(path):
         return False
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        try:
+            with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+                handle.write("\n".join(lines).rstrip("\n") + "\n")
+            try:
+                os.link(tmp, path)
+            except FileExistsError:
+                return False
+            except OSError:
+                if os.name != "nt":
+                    raise
+                try:
+                    os.rename(tmp, path)
+                except FileExistsError:
+                    return False
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
     except OSError as error:
         raise InitError(EXIT_FAILED, "cannot write %s: %s" % (path, error))
     return True
@@ -200,6 +224,7 @@ def exclude(repo):
         raise InitError(EXIT_FAILED, "git rev-parse --git-common-dir failed in %s" % repo)
     common = out if os.path.isabs(out) else os.path.join(repo, out)
     path = os.path.join(common, "info", "exclude")
+    tmp = "%s.%d.tmp" % (path, os.getpid())
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         try:
@@ -207,10 +232,15 @@ def exclude(repo):
                 old = handle.read()
         except FileNotFoundError:
             old = b""
-        with open(path, "ab") as handle:
-            if old and not old.endswith(b"\n"):
-                handle.write(b"\n")
-            handle.write(b".firstclaude/\n")
+        try:
+            with open(tmp, "wb") as handle:
+                handle.write(old + (b"\n" if old and not old.endswith(b"\n") else b"") + b".firstclaude/\n")
+            os.replace(tmp, path)
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
     except OSError as error:
         raise InitError(EXIT_FAILED, "cannot write %s: %s" % (path, error))
     return "added"
