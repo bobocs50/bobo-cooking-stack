@@ -58,7 +58,9 @@ CONFIG_DEFAULTS = {"fresh-at": 60, "fresh-hard": 85}
 
 
 def config_dir():
-    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    value = os.environ.get("CLAUDE_CONFIG_DIR")
+    # Set but empty or blank counts as unset, as in fc_install.py's rule (3d05910).
+    return value if value and value.strip() else os.path.join(os.path.expanduser("~"), ".claude")
 
 
 def read_text(path):

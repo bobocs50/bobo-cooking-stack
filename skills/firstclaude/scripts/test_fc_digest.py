@@ -285,6 +285,24 @@ def main():
         check("an escaped pipe stays in its cell and a U+2028 prints as a space: the decision is one whole line",
               "- D1 (open): Use a | b or c?" in out and "\u2028" not in out, ascii(out[-300:]))
 
+        # an empty or blank CLAUDE_CONFIG_DIR counts as unset (edat-a8's rule, 3d05910) in every reader of the eight scripts
+        import importlib
+        saved = os.environ.get("CLAUDE_CONFIG_DIR")
+        try:
+            for value in ("", "   "):
+                os.environ["CLAUDE_CONFIG_DIR"] = value
+                wrong = []
+                for name in ("fc_digest", "fc_after_compact", "fc_watch_guard", "fc_task", "fc_fill", "fc_projects"):
+                    module = importlib.import_module(name)
+                    if module.config_dir() != os.path.join(os.path.expanduser("~"), ".claude"):
+                        wrong.append(name)
+                check("CLAUDE_CONFIG_DIR=%r counts as unset in every reader" % value, not wrong, wrong)
+        finally:
+            if saved is None:
+                os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            else:
+                os.environ["CLAUDE_CONFIG_DIR"] = saved
+
         for stdin, label in (("", "empty stdin"), ("{oops", "damaged stdin"), ("[1, 2]", "stdin not an object")):
             code, out, err = run(config, home, stdin)
             check(label + ": nothing, exit 0", code == 0 and out == "" and "Traceback" not in err, out + err)

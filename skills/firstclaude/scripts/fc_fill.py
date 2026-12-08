@@ -52,7 +52,9 @@ HELD_STATES = ("sent", "working", "orphaned")
 def config_dir():
     """CLAUDE_CONFIG_DIR, else ~/.claude. Set but empty counts as unset, read the way Claude Code reads it
     (asserted, not checked), so a reader finds what the session wrote; fc_install.py refuses that case."""
-    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    value = os.environ.get("CLAUDE_CONFIG_DIR")
+    # Set but empty or blank counts as unset, as in fc_install.py's rule (3d05910).
+    return value if value and value.strip() else os.path.join(os.path.expanduser("~"), ".claude")
 
 
 def read_fill(name, max_age):
