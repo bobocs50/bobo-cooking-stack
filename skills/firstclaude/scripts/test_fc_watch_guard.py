@@ -155,6 +155,18 @@ def main():
         write(os.path.join(lookalike, ".firstclaude", "crew.md"),
               crew_text([("alpha", "working", "")]).replace("First mate: mate [aa11]", "") + "\nFirst mate: mate\n")
         silent("a First mate look-alike under History blocks nobody", run(config, event_for(lookalike)))
+        refused = os.path.join(tmp, "refused")
+        write(os.path.join(refused, ".firstclaude", "crew.md"), crew_text([("fix date", "working", "")]))
+        code, out, err, _ = run(config, event_for(refused))
+        message = json.loads(out or "{}")
+        check("fixes-review #4: a working row whose slug the watcher refuses: no block, one systemMessage naming the slug",
+              code == 0 and "decision" not in message and "fix date" in message.get("systemMessage", ""), out)
+        both = os.path.join(tmp, "both")
+        write(os.path.join(both, ".firstclaude", "crew.md"), crew_text([("fix date", "working", ""), ("alpha", "working", "")]))
+        code, out, err, _ = run(config, event_for(both))
+        message = json.loads(out or "{}")
+        check("fixes-review #4: a refused row beside a good one: still no block (the watcher would exit 4 at once)",
+              code == 0 and "decision" not in message and "fix date" in message.get("systemMessage", ""), out)
         silent("stdin that is not JSON: silent", run(config, None, raw=b"not json at all"))
         silent("empty stdin: silent", run(config, None, raw=b""))
         silent("stdin that is a JSON list: silent", run(config, None, raw=b"[1, 2]"))

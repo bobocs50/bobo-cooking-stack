@@ -1114,6 +1114,34 @@ def run_env(repo, env, clock, *extra):
     return finish(start(repo, "--interval", "15", "--test-clock", repr(clock), *extra, env=env))
 
 
+def case_crew_turns_bad():
+    print("\n[crew.md turns bad while the watcher runs] exit 4 naming the file or the slug (fixes-review #1, #4)")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    crew = fc(repo, "crew.md")
+    with open(crew, encoding="utf-8") as fh:
+        text = fh.read()
+    proc = start(repo, "--interval", "1", "--max-minutes", "0.5")
+    time.sleep(4)
+    with open(crew, "wb") as fh:
+        fh.write(text.encode("utf-16"))
+    code, data, _ = finish(proc)
+    check("#1: crew.md rewritten as UTF-16 mid-run: exit 4 naming crew.md and UTF-8, not a 30 s timeout",
+          code == 4 and "crew.md" in data.get("error", "") and "UTF-8" in data.get("error", ""), (code, data))
+    check("#1: the error is in events.log too", "error" in [e.get("event") for e in log_events(repo)], log_events(repo))
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    crew = fc(repo, "crew.md")
+    with open(crew, encoding="utf-8") as fh:
+        text = fh.read()
+    proc = start(repo, "--interval", "1", "--max-minutes", "0.5")
+    time.sleep(4)
+    with open(crew, "w", encoding="utf-8") as fh:
+        fh.write(text.replace("| alpha |", "| fix date |"))
+    code, data, _ = finish(proc)
+    check("#4: a row renamed to 'fix date' mid-run: exit 4 naming it, not no-tasks (14)",
+          code == 4 and data.get("refused") == ["fix date"], (code, data))
+
+
 def case_ascii_digits():
     print("\n[digits] ASCII digits only in a Time cell, the wait-cap and the lock interval (fixes-review #9)")
     sys.path.insert(0, HERE)
@@ -1227,10 +1255,16 @@ def case_review2():
     with open(crew, "w", encoding="utf-8") as fh:
         fh.write(text.replace("| alpha |", "| ../crew |"))
     code, data, _ = run(repo, "--once")
-    check("#20: a slug outside the rule is not sampled and is named as refused",
-          code == 0 and data.get("tasks") == [] and data.get("refused") == ["../crew"], (code, data))
+    check("#20 / fixes-review #4: --once on a slug outside the rule: exit 4, not sampled, named as refused",
+          code == 4 and data.get("tasks") == [] and data.get("refused") == ["../crew"], (code, data))
     code, data, _ = run(repo, "--max-minutes", "0.02")
-    check("#20: the watcher never reads reports/../crew.md as a report", code != 10, (code, data))
+    check("#20 / fixes-review #4: the watcher refuses at start: exit 4 naming the slug, never a report",
+          code == 4 and data.get("refused") == ["../crew"] and "../crew" in data.get("error", ""), (code, data))
+    with open(crew, "w", encoding="utf-8") as fh:
+        fh.write(text.replace("| alpha |", "| fix date |"))
+    code, data, _ = run(repo, "--max-minutes", "0.02")
+    check("fixes-review #4: a hand-typed 'fix date' row: exit 4 naming it, not no-tasks (14)",
+          code == 4 and data.get("refused") == ["fix date"], (code, data))
 
     with open(crew, "w", encoding="utf-8") as fh:
         fh.write(text)
@@ -1299,6 +1333,7 @@ def main():
         case_review2()
         case_signs_of_life()
         case_ascii_digits()
+        case_crew_turns_bad()
     finally:
         cleanup()
     print("\n%d failed, %.0f s" % (len(FAILS), time.time() - started))

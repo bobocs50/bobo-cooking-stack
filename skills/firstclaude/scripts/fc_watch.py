@@ -11,7 +11,10 @@ Exit codes:
    2  bad arguments
    3  refused: another watcher holds the lock for this repo
    4  error: .firstclaude/crew.md is missing, is not UTF-8 (a UTF-16 file, a Latin-1
-     byte) or has no Tasks table; the error says which. --guard stays silent instead
+     byte) or has no Tasks table, or a row in state sent or working has a slug outside
+     the rule (letters, digits, . _ -, at most 64; listed under "refused"); the error
+     says which. At the start and while it runs; --once gives 4 for a refused row too,
+     after its sample line. --guard stays silent instead
    5  superseded: another watcher took the lock over (--takeover); no event
   10  report         a report file appeared or a new commit is on the task branch
   11  stalled        a working task changed nothing for --stall minutes, outside a
@@ -950,6 +953,18 @@ def refused_slugs(rows):
     return found
 
 
+def refused_error(rows, repo):
+    """The exit-4 line for watched rows whose slug breaks SAFE_SLUG (fixes-review #4)."""
+    refused = refused_slugs(rows)
+    return {
+        "event": "error",
+        "error": "task slug(s) %s in .firstclaude/crew.md break the slug rule (letters, digits, dot, dash, "
+        "underscore, at most 64, starting with a letter or digit); rename the row" % ", ".join(repr(slug) for slug in refused),
+        "refused": refused,
+        "repo": repo,
+    }
+
+
 def pr_rows(rows):
     """Rows in state `reported` whose PR cell holds a URL."""
     found = []
@@ -1147,7 +1162,8 @@ def run_once(repo, fc_dir, lock_path):
             "prs": once_prs(rows, state),
         }
     )
-    return 0
+    # A refused row is an error, as in the watcher (fixes-review #4).
+    return EXIT_ERROR if refused_slugs(rows) else 0
 
 
 def find_repo_upward(start):
@@ -1191,6 +1207,9 @@ def run_watch(args, repo, fc_dir, lock_path):
     rows, watched = read_watched(repo, fc_dir, errors)
     if rows is None:
         emit({"event": "error", "error": errors[0] if errors else "no Tasks table in .firstclaude/crew.md", "repo": repo})
+        return EXIT_ERROR
+    if refused_slugs(rows):
+        emit(refused_error(rows, repo))
         return EXIT_ERROR
     holder = acquire_lock(lock_path, args.interval, args.takeover)
     if holder is not None:
@@ -1241,7 +1260,21 @@ def run_watch(args, repo, fc_dir, lock_path):
                 emit({"event": "superseded", "time": stamp(time.time())})
                 return EXIT_SUPERSEDED
             now = clock()
-            rows, watched = read_watched(repo, fc_dir)
+            errors = []
+            rows, watched = read_watched(repo, fc_dir, errors)
+            # A crew.md that turned unreadable or holds a refused row: exit 4 at once,
+            # as at the start, never a silent sample until the timeout (fixes-review #1, #4).
+            problem = None
+            if errors:
+                problem = {"event": "error", "error": errors[0], "repo": repo}
+            elif refused_slugs(rows):
+                problem = refused_error(rows, repo)
+            if problem is not None:
+                problem["time"] = stamp(now)
+                problem["watcher_pid"] = os.getpid()
+                append_event(fc_dir, problem)
+                emit(problem)
+                return EXIT_ERROR
             open_prs = pr_rows(rows)
             if rows is not None and not watched and not open_prs:
                 rec = {"event": "no-tasks", "time": stamp(now), "slugs": [], "evidence": {}}

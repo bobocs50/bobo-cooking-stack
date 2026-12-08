@@ -16,7 +16,10 @@ mate to start the watcher:
 
 It then prints one JSON object, {"decision": "block", "reason": "..."}, and exits
 0: the documented way for a Stop hook to keep Claude from stopping and to tell it
-why. In every other case it prints nothing and exits 0.
+why. A row in state sent or working whose slug fc_watch.py refuses (letters, digits,
+dot, dash, underscore, at most 64) would make the watcher exit 4 at once, so for it
+the guard never blocks: it prints {"systemMessage": "..."} naming the slug and the
+fix instead. In every other case it prints nothing and exits 0.
 
 Once per turn, never a loop: when the input's "stop_hook_active" is true, Claude
 Code is already continuing because of a stop hook, and the guard stays silent
@@ -41,7 +44,6 @@ library only; Windows, macOS, Linux.
 import glob
 import json
 import os
-import re
 import sys
 import time
 
@@ -54,6 +56,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fc_digest  # noqa: E402
 
 WATCHED_STATES = ("sent", "working")
+# fc_watch.py's slug rule: a watched row whose slug breaks it makes the watcher exit 4
+# at once, so the guard never blocks for it; it says what is wrong instead (fixes-review #4).
+SAFE_SLUG = r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}"
 PR_STATE = "reported"
 
 
@@ -193,19 +198,31 @@ def watcher_alive(lock_path):
     return pid_alive(data.get("pid"))
 
 
+def refused_slugs(rows):
+    """Slugs of rows in a watched state that break the watcher's slug rule."""
+    found = []
+    for row in rows:
+        if row.get("state", "").lower() in WATCHED_STATES and not fc_text.whole(SAFE_SLUG, row["task"]):
+            found.append(row["task"])
+    return found
+
+
 def unwatched_slugs(repo, name):
-    """The open tasks of one repo that nobody watches, when name is its first mate; else []."""
+    """(open tasks nobody watches, refused slugs) of one repo whose first mate is name; else ([], [])."""
     try:
         fc_dir = os.path.join(repo, ".firstclaude")
         first_mate, rows = read_crew(os.path.join(fc_dir, "crew.md"))
         if not first_mate or first_mate != name or not rows:
-            return []
+            return [], []
+        refused = refused_slugs(rows)
+        if refused:
+            return [], refused
         slugs = open_slugs(rows)
         if not slugs or watcher_alive(os.path.join(fc_dir, "watch.lock")):
-            return []
-        return slugs
-    except (OSError, UnicodeDecodeError):
-        return []
+            return [], []
+        return slugs, []
+    except (OSError, ValueError):
+        return [], []
 
 
 def registered_repos():
@@ -226,7 +243,7 @@ def registered_repos():
 
 
 def decide(event, repo_override=None):
-    """The reason to block this stop with, or None for silence."""
+    """The hook's answer: {"decision": "block", "reason"}, {"systemMessage"} or None for silence."""
     if not isinstance(event, dict):
         return None
     if event.get("hook_event_name") not in (None, "Stop"):
@@ -244,23 +261,33 @@ def decide(event, repo_override=None):
     repo = find_repo_upward(start)
     repos = [repo] if repo is not None else registered_repos()
     unwatched = []
+    refused = []
     for candidate in repos:
-        slugs = unwatched_slugs(candidate, name)
+        slugs, bad = unwatched_slugs(candidate, name)
         if slugs:
             unwatched.append((candidate, slugs))
+        if bad:
+            refused.append((candidate, bad))
+    if refused:
+        listed = "; ".join("%s in %s" % (", ".join(repr(slug) for slug in bad), candidate) for candidate, bad in refused)
+        return {
+            "systemMessage": "firstclaude: the watcher refuses the task(s) %s: a slug is letters, digits, dot, "
+            "dash and underscore, at most 64, starting with a letter or digit. Rename the row in "
+            ".firstclaude/crew.md, then start the watcher. No block for this." % listed
+        }
     if not unwatched:
         return None
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fc_watch.py")
     count = sum(len(slugs) for _, slugs in unwatched)
     listed = "; ".join("%s in %s" % (", ".join(slugs), candidate) for candidate, slugs in unwatched)
     commands = " ; ".join('python "%s" --repo "%s"' % (script, candidate) for candidate, _ in unwatched)
-    return (
+    return {"decision": "block", "reason": (
         "firstclaude: %d task(s) open (%s) and no watcher is running there, so nothing will wake you when a "
         "crewmate reports, stalls or a pull request is merged. Before you end this turn, start the watcher "
         "in the background (Bash with run_in_background: true), one per repo: %s . Then end the turn. "
         "If the watcher must not run now, say why in one line and end the turn; this reminder comes once per turn."
         % (count, listed, commands)
-    )
+    )}
 
 
 def main(argv=None):
@@ -274,9 +301,9 @@ def main(argv=None):
             repo_override = args[1]
         raw = sys.stdin.buffer.read() if not sys.stdin.isatty() else b""
         event = json.loads(raw.decode("utf-8-sig")) if raw.strip() else {}
-        reason = decide(event, repo_override)
-        if reason:
-            sys.stdout.write(json.dumps({"decision": "block", "reason": reason}) + "\n")
+        answer = decide(event, repo_override)
+        if answer:
+            sys.stdout.buffer.write((json.dumps(answer) + "\n").encode("utf-8"))
             sys.stdout.flush()
     except BaseException:  # a hook that fails would disturb the session: stay silent
         pass
