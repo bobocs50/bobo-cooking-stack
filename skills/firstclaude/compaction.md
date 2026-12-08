@@ -10,18 +10,18 @@ A crew session fills up over a task and Claude Code compacts it, sometimes mid-t
 
 ## The pointer file
 
-The hook runs in the crewmate's terminal, which may sit in another folder than the repo that holds `.firstclaude/`. So the first mate leaves a pointer in the user's home folder:
+The hook runs in the crewmate's terminal, which may sit in another folder than the repo that holds `.firstclaude/`. So each crewmate with an open task has a pointer in the user's home folder, written by a script, never by hand:
 
 `~/.claude/firstclaude/crew/<crewmate name>.json`
 
 ```json
-{"repo": "<absolute repo root>", "slug": "<slug>", "brief": "<absolute brief path>",
+{"name": "<crewmate>", "repo": "<absolute repo root>", "slug": "<slug>", "brief": "<absolute brief path>",
  "worktree": "<absolute worktree>", "first_mate": "<first mate's name>", "time": "YYYY-MM-DD HH:MM"}
 ```
 
-- Written at dispatch (step 5.4), one per crewmate with an open task. A launched crewmate's file is named after its `--name` (`fc-<slug>` unless another was given).
-- On a hand-over, write the new crewmate's file and delete the old one.
-- Deleted when the task ends: `landed`, `dropped` or `taken back`, a scout at `reported` (step 6.8); for a launched crewmate in `direct-PR` already when its pull request is open and checked, and written again for the fresh spawn that takes a fix ([landing.md](landing.md) step 5.7, 5.8).
+- Written at dispatch (step 5.4): for a user-opened crewmate by `python <skill>/scripts/fc_pointer.py set --name <crewmate> --repo "<repo root>" --slug <slug> --worktree <abs worktree>`, which reads `first_mate` from `crew.md` and defaults the brief to `<repo>/.firstclaude/briefs/<slug>.md`; for a launched one by `fc_launch.py spawn`, named after its `--name` (`fc-<slug>` unless another was given). Both refuse a second open task for the same crewmate (`set` exit 7, `spawn` exit 8). `fc_pointer.py show --name <crewmate>` prints it.
+- On a hand-over, `set` the new crewmate's pointer and `clear` the old one.
+- Cleared when the task ends: `landed`, `dropped` or `taken back`, a scout at `reported` (step 6.8), with `fc_pointer.py clear --name <crewmate> --slug <slug> --repo "<repo root>"` (with `--slug` it leaves a pointer that already names the next task), or `fc_launch.py stop ... --clear-pointer` for a launched one. A stop before a relaunch keeps it. In `direct-PR` a launched crewmate is stopped with `--clear-pointer` once its pull request is open and checked, and the fresh spawn that takes a fix writes it again ([landing.md](landing.md) step 5.7, 5.8).
 - The crewmate name must be letters, digits, `.`, `_` or `-`; any other name gets no pointer.
 - The pointer names the repo of the task, so a crewmate whose terminal sits in another project gets the brief of the project its task is in. The pointer and session files are read from `CLAUDE_CONFIG_DIR` when it is set, else `~/.claude`.
 

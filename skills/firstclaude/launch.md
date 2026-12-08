@@ -13,6 +13,7 @@ Every subcommand prints one JSON line. Exit codes:
 | 5 | No pid record for this slug. |
 | 6 | Stop failed, or the record holds no pid to stop. |
 | 7 | The slug already has a live session, or is recorded with another worktree. |
+| 8 | `spawn`: a crewmate of that name already holds another open task (the line names it), or its present pointer cannot be checked. Nothing was launched. |
 
 Only exit 0 with `"launched": true` is a launch. On any other result, say what the JSON line says. Never report a crewmate as started without it.
 
@@ -36,7 +37,7 @@ Launching is how a task gets done sooner when every crewmate is busy and the use
    ```
    Optional: `--name <session name>` (default `fc-<slug>`). The name follows the slug's rule: letters, digits, `.`, `_`, `-`, at most 64, not starting with `-`; any other is refused with exit 2.
 3. Read the JSON line. `"launched": true` with a `pid`: a terminal is open in the worktree and `claude` was started in it and was still running 2 seconds after it checked in. A session that ends at once (a refused flag, a bad mode) gives exit 4 with a first prompt that says to read and follow the brief and to send "started".
-4. Set the task's row to `sent`. Set it to `working` when "started" arrives, as for any crewmate. Write the pointer `~/.claude/firstclaude/crew/<name>.json` for the launched session, keyed by its `--name` (default `fc-<slug>`), as for any crewmate ([compaction.md](compaction.md)). Claude Code passes that name to the after-compaction hook as `session_title`.
+4. Set the task's row to `sent`. Set it to `working` when "started" arrives, as for any crewmate. `spawn` has already written the pointer `~/.claude/firstclaude/crew/<name>.json`, keyed by its `--name` (default `fc-<slug>`), once the launch was confirmed; its JSON names it under `pointer` ([compaction.md](compaction.md)). Exit 8 means that name holds another open task, or its present pointer cannot be checked: nothing was launched. Claude Code passes that name to the after-compaction hook as `session_title`.
 5. No "started": the `never-started` row of the event table in [watch.md](watch.md) is the one answer. For a launched crewmate run `status` first. `alive`: a prompt most likely waits on its screen (the trust-this-folder question or a permission prompt; the first real launch waited about ten minutes for one), so tell the user once to look at the tab named `fc-<slug>`, and do not relaunch. Not `alive`: relaunch it once ("Relaunch" below).
 6. Exit 3 or 4: tell the user, and offer the other way: the user opens a terminal in the worktree, and you send the brief with `SendMessage`.
 
@@ -71,7 +72,7 @@ How it holds:
 
 ## Stop
 
-1. Stop only a crewmate you launched. Close it when its task ends: landed, dropped or taken back (a scout: reported), or before a relaunch. In `direct-PR` mode close it earlier, once its pull request is open and you have checked it ([landing.md](landing.md) step 5.7); a fix after that goes to a fresh `spawn`. Set the row's state first ([SKILL.md](SKILL.md) step 6.8). Delete the pointer when the task ends, before `stop` ([SKILL.md](SKILL.md) step 6.8). A relaunch keeps it, because the name, task and brief stay the same. Tell the user before you stop a session that is mid-task.
+1. Stop only a crewmate you launched. Close it when its task ends: landed, dropped or taken back (a scout: reported), or before a relaunch. In `direct-PR` mode close it earlier, once its pull request is open and you have checked it ([landing.md](landing.md) step 5.7); a fix after that goes to a fresh `spawn`. Set the row's state first ([SKILL.md](SKILL.md) step 6.8). When the task ends, pass `--clear-pointer` to `stop`, which removes the pointer too ([SKILL.md](SKILL.md) step 6.8). A stop before a relaunch leaves it out, because the name, task and brief stay the same. Tell the user before you stop a session that is mid-task.
 2. Run `python <skill>/scripts/fc_launch.py stop --slug <slug>`. It asks nothing. It ends the session's process tree.
 3. `"stopped": true`: the session is gone. `"stopped": false` with `"state": "gone"`: it had already ended.
 4. Exit 5: there is no record; this is not a session you launched. Exit 6: the process is still there or no pid was recorded; ask the user to close that tab. A failed stop clears `stop_requested` and writes `stop_failed`, so if the session dies later the watcher still fires `gone`.

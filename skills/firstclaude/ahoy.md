@@ -49,7 +49,7 @@ Crew: <name> (busy), <name> (idle: <why it has no task>), <name> (not reachable)
 (empty: "Nothing is waiting.")
 ```
 
-7. One line per item. Write what the task achieves, not its slug alone. With two or more projects registered, start from `python <skill>/scripts/fc_board.py` (one table over every project with its Project column; [projects.md](projects.md) step 4), add points 2 to 4 per project, and show the board with a Project column: every item line starts with its project's name (`tally: the --version flag, tests green`), the Crew line names each busy crewmate's project, and the Backlog count on the Crew line is the sum over all projects (`Backlog: 5 items, 2 ready; tally 3, notes 2`). Details stay in the briefs and reports.
+7. One line per item. Write what the task achieves, not its slug alone. With two or more projects registered, start from `python <skill>/scripts/fc_board.py --first-mate <your name>` (one table over every project with its Project column; [projects.md](projects.md) step 4), add points 2 to 4 per project, and show the board with a Project column: every item line starts with its project's name (`tally: the --version flag, tests green`), the Crew line names each busy crewmate's project, and the Backlog count on the Crew line is the sum over all projects (`Backlog: 5 items, 2 ready; tally 3, notes 2`). Details stay in the briefs and reports.
 8. An item appears in one section only. A running task that also has an open decision is listed under Running, and its decision under Needs you. A reported ship task whose pull request waits for the user's merge is listed under Needs you, not under Waiting.
 
 ## Step 3: The recap (every later ahoy)
