@@ -4,7 +4,7 @@ A crew session fills up over a task and Claude Code compacts it, sometimes mid-t
 
 1. **The brief's rule.** Every brief says: if your conversation was compacted or cleared, read this brief again from the top and check `git status` and `git log` in the worktree before you continue ([SKILL.md](SKILL.md) step 4). A crewmate that is confused after a compaction is pointed back to its brief, not re-explained in chat (step 6.5).
 2. **The after-compaction hook.** A sentence can be forgotten with the rest, so a hook repeats it. Right after a compaction, `scripts/fc_after_compact.py` tells the fresh session who it is, which task it holds, which brief to read again and where to check git. Details below.
-3. **Tasks done and /clear.** A terminal the user opened is reused task after task. Its Tasks done count in `crew.md` goes up per task; past `fresh-after` (default 3), or before an unrelated task, the first mate asks the user to type /clear there (step 5.2). A terminal the first mate opened takes one task and is closed after it (step 6.8).
+3. **Tasks done and /clear.** A terminal the user opened is reused task after task. Before each new task the first mate reads how full it is; at `fresh-at` (default 60%) or before an unrelated task it asks the user to type /clear there, and only when the fill is unknown does the Tasks done count against `fresh-after` (default 3) decide (step 5.2). See "The fill" below. A terminal the first mate opened takes one task and is closed after it (step 6.8).
 4. **/stow for the first mate.** Before the user clears or compacts the first mate's own session, [/stow](../stow/SKILL.md) writes what lives only in the chat into `.firstclaude/`; step 8 reads it back.
 5. **A message cannot clear a terminal.** A "/clear" sent with `SendMessage` arrives as plain text. Only the terminal's user can type it there.
 
@@ -29,6 +29,10 @@ The hook runs in the crewmate's terminal, which may sit in another folder than t
 Claude Code runs it at `SessionStart` with the matcher `compact`. It reads the hook's JSON on stdin and finds the session's name: from `session_title` when a pointer of that name exists, else from `~/.claude/sessions/*.json`, the file whose `sessionId` is the input's `session_id`, field `name`. That folder is not documented by Claude Code and may change; only those two fields are read. It then checks that the brief exists and that the task's row in `<repo>/.firstclaude/crew.md` is `sent` or `working`, and prints four lines. Claude Code adds a SessionStart hook's plain stdout to the session's context.
 
 No pointer, no matching session, a closed task, a missing brief, damaged JSON or any error: it prints nothing and exits 0. It never blocks a session. Tests: `python scripts/test_fc_after_compact.py`, offline, in a temporary home.
+
+## The fill
+
+glendonize's status line ([statusline.py](../glendonize/templates/statusline/statusline.py)) gets the session's `context_window.used_percentage` from Claude Code on each refresh. After printing the line it writes `~/.claude/firstclaude/fill/<name>.json` (`CLAUDE_CONFIG_DIR` if set): name, session_id, used_percentage, time; not again while the value and the minute are unchanged. `python scripts/fc_fill.py --name <crewmate>` prints `<name> <percent>% <age> min`, or exits 3 with a reason when there is no record or it is older than `--max-age` (default 30 minutes); with no `--name` it prints a table for the Crew table of `crew.md`. Limits: it works only where that status line is installed, and the number is from the last refresh, so an idle terminal's number ages and is then not used. Tests: `scripts/test_fc_fill.py` and `test_statusline.py`.
 
 ## Install
 
