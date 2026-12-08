@@ -20,6 +20,10 @@ the "rule" field names the one that decided:
                 (a squash merge)
   pr-merged     gh says the pull request in the PR cell is MERGED, and its head
                 commit is the local branch tip
+Before the rules: a branch with no commit of its own is never landed. That is a
+branch whose tip is still the commit it was created at (the oldest entry of its
+reflog): "no_commits" is true and "why" says so. Without a reflog this cannot be
+told, and the record says that under "no_commits_unknown".
 The base is the local base branch and, with a remote, <remote>/<base> as last
 fetched; check does not fetch (refresh does). Without gh, without a login or
 offline the pull request route is "unknown", never "landed".
@@ -32,7 +36,8 @@ only moves <remote>/<base>). Without a remote there is nothing to do.
 cleanup: refuses first, with exit 7 and no step, a branch it must never delete:
 the base branch, the branch the main checkout is on, or a branch whose name does
 not start with the branch-prefix (fc/ without one). Then it runs check and stops
-unless it says landed. Then: remove the
+unless it says landed; a branch with no commit of its own is refused as "nothing
+to land" (exit 3). Then: remove the
 worktree (never --force; changed or untracked files stop it), delete the local
 branch with -d (never -D; if git does not see it merged, as after a squash, the
 branch is kept and the user's word is needed), delete the remote branch only in
@@ -44,7 +49,7 @@ Exit codes:
   1  check: not landed
   2  bad input: bad slug, no such folder, a scout row, not a git repository
   3  refused, nothing more was changed: read "refused" (refresh: what is in the way;
-     cleanup: not landed, a dirty worktree, or git refused a step)
+     cleanup: not landed, nothing to land, a dirty worktree, or git refused a step)
   4  .firstclaude/config.md or crew.md is missing or unreadable, or has no row for the slug
   6  cleanup: done except the local branch, which git does not see as merged; the
      user's word is needed before it is deleted
@@ -400,6 +405,14 @@ def check(repo, slug, use_gh=True, gh_override=None):
         record["why"] = "the local branch %s does not exist: nothing to compare" % branch
         return record, task
     record["tip"] = tip
+    created = git_out(repo, "reflog", "show", "--format=%H", "refs/heads/" + branch)
+    created = created.split()[-1] if created and created.split() else None
+    if created is None:
+        record["no_commits_unknown"] = "%s has no reflog, so a branch with no commit of its own cannot be told from a landed one" % branch
+    elif created == tip:
+        record["no_commits"] = True
+        record["why"] = "%s has no commit of its own: it still points at %s, where it was created" % (branch, tip[:12])
+        return record, task
 
     refs = []
     if rev(repo, "refs/heads/" + base) is not None:
@@ -523,6 +536,9 @@ def cleanup(repo, slug, dry_run=False, use_gh=True, gh_override=None):
     if reason:
         out["refused"] = "never deleted here: %s; fix the row's Branch cell" % reason
         return out, EXIT_PROTECTED
+    if record.get("no_commits"):
+        out["refused"] = "nothing to land: %s" % record["why"]
+        return out, EXIT_REFUSED
     if not record["landed"]:
         out["refused"] = "not landed: %s" % record.get("why", "")
         return out, EXIT_REFUSED

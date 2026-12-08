@@ -114,7 +114,7 @@ def test_local(tmp):
     repo = os.path.join(tmp, "a", "repo")
     os.makedirs(os.path.dirname(repo))
     new_repo(repo)
-    slugs = ["ff", "sq", "rb", "no", "dirty", "edit", "gone"]
+    slugs = ["ff", "sq", "rb", "no", "dirty", "edit", "gone", "fresh"]
     setup_state(repo, "local-only", [row(s) for s in slugs if s != "gone"] + [row("gone"), row("look", kind="scout")])
     work = {}
     work["ff"] = branch_with_worktree(repo, "ff", [("ff.txt", "one\n")])
@@ -123,6 +123,7 @@ def test_local(tmp):
     work["no"] = branch_with_worktree(repo, "no", [("no.txt", "one\n")])
     work["dirty"] = branch_with_worktree(repo, "dirty", [("dirty.txt", "one\n")])
     work["edit"] = branch_with_worktree(repo, "edit", [("edit.txt", "one\n")])
+    work["fresh"] = branch_with_worktree(repo, "fresh", [])
 
     print("-- crew.md and config.md")
     task = fc.load_task(repo, "ff")
@@ -145,7 +146,7 @@ def test_local(tmp):
         check("a Config table that is there but has no base row still says so", error.code == fc.EXIT_NO_STATE and "names no base branch" in error.message, error.message)
     write(config_path, good_config)
     tables = fc.read_tables(os.path.join(repo, ".firstclaude", "crew.md"))
-    check("the Crew, Tasks and Backlog tables are each read with their own rows", len(tables["tasks"]) == 8 and len(tables["crew"]) == 1 and len(tables["backlog"]) == 1, str(sorted(tables)))
+    check("the Crew, Tasks and Backlog tables are each read with their own rows", len(tables["tasks"]) == 9 and len(tables["crew"]) == 1 and len(tables["backlog"]) == 1, str(sorted(tables)))
     refused("a scout row is bad input (exit 2)", fc.EXIT_BAD_INPUT, lambda: fc.check(repo, "look"))
     refused("a slug with no row is exit 4", fc.EXIT_NO_STATE, lambda: fc.check(repo, "nobody"))
     refused("a bad slug is exit 2", fc.EXIT_BAD_INPUT, lambda: fc.check(repo, "../x"))
@@ -174,6 +175,12 @@ def test_local(tmp):
     rec, _ = fc.check(repo, "sq")
     check("a commit added after the squash makes the branch not landed again", rec["landed"] is False, rec.get("why", ""))
     g(work["sq"], "reset", "-q", "--hard", "HEAD~1")
+    rec, _ = fc.check(repo, "fresh")
+    check("a branch with no commit of its own, behind a base that moved: not landed, no_commits, its own reason", rec["landed"] is False and rec.get("no_commits") is True and "no commit of its own" in rec.get("why", ""), str(rec))
+    before = snapshot(repo)
+    out, code = fc.cleanup(repo, "fresh")
+    check("cleanup of it is refused (exit 3): nothing to land is not landed", code == fc.EXIT_REFUSED and out["steps"] == [] and out.get("refused", "").startswith("nothing to land"), str(out))
+    check("its branch and worktree are still there", exists_branch(repo, "fc/fresh") and os.path.isdir(work["fresh"]) and snapshot(repo) == before)
 
     print("-- cleanup refusals")
     before = snapshot(repo)
