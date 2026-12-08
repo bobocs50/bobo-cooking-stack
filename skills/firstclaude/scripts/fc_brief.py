@@ -112,14 +112,14 @@ def absolute(label, path):
 
 
 def check_slug(slug):
-    if not SAFE_SLUG.match(slug or ""):
+    if not SAFE_SLUG.fullmatch(slug or ""):
         raise BriefError(EXIT_BAD_INPUT, "not a slug: %r (letters, digits, . _ -, at most 64)" % slug)
     return slug
 
 
 def stamp(given):
     if given:
-        if not TIME_RE.match(given):
+        if not TIME_RE.fullmatch(given):
             raise BriefError(EXIT_BAD_INPUT, "--time must be YYYY-MM-DD HH:MM, got %r" % given)
         return given
     return time.strftime("%Y-%m-%d %H:%M")

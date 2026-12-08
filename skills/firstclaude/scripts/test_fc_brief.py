@@ -196,6 +196,13 @@ def main():
         code, data = run("append", "--repo", repo, "--slug", "dates", "--heading", "P", "--promote", "--worktree", wt, "--done-when", "d", "--proof", "p", "--text", "x")
         check("promote on a ship brief: exit 3", code == 3, data)
 
+        # --- review 2, #22: a slug or a --time with a line break at the end
+        code, data = run("check", "--repo", repo, "--slug", "dates\n")
+        check("a slug ending in a line break: exit 2", code == 2, data)
+        before = read(brief_file(repo, "dates"))
+        code, data = run("append", "--repo", repo, "--slug", "dates", "--heading", "Fix", "--text", "x", "--time", T1 + "\n")
+        check("a --time ending in a line break: exit 2, the brief unchanged", code == 2 and read(brief_file(repo, "dates")) == before, data)
+
         leftovers = [n for n in os.listdir(os.path.join(repo, ".firstclaude", "briefs")) if n.endswith(".tmp")]
         check("no temp file is left behind", leftovers == [], leftovers)
 
