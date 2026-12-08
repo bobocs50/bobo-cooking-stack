@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fc_digest.py - the start-up digest a first mate session begins from.
 
-Run by Claude Code's SessionStart hook (startup, resume, clear, compact). Reads the
+Run by Claude Code's SessionStart hook (startup, resume, clear, compact, fork). Reads the
 hook's JSON on stdin and looks for .firstclaude/crew.md in the session's cwd or a
 folder above it. When none is there (a first mate that lives in its own folder), it
 reads the project registry instead and prints one part per registered project whose
@@ -17,6 +17,10 @@ across all projects in <config dir>/firstclaude/crew.md (fc_fill.py).
 
 A session that is not the first mate and not a crewmate either (its name is not in
 the Crew table) gets one line instead: the crew's first mate and how to take over.
+A forked session (source "fork") that carries the first mate's name gets the
+digest like a resumed one, plus one line saying it is a fork; any other forked
+session gets nothing, not even the take-over line, because a fork of a crewmate
+or of a bystander did not come to take the crew over.
 A crewmate, a repo without .firstclaude/crew.md, or any error: prints nothing,
 exit 0. It never blocks a session.
 
@@ -33,7 +37,8 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SOURCES = (None, "startup", "resume", "clear", "compact")
+SOURCES = (None, "startup", "resume", "clear", "compact", "fork")
+FORK_LINE = "This session is a fork of another one: if that one is still open, only one of the two can be the first mate."
 FIRST_MATE = re.compile(r"^First mate:\s*([A-Za-z0-9._-]{1,80})(?:\s|$)", re.IGNORECASE)
 CLOSED = ("landed", "dropped")
 CONFIG_DEFAULTS = {"fresh-at": 60, "fresh-hard": 85}
@@ -285,6 +290,8 @@ def registry_message(event, now=None):
     if missing:
         out.append("")
         out.append("Registered but missing (the folder is gone): %s." % ", ".join(missing))
+    if event.get("source") == "fork":
+        out.insert(1, FORK_LINE)
     return "\n".join(out)
 
 
@@ -308,7 +315,14 @@ def message(event, now=None):
         return None
     me = session_name(event)
     if me and me == first_mate:
-        return digest(repo, me, lines, now or datetime.datetime.now())
+        text = digest(repo, me, lines, now or datetime.datetime.now())
+        if event.get("source") == "fork":
+            parts = text.splitlines()
+            parts.insert(1, FORK_LINE)
+            text = "\n".join(parts)
+        return text
+    if event.get("source") == "fork":
+        return None
     crew = crew_of(lines)
     crew += [r.get("crewmate") for r in table(lines, "tasks")]
     if me and me in crew:

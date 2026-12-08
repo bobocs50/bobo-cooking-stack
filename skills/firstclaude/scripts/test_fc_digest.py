@@ -174,7 +174,16 @@ def main():
         check("another session in the repo: one take-over line, no digest",
               out.count("\n") == 1 and "first mate is mate-1" in out and "/firstclaude ahoy" in out and "Open tasks" not in out, out)
         code, out, _ = run(config, home, event(repo, source="fork"))
-        check("source fork: nothing", code == 0 and out == "", out)
+        check("source fork, a session with the first mate's name: the digest, as on resume", code == 0 and out.startswith("firstclaude digest: you are the first mate mate-1") and "Open tasks:" in out and "- fix-date (ship, crew-a): working" in out, out)
+        check("and its second line says it is a fork", out.splitlines()[1].startswith("This session is a fork of another one") and out.count("This session is a fork") == 1, out)
+        code, out, _ = run(config, home, event(repo))
+        check("no fork line on a normal start", "fork" not in out, out)
+        code, out, _ = run(config, home, event(repo, source="fork", session_id="sid-new"))
+        check("source fork, another session: nothing, not even the take-over line", code == 0 and out == "", out)
+        code, out, _ = run(config, home, event(repo, source="fork", session_id="sid-a"))
+        check("source fork, a crewmate: nothing", code == 0 and out == "", out)
+        code, out, _ = run(config, home, event(repo, source="something-new"))
+        check("a source the hook does not know: nothing", code == 0 and out == "", out)
 
         plain = os.path.join(root, "plain")
         os.makedirs(plain)
