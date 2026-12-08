@@ -41,6 +41,8 @@ A wake-up says that something happened, not what is true now. Read the worktree 
 | `no-tasks` | No task is `sent` or `working`, and no `reported` row has a pull request URL. | none | Do not restart the watcher. Go on to landing or report to the user. |
 | `timeout` | `--max-minutes` passed with nothing to report. | `minutes_watched` | Restart the watcher. Say nothing to the user. |
 
+A report file older than the row's last state change (its Time cell, minute precision) is old news, for example the report of a scout that was promoted to a ship task or of a task sent back: it fires no `report` and does not hold off `stalled`. A new report file holds off `stalled` only until it has fired; after that a quiet task can stall again, so a crewmate that went quiet after its report while you sent a failing proof back is still caught.
+
 A report fires again only when a new commit lands on the task branch or the report file is rewritten, so a task sent back for a fix can report again. A report file counts once it has been unchanged for the settle window, and after a report file fired, a rewrite fires again at most once per settle window. The window is 2 seconds or one `--interval`, whichever is longer (30 seconds by default). A crewmate that writes its report and then edits it within the window wakes you once; an edit after the window wakes you a second time.
 
 After a deliberate `fc_launch.py stop` or a dead pid, the task fires no `stalled` and no `never-started` for that pid and that crewmate. When the row is `sent` or `working` again with a new pid in its record (a relaunch) or another name in its Crewmate cell, it is watched again as usual.

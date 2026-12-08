@@ -115,8 +115,13 @@ def finish(proc, timeout=40):
     return proc.returncode, data, text
 
 
-def run(repo, *extra):
-    return finish(start(repo, *extra))
+def run(repo, *extra, clock=None):
+    """One watcher run on the fake clock (--test-clock): nothing changes while it runs,
+    so its limits pass in clock time without real waiting. Default clock: now."""
+    if "--once" in extra or "--guard" in extra:
+        return finish(start(repo, *extra))
+    now = time.time() if clock is None else clock
+    return finish(start(repo, "--interval", "15", "--test-clock", repr(now), *extra))
 
 
 def wait_for(path, seconds=15):
@@ -224,25 +229,25 @@ def case_report_file():
 
 
 def case_stalled():
-    print("\n[stalled] working task, nothing changes; quiet time survives restarts")
+    print("")
+    print("[stalled] working task, nothing changes; quiet time survives restarts (fake clock)")
     repo = make_repo([("alpha", "ship", "working", True)])
-    # The stall limit (6 s) must be well above one watcher start (about 1.5 s here),
-    # or a restart lands after a full limit and re-fires legitimately.
-    code, data, _ = run(repo, "--stall", "0.1")
+    t0 = time.time()
+    code, data, _ = run(repo, "--interval", "300", clock=t0)
     ev = data.get("evidence", {}).get("alpha", {})
     check("exit 11, event stalled, repeat 1", code == 11 and data.get("event") == "stalled" and ev.get("repeat") == 1, (code, data))
-    check("minutes_quiet >= the stall limit", ev.get("minutes_quiet", 0) >= 0.1, ev)
-    code, data, _ = run(repo, "--stall", "0.1", "--max-minutes", "0.01")
-    check("restart: stalled not re-fired at once (timeout 15)", code == 15, (code, data))
-    code, data, _ = run(repo, "--stall", "0.1")
+    check("minutes_quiet >= the stall limit (15)", ev.get("minutes_quiet", 0) >= 15, ev)
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "5", clock=t0 + 16 * 60)
+    check("restart one minute after the stall: not re-fired, timeout (15)", code == 15, (code, data))
+    code, data, _ = run(repo, "--interval", "300", clock=t0 + 20 * 60)
     ev2 = data.get("evidence", {}).get("alpha", {})
     check("still quiet a full limit later: stalled again with repeat 2", code == 11 and ev2.get("repeat") == 2, (code, data))
-    check("quiet time kept counting across the restarts", ev2.get("minutes_quiet", 0) >= 0.2, ev2)
+    check("quiet time kept counting across the restarts (>= 30 min)", ev2.get("minutes_quiet", 0) >= 30, ev2)
     with open(os.path.join(wt(repo, "alpha"), "new.txt"), "w") as fh:
         fh.write("x\n")
-    code, data, _ = run(repo, "--stall", "0.15", "--max-minutes", "0.02")
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "10", clock=t0 + 40 * 60)
     check("an edited file resets the quiet clock (timeout, not stalled)", code == 15, (code, data))
-    code, data, _ = run(repo, "--stall", "0.1")
+    code, data, _ = run(repo, "--interval", "300", clock=t0 + 45 * 60)
     ev3 = data.get("evidence", {}).get("alpha", {})
     check("after a change the count starts again at repeat 1, dirty_files 1", code == 11 and ev3.get("repeat") == 1 and ev3.get("dirty_files") == 1, (code, data))
 
@@ -283,6 +288,41 @@ def case_full_shape():
     slugs = sorted(t.get("slug") for t in data.get("tasks") or [])
     check("--once reads the open tasks of a full-shape crew.md (exit 0, alpha and gamma)", code == 0 and slugs == ["alpha", "gamma"], (code, data.get("event"), slugs))
     check("a second Tasks table later in the file is ignored: the first one wins", "ghost" not in slugs, slugs)
+
+
+def set_row_time(repo, slug, stamp_text):
+    path = fc(repo, "crew.md")
+    text = open(path, encoding="utf-8").read()
+    lines = []
+    for line in text.splitlines():
+        if line.startswith("| %s |" % slug):
+            line = line.replace("| 2026-01-01 10:00 |", "| %s |" % stamp_text)
+        lines.append(line)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def case_old_report():
+    print("")
+    print("[report] a report file older than the row's last state change is old news")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    set_row_time(repo, "alpha", time.strftime("%Y-%m-%d %H:%M"))
+    path = fc(repo, "reports", "alpha.md")
+    with open(path, "w") as fh:
+        fh.write("# alpha, from its scout days\n")
+    hour_ago = time.time() - 3600
+    os.utime(path, (hour_ago, hour_ago))
+    code, data, _ = run(repo, "--stall", "0.01", "--max-minutes", "0.5")
+    check("an old report file does not fire report, and it does not hide a stall: stalled (11)", code == 11 and data.get("event") == "stalled", (code, data))
+    check("events.log holds no report line", "report" not in [e["event"] for e in log_events(repo)], log_events(repo))
+
+    repo = make_repo([("beta", "ship", "working", True)])
+    with open(fc(repo, "reports", "beta.md"), "w") as fh:
+        fh.write("# beta\n")
+    code, data, _ = run(repo, "--max-minutes", "0.5")
+    check("a new report file fires report (10)", code == 10, (code, data))
+    code, data, _ = run(repo, "--stall", "0.01", "--max-minutes", "0.5")
+    check("once announced it no longer hides a stall: stalled (11), not timeout", code == 11 and data.get("event") == "stalled", (code, data))
 
 
 def case_never_started():
@@ -452,7 +492,7 @@ def case_report_window():
     import fc_watch
 
     def sample(mtime):
-        return {"slug": "gamma", "state": "working", "head": None, "branch_tip": None, "status_digest": None, "newest_mtime": None, "report": True, "report_mtime": mtime, "pid": None, "pid_alive": None, "pid_stopped": False, "crewmate": "one", "worktree": None}
+        return {"slug": "gamma", "since": None, "state": "working", "head": None, "branch_tip": None, "status_digest": None, "newest_mtime": None, "report": True, "report_mtime": mtime, "pid": None, "pid_alive": None, "pid_stopped": False, "crewmate": "one", "worktree": None}
 
     st = fc_watch.new_entry(1000.0)
     first = fc_watch.evaluate(None, sample(900.0), st, 1000.0, 900, 300, settle_s=8)
@@ -612,6 +652,7 @@ def main():
         case_report_before_first_watch()
         case_report_file()
         case_stalled()
+        case_old_report()
         case_never_started()
         case_gone()
         case_pid_record()

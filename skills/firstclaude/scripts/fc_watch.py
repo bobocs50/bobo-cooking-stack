@@ -250,6 +250,15 @@ def task_pid_alive(pid, token):
     return True
 
 
+def row_since(row):
+    """The row's last state change from its Since (or Time) cell, local YYYY-MM-DD HH:MM, or None."""
+    cell = (row.get("since") or row.get("time") or "").strip()
+    try:
+        return time.mktime(time.strptime(cell, "%Y-%m-%d %H:%M"))
+    except (ValueError, OverflowError):
+        return None
+
+
 def sample_task(repo, fc_dir, row):
     slug = row["task"]
     worktree = resolve_worktree(repo, row.get("worktree", ""))
@@ -259,6 +268,7 @@ def sample_task(repo, fc_dir, row):
         worktree, branch = None, ""
     sample = {
         "slug": slug,
+        "since": row_since(row),
         "kind": row.get("kind", ""),
         "crewmate": row.get("crewmate", ""),
         "state": row.get("state", "").lower(),
@@ -361,7 +371,14 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
         evidence["old_commit"] = st["commit"]
         evidence["new_commit"] = tip
         st["commit"] = tip
-    if sample["report"]:
+    # A report file older than the row's last state change (a scout promoted to a ship,
+    # a task sent back) is old news: it neither fires nor hides a stall. One already
+    # announced does not hide a stall either; only a new, unannounced one does.
+    fresh_report = False
+    old_report = (
+        sample["report"] and sample["since"] is not None and sample["report_mtime"] < sample["since"]
+    )
+    if sample["report"] and not old_report:
         if st.get("report_fired") and st.get("report_mtime") is None:
             st["report_mtime"] = sample["report_mtime"]
         settled = now - sample["report_mtime"] >= settle_s
@@ -371,6 +388,7 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
             st["report_fired"] = True
             st["report_fired_at"] = now
             st["report_mtime"] = sample["report_mtime"]
+        fresh_report = sample["report_mtime"] != st.get("report_mtime")
     if evidence:
         events.append(("report", evidence))
 
@@ -395,7 +413,7 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
             )
         )
 
-    if events or dead_here or sample["report"]:
+    if events or dead_here or fresh_report:
         return events
 
     if sample["state"] == "sent":
@@ -747,7 +765,19 @@ def run_watch(args, repo, fc_dir, lock_path):
         return EXIT_LOCKED
 
     state_path = os.path.join(fc_dir, "watch-state.json")
-    started = time.time()
+    # --test-clock: a fake clock for the tests; a sleep advances it at once.
+    fake = [args.test_clock]
+
+    def clock():
+        return time.time() if fake[0] is None else fake[0]
+
+    def pause(seconds):
+        if fake[0] is None:
+            time.sleep(seconds)
+        else:
+            fake[0] += seconds
+
+    started = clock()
     stall_s = args.stall * 60.0
     grace_s = args.start_grace * 60.0
     max_s = args.max_minutes * 60.0
@@ -777,7 +807,7 @@ def run_watch(args, repo, fc_dir, lock_path):
             if not lock_is_mine(lock_path):
                 emit({"event": "superseded", "time": stamp(time.time())})
                 return EXIT_SUPERSEDED
-            now = time.time()
+            now = clock()
             rows, watched = read_watched(repo, fc_dir)
             open_prs = pr_rows(rows)
             if rows is not None and not watched and not open_prs:
@@ -850,7 +880,7 @@ def run_watch(args, repo, fc_dir, lock_path):
                 return finish(now, "timeout", slugs, evidence, [])
 
             touch_lock()
-            time.sleep(args.interval)
+            pause(args.interval)
     except KeyboardInterrupt:
         return 130
     finally:
@@ -876,6 +906,7 @@ def main(argv=None):
         help="seconds between gh checks of a reported row's pull request (default 120)",
     )
     parser.add_argument("--gh-command", type=json.loads, default=None, help=argparse.SUPPRESS)
+    parser.add_argument("--test-clock", type=float, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--once", action="store_true", help="print the current sample and exit; writes nothing")
     parser.add_argument("--takeover", action="store_true", help="replace a running watcher; the old one exits with 5")
     parser.add_argument("--guard", action="store_true", help="Stop-hook mode: warn if tasks are open and no watcher runs")
