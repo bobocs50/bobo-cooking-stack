@@ -6,6 +6,7 @@ fc_config.py runs as its own process. fc_land.py and fc_validate.py then read
 what it wrote. No git, no Claude session, nothing outside the temp folder.
 """
 
+import difflib
 import json
 import os
 import subprocess
@@ -156,6 +157,26 @@ def main():
         code, data, out, _ = run("add", "validate", "python -c 'print(\"a  b\")'", "--repo", repo)
         code2, _, out2, _ = run("get", "validate", "--repo", repo)
         check("whitespace inside quotes is kept as written", code == 0 and "python -c 'print(\"a  b\")'" in out2.splitlines(), out + out2)
+        run("remove", "validate", "python -c 'print(\"a  b\")'", "--repo", repo)
+
+        print("-- add and remove agree on one form: the command's words")
+        got = text()
+        code, data, out, _ = run("add", "validate", "pytest  -q", "--repo", repo)
+        code2, data2, out2, _ = run("remove", "validate", "pytest  -q", "--repo", repo)
+        check("a row add wrote with two spaces is removed by the same text", code == 0 and code2 == 0 and text() == got, out + out2)
+        run("add", "validate", "pytest  -q", "--repo", repo)
+        code, data, out, _ = run("add", "validate", "pytest -q", "--repo", repo)
+        check("the same words with other spacing are already there: nothing added", code == 0 and data.get("changed") is False and text().count("pytest") == 1, out)
+        code, data, out, _ = run("remove", "validate", "pytest -q", "--repo", repo)
+        check("and remove takes the row out by its words", code == 0 and "pytest" not in text(), out)
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            mode_end = got.index("\n", got.index("| mode | local-only |")) + 1
+            fh.write(got[:mode_end] + "|  validate  |   make    test   |\n" + got[mode_end:])
+        code, data, out, _ = run("remove", "validate", "make test", "--repo", repo)
+        check("a hand-written row with odd spacing is removed too, nothing else changes", code == 0 and text() == got, repr([line for line in difflib.ndiff(got.splitlines(True), text().splitlines(True)) if line[:1] in "+-?"]))
+        code, data, out, _ = run("add", "validate", "python -c 'print(\"a  b\")'", "--repo", repo)
+        code, data, out, _ = run("remove", "validate", "python -c 'print(\"a b\")'", "--repo", repo)
+        check("whitespace inside quotes still counts: another command is not removed (exit 2)", code == 2 and "a  b" in text(), out)
         run("remove", "validate", "python -c 'print(\"a  b\")'", "--repo", repo)
 
         print("-- a damaged row")

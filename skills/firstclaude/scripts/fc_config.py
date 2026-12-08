@@ -266,13 +266,24 @@ def set_key(repo, key, value):
     return dict(snapshot(path, rows), command="set", key=key, value=value, was=old, changed=old != value)
 
 
+def words(command):
+    """The one form add and remove compare: the command's words as shlex splits them.
+
+    Spacing between words does not count, spacing inside quotes does; a row that
+    cannot be split compares by its stripped text."""
+    try:
+        return tuple(shlex.split(command, posix=True))
+    except ValueError:
+        return (command.strip(),)
+
+
 def add_command(repo, key, value):
     if not KEYS.get(key, {}).get("many"):
         raise ConfigError(EXIT_BAD_INPUT, "add is for validate; use set for %s" % key)
     value = check_value(key, value)
     path = config_path(repo)
     lines, doc, rows, last = load(path)
-    if value in values(rows).get(key, []):
+    if any(words(current) == words(value) for current in values(rows).get(key, [])):
         return dict(snapshot(path, rows), command="add", key=key, value=value, changed=False, note="already there")
     lines.insert(last + 1, "| %s | %s |" % (key, value))
     save(path, lines, doc)
@@ -283,10 +294,10 @@ def add_command(repo, key, value):
 def remove_command(repo, key, value):
     if not KEYS.get(key, {}).get("many"):
         raise ConfigError(EXIT_BAD_INPUT, "remove is for validate; use unset for %s" % key)
-    value = " ".join(str(value).split())
+    value = str(value).strip()
     path = config_path(repo)
     lines, doc, rows, _ = load(path)
-    hits = [index for index, name, current in rows if name == key and current == value]
+    hits = [index for index, name, current in rows if name == key and words(current) == words(value)]
     if not hits:
         raise ConfigError(EXIT_BAD_INPUT, "no %s row %r" % (key, value))
     del lines[hits[0]]
