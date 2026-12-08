@@ -64,6 +64,78 @@ def names(data, key="candidates"):
     return sorted(p["name"] for p in data.get(key, []))
 
 
+def review2(tmp):
+    """Review 2, findings 4, 5, 8, 9, 10: line breaks, separators, BOM, encodings, a path outside cp1252."""
+    print("\n[review 2]")
+    config = os.path.join(tmp, "r2-config")
+    root = os.path.join(tmp, "r2")
+    os.makedirs(root)
+    tally = make_checkout(root, "tally")
+    code, data, _ = run(config, "add", "--path", tally, "--name", "tally\n")
+    check("#5: a --name ending in a line break is refused with exit 2", code == 2, str((code, data)))
+    code, data, _ = run(config, "list")
+    check("#5: and nothing was written", code == 0 and data["projects"] == [], str(data))
+
+    odd = make_checkout(root, "notes\u2028app")
+    code, data, _ = run(config, "add", "--path", odd, "--name", "notes")
+    run(config, "add", "--path", tally)
+    code, data, _ = run(config, "list")
+    got = dict((p["name"], p["path"]) for p in data["projects"])
+    check("#4: a folder holding U+2028 is listed with its whole path, after a later add too",
+          got.get("notes", "").endswith("notes\u2028app") and "tally" in got, str(got))
+    code, data, _ = run(config, "remove", "--name", "notes")
+    code2, data2, _ = run(config, "list")
+    check("#4: and it can be removed", code == 0 and [p["name"] for p in data2["projects"]] == ["tally"], str((data, data2)))
+
+    bom_config = os.path.join(tmp, "r2-bom")
+    registry = os.path.join(bom_config, "firstclaude", "projects.md")
+    os.makedirs(os.path.dirname(registry))
+    with open(registry, "wb") as fh:
+        fh.write(("\ufeff- tally `%s` (added 2026-12-08)\n" % tally.replace("\\", "/")).encode("utf-8"))
+    code, data, _ = run(bom_config, "list")
+    check("#9: a registry opening with a BOM lists its first project", code == 0 and [p["name"] for p in data["projects"]] == ["tally"], str(data))
+    code, data, _ = run(bom_config, "add", "--path", tally)
+    check("#9: adding that project again is refused (7)", code == 7, str((code, data)))
+    other = make_checkout(root, "other")
+    code, data, _ = run(bom_config, "add", "--path", other)
+    with open(registry, "rb") as fh:
+        raw = fh.read()
+    check("#9: a write keeps the BOM and the first line", code == 0 and raw.startswith(b"\xef\xbb\xbf- tally ") and raw.count(b"- tally ") == 1, repr(raw[:40]))
+
+    u16_config = os.path.join(tmp, "r2-u16")
+    registry = os.path.join(u16_config, "firstclaude", "projects.md")
+    os.makedirs(os.path.dirname(registry))
+    with open(registry, "wb") as fh:
+        fh.write(("- tally `%s`\n" % tally.replace("\\", "/")).encode("utf-16"))
+    code, data, _ = run(u16_config, "list")
+    check("encoding: a UTF-16 registry is exit 4 and says UTF-16", code == 4 and "UTF-16" in data.get("error", ""), str(data))
+
+    crew_config = os.path.join(tmp, "r2-crew")
+    busy = make_checkout(root, "busy", tasks=[("open-one", "working")])
+    run(crew_config, "add", "--path", busy)
+    crew = os.path.join(busy, ".firstclaude", "crew.md")
+    with open(crew, "r", encoding="utf-8") as fh:
+        text = fh.read()
+    with open(crew, "wb") as fh:
+        fh.write(text.encode("utf-16"))
+    code, data, _ = run(crew_config, "remove", "--name", "busy")
+    code2, data2, _ = run(crew_config, "list")
+    check("#10: remove refuses (5) when crew.md is not UTF-8, and the line stays",
+          code == 5 and data.get("removed") is False and [p["name"] for p in data2["projects"]] == ["busy"], str((code, data)))
+    code, data, _ = run(crew_config, "remove", "--name", "busy", "--with-open-tasks")
+    check("#10: --with-open-tasks still removes it", code == 0 and data.get("removed") is True, str((code, data)))
+
+    cp_config = os.path.join(tmp, "r2-cp")
+    lukasz = make_checkout(root, "\u0141ukasz")
+    run(cp_config, "add", "--path", lukasz, "--name", "lukasz")
+    env = dict(os.environ, CLAUDE_CONFIG_DIR=cp_config)
+    env.pop("PYTHONUTF8", None)
+    env.pop("PYTHONIOENCODING", None)
+    proc = subprocess.run([sys.executable, SCRIPT, "path", "lukasz"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    printed = proc.stdout.decode("utf-8", "replace").strip()
+    check("#8: path prints a path outside cp1252 as UTF-8, exit 0", proc.returncode == 0 and printed.endswith("\u0141ukasz"), ascii((proc.returncode, printed, proc.stderr[-120:])))
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         config = os.path.join(tmp, "config dir")
@@ -171,6 +243,7 @@ def main():
         code, data, _ = run(os.path.join(tmp, "blocked"), "list")
         check("a registry that cannot be read is exit 4", code == 4 and "error" in data, str(data))
         check("no project folder was written to, by any command", all(tree(p) == before[p] for p in before))
+        review2(tmp)
         proc = subprocess.run([sys.executable, SCRIPT, "--help"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         check("--help works", proc.returncode == 0 and b"remove" in proc.stdout)
         with open(SCRIPT, encoding="utf-8") as fh:

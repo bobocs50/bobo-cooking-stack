@@ -40,7 +40,10 @@ Exit codes:
   1  find: ask the user, "candidates" lists what could fit; path: no such name
   2  bad input: bad name, a folder that does not exist or holds no .git
   3  remove refused: the project's crew.md still lists open tasks
-  4  the registry file cannot be read or written
+  4  the registry file cannot be read or written, or is not UTF-8 (a UTF-16 file
+     included; a UTF-8 BOM is fine and kept on write)
+  5  remove refused: the project's crew.md exists but cannot be read or is not
+     UTF-8, so its open tasks are unknown (--with-open-tasks removes it anyway)
   7  add refused: the name or the path is already registered
 """
 
@@ -56,9 +59,12 @@ EXIT_ASK = 1
 EXIT_BAD_INPUT = 2
 EXIT_OPEN_TASKS = 3
 EXIT_NO_FILE = 4
+EXIT_CREW_UNREADABLE = 5
 EXIT_CONFLICT = 7
 
-NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+# Checked with fullmatch: re.match with $ also passes a name ending in a line break
+# (review 2, finding 5).
+NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 LINE_RE = re.compile(r"^-\s+(\S+)\s+(?:\[[^\]]*\]\s+)?`([^`]+)`(?:\s+-\s+(.*?))?(?:\s+\(added\s+([0-9-]+)\))?\s*$")
 WORD_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 CLOSED_STATES = ("landed", "dropped")
@@ -88,9 +94,46 @@ def same_path(a, b):
 
 def parse_line(line):
     found = LINE_RE.match(line.strip())
-    if not found or not NAME_RE.match(found.group(1)):
+    if not found or not NAME_RE.fullmatch(found.group(1)):
         return None
     return {"name": found.group(1), "path": found.group(2).strip(), "desc": (found.group(3) or "").strip(), "added": found.group(4) or ""}
+
+
+class Unreadable(Exception):
+    pass
+
+
+def load_lines(path):
+    """(lines, bom) of a UTF-8 text file, lines without their \\n, split on \\n only.
+
+    str.splitlines would also split at U+2028, U+0085 or a form feed inside a folder
+    name (review 2, finding 4). A UTF-8 BOM is taken off and reported, so a write can
+    put it back (finding 9). FileNotFoundError passes through; any other read error,
+    a UTF-16 file or a byte that is not UTF-8 raises Unreadable with the reason.
+    """
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except FileNotFoundError:
+        raise
+    except OSError as error:
+        raise Unreadable("cannot read %s: %s" % (path, error))
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise Unreadable("cannot read %s: it is UTF-16, not UTF-8; save it as UTF-8" % path)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise Unreadable("cannot read %s: it is not UTF-8 (byte %d); save it as UTF-8" % (path, error.start))
+    bom = text.startswith("\ufeff")
+    if bom:
+        text = text[1:]
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    clean = []
+    for line in lines:
+        clean.append(line[:-1] if line.endswith("\r") else line)
+    return clean, bom
 
 
 def read_projects(path=None):
@@ -101,12 +144,11 @@ def read_projects(path=None):
     """
     path = path or registry_path()
     try:
-        with open(path, "r", encoding="utf-8") as fh:
-            lines = fh.read().splitlines()
+        lines = load_lines(path)[0]
     except FileNotFoundError:
         return []
-    except (OSError, UnicodeDecodeError) as error:
-        raise ProjectsError(EXIT_NO_FILE, "cannot read %s: %s" % (path, error))
+    except Unreadable as error:
+        raise ProjectsError(EXIT_NO_FILE, str(error))
     projects = []
     seen = set()
     for line in lines:
@@ -126,26 +168,26 @@ def format_line(project):
     return text
 
 
-def write_lines(path, lines):
+def write_lines(path, lines, bom=False):
     """Replace the registry in one step, so a reader never sees half a file."""
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = "%s.%d.tmp" % (path, os.getpid())
         with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
-            fh.write("\n".join(lines).rstrip("\n") + "\n")
+            fh.write(("\ufeff" if bom else "") + "\n".join(lines).rstrip("\n") + "\n")
         os.replace(tmp, path)
     except OSError as error:
         raise ProjectsError(EXIT_NO_FILE, "cannot write %s: %s" % (path, error))
 
 
 def raw_lines(path):
+    """(lines, bom) of the registry as it is, or the header lines for a new one."""
     try:
-        with open(path, "r", encoding="utf-8") as fh:
-            return fh.read().splitlines()
+        return load_lines(path)
     except FileNotFoundError:
-        return HEADER.rstrip("\n").split("\n") + [""]
-    except (OSError, UnicodeDecodeError) as error:
-        raise ProjectsError(EXIT_NO_FILE, "cannot read %s: %s" % (path, error))
+        return HEADER.rstrip("\n").split("\n") + [""], False
+    except Unreadable as error:
+        raise ProjectsError(EXIT_NO_FILE, str(error))
 
 
 def describe(project):
@@ -160,11 +202,12 @@ def open_tasks(path):
     """Slugs of the tasks in <path>/.firstclaude/crew.md that are not landed or dropped.
 
     Reads the first Tasks table; a heading after it ends it. No crew.md: no tasks.
+    A crew.md that is there but cannot be read raises Unreadable: its tasks are
+    unknown, never none (review 2, finding 10).
     """
     try:
-        with open(os.path.join(path, ".firstclaude", "crew.md"), "r", encoding="utf-8") as fh:
-            lines = fh.read().splitlines()
-    except (OSError, UnicodeDecodeError):
+        lines = load_lines(os.path.join(path, ".firstclaude", "crew.md"))[0]
+    except FileNotFoundError:
         return []
     slugs = []
     inside = False
@@ -206,9 +249,11 @@ def add(path, name=None, desc="", today=None):
     if not os.path.exists(os.path.join(path, ".git")):
         raise ProjectsError(EXIT_BAD_INPUT, "%s holds no .git: register the root of a checkout" % path)
     name = name or default_name(path)
-    if not NAME_RE.match(name or ""):
+    if not NAME_RE.fullmatch(name or ""):
         raise ProjectsError(EXIT_BAD_INPUT, "bad name %r: letters, digits, dot, dash and underscore, at most 64" % name)
     desc = " ".join((desc or "").split())
+    if "\n" in path or "\r" in path:
+        raise ProjectsError(EXIT_BAD_INPUT, "a path with a line break cannot be stored in the registry")
     if "`" in path or "`" in desc:
         raise ProjectsError(EXIT_BAD_INPUT, "a backtick cannot be stored in the registry")
     registry = registry_path()
@@ -218,11 +263,11 @@ def add(path, name=None, desc="", today=None):
         if same_path(project["path"], path):
             raise ProjectsError(EXIT_CONFLICT, "%s is already registered as %s" % (path, project["name"]))
     project = {"name": name, "path": path.replace("\\", "/"), "desc": desc, "added": today or datetime.date.today().isoformat()}
-    lines = raw_lines(registry)
+    lines, bom = raw_lines(registry)
     while lines and not lines[-1].strip():
         lines.pop()
     lines.append(format_line(project))
-    write_lines(registry, lines)
+    write_lines(registry, lines, bom)
     return {"command": "add", "project": describe(project), "registry": registry}
 
 
@@ -292,17 +337,24 @@ def remove(name, with_open_tasks=False):
             target = project
     if target is None:
         raise ProjectsError(EXIT_BAD_INPUT, "no project named %s" % name)
-    still_open = open_tasks(target["path"])
+    try:
+        still_open = open_tasks(target["path"])
+    except Unreadable as error:
+        if not with_open_tasks:
+            return {"command": "remove", "removed": False, "project": describe(target), "open_tasks": None,
+                    "refused": "%s, so its open tasks are unknown; fix it, or pass --with-open-tasks on the user's word" % error}, EXIT_CREW_UNREADABLE
+        still_open = None
     if still_open and not with_open_tasks:
         return {"command": "remove", "removed": False, "project": describe(target), "open_tasks": still_open,
                 "refused": "its crew.md still lists %d open task(s); land or drop them, or pass --with-open-tasks on the user's word" % len(still_open)}, EXIT_OPEN_TASKS
     kept = []
-    for line in raw_lines(registry):
+    lines, bom = raw_lines(registry)
+    for line in lines:
         project = parse_line(line)
         if project and project["name"].lower() == target["name"].lower():
             continue
         kept.append(line)
-    write_lines(registry, kept)
+    write_lines(registry, kept, bom)
     return {"command": "remove", "removed": True, "project": describe(target), "open_tasks": still_open,
             "note": "only the registry line is gone; the folder and its .firstclaude/ are untouched"}, EXIT_OK
 
@@ -344,7 +396,9 @@ def main(argv=None):
             found = path_of(args.name)
             if found is None:
                 return EXIT_ASK
-            sys.stdout.write(found + "\n")
+            # Bytes, so a path outside the console code page prints (review 2, finding 8).
+            sys.stdout.buffer.write((found + "\n").encode("utf-8"))
+            sys.stdout.flush()
             return EXIT_OK
         record, code = remove(args.name, args.with_open_tasks)
         emit(record)
