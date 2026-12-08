@@ -16,6 +16,7 @@ Before step 1, check that `ListAgents` and `SendMessage` are available in this s
 | [watch.md](watch.md), `scripts/fc_watch.py` | The background watcher, its events and what to do on each |
 | [ahoy.md](ahoy.md) | Board, recap, decision walk, `decisions.md`, away mode |
 | [landing.md](landing.md) | Landing modes, `config.md`, pull requests, merges, cleanup |
+| [compaction.md](compaction.md), `scripts/fc_after_compact.py` | Full sessions: the brief's re-read rule, Tasks done and /clear, the after-compaction hook, /stow |
 
 `<skill>` below is this skill's folder. Run the scripts from the repo root.
 
@@ -42,6 +43,7 @@ All state lives in `.firstclaude/` in the repo root. Add it to `.gitignore` if i
 | `events.log` | Every watcher event, one JSON line each, appended | `fc_watch.py` |
 | `watch-state.json` | The watcher's last sample per task; do not edit | `fc_watch.py` |
 | `watch.lock` | The running watcher's pid | `fc_watch.py` |
+| `~/.claude/firstclaude/crew/<crewmate>.json` | Outside the repo: one pointer per crewmate with an open task, read by the after-compaction hook | You ([compaction.md](compaction.md)) |
 
 ## Step 1: Choose the crew
 
@@ -87,7 +89,7 @@ State is one of: `sent`, `working`, `reported`, `landed`, `taken back`, `orphane
 
 History is what a recap is built from after a compaction or a restart, so write the line at the moment the thing happens, not later. One line each, with its time, under the task's heading, for: every state change; "started" received; a report received; your proof passed or failed (with the commit); a pull request opened (with its URL); a check failed; a merge (who merged, which commit); a stop or a relaunch; and every decision you settled yourself for that task (`<time> decided: <what>, because <why>`). Decisions put to the user go to `decisions.md` instead ([ahoy.md](ahoy.md) step 5).
 
-8. First start only, when `config.md` does not exist: ask the landing mode as [landing.md](landing.md) step 2 says and write `config.md`.
+8. First start only, when `config.md` does not exist: ask the landing mode as [landing.md](landing.md) step 2 says and write `config.md`. Ask too whether to install the after-compaction hook in the user's `~/.claude/settings.json` ([compaction.md](compaction.md) "Install"); never replace an existing hook entry. Without it, only the brief's re-read rule protects a compacted crewmate.
 
 ## Step 2: Take the order
 
@@ -150,7 +152,7 @@ When the user changes the ask mid-task, add their words to "The ask" in the brie
 2. A user-opened crewmate: `SendMessage` with one line plus the brief's absolute path, for example "Task for you from <first mate>. Read and follow <path>, reply 'started' when you have read it." Append ` [ref]` only when two sessions share the name. If only busy ones are left, tell the user the message waits until that turn ends, or pick another.
    You cannot close or clear a terminal the user opened. Its Tasks done goes up by one the first time each of its tasks reaches `reported`, `dropped` or `taken back`. Before a new task, when Tasks done is at least `fresh-after` in `config.md` (default 3) or the new task is unrelated to its last one, ask the user in one line to type /clear in that terminal, naming it; wait for their word, then set Tasks done to 0 with a History line. "Send it anyway": send, and say so in History. While `away.md` exists, do not ask: give the task to a launched crewmate, or hold it.
 3. A launched crewmate, while fewer than `Launch up to <N>` are open: `python <skill>/scripts/fc_launch.py spawn --worktree <abs worktree> --slug <slug> --brief <abs brief>`. Only exit 0 with `"launched": true` counts; on anything else say what the JSON line says and offer the other way ([launch.md](launch.md)). Its Crewmate cell is `fc-<slug>` until its "started" arrives; then write the sender's name there and add its Crew row (step 1.7).
-4. Set the row to `sent`, add the history line. Set `working` when "started" arrives. No "started": the `never-started` row of the event table in [watch.md](watch.md) is the one answer, for user-opened and launched crewmates alike: resend the dispatch once; still none, tell the user.
+4. Set the row to `sent`, add the history line, and write the crewmate's pointer file ([compaction.md](compaction.md)). Set `working` when "started" arrives. No "started": the `never-started` row of the event table in [watch.md](watch.md) is the one answer, for user-opened and launched crewmates alike: resend the dispatch once; still none, tell the user.
 5. Start the watcher in the background as [watch.md](watch.md) says, whenever a task is `sent` or `working` or a `reported` row has a URL in its PR cell: `python <skill>/scripts/fc_watch.py --repo <repo root>`, Bash with `run_in_background: true`. Tell the user once what is running, then end the turn.
 
 ## Step 6: Supervise
@@ -162,7 +164,7 @@ When the user changes the ask mid-task, add their words to "The ask" in the brie
 5. A question arrives: if the brief answers it, point to the section. Otherwise decide it, or escalate it (see Escalation) and send the answer back. A crewmate confused after a compaction is pointed back to its brief, not re-explained in chat.
 6. A decision for the user gets its row in `decisions.md` first, then the question ([ahoy.md](ahoy.md) step 5). While `away.md` exists, ask nothing: hold it as ahoy.md step 6 says.
 7. Taking a task back: you do not edit project files yourself (writing under `.firstclaude/` is allowed). Tell the user, set the row to `taken back`, and hand the task in the same worktree to another crewmate, or offer the user a relaunch of a launched one; relaunch only on their choice ([launch.md](launch.md) "Relaunch"). Either way with the same brief and a note on what is already committed; the row then goes back to `working` with its History line. Uncommitted changes in it are work; keep them.
-8. A launched crewmate is closed when its task ends: `landed`, `dropped` or `taken back` (a scout: `reported`). First set the row's state with its history line, then `python <skill>/scripts/fc_launch.py stop --slug <slug>`; `stop` marks the record, so the watcher fires no `gone` for a session it ended ([watch.md](watch.md)). A fix for its own task goes to the same terminal while it is alive; a new task never does, it gets a fresh `spawn` (step 5.3).
+8. When a task ends (`landed`, `dropped` or `taken back`; a scout: `reported`), delete its crewmate's pointer file. A launched crewmate is then closed: first set the row's state with its history line, then `python <skill>/scripts/fc_launch.py stop --slug <slug>`; `stop` marks the record, so the watcher fires no `gone` for a session it ended ([watch.md](watch.md)). A fix for its own task goes to the same terminal while it is alive; a new task never does, it gets a fresh `spawn` (step 5.3).
 
 ## Step 7: Land
 

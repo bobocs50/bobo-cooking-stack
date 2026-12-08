@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""fc_after_compact.py - tells a compacted crewmate which task it holds and which brief to read.
+
+Run by Claude Code's SessionStart hook with the matcher "compact". Reads the
+hook's JSON on stdin. Finds this session's name, looks for the first mate's
+pointer file ~/.claude/firstclaude/crew/<name>.json, checks that the brief
+still exists and that the task's row in <repo>/.firstclaude/crew.md is still
+sent or working, and prints a short reminder. Claude Code adds a SessionStart
+hook's plain stdout to the session's context.
+
+The session's name comes from the hook input's "session_title" when it has a
+pointer file, else from ~/.claude/sessions/*.json: the file whose "sessionId"
+equals the input's "session_id", field "name". That folder is not documented
+by Claude Code; only those two fields are read.
+
+No pointer, no match, a closed task, any error: prints nothing, exits 0. It
+never blocks a session. Python 3, standard library only.
+"""
+
+import glob
+import json
+import os
+import re
+import sys
+
+OPEN_STATES = ("sent", "working")
+SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+
+
+def home():
+    return os.path.expanduser("~")
+
+
+def read_json(path):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def pointer_path(name):
+    if not isinstance(name, str) or not SAFE_NAME.match(name):
+        return None
+    return os.path.join(home(), ".claude", "firstclaude", "crew", name + ".json")
+
+
+def name_from_sessions(session_id):
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    folder = os.path.join(home(), ".claude", "sessions")
+    for path in glob.glob(os.path.join(folder, "*.json")):
+        data = read_json(path)
+        if data and data.get("sessionId") == session_id and isinstance(data.get("name"), str):
+            return data["name"]
+    return None
+
+
+def task_state(repo, slug):
+    """The State cell of the slug's row in the Tasks table of <repo>/.firstclaude/crew.md, or None."""
+    try:
+        with open(os.path.join(repo, ".firstclaude", "crew.md"), "r", encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except OSError:
+        return None
+    in_tasks = False
+    header = None
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            in_tasks = stripped.lstrip("#").strip().lower() == "tasks"
+            header = None
+            continue
+        if not in_tasks or not stripped.startswith("|"):
+            continue
+        cells = [c.strip() for c in stripped.strip("|").split("|")]
+        if header is None:
+            header = [c.lower() for c in cells]
+            continue
+        if all(set(c) <= set("-: ") for c in cells):
+            continue
+        row = dict(zip(header, cells))
+        if row.get("task") == slug:
+            return row.get("state", "").lower()
+    return None
+
+
+def reminder(event):
+    if event.get("source") not in (None, "compact"):
+        return None
+    pointer = None
+    name = None
+    for candidate in (event.get("session_title"), name_from_sessions(event.get("session_id"))):
+        path = pointer_path(candidate)
+        if path and os.path.isfile(path):
+            pointer = read_json(path)
+            name = candidate
+            break
+    if not pointer:
+        return None
+    repo, slug, brief = pointer.get("repo"), pointer.get("slug"), pointer.get("brief")
+    worktree, first_mate = pointer.get("worktree"), pointer.get("first_mate")
+    if not (isinstance(repo, str) and repo and isinstance(slug, str) and slug and isinstance(brief, str) and brief):
+        return None
+    if not os.path.isfile(brief):
+        return None
+    state = task_state(repo, slug)
+    if state not in OPEN_STATES:
+        return None
+    where = worktree if isinstance(worktree, str) and worktree else repo
+    boss = first_mate if isinstance(first_mate, str) and first_mate else "the first mate"
+    return "\n".join(
+        [
+            "firstclaude: this session was just compacted. You are crewmate %s of %s, working on task %s (state %s)."
+            % (name, boss, slug, state),
+            "Read this brief again from the top: %s" % brief,
+            "Check git status and git log in %s before you continue." % where,
+            "Questions and the final report go to %s with SendMessage, as the brief says." % boss,
+        ]
+    )
+
+
+def main():
+    try:
+        raw = sys.stdin.read()
+        event = json.loads(raw) if raw.strip() else {}
+        if not isinstance(event, dict):
+            return 0
+        text = reminder(event)
+        if text:
+            sys.stdout.write(text + "\n")
+    except Exception:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

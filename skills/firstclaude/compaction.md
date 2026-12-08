@@ -1,0 +1,44 @@
+# Compaction: when a session fills up
+
+A crew session fills up over a task and Claude Code compacts it, sometimes mid-task. After that the crewmate may no longer remember its brief. firstclaude meets this in five ways.
+
+1. **The brief's rule.** Every brief says: if your conversation was compacted or cleared, read this brief again from the top and check `git status` and `git log` in the worktree before you continue ([SKILL.md](SKILL.md) step 4). A crewmate that is confused after a compaction is pointed back to its brief, not re-explained in chat (step 6.5).
+2. **The after-compaction hook.** A sentence can be forgotten with the rest, so a hook repeats it. Right after a compaction, `scripts/fc_after_compact.py` tells the fresh session who it is, which task it holds, which brief to read again and where to check git. Details below.
+3. **Tasks done and /clear.** A terminal the user opened is reused task after task. Its Tasks done count in `crew.md` goes up per task; past `fresh-after` (default 3), or before an unrelated task, the first mate asks the user to type /clear there (step 5.2). A terminal the first mate opened takes one task and is closed after it (step 6.8).
+4. **/stow for the first mate.** Before the user clears or compacts the first mate's own session, [/stow](../stow/SKILL.md) writes what lives only in the chat into `.firstclaude/`; step 8 reads it back.
+5. **A message cannot clear a terminal.** A "/clear" sent with `SendMessage` arrives as plain text. Only the terminal's user can type it there.
+
+## The pointer file
+
+The hook runs in the crewmate's terminal, which may sit in another folder than the repo that holds `.firstclaude/`. So the first mate leaves a pointer in the user's home folder:
+
+`~/.claude/firstclaude/crew/<crewmate name>.json`
+
+```json
+{"repo": "<absolute repo root>", "slug": "<slug>", "brief": "<absolute brief path>",
+ "worktree": "<absolute worktree>", "first_mate": "<first mate's name>", "time": "YYYY-MM-DD HH:MM"}
+```
+
+- Written at dispatch (step 5.4), one per crewmate with an open task. A launched crewmate's file is named after its `--name` (`fc-<slug>` unless another was given).
+- On a hand-over, write the new crewmate's file and delete the old one.
+- Deleted when the task ends: `landed`, `dropped` or `taken back`, a scout at `reported` (step 6.8).
+- The crewmate name must be letters, digits, `.`, `_` or `-`; any other name gets no pointer.
+
+## What the hook does
+
+Claude Code runs it at `SessionStart` with the matcher `compact`. It reads the hook's JSON on stdin and finds the session's name: from `session_title` when a pointer of that name exists, else from `~/.claude/sessions/*.json`, the file whose `sessionId` is the input's `session_id`, field `name`. That folder is not documented by Claude Code and may change; only those two fields are read. It then checks that the brief exists and that the task's row in `<repo>/.firstclaude/crew.md` is `sent` or `working`, and prints four lines. Claude Code adds a SessionStart hook's plain stdout to the session's context.
+
+No pointer, no matching session, a closed task, a missing brief, damaged JSON or any error: it prints nothing and exits 0. It never blocks a session. Tests: `python scripts/test_fc_after_compact.py`, offline, in a temporary home.
+
+## Install
+
+User level, in `~/.claude/settings.json`, so every terminal of the user has it. Ask once (step 1.8). Add the entry beside any existing `SessionStart` entries; never replace one. If the file cannot be merged safely, show the user these lines instead:
+
+```json
+{"hooks": {"SessionStart": [
+  {"matcher": "compact",
+   "hooks": [{"type": "command", "command": "python \"<this skill's folder>/scripts/fc_after_compact.py\""}]}
+]}}
+```
+
+Without the hook the skill still works; only the brief's sentence then protects a compacted crewmate. Not verified on this machine: a real compaction firing the hook. The tests feed the hook's input by hand.

@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""test_fc_after_compact.py - checks the after-compaction reminder on a throwaway home and repo.
+
+Run: python test_fc_after_compact.py
+Offline, no model call, no Claude session. Builds a temporary home folder with a
+fake session file and a fake pointer, and a fake repo with a crew.md, feeds the
+hook JSON on stdin, prints what it checked and exits non-zero on any failure.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HOOK = os.path.join(HERE, "fc_after_compact.py")
+FAILS = []
+
+CREW = """# Crew
+
+First mate: mate-1 [abc123]
+
+| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |
+|---|---|---|---|---|---|
+| crew-a | def456 | sid-a | user | 2026-12-08 10:00 | 0 |
+
+# Tasks
+
+| Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |
+|---|---|---|---|---|---|---|---|
+| fix-date | ship | crew-a | ../demo-fc-fix-date | fc/fix-date | %s | 2026-12-08 10:05 | |
+
+# History
+
+## fix-date
+- 2026-12-08 10:05 sent to crew-a
+"""
+
+
+def check(label, ok, detail=""):
+    print("%s  %s%s" % ("ok  " if ok else "FAIL", label, ("  [" + str(detail) + "]") if detail and not ok else ""))
+    if not ok:
+        FAILS.append(label)
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(text)
+
+
+def run(home, stdin):
+    env = dict(os.environ, HOME=home, USERPROFILE=home)
+    env.pop("HOMEDRIVE", None)
+    env.pop("HOMEPATH", None)
+    proc = subprocess.run(
+        [sys.executable, HOOK], input=stdin.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env
+    )
+    return proc.returncode, proc.stdout.decode("utf-8", "replace"), proc.stderr.decode("utf-8", "replace")
+
+
+def setup(root, state="working"):
+    home = os.path.join(root, "home")
+    repo = os.path.join(root, "repo")
+    worktree = os.path.join(root, "demo-fc-fix-date")
+    brief = os.path.join(repo, ".firstclaude", "briefs", "fix-date.md")
+    os.makedirs(worktree, exist_ok=True)
+    write(brief, "# fix-date\n")
+    write(os.path.join(repo, ".firstclaude", "crew.md"), CREW % state)
+    write(
+        os.path.join(home, ".claude", "sessions", "4242.json"),
+        json.dumps({"sessionId": "sid-a", "name": "crew-a", "pid": 4242}),
+    )
+    write(os.path.join(home, ".claude", "sessions", "4343.json"), json.dumps({"sessionId": "sid-b", "name": "other"}))
+    pointer = {
+        "repo": repo,
+        "slug": "fix-date",
+        "brief": brief,
+        "worktree": worktree,
+        "first_mate": "mate-1",
+        "time": "2026-12-08 10:05",
+    }
+    write(os.path.join(home, ".claude", "firstclaude", "crew", "crew-a.json"), json.dumps(pointer))
+    return home, repo, worktree, brief
+
+
+def event(**extra):
+    data = {"session_id": "sid-a", "hook_event_name": "SessionStart", "source": "compact", "cwd": "/somewhere/else"}
+    data.update(extra)
+    return json.dumps(data)
+
+
+def main():
+    root = tempfile.mkdtemp(prefix="fc-after-compact-")
+    try:
+        home, repo, worktree, brief = setup(root)
+
+        code, out, err = run(home, event())
+        check("open task: exit 0", code == 0, err)
+        check("open task: names the brief to read again", ("read this brief again from the top: " + brief).lower() in out.lower(), out)
+        check("open task: names the worktree for git status and git log", worktree in out and "git status" in out and "git log" in out, out)
+        check("open task: names crewmate, first mate and task", "crew-a" in out and "mate-1" in out and "fix-date" in out, out)
+
+        code, out, _ = run(home, event(session_id="unknown", session_title="crew-a"))
+        check("name taken from session_title when the session file has none", "fix-date" in out and code == 0, out)
+
+        code, out, _ = run(home, event(source="startup"))
+        check("another source (startup): nothing", code == 0 and out == "", out)
+
+        code, out, _ = run(home, event(session_id="sid-b"))
+        check("session without a pointer: nothing", code == 0 and out == "", out)
+
+        code, out, _ = run(home, event(session_id="nobody"))
+        check("no matching session: nothing", code == 0 and out == "", out)
+
+        for state in ("landed", "reported", "dropped", "taken back"):
+            write(os.path.join(repo, ".firstclaude", "crew.md"), CREW % state)
+            code, out, _ = run(home, event())
+            check("task %s: nothing" % state, code == 0 and out == "", out)
+        write(os.path.join(repo, ".firstclaude", "crew.md"), CREW % "sent")
+        code, out, _ = run(home, event())
+        check("task sent: reminder printed", code == 0 and brief in out, out)
+
+        os.remove(brief)
+        code, out, _ = run(home, event())
+        check("brief missing: nothing", code == 0 and out == "", out)
+        write(brief, "# fix-date\n")
+
+        pointer = os.path.join(home, ".claude", "firstclaude", "crew", "crew-a.json")
+        os.rename(pointer, pointer + ".bak")
+        code, out, _ = run(home, event())
+        check("no pointer file: nothing", code == 0 and out == "", out)
+        os.rename(pointer + ".bak", pointer)
+
+        good = open(pointer, encoding="utf-8").read()
+        write(pointer, "{not json")
+        code, out, err = run(home, event())
+        check("damaged pointer JSON: nothing, exit 0, no traceback", code == 0 and out == "" and "Traceback" not in err, out + err)
+        write(pointer, good)
+
+        session = os.path.join(home, ".claude", "sessions", "4242.json")
+        write(session, "{broken")
+        code, out, err = run(home, event())
+        check("damaged session file: nothing, exit 0, no traceback", code == 0 and out == "" and "Traceback" not in err, out + err)
+        write(session, json.dumps({"sessionId": "sid-a", "name": "crew-a"}))
+
+        write(os.path.join(repo, ".firstclaude", "crew.md"), "\x00garbage | |\n")
+        code, out, err = run(home, event())
+        check("damaged crew.md: nothing, exit 0", code == 0 and out == "" and "Traceback" not in err, out + err)
+        write(os.path.join(repo, ".firstclaude", "crew.md"), CREW % "working")
+
+        code, out, err = run(home, "{oops")
+        check("damaged stdin JSON: nothing, exit 0", code == 0 and out == "" and "Traceback" not in err, out + err)
+
+        code, out, err = run(home, "")
+        check("empty stdin: nothing, exit 0", code == 0 and out == "" and "Traceback" not in err, out + err)
+
+        code, out, _ = run(home, "[1, 2]")
+        check("stdin not an object: nothing, exit 0", code == 0 and out == "", out)
+
+        code, out, _ = run(home, event(session_id="x", session_title="../crew-a"))
+        check("a session title with a path in it is not used as a file name", code == 0 and out == "", out)
+
+        code, out, _ = run(home, event())
+        check("back to an open task: reminder printed again", brief in out, out)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    if FAILS:
+        print("\n%d failed: %s" % (len(FAILS), ", ".join(FAILS)))
+        return 1
+    print("\nall checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
