@@ -86,6 +86,27 @@ Relaunch only after the user chose it (the `gone` row of [watch.md](watch.md)); 
 5. Uncommitted work in the worktree is kept. It belongs to the task, and the new session is told to continue from it.
 6. Set the row back to `working` and add the History line "relaunched", so the watcher sees the task again (it watches only `sent` and `working`). Three relaunches of one task without progress: stop, and take the question to the user.
 
+## The watcher guard (a hook the user switches on)
+
+Without a watcher nothing wakes you, and the watcher runs only if you start it after every dispatch and every event ([watch.md](watch.md)). `scripts/fc_watch_guard.py` takes the remembering away: as a Stop hook of your session it looks at the end of each of your turns, and when a task is `sent` or `working` (or a `reported` row has a pull request URL) and no live watcher holds `.firstclaude/watch.lock`, it keeps the turn from ending and tells you to start the watcher, with the command. Start it in the background as it says, then end the turn.
+
+The user switches it on; you never edit their settings yourself. Offer it once, at the first dispatch. The user adds this to `~/.claude/settings.json`, beside any `Stop` entries already there, never in place of one:
+
+```json
+{"hooks": {"Stop": [
+  {"hooks": [{"type": "command", "command": "python \"<this skill's folder>/scripts/fc_watch_guard.py\"", "timeout": 10}]}
+]}}
+```
+
+What it does and does not do:
+
+1. It asks once per turn. Claude Code marks a turn that is already continuing because of a stop hook (`stop_hook_active`), and then the guard is silent, so it cannot loop. If the watcher must not run now, say why in one line and end the turn.
+2. It speaks only to the first mate: the session whose name is the one on the `First mate:` line of `crew.md`. A crewmate, a subagent, a session in a folder without `.firstclaude/crew.md` and a session whose name it cannot find all get silence. At user level it is therefore safe for every terminal of the user.
+3. It starts nothing, calls no git and never fails a session: any error or unreadable file is silence. It adds about 20 ms to the start of Python at each turn end.
+4. It replaces the older `fc_watch.py --guard` of [watch.md](watch.md), which only shows the user a warning. Install one of the two, not both.
+
+Not verified on this machine: the hook was never installed in a real session. The script and its test (`scripts/test_fc_watch_guard.py`) follow Claude Code's hooks reference (https://code.claude.com/docs/en/hooks.md, read 2026-12-08) for the Stop hook's input and for `{"decision": "block", "reason": "..."}`. Two things only a live session shows: that the first mate's name is in `~/.claude/sessions/*.json` under the session id the hook receives (the folder is not documented; without the name the guard stays silent and you start the watcher yourself as before), and that the reason reaches you as the reference says.
+
 ## State added to `.firstclaude/`
 
 `pids/<slug>.json`, one per launched crewmate, rewritten on every launch: `slug`, `worktree`, `brief`, `name`, `permission_mode`, `argv` (the claude command), `command` (an override, else null), `platform`, `terminal`, `terminal_command`, `requested`, `started`, `ended`, `pid`, `pid_token`, `child_pid`, `launches`, `relaunch`, `exit_code`, `stop_requested`, `stop_failed`, `stopped_by`, `error`.
