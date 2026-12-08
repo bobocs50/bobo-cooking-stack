@@ -139,6 +139,8 @@ def main():
         rows = crew_rows(global_crew)
         check("fc-a stopped: fc-b launches", result["launched"] is True and result["cap"] == {"cap": 1, "cap_file": global_crew, "alive": 0}, json.dumps(result)[:300])
         check("a row that was there gets Opened launched and keeps its other cells", rows["fc-b"]["opened"] == "launched" and rows["fc-b"]["ref"] == "bb22" and rows["fc-b"]["tasks done"] == "3", str(rows))
+        message = refused("a relaunch of the stopped fc-a while fc-b holds Launch up to 1: exit 9, it counts like a spawn", lambda: fc.relaunch(state, "a", platform="linux", which=options["which"], env=options["env"], opener=headless))
+        check("the refusal names fc-b; fc-a is not started, fc-b still runs", "fc-b (b)" in message and fc.status(state, "a")["state"] == "gone" and fc.status(state_b, "b")["state"] == "alive", message)
 
         print("-- a repo with a crew of its own")
         state_s, wt_c, brief_c = task(solo, "c")
@@ -175,10 +177,11 @@ def main():
         again = fc.relaunch(state_s, "c", platform="linux", which=options["which"], env=options["env"], opener=headless)
         check("with Launch up to 0, a relaunch of a launched crewmate is not refused: it replaces its own session", again["launched"] is True and again["stopped_first"] is True and again["cap"].get("replaces") == "c", json.dumps(again)[:300])
         fc.stop(state_s, "c")
-        again = fc.relaunch(state_s, "c", platform="linux", which=options["which"], env=options["env"], opener=headless)
-        check("a dead launched crewmate is relaunched at Launch up to 0 too (the pages' one relaunch without asking)", again["launched"] is True and fc.status(state_s, "c")["state"] == "alive", json.dumps(again)[:300])
+        refused("a stopped launched crewmate is not relaunched at Launch up to 0: it counts like a spawn", lambda: fc.relaunch(state_s, "c", platform="linux", which=options["which"], env=options["env"], opener=headless))
         refused("a spawn of a new slug there is still refused at Launch up to 0", lambda: fc.spawn(state_s, "d", wt_d, brief_d, **options))
         run("fc_crew.py", "set-cap", "1", "--repo", solo)
+        again = fc.relaunch(state_s, "c", platform="linux", which=options["which"], env=options["env"], opener=headless)
+        check("with Launch up to 1 and nothing else alive, the stopped one is relaunched, counted like a spawn", again["launched"] is True and again["cap"].get("cap") == 1 and fc.status(state_s, "c")["state"] == "alive", json.dumps(again)[:300])
 
         print("-- a state dir that is no .firstclaude folder")
         odd = os.path.join(tmp, "odd-state")

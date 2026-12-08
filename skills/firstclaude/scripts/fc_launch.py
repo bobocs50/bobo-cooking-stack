@@ -35,9 +35,11 @@ already is a refusal, exit 9, and the line names them. Without the line, or with
 --allow-once, which the first mate passes only on the user's word for this one
 launch; --allow-once never passes a cap that is set.
 
-relaunch replaces a session that was launched with permission: with a pid
-record for the slug it is not counted against the cap and not refused at N = 0
-or without the line (without a record it refuses, exit 5: use spawn). Every
+relaunch replaces a session that was launched with permission: while the slug's
+own session is alive or in flight it is not counted against the cap and not
+refused at N = 0 or without the line. A slug whose session was stopped or died
+counts like a spawn (exit 9 at the cap). Without a record it refuses, exit 5:
+use spawn. Every
 check that can refuse a launch runs before relaunch stops the live session,
 so a refused relaunch leaves that session running.
 
@@ -680,9 +682,12 @@ def spawn(
     confirm_seconds=CONFIRM_SECONDS,
     allow_once=False,
     preflight=False,
+    replaces=False,
 ):
     """Open a terminal running the crewmate. preflight=True runs every check that can
-    refuse, opens nothing and writes nothing; relaunch calls it before it stops anything."""
+    refuse, opens nothing and writes nothing; relaunch calls it before it stops anything.
+    replaces=True (relaunch, when the slug's own session was alive or in flight before
+    it stopped anything) takes the place of that session, so the cap is not asked again."""
     platform = platform or sys.platform
     env = os.environ if env is None else env
     check_slug(slug)
@@ -719,8 +724,7 @@ def spawn(
             pointers.check(name, repo, slug)
         except pointers.PointerError as error:
             raise LaunchError(EXIT_POINTER, error.message + "; nothing was launched")
-    if relaunch and old:
-        # a relaunch replaces a session that was launched with permission: the cap is not asked again
+    if relaunch and replaces:
         counted = {"replaces": slug}
     else:
         counted = check_cap(state_dir, slug, allow_once)
@@ -894,10 +898,13 @@ def relaunch(state_dir, slug, continue_session=False, **spawn_options):
         relaunch=True,
         continue_session=continue_session,
     )
+    # only a session alive or in flight now is replaced outside the cap; a stopped or dead one counts like a spawn
+    live = state_of(record) == "alive"
+    replay["replaces"] = live or in_flight(record)
     # every refusal comes before the stop, so a refused relaunch leaves the session running
     spawn(state_dir, slug, record.get("worktree", ""), record.get("brief", ""), preflight=True, **dict(spawn_options, **replay))
     stopped = None
-    if state_of(record) == "alive":
+    if live:
         stopped = stop(state_dir, slug)
     result = spawn(state_dir, slug, record["worktree"], record["brief"], **dict(spawn_options, **replay))
     result["relaunched"] = True
