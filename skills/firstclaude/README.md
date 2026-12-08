@@ -62,7 +62,7 @@ Mate:   The date test is fixed: I ran it 20 times, green. One commit on fc/flaky
 
 ## State on disk
 
-Everything lives in `.firstclaude/` in your repo root, so a restarted first mate picks up where it stopped. The first mate adds the folder to `.gitignore`.
+Everything lives in `.firstclaude/` in your repo root, so a restarted first mate picks up where it stopped. The first mate hides the folder from git in `.git/info/exclude`, never in your `.gitignore`, so no tracked file changes.
 
 | Topic | Description |
 |---|---|

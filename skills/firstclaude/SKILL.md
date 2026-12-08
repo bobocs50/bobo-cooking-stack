@@ -29,7 +29,7 @@ Before step 1, check that `ListAgents` and `SendMessage` are available in this s
 
 ## State in `.firstclaude/`
 
-All state lives in `.firstclaude/` in the repo root. Add it to `.gitignore` if it is not there; if the repo has rules about that file, ask first.
+All state lives in `.firstclaude/` in the repo root. Never edit `.gitignore` for it: that leaves the base branch dirty and blocks a local merge. If `git -C "<repo root>" check-ignore -q .firstclaude/` fails, append the line `.firstclaude/` once to `info/exclude` in the folder `git -C "<repo root>" rev-parse --git-common-dir` prints (a relative answer, such as `.git`, is relative to the repo root); that hides it in every worktree too, and if the repo already ignores it, do nothing.
 
 | File | What it holds | Written by |
 |---|---|---|
