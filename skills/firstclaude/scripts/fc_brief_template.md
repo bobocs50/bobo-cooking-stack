@@ -1,0 +1,38 @@
+# {slug}
+
+Kind: {kind}
+Report to: {report_to}
+Worktree: {worktree}
+Branch: {branch}
+Brief: {brief}
+?scout Report file: {report_file}
+
+## The ask
+{ask}
+
+## Steps
+{steps}
+?ship-command {next_step}. When the work is committed and the proving command passes, run `{ship_command}` from your worktree and put its last lines and its exit code into your report.
+
+## Out of scope
+{out_of_scope}
+
+## Done when
+{done_when}, proven by: `{proof}`
+
+## Rules
+- Read AGENTS.md and CLAUDE.md in the worktree first: they are this project's rules.
+?ship - Ship: before the first edit, check that `git -C "{worktree_path}" rev-parse --show-toplevel` prints the worktree above. If not, stop and report. Your shell may go back to the folder your session started in after every command, so every git command names the folder (`git -C "{worktree_path}" ...`), every other command starts with `cd "{worktree_path}" &&`, and files are edited by their absolute path in the worktree.
+?scout - Scout: change no file except your report, `{report_file}`. It is the one file you may write outside your worktree, if you have one. A report may recommend a change; it does not start one.
+?no-ship-command - Commit on your branch. Do not push, do not merge, do not remove the worktree.
+?ship-command - Commit on your branch. Push only by running `{ship_command}` from your worktree, never with a plain `git push`; put its last lines and its exit code in your report. Do not merge, do not remove the worktree.
+?validate - Commit everything before you report: the first mate runs this repo's checks on your committed branch tip in a clean copy ({validate}), so work that is not committed does not count.
+- You may run your own subagents for this task, several at once where it splits: one writer per file, within this machine's memory, and you check their work and report as one.
+?model - Your agents use {model}.
+- Before a step that runs long and changes nothing in your worktree (a build, a full test run, a download), declare it: `python "{skill}/scripts/fc_wait.py" declare --repo "{repo}" --slug {slug} --minutes <n> --reason "<what you wait on>"`. This script may write under {repo}/.firstclaude/waits/; it is the second exception to 'work only in your worktree'. A question is never a wait: ask the first mate.
+- Blocked or unsure: ask the first mate with SendMessage, never the user. Read this brief again first.
+- If your conversation was compacted or cleared, read this brief again from the top and check `git -C "{worktree_path}" status --short` and `git -C "{worktree_path}" log --oneline -5` before you continue.
+- Send three kinds of message only: "started", a question, the final report. No progress updates.
+
+## Report (send with SendMessage to the first mate)
+1. Outcome 2. Files changed 3. Checks run, with their output 4. Skipped 5. Untouched

@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""test_fc_brief.py - the command that writes, checks and extends briefs. Run: python test_fc_brief.py
+
+fc_brief.py is run as its own process on made-up repos in a temp folder. No git,
+no Claude session, nothing outside the temp folder is written.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BRIEF = os.path.join(HERE, "fc_brief.py")
+FAILED = []
+T1 = "2026-12-08 15:00"
+
+
+def check(label, condition, detail: object = ""):
+    print("%s  %s%s" % ("ok  " if condition else "FAIL", label, ("  [%s]" % detail) if detail and not condition else ""))
+    if not condition:
+        FAILED.append(label)
+
+
+def write(path, text, newline="\n"):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as fh:
+        fh.write(text.replace("\n", newline).encode("utf-8"))
+
+
+def read(path):
+    with open(path, "rb") as fh:
+        return fh.read().decode("utf-8")
+
+
+def run(*args):
+    out = subprocess.run([sys.executable, BRIEF] + list(args), capture_output=True, text=True)
+    lines = out.stdout.strip().splitlines()
+    try:
+        data: dict = json.loads(lines[-1]) if lines else {}
+    except ValueError:
+        data = {"raw": out.stdout, "stderr": out.stderr}
+    return out.returncode, dict(data)
+
+
+def make_repo(base, name, config=None):
+    repo = os.path.join(base, name).replace("\\", "/")
+    os.makedirs(os.path.join(repo, ".firstclaude"), exist_ok=True)
+    if config is not None:
+        rows = "".join("| %s | %s |\n" % kv for kv in config)
+        write(os.path.join(repo, ".firstclaude", "config.md"), "# Config\n\n| Key | Value |\n|---|---|\n" + rows)
+    return repo
+
+
+def brief_file(repo, slug):
+    return os.path.join(repo, ".firstclaude", "briefs", slug + ".md")
+
+
+def new_ship(repo, slug, *extra):
+    return run("new", "--repo", repo, "--slug", slug, "--kind", "ship", "--report-to", "mate",
+               "--ask", "make the date test stable", "--step", "find the flaky part", "--step", "fix it",
+               "--out-of-scope", "the parser", "--done-when", "the test passes 20 times",
+               "--proof", "python test_dates.py", "--worktree", repo + "-fc-" + slug, *extra)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        # --- new, plain ship, no config.md
+        repo = make_repo(tmp, "plain")
+        code, data = new_ship(repo, "dates")
+        check("new ship exits 0", code == 0, data)
+        text = read(brief_file(repo, "dates"))
+        check("a brief made by new passes its own check", data.get("check", {}).get("ok") is True, data)
+        check("the header names every absolute path", "Worktree: %s-fc-dates" % repo in text and "Brief: %s/.firstclaude/briefs/dates.md" % repo in text, text[:300])
+        check("branch defaults to fc/<slug>", "Branch: fc/dates" in text)
+        check("the ask is kept word for word", "## The ask\nmake the date test stable\n" in text)
+        check("steps are numbered", "1. find the flaky part\n2. fix it" in text)
+        check("done when carries the proving command", "the test passes 20 times, proven by: `python test_dates.py`" in text)
+        check("the Ship rule names the worktree", 'git -C "%s-fc-dates" rev-parse --show-toplevel' % repo in text)
+        check("no Scout rule in a ship brief", "- Scout:" not in text)
+        check("without a ship-command: do not push", "Do not push, do not merge" in text)
+        check("without config.md: a note says so", "config_note" in data, data)
+        check("no template marker is left", "\n?" not in text and "{" not in text.replace("{n}", ""), text)
+        code, data = run("check", "--repo", repo, "--slug", "dates")
+        check("check on it: exit 0, nothing missing", code == 0 and data.get("missing") == [], data)
+
+        # --- new never overwrites
+        before = read(brief_file(repo, "dates"))
+        code, data = new_ship(repo, "dates")
+        check("a second new on the same slug: exit 5", code == 5, data)
+        check("the brief is unchanged", read(brief_file(repo, "dates")) == before)
+
+        # --- config: ship-command, validate, branch prefix, model
+        conf = make_repo(tmp, "conf", [("mode", "direct-PR"), ("branch-prefix", "crew/"), ("ship-command", "python ship.py"),
+                                        ("validate", "python -m pytest"), ("validate", "ruff check .")])
+        code, data = new_ship(conf, "x1", "--model", "sonnet")
+        text = read(brief_file(conf, "x1"))
+        check("with config: exit 0 and passes check", code == 0 and data.get("check", {}).get("ok"), data)
+        check("branch takes the configured prefix", "Branch: crew/x1" in text)
+        check("ship-command: push only through it", "Push only by running `python ship.py`" in text and "Do not push" not in text)
+        check("ship-command: added as the last step", "3. When the work is committed and the proving command passes, run `python ship.py`" in text)
+        check("validate rows: the commit-everything rule names them", "(`python -m pytest`; `ruff check .`)" in text)
+        check("model: the agents line", "Your agents use sonnet." in text)
+
+        # --- scout
+        code, data = run("new", "--repo", repo, "--slug", "tz", "--kind", "scout", "--report-to", "mate",
+                         "--ask", "where do we parse time zones", "--step", "list every file",
+                         "--done-when", "the report lists the files", "--proof", "type report")
+        text = read(brief_file(repo, "tz"))
+        check("scout: exit 0 and passes check", code == 0 and data.get("check", {}).get("ok"), data)
+        check("scout: worktree none, read only in the repo", "Worktree: none, read only in %s" % repo in text)
+        check("scout: branch -", "Branch: -\n" in text)
+        check("scout: report file defaults under reports/", "Report file: %s/.firstclaude/reports/tz.md" % repo in text)
+        check("scout: the Scout rule, no Ship rule", "- Scout: change no file except your report" in text and "- Ship:" not in text)
+
+        # --- bad input
+        for label, args in (
+            ("a ship without --worktree", ["new", "--repo", repo, "--slug", "w", "--kind", "ship", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p"]),
+            ("a bad kind", ["new", "--repo", repo, "--slug", "w", "--kind", "build", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p"]),
+            ("no step", ["new", "--repo", repo, "--slug", "w", "--kind", "scout", "--report-to", "m", "--ask", "a", "--done-when", "d", "--proof", "p"]),
+            ("a relative worktree", ["new", "--repo", repo, "--slug", "w", "--kind", "ship", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p", "--worktree", "rel/wt"]),
+            ("a bad slug", ["new", "--repo", repo, "--slug", "a b", "--kind", "scout", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p"]),
+        ):
+            code, data = run(*args)
+            check(label + ": exit 2, nothing written", code == 2 and not os.path.exists(brief_file(repo, "w")), data)
+
+        # --- check finds what a hand-written brief lacks
+        hand = make_repo(tmp, "hand")
+        write(brief_file(hand, "old"), "# old\n\nKind: ship\nWorktree: /x\nBranch: fc/old\nBrief: /b\n\n## The ask\ndo it\n\n## Done when\nit works\n\n## Rules\n- Commit.\n")
+        code, data = run("check", "--repo", hand, "--slug", "old")
+        missing = data.get("missing", [])
+        check("check on a short brief: exit 1", code == 1, data)
+        check("it names Report to, the proving command, the AGENTS.md line, the re-read line, the Report section",
+              set(missing) == {"report to", "done when with a proving command", "the AGENTS.md line", "the re-read line", "the Report section"}, missing)
+        code, data = run("check", "--repo", hand, "--slug", "none")
+        check("check on a missing brief: exit 3", code == 3, data)
+
+        # --- append keeps everything above
+        before = read(brief_file(repo, "dates"))
+        code, data = run("append", "--repo", repo, "--slug", "dates", "--heading", "Fix sent back", "--text", "The test still fails on Mondays.", "--text", "Run it with TZ=UTC.", "--time", T1)
+        after = read(brief_file(repo, "dates"))
+        check("append exits 0", code == 0, data)
+        check("append keeps every byte above", after.startswith(before))
+        check("append adds the dated heading and the lines", after[len(before):] == "\n## Fix sent back (%s)\nThe test still fails on Mondays.\nRun it with TZ=UTC.\n" % T1, after[len(before):])
+        code, data = run("check", "--repo", repo, "--slug", "dates")
+        check("still passes check after append", code == 0, data)
+        code, data = run("append", "--repo", repo, "--slug", "nope", "--heading", "x", "--text", "y")
+        check("append to a missing brief: exit 3", code == 3, data)
+
+        # --- CRLF kept
+        crlf = make_repo(tmp, "crlf")
+        write(brief_file(crlf, "c"), read(brief_file(repo, "dates")), newline="\r\n")
+        run("append", "--repo", crlf, "--slug", "c", "--heading", "Note", "--text", "one line", "--time", T1)
+        raw = read(brief_file(crlf, "c"))
+        check("append on a CRLF brief: no bare LF", raw.count("\n") == raw.count("\r\n"), repr(raw[-60:]))
+        run("retarget", "--repo", crlf, "--slug", "c", "--report-to", "mate2")
+        raw = read(brief_file(crlf, "c"))
+        check("retarget on a CRLF brief: still no bare LF, line changed", raw.count("\n") == raw.count("\r\n") and "Report to: mate2\r\n" in raw)
+
+        # --- retarget
+        before = read(brief_file(repo, "dates"))
+        code, data = run("retarget", "--repo", repo, "--slug", "dates", "--report-to", "mate-2")
+        after = read(brief_file(repo, "dates"))
+        check("retarget exits 0 and names the old value", code == 0 and data.get("from") == "mate" and data.get("to") == "mate-2", data)
+        check("retarget changes only the Report to line", after == before.replace("Report to: mate\n", "Report to: mate-2\n", 1))
+
+        # --- promotion of a scout
+        before = read(brief_file(repo, "tz"))
+        wt = repo + "-fc-tz"
+        code, data = run("append", "--repo", repo, "--slug", "tz", "--heading", "Promoted to ship", "--promote",
+                         "--worktree", wt, "--done-when", "times parse in UTC", "--proof", "python test_tz.py",
+                         "--text", "User: fix the parsing.", "--text", "1. Change parse_tz.", "--time", T1)
+        after = read(brief_file(repo, "tz"))
+        check("promote exits 0 and names the header lines it changed", code == 0 and data.get("header_changed") == ["Kind", "Worktree", "Branch"], data)
+        check("promote: header is ship, with the worktree and fc/<slug>", "Kind: ship\n" in after and "Worktree: %s\n" % wt in after and "Branch: fc/tz\n" in after)
+        check("promote: the scout part below the header is unchanged",
+              after.split("## The ask", 1)[1].startswith(before.split("## The ask", 1)[1]))
+        tail = after.split("## Promoted to ship (%s)" % T1, 1)[-1]
+        check("promote: new done when, Ship rule and commit rule, with the replace line",
+              "proven by: `python test_tz.py`" in tail and "These rules replace the Scout rule above:" in tail and "- Ship: before the first edit" in tail and "- Commit on your branch." in tail, tail)
+        code, data = run("append", "--repo", repo, "--slug", "dates", "--heading", "P", "--promote", "--worktree", wt, "--done-when", "d", "--proof", "p", "--text", "x")
+        check("promote on a ship brief: exit 3", code == 3, data)
+
+        leftovers = [n for n in os.listdir(os.path.join(repo, ".firstclaude", "briefs")) if n.endswith(".tmp")]
+        check("no temp file is left behind", leftovers == [], leftovers)
+
+    print()
+    if FAILED:
+        print("%d check(s) failed" % len(FAILED))
+        return 1
+    print("all checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
