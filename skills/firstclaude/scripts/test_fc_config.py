@@ -1,0 +1,139 @@
+#!/usr/bin/env python3
+"""test_fc_config.py - one key of config.md at a time. Run: python test_fc_config.py
+
+A made-up repo folder with a config.md in the shape of landing.md step 2;
+fc_config.py runs as its own process. fc_land.py and fc_validate.py then read
+what it wrote. No git, no Claude session, nothing outside the temp folder.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CONFIG = os.path.join(HERE, "fc_config.py")
+FAILED = []
+
+START = ("# Config\r\n\r\nNotes the user keeps above the table.\r\n\r\n| Key | Value |\r\n|---|---|\r\n| mode | local-only |\r\n| yolo | off |\r\n"
+         "| branch-prefix | fc/ |\r\n| base | main |\r\n| merge-method | squash |\r\n\r\n# Later\r\n\r\n| a | b |\r\n|---|---|\r\n| mode | not this one |\r\n")
+
+
+def check(label, condition, detail=""):
+    print("%s  %s%s" % ("ok  " if condition else "FAIL", label, ("  [%s]" % detail) if detail and not condition else ""))
+    if not condition:
+        FAILED.append(label)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = os.path.join(tmp, "repo")
+        path = os.path.join(repo, ".firstclaude", "config.md")
+        os.makedirs(os.path.dirname(path))
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(START)
+
+        def run(*args, cwd=None):
+            proc = subprocess.run([sys.executable, CONFIG] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd or tmp)
+            out = proc.stdout.decode("utf-8", "replace").strip()
+            try:
+                data = json.loads(out)
+            except ValueError:
+                data = {}
+            return proc.returncode, data, out, proc.stderr.decode("utf-8", "replace").strip()
+
+        def text():
+            with open(path, encoding="utf-8", newline="") as fh:
+                return fh.read()
+
+        print("-- list and get")
+        code, data, out, err = run("list", "--repo", repo)
+        print(out)
+        check("list: exit 0, every known key with its value or default", code == 0 and err == "" and data["config"]["mode"] == "local-only" and data["config"]["fresh-at"] == "60" and data["config"]["wait-cap"] == "60" and data["config"]["validate"] == [] and data["config"]["ship-command"] is None, out)
+        check("list names the keys without a row", data.get("unset") == ["launch-mode", "fresh-at", "fresh-hard", "wait-cap", "validate", "ship-command"], str(data.get("unset")))
+        check("a table under a later heading is not the Config table", data["config"]["mode"] == "local-only")
+        code, _, out, _ = run("get", "base", "--repo", repo)
+        check("get base: the bare value, exit 0", code == 0 and out == "main", out)
+        code, _, out, _ = run("get", "fresh-hard", cwd=repo)
+        check("get of a key without a row: its default, exit 0; --repo defaults to the current folder", code == 0 and out == "85", out)
+        code, _, out, _ = run("get", "ship-command", "--repo", repo)
+        check("get of a key without a row and without a default: nothing, exit 1", code == 1 and out == "", out)
+        code, _, out, _ = run("get", "colour", "--repo", repo)
+        check("get of an unknown key: exit 2", code == 2 and "unknown key" in out, out)
+
+        print("-- set")
+        code, data, out, _ = run("set", "yolo", "on", "--repo", repo)
+        check("set yolo on: the row changes in place, exit 0", code == 0 and data.get("changed") is True and data.get("was") == "off" and "| yolo | on |\r\n" in text() and "| yolo | off |" not in text(), out)
+        check("every other line stays byte for byte, CRLF kept", text() == START.replace("| yolo | off |", "| yolo | on |"), text())
+        code, data, out, _ = run("set", "fresh-at", "70", "--repo", repo)
+        got = text()
+        check("set of a key without a row adds it at the end of the Config table", code == 0 and "| merge-method | squash |\r\n| fresh-at | 70 |\r\n\r\n# Later" in got, got)
+        code, data, out, _ = run("set", "fresh-at", "70", "--repo", repo)
+        check("the same value again: changed false, the file is not rewritten", code == 0 and data.get("changed") is False and text() == got, out)
+        bad = (("mode", "github"), ("yolo", "yes"), ("merge-method", "fast-forward"), ("launch-mode", "bypassPermissions"), ("launch-mode", "dontAsk"),
+               ("fresh-at", "sixty"), ("fresh-at", "0"), ("fresh-at", "101"), ("fresh-at", "90"), ("fresh-hard", "50"), ("wait-cap", "-5"), ("wait-cap", "2000"),
+               ("branch-prefix", "fc"), ("branch-prefix", "my prefix/"), ("branch-prefix", "../x/"), ("base", "-main"), ("base", "ma..in"), ("base", "main/"),
+               ("ship-command", "python ship.py | tee log"), ("ship-command", "python ship.py && echo done"), ("ship-command", "python 'open"), ("ship-command", ""),
+               ("colour", "blue"), ("validate", "python -m pytest"))
+        for key, value in bad:
+            code, data, out, _ = run("set", key, value, "--repo", repo)
+            check("set %s %r: exit 2, nothing written" % (key, value), code == 2 and text() == got, out)
+        code, data, out, _ = run("set", "launch-mode", "acceptEdits", "--repo", repo)
+        check("set launch-mode acceptEdits", code == 0 and "| launch-mode | acceptEdits |" in text(), out)
+        code, data, out, _ = run("set", "branch-prefix", "team/fc-", "--repo", repo)
+        check("set branch-prefix team/fc-", code == 0 and "| branch-prefix | team/fc- |" in text(), out)
+        code, data, out, _ = run("set", "base", "release/2.0", "--repo", repo)
+        check("set base release/2.0", code == 0 and "| base | release/2.0 |" in text(), out)
+        run("set", "base", "main", "--repo", repo)
+        run("set", "branch-prefix", "fc/", "--repo", repo)
+
+        print("-- validate rows and ship-command")
+        code, data, out, _ = run("add", "validate", "python -m pytest -q", "--repo", repo)
+        code2, data2, out2, _ = run("add", "validate", "python tools/lint.py", "--repo", repo)
+        check("add validate twice: two rows, in order", code == 0 and code2 == 0 and data2["config"]["validate"] == ["python -m pytest -q", "python tools/lint.py"], out2)
+        code, data, out, _ = run("add", "validate", "python -m pytest -q", "--repo", repo)
+        check("the same command again: not added twice", code == 0 and data.get("changed") is False and text().count("python -m pytest -q") == 1, out)
+        code, data, out, _ = run("add", "validate", "pytest | tee out", "--repo", repo)
+        check("a validate line that needs a shell: exit 2", code == 2, out)
+        code, _, out, _ = run("get", "validate", "--repo", repo)
+        check("get validate: one command per line", code == 0 and out.splitlines() == ["python -m pytest -q", "python tools/lint.py"], out)
+        code, data, out, _ = run("set", "ship-command", '"C:/Program Files/tool/ship.exe" --fast', "--repo", repo)
+        check("set ship-command with a quoted path", code == 0 and data["config"]["ship-command"] == '"C:/Program Files/tool/ship.exe" --fast', out)
+
+        sys.path.insert(0, HERE)
+        import fc_land  # type: ignore[import-not-found]
+        import fc_validate  # type: ignore[import-not-found]
+        cfg = fc_land.read_config(repo)
+        lines, ship = fc_validate.read_commands(repo)
+        check("fc_land.py reads what it wrote", cfg["base"] == "main" and cfg["mode"] == "local-only" and cfg["prefix"] == "fc/", str(cfg))
+        check("fc_validate.py reads the validate rows and the ship command", lines == ["python -m pytest -q", "python tools/lint.py"] and ship == '"C:/Program Files/tool/ship.exe" --fast', str((lines, ship)))
+
+        code, data, out, _ = run("remove", "validate", "python -m pytest -q", "--repo", repo)
+        check("remove one validate row", code == 0 and data["config"]["validate"] == ["python tools/lint.py"], out)
+        code, data, out, _ = run("remove", "validate", "python nothing.py", "--repo", repo)
+        check("remove of a command that is not there: exit 2", code == 2, out)
+        code, data, out, _ = run("unset", "ship-command", "--repo", repo)
+        check("unset ship-command takes the row out", code == 0 and data.get("changed") is True and "ship-command" not in text(), out)
+        code, data, out, _ = run("unset", "fresh-at", "--repo", repo)
+        check("unset fresh-at: the row goes, the default stands, the reply says so", code == 0 and data["config"]["fresh-at"] == "60" and "default" in data.get("note", ""), out)
+        check("after all that, the lines it never touched are still byte for byte there", text().startswith("# Config\r\n\r\nNotes the user keeps above the table.\r\n\r\n| Key | Value |\r\n|---|---|\r\n| mode | local-only |\r\n") and text().endswith("\r\n\r\n# Later\r\n\r\n| a | b |\r\n|---|---|\r\n| mode | not this one |\r\n"), text())
+
+        print("-- a missing or damaged file")
+        code, data, out, _ = run("set", "yolo", "on", "--repo", os.path.join(tmp, "nothing"))
+        check("no config.md: exit 4, naming fc_init.py", code == 4 and "fc_init.py" in data.get("error", ""), out)
+        with open(path, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("| Key | Value |\n|---|---|\n| mode | local-only |\n")
+        code, data, out, _ = run("set", "yolo", "on", "--repo", repo)
+        check("no # Config heading: exit 4, naming it, nothing written", code == 4 and "# Config" in data.get("error", "") and "yolo" not in open(path).read(), out)
+        with open(path, "wb") as fh:
+            fh.write(b"\xff\xfe not text")
+        code, data, out, err = run("list", "--repo", repo)
+        check("a file that is not text: exit 4, no traceback", code == 4 and "Traceback" not in err, out + err)
+        check("no temp file is left", [n for n in os.listdir(os.path.dirname(path)) if n.endswith(".tmp")] == [])
+    print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
