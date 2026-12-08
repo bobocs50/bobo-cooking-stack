@@ -64,6 +64,7 @@ if HERE not in sys.path:
 
 import fc_config  # type: ignore[import-not-found]  # noqa: E402
 import fc_fill  # type: ignore[import-not-found]  # noqa: E402
+import fc_text  # type: ignore[import-not-found]  # noqa: E402
 
 EXIT_OK = 0
 EXIT_BAD_INPUT = 2
@@ -113,12 +114,10 @@ def write_new(path, lines):
 def replace_first_mate(path, line):
     """Rewrite only the First mate line of an existing crew.md. Returns True when it changed."""
     try:
-        with open(path, encoding="utf-8", newline="") as handle:
-            raw = handle.read()
+        doc = fc_text.read(path)
     except (OSError, UnicodeDecodeError) as error:
         raise InitError(EXIT_FAILED, "cannot read %s: %s" % (path, error))
-    ending = "\r\n" if "\r\n" in raw else "\n"
-    lines = raw.splitlines()
+    lines = list(doc.lines)
     heading = next((i for i, current in enumerate(lines) if current.strip().lstrip("#").strip().lower() == "crew" and current.strip().startswith("#")), None)
     start = 0 if heading is None else heading + 1
     found = None
@@ -137,11 +136,8 @@ def replace_first_mate(path, line):
         lines[0:0] = ["# Crew", "", line, ""]
     else:
         lines[heading + 1:heading + 1] = ["", line]
-    tmp = "%s.%d.tmp" % (path, os.getpid())
     try:
-        with open(tmp, "w", encoding="utf-8", newline="") as handle:
-            handle.write(ending.join(lines) + ending)
-        os.replace(tmp, path)
+        fc_text.write(path, doc, lines)
     except OSError as error:
         raise InitError(EXIT_FAILED, "cannot write %s: %s" % (path, error))
     return True

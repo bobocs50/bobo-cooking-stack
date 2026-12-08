@@ -55,6 +55,12 @@ import re
 import sys
 import time
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import fc_text  # type: ignore[import-not-found]  # noqa: E402
+
 EXIT_OK = 0
 EXIT_BAD_INPUT = 2
 EXIT_REFUSED = 3
@@ -86,16 +92,14 @@ def cell(label, value):
 
 
 def load(path):
-    """(lines, ending, rows): rows are dicts with their line index under "line"."""
+    """(lines, doc, rows, last): rows are dicts with their line index under "line"."""
     try:
-        with open(path, encoding="utf-8", newline="") as handle:
-            raw = handle.read()
+        doc = fc_text.read(path)
     except FileNotFoundError:
         raise DecisionError(EXIT_NO_FILE, "no %s: set the repo up first with fc_init.py" % path)
     except (OSError, UnicodeDecodeError) as error:
         raise DecisionError(EXIT_NO_FILE, "cannot read %s: %s" % (path, error))
-    ending = "\r\n" if "\r\n" in raw else "\n"
-    lines = raw.splitlines()
+    lines = list(doc.lines)
     rows = []
     inside = False
     header = None
@@ -130,15 +134,13 @@ def load(path):
         rows.append(row)
     if header is None:
         raise DecisionError(EXIT_NO_FILE, "%s has no table under a `# Decisions` heading" % path)
-    return lines, ending, rows, last
+    return lines, doc, rows, last
 
 
-def save(path, lines, ending):
-    tmp = "%s.%d.tmp" % (path, os.getpid())
+def save(path, lines, doc):
+    """Write lines back through fc_text.py: the lines not changed keep their bytes and endings."""
     try:
-        with open(tmp, "w", encoding="utf-8", newline="") as handle:
-            handle.write(ending.join(lines) + ending)
-        os.replace(tmp, path)
+        fc_text.write(path, doc, lines)
     except OSError as error:
         raise DecisionError(EXIT_NO_FILE, "cannot write %s: %s" % (path, error))
 
@@ -181,7 +183,7 @@ def add(repo, question, task=None, state="open", options=None, recommendation=No
         raise DecisionError(EXIT_BAD_INPUT, "a new decision is open (asked) or held (noted while the user is away), not %r" % state)
     stamp = now_or(stamp)
     path = path_of(repo)
-    lines, ending, rows, last = load(path)
+    lines, doc, rows, last = load(path)
     for row in rows:
         if row["question"].lower() == question.lower() and row["state"] in ("open", "held"):
             raise DecisionError(EXIT_REFUSED, "the same question is already %s as %s; one decision is counted once" % (row["state"], row["id"]))
@@ -196,7 +198,7 @@ def add(repo, question, task=None, state="open", options=None, recommendation=No
         while lines and not lines[-1].strip():
             lines.pop()
         lines += ["", "## " + new["id"]] + block
-    save(path, lines, ending)
+    save(path, lines, doc)
     return {"command": "add", "file": path, "decision": new, "block": bool(block)}
 
 
@@ -208,7 +210,7 @@ def set_state(repo, ident, to, answer=None, stamp=None):
     answer = cell("--answer", answer)
     stamp = now_or(stamp)
     path = path_of(repo)
-    lines, ending, rows, _ = load(path)
+    lines, doc, rows, _ = load(path)
     row = next((r for r in rows if r["id"] == ident), None)
     if row is None:
         raise DecisionError(EXIT_REFUSED, "no decision %s in %s" % (ident, path))
@@ -230,7 +232,7 @@ def set_state(repo, ident, to, answer=None, stamp=None):
     else:
         raise DecisionError(EXIT_REFUSED, "%s cannot go from %s to %s" % (ident, old, to))
     lines[row["line"]] = row_line(row)
-    save(path, lines, ending)
+    save(path, lines, doc)
     return {"command": "state", "file": path, "decision": shown(row), "was": old}
 
 

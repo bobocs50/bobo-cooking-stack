@@ -58,6 +58,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import fc_fill  # type: ignore[import-not-found]  # noqa: E402
+import fc_text  # type: ignore[import-not-found]  # noqa: E402
 
 EXIT_OK = 0
 EXIT_BAD_INPUT = 2
@@ -91,23 +92,13 @@ def split(line):
 
 
 def read_lines(path):
-    """The file's lines without their endings; [] for a missing file."""
+    """The file's lines without their endings, split on \\n only (fc_text.py); [] for a missing file."""
     try:
-        with open(path, encoding="utf-8", newline="") as handle:
-            return handle.read().splitlines()
+        return list(fc_text.read(path).lines)
     except FileNotFoundError:
         return []
     except (OSError, UnicodeDecodeError) as error:
         raise CrewError(EXIT_NO_FILE, "cannot read %s: %s" % (path, error))
-
-
-def ending_of(path):
-    """CRLF when the file has one, else LF."""
-    try:
-        with open(path, "rb") as handle:
-            return "\r\n" if b"\r\n" in handle.read() else "\n"
-    except OSError:
-        return "\n"
 
 
 def crew_file(repo=None):
@@ -193,7 +184,7 @@ def save(path, lines, columns, rows, cap, span, launch):
         heading = next((i for i, line in enumerate(lines) if line.strip().startswith("#") and line.strip().lstrip("#").strip().lower() == "crew"), None)
         if heading is None:
             at = 0
-            lines[0:0] = ["# Crew", ""] + table + [""]
+            lines[0:0] = ["# Crew", ""] + table + ([""] if lines else [])
             end = 2 + len(table)
             shift = end + 1
         else:
@@ -216,11 +207,13 @@ def save(path, lines, columns, rows, cap, span, launch):
         lines[end:end] = ["", "Launch up to %d" % cap]
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = "%s.%d.tmp" % (path, os.getpid())
-        newline = ending_of(path)
-        with open(tmp, "w", encoding="utf-8", newline="") as handle:
-            handle.write(newline.join(lines).rstrip("\r\n") + newline)
-        os.replace(tmp, path)
+        try:
+            doc = fc_text.read(path)
+        except FileNotFoundError:
+            doc = fc_text.parse("")
+        fc_text.write(path, doc, lines)
+    except UnicodeDecodeError as error:
+        raise CrewError(EXIT_NO_FILE, "cannot read %s: %s" % (path, error))
     except OSError as error:
         raise CrewError(EXIT_NO_FILE, "cannot write %s: %s" % (path, error))
 

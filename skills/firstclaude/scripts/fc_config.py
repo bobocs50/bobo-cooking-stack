@@ -54,6 +54,12 @@ import re
 import shlex
 import sys
 
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import fc_text  # type: ignore[import-not-found]  # noqa: E402
+
 EXIT_OK = 0
 EXIT_UNSET = 1
 EXIT_BAD_INPUT = 2
@@ -133,16 +139,14 @@ def split_cells(line):
 
 
 def load(path):
-    """(lines, ending, rows): rows are (line index, key, value) of the table under "# Config"."""
+    """(lines, doc, rows, last): rows are (line index, key, value) of the table under "# Config"."""
     try:
-        with open(path, encoding="utf-8", newline="") as handle:
-            raw = handle.read()
+        doc = fc_text.read(path)
     except FileNotFoundError:
         raise ConfigError(EXIT_NO_FILE, "no %s: set the repo up first with fc_init.py" % path)
     except (OSError, UnicodeDecodeError) as error:
         raise ConfigError(EXIT_NO_FILE, "cannot read %s: %s" % (path, error))
-    ending = "\r\n" if "\r\n" in raw else "\n"
-    lines = raw.splitlines()
+    lines = list(doc.lines)
     rows = []
     inside = False
     header = None
@@ -178,15 +182,13 @@ def load(path):
         rows.append((index, key.strip().strip("`").strip().lower(), value))
     if header is None:
         raise ConfigError(EXIT_NO_FILE, "%s has no table under a `# Config` heading" % path)
-    return lines, ending, rows, last
+    return lines, doc, rows, last
 
 
-def save(path, lines, ending):
-    tmp = "%s.%d.tmp" % (path, os.getpid())
+def save(path, lines, doc):
+    """Write lines back through fc_text.py: the lines not changed keep their bytes and endings."""
     try:
-        with open(tmp, "w", encoding="utf-8", newline="") as handle:
-            handle.write(ending.join(lines) + ending)
-        os.replace(tmp, path)
+        fc_text.write(path, doc, lines)
     except OSError as error:
         raise ConfigError(EXIT_NO_FILE, "cannot write %s: %s" % (path, error))
 
@@ -231,7 +233,7 @@ def set_key(repo, key, value):
         raise ConfigError(EXIT_BAD_INPUT, "%s holds one row per command: use add and remove" % key)
     value = check_value(key, value)
     path = config_path(repo)
-    lines, ending, rows, last = load(path)
+    lines, doc, rows, last = load(path)
     cross_check(values(rows), key, value)
     old = None
     for index, name, current in rows:
@@ -242,7 +244,7 @@ def set_key(repo, key, value):
     else:
         lines.insert(last + 1, "| %s | %s |" % (key, value))
     if old != value:
-        save(path, lines, ending)
+        save(path, lines, doc)
     _, _, rows, _ = load(path)
     return dict(snapshot(path, rows), command="set", key=key, value=value, was=old, changed=old != value)
 
@@ -252,11 +254,11 @@ def add_command(repo, key, value):
         raise ConfigError(EXIT_BAD_INPUT, "add is for validate; use set for %s" % key)
     value = check_value(key, value)
     path = config_path(repo)
-    lines, ending, rows, last = load(path)
+    lines, doc, rows, last = load(path)
     if value in values(rows).get(key, []):
         return dict(snapshot(path, rows), command="add", key=key, value=value, changed=False, note="already there")
     lines.insert(last + 1, "| %s | %s |" % (key, value))
-    save(path, lines, ending)
+    save(path, lines, doc)
     _, _, rows, _ = load(path)
     return dict(snapshot(path, rows), command="add", key=key, value=value, changed=True)
 
@@ -266,12 +268,12 @@ def remove_command(repo, key, value):
         raise ConfigError(EXIT_BAD_INPUT, "remove is for validate; use unset for %s" % key)
     value = " ".join(str(value).split())
     path = config_path(repo)
-    lines, ending, rows, _ = load(path)
+    lines, doc, rows, _ = load(path)
     hits = [index for index, name, current in rows if name == key and current == value]
     if not hits:
         raise ConfigError(EXIT_BAD_INPUT, "no %s row %r" % (key, value))
     del lines[hits[0]]
-    save(path, lines, ending)
+    save(path, lines, doc)
     _, _, rows, _ = load(path)
     return dict(snapshot(path, rows), command="remove", key=key, value=value, changed=True)
 
@@ -280,12 +282,12 @@ def unset_key(repo, key):
     if key not in KEYS:
         raise ConfigError(EXIT_BAD_INPUT, "unknown key %r; known: %s" % (key, ", ".join(ORDER)))
     path = config_path(repo)
-    lines, ending, rows, _ = load(path)
+    lines, doc, rows, _ = load(path)
     hits = [index for index, name, _ in rows if name == key]
     for index in reversed(hits):
         del lines[index]
     if hits:
-        save(path, lines, ending)
+        save(path, lines, doc)
     _, _, rows, _ = load(path)
     record = dict(snapshot(path, rows), command="unset", key=key, changed=bool(hits))
     if KEYS[key]["default"] is not None:
