@@ -49,7 +49,7 @@ Work no terminal has yet waits in a backlog and goes out as soon as a crewmate i
 
 Everything lives in `.firstclaude/` in the repo, hidden from git through `.git/info/exclude`, so a restarted first mate picks up where it stopped. Small Python scripts in `scripts/` (standard library only, each with an offline test) do the writing and the watching: `fc_brief.py` for the briefs (one template), `fc_task.py` for tasks and history, `fc_crew.py` for the crew, `fc_decisions.py` for your decisions, `fc_pointer.py` for the note a compacted crewmate reads, `fc_watch.py` for the watcher, `fc_validate.py` and `fc_land.py` for checking and landing, `fc_launch.py` for terminals it opens, `fc_init.py` and `fc_config.py` for setup. A crewmate about to run a long build declares the wait with `fc_wait.py`, so the watcher does not call it stalled.
 
-One first mate can work for several of your projects: started in a folder of its own, it keeps a list of your checkouts, asks when a request could belong to two, and shows one board over all of them ([projects.md](projects.md)).
+One first mate can work for several of your projects: started in a folder of its own, it keeps a list of your checkouts, picks a project only when your words name it, asks when they name two or none, confirms a name that could be an everyday word, and shows one board over all of them ([projects.md](projects.md)).
 
 ## Limits
 
