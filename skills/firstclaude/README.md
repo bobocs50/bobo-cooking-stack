@@ -28,7 +28,7 @@ You talk to one Claude Code session, the first mate. It hands tasks to other ter
 | 2. Hello round | Every terminal you have open that joins gets a hello and must answer before any work is sent. One that stays silent is reported to you. A terminal the first mate opens joins later, when it starts on its task |
 | 3. Landing mode | First start only: `local-only`, `direct-PR`, either with `+yolo` (it merges itself once its own check passed) |
 | 4. Take the order | Your request is split into independent tasks. A `ship` task changes code and ends in a commit on its own branch and worktree. A `scout` task reads only and ends in a report file. A task with an open decision is not sent |
-| 5. Brief and dispatch | The brief is a file: your ask in your words, steps, out of scope, "done when" and the command that proves it. Your terminal gets it by message; when its context is 60% full (`fresh-at`, read from glendonize's status line), the first mate asks you to type /clear there first, and below that it just sends. Only when the fill is unknown does it count: it asks after 3 tasks (`fresh-after`), or before an unrelated task once the terminal has done one. On request, a fresh terminal the first mate opens starts with the brief and is closed when the task ends; it never takes a second task |
+| 5. Brief and dispatch | The brief is a file: your ask in your words, steps, out of scope, "done when" and the command that proves it. Your terminal gets it by message; when its context is 60% full (`fresh-at`, read from glendonize's status line), the first mate still sends the task and adds one line asking you to type /clear there when you can; only from 85% (`fresh-hard`) does that terminal not get it, and another one does. An unanswered ask never leaves the crew idle. When the fill is unknown it counts instead: the line comes after 3 tasks (`fresh-after`), or before an unrelated task once the terminal has done one. On request, a fresh terminal the first mate opens starts with the brief and is closed when the task ends; it never takes a second task |
 | 6. Watcher | A background script watches every worktree at no token cost and wakes the first mate only on a report, a stall, a crewmate gone, one that never started, or a pull request merged or closed (checked about every 2 minutes, needs `gh`) |
 | 7. Supervise | A report is a claim: the first mate reads the diff and runs the proving command itself. Decisions for you are written down before they are asked. No crewmate stands idle while open work waits in the backlog: the first mate sends it without being told |
 | 8. Land | By the mode: a local merge, or a pull request with its checks. Nothing is merged without your word or `+yolo`. A branch is pushed only in `direct-PR`, by the first mate, never by a crewmate. The repo's own rules come first |
@@ -78,7 +78,7 @@ Everything lives in `.firstclaude/` in your repo root, so a restarted first mate
 
 ## Compared with firstmate
 
-firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 132 rows, 49 match firstmate here (23 as before, 26 built in this round), 13 are partly there, 57 are not built yet, 7 cannot be built with these tools and 6 do not apply here. Its last section lists what to build next.
+firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 132 rows, 50 match firstmate here (23 as before, 27 built in this round), 14 are partly there, 55 are not built yet, 7 cannot be built with these tools and 6 do not apply here. Its last section lists what to build next.
 
 ## Limits
 
@@ -86,7 +86,7 @@ firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) go
 |---|---|
 | Busy terminals | A message to a busy crewmate waits until its current turn ends |
 | Permission prompts | You click them in the crewmate's terminal; the first mate cannot |
-| Clearing a terminal | A message cannot clear another terminal; only you can type /clear there. The first mate sees a terminal's fill only where glendonize's status line records it, and only as of its last refresh; where it sees one, the fill alone decides when it asks you for a /clear, and elsewhere it counts tasks. A crewmate whose chat was compacted re-reads its brief and its worktree's git state |
+| Clearing a terminal | A message cannot clear another terminal; only you can type /clear there. The first mate sees a terminal's fill only where glendonize's status line records it, and only as of its last refresh; where it sees one, the fill alone decides when it asks you for a /clear, and elsewhere it counts tasks; the ask never holds work below 85%. A crewmate whose chat was compacted re-reads its brief and its worktree's git state |
 | No shared context | A crewmate has none of the first mate's conversation, only the brief and the repo |
 | Telling terminals apart | Several terminals in one folder look the same. The session's name in the status line tells them apart; [glendonize](../glendonize/README.md) installs that status line on your yes |
 | One machine | The crew is the sessions on this machine |

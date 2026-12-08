@@ -25,7 +25,7 @@ When an item is dispatched it becomes a row in Tasks with a History line and lea
 At each of these moments: a report arrives, a task lands, the user sends any message, the watcher wakes you.
 
 1. Call `ListAgents`.
-2. For every crewmate that is idle and has no open task (`sent`, `working`): take the top Backlog item whose Waits on is `nothing` and that holds no open decision. Write its brief and send it (steps 3 to 5): no question to the user, no plan announced first. A user-opened crewmate still gets the /clear check of step 5.2.
+2. For every crewmate that is idle and has no open task (`sent`, `working`): take the top Backlog item whose Waits on is `nothing` and that holds no open decision. Write its brief and send it (steps 3 to 5): no question to the user, no plan announced first. A user-opened crewmate still gets the /clear check of step 5.2, which never holds the task below `fresh-hard`: the /clear ask is a line in your report, not a wait.
 3. Afterwards, one line per dispatch: what was sent, to whom.
 
 ## When the backlog is empty

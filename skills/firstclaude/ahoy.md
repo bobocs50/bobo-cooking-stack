@@ -8,6 +8,8 @@ A real user message is one the user typed. A crewmate's message, a background co
 
 ## Step 1: Which ahoy is this
 
+A fresh first mate session (a start, a resume, a /clear or a compaction) starts from the start-up digest when its hook is installed ([compaction.md](compaction.md) "Install"): `scripts/fc_digest.py` puts the open tasks with state and age, the Backlog count, the open decisions, away mode, the watcher and the crewmates at or over `fresh-at` into the session's context. It is a summary for orientation; the board and the recap below still read the files.
+
 1. Check that `ListAgents` and `SendMessage` are available, as SKILL.md says before its step 1. If not, say so and stop.
 2. If `.firstclaude/away.md` exists, the user is back. Note the time in it, then delete `away.md` first, so that step 4 may ask again. Then do step 3 (recap) with that time as the starting point, then step 4.
 3. If `.firstclaude/crew.md` does not exist, or its Crew table is empty and its `Launch up to` line is missing or `0`: say in one line that there is no crew yet and continue with step 1 of SKILL.md (choose the crew). No board, no recap.

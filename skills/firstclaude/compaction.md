@@ -4,7 +4,7 @@ A crew session fills up over a task and Claude Code compacts it, sometimes mid-t
 
 1. **The brief's rule.** Every brief says: if your conversation was compacted or cleared, read this brief again from the top and check `git -C "<worktree>" status --short` and `git -C "<worktree>" log --oneline -5` before you continue ([SKILL.md](SKILL.md) step 4). A crewmate that is confused after a compaction is pointed back to its brief, not re-explained in chat (step 6.5).
 2. **The after-compaction hook.** A sentence can be forgotten with the rest, so a hook repeats it. Right after a compaction, `scripts/fc_after_compact.py` tells the fresh session who it is, which task it holds, which brief to read again and where to check git. Details below.
-3. **Tasks done and /clear.** A terminal the user opened is reused task after task. Before each new task the first mate reads how full it is. A known fill decides alone: at `fresh-at` (default 60%) or above it asks the user to type /clear there, below it the task is sent, related or not. Only when the fill is unknown do the counts decide: it asks when Tasks done has reached `fresh-after` (default 3), or before an unrelated task once the terminal has done at least one (step 5.2). See "The fill" below. A terminal the first mate opened takes one task and is closed after it (step 6.8).
+3. **Tasks done and /clear.** A terminal the user opened is reused task after task. Before each new task the first mate reads how full it is. A known fill decides alone: below `fresh-at` (default 60%) the task is sent, related or not; from `fresh-at` it is still sent, and the first mate's report adds one line asking the user to type /clear there; only from `fresh-hard` (default 85%) does that terminal not get it, and another crewmate or a launched one does. An unanswered ask never idles the crew. When the fill is unknown the counts stand in for `fresh-at` (Tasks done at `fresh-after`, default 3, or an unrelated task after one) and only ever add the line (step 5.2). See "The fill" below. A terminal the first mate opened takes one task and is closed after it (step 6.8).
 4. **/stow for the first mate.** Before the user clears or compacts the first mate's own session, [/stow](../stow/SKILL.md) writes what lives only in the chat into `.firstclaude/`; step 8 reads it back.
 5. **A message cannot clear a terminal.** A "/clear" sent with `SendMessage` arrives as plain text. Only the terminal's user can type it there.
 
@@ -41,8 +41,11 @@ User level, in `~/.claude/settings.json`, so every terminal of the user has it. 
 ```json
 {"hooks": {"SessionStart": [
   {"matcher": "compact",
-   "hooks": [{"type": "command", "command": "python \"<this skill's folder>/scripts/fc_after_compact.py\""}]}
+   "hooks": [{"type": "command", "command": "python \"<this skill's folder>/scripts/fc_after_compact.py\""}]},
+  {"hooks": [{"type": "command", "command": "python \"<this skill's folder>/scripts/fc_digest.py\""}]}
 ]}}
 ```
+
+The second entry is the start-up digest for the first mate ([ahoy.md](ahoy.md) step 1). It has no matcher, so it runs at every session start (startup, resume, clear, compact). The two never print for the same session: the after-compaction hook speaks only to a crewmate with an open pointer, the digest only to the first mate named in `crew.md` (a session in the repo that is neither gets one line on how to take over). Ask about both together in step 1.8; the user switches them on.
 
 Without the hook the skill still works; only the brief's sentence then protects a compacted crewmate. Not verified on this machine: a real compaction firing the hook. The tests feed the hook's input by hand.

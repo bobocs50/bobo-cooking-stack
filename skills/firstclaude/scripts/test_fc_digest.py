@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""test_fc_digest.py - checks the start-up digest on a throwaway config folder and repo.
+
+Run: python test_fc_digest.py
+Offline, no model call, no Claude session, no terminal. Builds a repo with the full
+crew.md of SKILL.md step 1.7, decisions, config, away mode, a watcher lock and fill
+records, feeds the hook's JSON on stdin, prints what it checked, exits non-zero on failure.
+"""
+
+import datetime
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+DIGEST = os.path.join(HERE, "fc_digest.py")
+FAILS = []
+
+
+def ago(minutes):
+    return (datetime.datetime.now() - datetime.timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M")
+
+
+CREW = """# Crew
+
+First mate: mate-1 [abc123]
+
+| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |
+|---|---|---|---|---|---|
+| crew-a | r1 | sid-a | user | {t0} | 1 |
+| crew-b | r2 | sid-b | user | {t0} | 0 |
+| crew-c | r3 | sid-c | user | {t0} | 2 |
+
+Launch up to 0
+
+# Tasks
+
+| Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |
+|---|---|---|---|---|---|---|---|
+| fix-date | ship | crew-a | ../demo-fc-fix-date | fc/fix-date | working | {t1} | |
+| env-reads | scout | crew-b | - | - | sent | {t2} | |
+| old-thing | ship | crew-c | ../demo-fc-old-thing | fc/old-thing | landed | {t0} | |
+| pr-wait | ship | crew-c | ../demo-fc-pr-wait | fc/pr-wait | reported | {t3} | https://example.invalid/pr/1 |
+
+# Backlog
+
+| Item | Kind | From | Waits on |
+|---|---|---|---|
+| check the fix-date diff | scout | crew-busy | fix-date |
+| add a --help example | ship | the order | nothing |
+
+# History
+
+## fix-date
+- {t1} sent to crew-a
+| ghost | ship | crew-x | ../x | fc/x | working | {t1} | |
+"""
+
+DECISIONS = """# Decisions
+
+| Id | Asked | Task | Question | State | Answer | Closed |
+|---|---|---|---|---|---|---|
+| D1 | {t1} | pr-wait | Merge the pr-wait pull request? | held | | |
+| D2 | {t1} | old-thing | Keep the old flag? | closed | yes | {t1} |
+"""
+
+CONFIG = """| Key | Value |
+|---|---|
+| mode | local-only |
+| fresh-at | 60 |
+| fresh-hard | 85 |
+"""
+
+
+def check(label, ok, detail=""):
+    print("%s  %s%s" % ("ok  " if ok else "FAIL", label, ("  [" + str(detail) + "]") if detail and not ok else ""))
+    if not ok:
+        FAILS.append(label)
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def fill(config, name, used):
+    stamp = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    write(os.path.join(config, "firstclaude", "fill", name + ".json"),
+          json.dumps({"name": name, "session_id": "s", "used_percentage": used, "time": stamp}))
+
+
+def run(config, home, stdin):
+    env = dict(os.environ, CLAUDE_CONFIG_DIR=config, HOME=home, USERPROFILE=home)
+    proc = subprocess.run([sys.executable, DIGEST], input=stdin.encode("utf-8"),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    return proc.returncode, proc.stdout.decode("utf-8", "replace"), proc.stderr.decode("utf-8", "replace")
+
+
+def event(cwd, **extra):
+    data = {"session_id": "sid-mate", "hook_event_name": "SessionStart", "source": "startup", "cwd": cwd}
+    data.update(extra)
+    return json.dumps(data)
+
+
+def main():
+    root = tempfile.mkdtemp(prefix="fc-digest-")
+    try:
+        home = os.path.join(root, "home")
+        config = os.path.join(home, ".claude")
+        repo = os.path.join(root, "repo")
+        fc = os.path.join(repo, ".firstclaude")
+        stamps = {"t0": ago(3000), "t1": ago(90), "t2": ago(5), "t3": ago(200)}
+        write(os.path.join(fc, "crew.md"), CREW.format(**stamps))
+        write(os.path.join(fc, "decisions.md"), DECISIONS.format(**stamps))
+        write(os.path.join(fc, "config.md"), CONFIG)
+        write(os.path.join(config, "sessions", "1.json"), json.dumps({"sessionId": "sid-mate", "name": "mate-1"}))
+        write(os.path.join(config, "sessions", "2.json"), json.dumps({"sessionId": "sid-a", "name": "crew-a"}))
+        write(os.path.join(config, "sessions", "3.json"), json.dumps({"sessionId": "sid-new", "name": "mate-2"}))
+        write(os.path.join(config, "sessions", "4.json"), json.dumps({"sessionId": "sid-q", "name": "fc-queued"}))
+        write(os.path.join(config, "firstclaude", "crew", "fc-queued.json"), json.dumps({"repo": repo}))
+        fill(config, "crew-a", 72.4)
+        fill(config, "crew-b", 30)
+        fill(config, "crew-c", 91)
+        write(os.path.join(fc, "watch.lock"), json.dumps({"pid": os.getpid(), "interval": 30}))
+        sub = os.path.join(repo, "src", "deep")
+        os.makedirs(sub)
+
+        code, out, err = run(config, home, event(repo))
+        check("first mate: exit 0, nothing on stderr", code == 0 and err == "", err)
+        check("first mate: names itself and the repo", "you are the first mate mate-1" in out and repo in out, out)
+        check("open task working with its age", "- fix-date (ship, crew-a): working for 90 min" in out, out)
+        check("open task sent, a scout", "- env-reads (scout, crew-b): sent for 5 min" in out, out)
+        check("reported task with a pull request still open, age in hours", "- pr-wait (ship, crew-c): reported for 3 h" in out, out)
+        check("landed task left out", "old-thing" not in out, out)
+        check("a row after a heading (History) is not a task: headings end the table", "ghost" not in out, out)
+        check("backlog: 2 items, 1 ready", "Backlog: 2 items, 1 ready." in out, out)
+        check("held decision listed, closed one not", "D1 (held): Merge the pr-wait pull request?" in out and "D2" not in out, out)
+        check("decision count", "Decisions open or held: 1." in out, out)
+        check("watcher with a live pid and a fresh lock: running", "Watcher running." in out, out)
+        check("crewmate at fresh-at", "crew-a is 72% full (at or above fresh-at)." in out, out)
+        check("crewmate at fresh-hard", "crew-c is 91% full (at or above fresh-hard)." in out, out)
+        check("crewmate below fresh-at not named", "crew-b is" not in out, out)
+        check("no away line when away.md is missing", "Away mode" not in out, out)
+
+        code, out, _ = run(config, home, event(sub, source="compact"))
+        check("cwd below the repo root finds crew.md (compact)", "you are the first mate mate-1" in out, out)
+        for source in ("resume", "clear"):
+            code, out, _ = run(config, home, event(repo, source=source))
+            check("source %s: digest" % source, "Open tasks:" in out, out)
+        code, out, _ = run(config, home, event(repo, session_id="x", session_title="mate-1"))
+        check("name from session_title", "you are the first mate mate-1" in out, out)
+
+        write(os.path.join(fc, "away.md"), "2026-12-08 12:00 back in two hours\n")
+        code, out, _ = run(config, home, event(repo))
+        check("away mode shown with its first line", "Away mode is on (away.md: 2026-12-08 12:00 back in two hours)" in out, out)
+        os.remove(os.path.join(fc, "away.md"))
+
+        os.utime(os.path.join(fc, "watch.lock"), (0, 0))
+        code, out, _ = run(config, home, event(repo))
+        check("an old lock: watcher not running", "Watcher not running (stale lock)." in out, out)
+        os.remove(os.path.join(fc, "watch.lock"))
+        code, out, _ = run(config, home, event(repo))
+        check("no lock: no watcher running", "No watcher running." in out, out)
+
+        code, out, _ = run(config, home, event(repo, session_id="sid-a"))
+        check("a crewmate in the Crew table: nothing", code == 0 and out == "", out)
+        code, out, _ = run(config, home, event(repo, session_id="sid-q"))
+        check("a launched crewmate with a pointer, not yet in Crew: nothing", code == 0 and out == "", out)
+        code, out, _ = run(config, home, event(repo, session_id="sid-new"))
+        check("another session in the repo: one take-over line, no digest",
+              out.count("\n") == 1 and "first mate is mate-1" in out and "/firstclaude ahoy" in out and "Open tasks" not in out, out)
+        code, out, _ = run(config, home, event(repo, source="fork"))
+        check("source fork: nothing", code == 0 and out == "", out)
+
+        plain = os.path.join(root, "plain")
+        os.makedirs(plain)
+        code, out, err = run(config, home, event(plain))
+        check("no .firstclaude above the cwd: nothing, exit 0", code == 0 and out == "" and err == "", out + err)
+
+        write(os.path.join(fc, "crew.md"), CREW.format(**stamps).replace("First mate: mate-1 [abc123]\n", ""))
+        code, out, _ = run(config, home, event(repo))
+        check("no First mate line: nothing", code == 0 and out == "", out)
+        write(os.path.join(fc, "crew.md"), "\x00\xff garbage | |\n# Tasks\n| broken")
+        code, out, err = run(config, home, event(repo))
+        check("damaged crew.md: nothing, exit 0, no traceback", code == 0 and out == "" and "Traceback" not in err, out + err)
+        write(os.path.join(fc, "crew.md"), CREW.format(**stamps))
+        write(os.path.join(fc, "decisions.md"), "{not a table")
+        write(os.path.join(config, "firstclaude", "fill", "crew-a.json"), "{broken")
+        code, out, err = run(config, home, event(repo))
+        check("damaged decisions and fill: digest still printed, no traceback",
+              code == 0 and "Decisions open or held: none." in out and "crew-a is" not in out and "Traceback" not in err, out + err)
+        write(os.path.join(fc, "config.md"), "| fresh-at | 95 |\n")
+        code, out, _ = run(config, home, event(repo))
+        check("fresh-at read from config.md (95): crew-c at 91 not named", "crew-c is" not in out, out)
+
+        for stdin, label in (("", "empty stdin"), ("{oops", "damaged stdin"), ("[1, 2]", "stdin not an object")):
+            code, out, err = run(config, home, stdin)
+            check(label + ": nothing, exit 0", code == 0 and out == "" and "Traceback" not in err, out + err)
+    finally:
+        shutil.rmtree(root, ignore_errors=True)
+
+    if FAILS:
+        print("\n%d failed: %s" % (len(FAILS), ", ".join(FAILS)))
+        return 1
+    print("\nall checks passed")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

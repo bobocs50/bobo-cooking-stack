@@ -1,0 +1,246 @@
+#!/usr/bin/env python3
+"""fc_digest.py - the start-up digest a first mate session begins from.
+
+Run by Claude Code's SessionStart hook (startup, resume, clear, compact). Reads the
+hook's JSON on stdin and looks for .firstclaude/crew.md in the session's cwd or a
+folder above it. If this session is the first mate named on crew.md's "First mate:"
+line, it prints a short digest; Claude Code adds a SessionStart hook's plain stdout
+to the session's context. The digest holds: open tasks with state and age, the
+Backlog count, open or held decisions, away mode, whether a watcher lives, and the
+crewmates whose recorded fill is at or above fresh-at or fresh-hard.
+
+A session that is not the first mate and not a crewmate either (its name is not in
+the Crew table) gets one line instead: the crew's first mate and how to take over.
+A crewmate, a repo without .firstclaude/crew.md, or any error: prints nothing,
+exit 0. It never blocks a session.
+
+The session's name comes from the input's "session_title", else from
+<config dir>/sessions/*.json (sessionId == session_id, field "name"), an
+undocumented location. Python 3, standard library only.
+"""
+
+import datetime
+import glob
+import json
+import os
+import re
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SOURCES = (None, "startup", "resume", "clear", "compact")
+FIRST_MATE = re.compile(r"^First mate:\s*([A-Za-z0-9._-]{1,80})(?:\s|$)", re.IGNORECASE)
+CLOSED = ("landed", "dropped")
+CONFIG_DEFAULTS = {"fresh-at": 60, "fresh-hard": 85}
+
+
+def config_dir():
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+
+
+def read_text(path):
+    try:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read()
+    except (OSError, UnicodeDecodeError):
+        return None
+
+
+def session_name(event):
+    title = event.get("session_title")
+    if isinstance(title, str) and title.strip():
+        return title.strip()
+    session_id = event.get("session_id")
+    if not isinstance(session_id, str) or not session_id:
+        return None
+    for path in sorted(glob.glob(os.path.join(config_dir(), "sessions", "*.json"))):
+        try:
+            with open(path, encoding="utf-8") as handle:
+                record = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        if isinstance(record, dict) and record.get("sessionId") == session_id and isinstance(record.get("name"), str):
+            return record["name"].strip() or None
+    return None
+
+
+def find_repo(start):
+    if not isinstance(start, str) or not start:
+        return None
+    folder = os.path.abspath(start)
+    while True:
+        if os.path.isfile(os.path.join(folder, ".firstclaude", "crew.md")):
+            return folder
+        parent = os.path.dirname(folder)
+        if parent == folder:
+            return None
+        folder = parent
+
+
+def table(lines, heading):
+    """Rows (dicts by lower-case header) of the first table under '# <heading>'.
+    A later heading ends the table; it never erases rows already read."""
+    rows = []
+    inside = False
+    header = None
+    done = False
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            if header is not None:
+                done = True
+            inside = not done and stripped.lstrip("#").strip().lower() == heading
+            continue
+        if not inside or not stripped.startswith("|"):
+            continue
+        cells = [c.strip() for c in stripped.strip("|").split("|")]
+        if header is None:
+            header = [c.lower() for c in cells]
+            continue
+        if all(set(c) <= set("-: ") for c in cells):
+            continue
+        rows.append(dict(zip(header, cells)))
+    return rows
+
+
+def config_values(fc_dir):
+    values = dict(CONFIG_DEFAULTS)
+    text = read_text(os.path.join(fc_dir, "config.md")) or ""
+    for line in text.splitlines():
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) >= 2 and cells[0].lower() in values and cells[1].isdigit():
+            values[cells[0].lower()] = int(cells[1])
+    return values
+
+
+def age(cell, now):
+    try:
+        when = datetime.datetime.strptime(cell.strip()[:16], "%Y-%m-%d %H:%M")
+    except (ValueError, AttributeError):
+        return "age unknown"
+    minutes = max(0, int((now - when).total_seconds() // 60))
+    if minutes < 120:
+        return "%d min" % minutes
+    if minutes < 48 * 60:
+        return "%d h" % (minutes // 60)
+    return "%d days" % (minutes // 1440)
+
+
+def watcher_state(fc_dir):
+    if not os.path.exists(os.path.join(fc_dir, "watch.lock")):
+        return "no watcher running"
+    try:
+        sys.path.insert(0, HERE)
+        import fc_watch  # type: ignore[import-not-found]
+
+        return "watcher running" if fc_watch.lock_holder(os.path.join(fc_dir, "watch.lock")) else "watcher not running (stale lock)"
+    except Exception:
+        return "watcher state unknown"
+
+
+def fills(names, values):
+    """(name, percent) for crewmates with a fresh fill at or above fresh-at."""
+    try:
+        sys.path.insert(0, HERE)
+        import fc_fill  # type: ignore[import-not-found]
+    except Exception:
+        return []
+    found = []
+    for name in names:
+        try:
+            used, _, reason = fc_fill.read_fill(name, 30)
+        except Exception:
+            continue
+        if reason is None and used is not None and used >= values["fresh-at"]:
+            found.append((name, int(round(used))))
+    return found
+
+
+def digest(repo, me, lines, now):
+    fc_dir = os.path.join(repo, ".firstclaude")
+    values = config_values(fc_dir)
+    out = ["firstclaude digest: you are the first mate %s of the crew in %s (SKILL.md step 8 reads the rest)." % (me, repo)]
+
+    tasks = [r for r in table(lines, "tasks") if r.get("task") and r.get("state", "").lower() not in CLOSED]
+    if tasks:
+        out.append("Open tasks:")
+        for row in tasks:
+            out.append("- %s (%s, %s): %s for %s" % (row.get("task"), row.get("kind", "?"), row.get("crewmate") or "no crewmate",
+                                                       row.get("state", "?"), age(row.get("time", ""), now)))
+    else:
+        out.append("Open tasks: none.")
+
+    backlog = [r for r in table(lines, "backlog") if r.get("item")]
+    ready = [r for r in backlog if r.get("waits on", "").strip().lower() in ("nothing", "-", "")]
+    out.append("Backlog: %d items, %d ready." % (len(backlog), len(ready)))
+
+    decisions = []
+    text = read_text(os.path.join(fc_dir, "decisions.md"))
+    if text:
+        for row in table(text.splitlines(), "decisions"):
+            if row.get("state", "").lower() in ("open", "held"):
+                decisions.append("- %s (%s): %s" % (row.get("id", "?"), row.get("state").lower(), row.get("question", "")))
+    out.append("Decisions open or held: %s" % ("none." if not decisions else str(len(decisions)) + "."))
+    out.extend(decisions)
+
+    away = read_text(os.path.join(fc_dir, "away.md"))
+    if away is not None:
+        first = next((l.strip() for l in away.splitlines() if l.strip()), "")
+        out.append("Away mode is on (away.md: %s); the user's next real message ends it." % first[:80])
+
+    out.append(watcher_state(fc_dir).capitalize() + ".")
+
+    crew = [r.get("crewmate") for r in table(lines, "crew") if r.get("crewmate")]
+    full = fills(crew, values)
+    for name, used in full:
+        level = "fresh-hard" if used >= values["fresh-hard"] else "fresh-at"
+        out.append("%s is %d%% full (at or above %s)." % (name, used, level))
+    return "\n".join(out)
+
+
+def message(event, now=None):
+    if event.get("source") not in SOURCES:
+        return None
+    repo = find_repo(event.get("cwd"))
+    if not repo:
+        return None
+    text = read_text(os.path.join(repo, ".firstclaude", "crew.md"))
+    if not text:
+        return None
+    lines = text.splitlines()
+    first_mate = None
+    for line in lines:
+        match = FIRST_MATE.match(line.strip())
+        if match:
+            first_mate = match.group(1)
+            break
+    if not first_mate:
+        return None
+    me = session_name(event)
+    if me and me == first_mate:
+        return digest(repo, me, lines, now or datetime.datetime.now())
+    crew = [r.get("crewmate") for r in table(lines, "crew")]
+    crew += [r.get("crewmate") for r in table(lines, "tasks")]
+    if me and me in crew:
+        return None
+    pointer = os.path.join(config_dir(), "firstclaude", "crew", (me or "") + ".json")
+    if me and os.path.isfile(pointer):
+        return None
+    return ("firstclaude: this repo has a crew whose first mate is %s. If you are taking over as its first mate, "
+            "type /firstclaude ahoy; SKILL.md step 8 then re-announces you to the crew." % first_mate)
+
+
+def main():
+    try:
+        raw = sys.stdin.read()
+        event = json.loads(raw) if raw.strip() else {}
+        if isinstance(event, dict):
+            text = message(event)
+            if text:
+                sys.stdout.write(text + "\n")
+    except Exception:
+        pass
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

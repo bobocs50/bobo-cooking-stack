@@ -11,7 +11,7 @@ Reading the firstclaude column:
 - `not possible`: needs something those tools cannot do.
 - `not applicable`: only exists because of tmux, other harnesses, or firstmate's own repository and install.
 
-Counts over the 132 rows below: 23 `same`, 26 `this round`, 13 `partly`, 57 `not yet`, 7 `not possible`, 6 `not applicable`.
+Counts over the 132 rows below: 23 `same`, 27 `this round`, 14 `partly`, 55 `not yet`, 7 `not possible`, 6 `not applicable`.
 
 Every row marked `same`, `this round` or `partly` was checked on 2026-12-08 against firstmate's files (default branch of that day) and firstclaude's pages. In firstmate most of these behaviours are scripts that refuse; in firstclaude most are instructions the first mate follows. Where that difference matters to the user, the row says so. Nothing was run for the check: firstmate was read, not started.
 
@@ -160,11 +160,11 @@ Most important `not yet` here: the validation pipeline mode. It is firstmate's d
 
 | firstmate capability | source | firstclaude | how |
 |---|---|---|---|
-| All state on disk; a restart is a non-event | `docs/architecture.md` | same | Step 8, `.firstclaude/`. Weaker in one way: the History and decision lines are written by the first mate as things happen, so what it did not write down is lost; `/stow` exists for that. And the restart read starts only when the user types the command (see the digest rows) |
+| All state on disk; a restart is a non-event | `docs/architecture.md` | same | Step 8, `.firstclaude/`. Weaker in one way: the History and decision lines are written by the first mate as things happen, so what it did not write down is lost; `/stow` exists for that. With the digest hook installed, a fresh first mate session starts from the digest; the full restart read still starts when the user types the command (see the digest rows) |
 | On start, records are reconciled against what is really there | `.agents/skills/session-start-recovery/SKILL.md` | same | Steps 8.1 to 8.4: who is still there, each worktree's git state, the events missed. Narrower: no step for a worktree or branch that is gone, or for a crewmate still listed that lost its task |
 | A dead worker's worktree and commits are kept and offered for continuation | `.agents/skills/stuck-crewmate-recovery/SKILL.md` | same | Step 8.4, state `orphaned`. firstmate relaunches such a worker itself; firstclaude offers the user a hand-over, a relaunch or a drop |
-| One ordered start-up digest produced by one command | `bin/fm-session-start.sh` | not yet | A `fc_start.py` that prints crew, tasks, git state and open events |
-| The digest runs by itself when the session opens | `docs/sessionstart-nudge.md` | not yet | A SessionStart hook; unverified |
+| One ordered start-up digest produced by one command | `bin/fm-session-start.sh` | partly | `scripts/fc_digest.py` prints, for the first mate only: open tasks with state and age, the Backlog count, open and held decisions, away mode, whether a watcher lives, and the crewmates at or over `fresh-at` / `fresh-hard` (`ahoy.md` step 1). Missing: each worktree's git state and the watcher events not yet handled; step 8 still reads those |
+| The digest runs by itself when the session opens | `docs/sessionstart-nudge.md` | this round | The digest's SessionStart entry with no matcher, so it runs at startup, resume, clear and compact (`compaction.md` "Install"); the user switches it on in step 1.8. Not yet seen firing in a live session; its tests feed the hook input by hand |
 | A lock so two first mates cannot run the same home; the loser stays read-only | `bin/fm-lock.sh` | not yet | A lock file with pid under `.firstclaude/pids/` |
 | Toolchain check with consent before installing anything; a tool that is too old is reported with its upgrade command | `bin/fm-bootstrap.sh`, `.agents/skills/bootstrap-diagnostics/SKILL.md` | not yet | Check `git`, `gh`, `python`, `claude` at start; today only the two tools are checked |
 | User preferences and learned facts kept in files that are read at every start | `docs/configuration.md` | this round | `memory.md`: `.firstclaude/preferences.md` (the user's wishes, in their words, dated) and `.firstclaude/learned.md` (repo facts with the task they came from), read in step 8 at every start, the lines that bind a task copied into its brief (step 4), written by `/stow` too, each kept under 40 lines by hand. Differs: they live in the repo's `.firstclaude/`, not in a private home, so they hold per repo |
@@ -214,10 +214,10 @@ Most important gap here: the subagent guard is text only (the rule at the top of
 
 ## Next
 
-The ten `not yet` rows a daily user would feel most, in that order. Size: small is instruction text, medium is one script or one hook, large is new machinery. Items 3, 5, 9 and 10 are built (10 for a terminal the user opened); the rest is not.
+The ten `not yet` rows a daily user would feel most, in that order. Size: small is instruction text, medium is one script or one hook, large is new machinery. Items 2, 3, 5, 9 and 10 are built (10 for a terminal the user opened); the rest is not.
 
 1. A watcher nobody has to remember: the turn-end hook blocks or starts the watcher itself (the two turn-end rows). Medium; the self-starting form is medium to large and needs a live test of the hook.
-2. A start-up digest that a session-start hook runs by itself (the two digest rows). Medium.
+2. Built: a start-up digest that a session-start hook runs by itself (the two digest rows), `scripts/fc_digest.py`; worktree git state and unhandled events are not in it yet. Medium.
 3. Built: a word list for plain words, and a last message that stands alone (the internal-words row and the outcomes row), in `talk.md`. Small.
 4. A declared wait that is not a stall (the declared-wait row). Medium.
 5. Built: after a merge, a scripted landed check, cleanup, and a refresh of the local base (the landed-script row and the refresh row), in `scripts/fc_land.py`. Medium.
