@@ -74,7 +74,7 @@ How it holds:
 ## Stop
 
 1. Stop only a crewmate you launched. Close it when its task ends: landed, dropped or taken back (a scout: reported), or before a relaunch. In `direct-PR` mode close it earlier, once its pull request is open and you have checked it ([landing.md](landing.md) step 5.7); a fix after that goes to a fresh `spawn`. Set the row's state first ([SKILL.md](SKILL.md) step 6.8). When the task ends, pass `--clear-pointer` to `stop`, which removes the pointer too ([SKILL.md](SKILL.md) step 6.8). A stop before a relaunch leaves it out, because the name, task and brief stay the same. Tell the user before you stop a session that is mid-task.
-2. Run `python <skill>/scripts/fc_launch.py stop --slug <slug>`. It asks nothing. It ends the session's process tree.
+2. Run `python <skill>/scripts/fc_launch.py stop --repo "<repo root>" --slug <slug>`. It asks nothing. It ends the session's process tree.
 3. `"stopped": true`: the session is gone. `"stopped": false` with `"state": "gone"`: it had already ended.
 4. Exit 5: there is no record; this is not a session you launched. Exit 6: the process is still there or no pid was recorded; ask the user to close that tab. A failed stop clears `stop_requested` and writes `stop_failed`, so if the session dies later the watcher still fires `gone`.
 5. Stopping ends the conversation, not the work. Commits and uncommitted files stay in the worktree. Never clean, reset or remove the worktree as part of a stop.
@@ -84,7 +84,7 @@ How it holds:
 A launched crewmate that died (the `gone` row of [watch.md](watch.md), or `never-started` with `status` not `alive`) is relaunched once without asking, also while `.firstclaude/away.md` exists, and the user gets one line that it was. A relaunch reopens the same worktree and loses nothing committed. If that relaunch fails, or the crewmate is gone a second time on the same task (count the History lines "relaunched"), offer the user a relaunch, a hand-over or a drop, and relaunch only on their choice. A crewmate that is alive but stuck or confused past one nudge is relaunched only on the user's choice too.
 
 1. First read the worktree: `git -C "<worktree>" log --oneline -5` and `git -C "<worktree>" status --short`. If the task is in fact done, go to the report check instead.
-2. Run `python <skill>/scripts/fc_launch.py relaunch --slug <slug>`. It stops the old session if it is alive, then starts a new one in the same worktree with the same brief. The first prompt adds: read `git log` and `git status` first, keep every commit and every uncommitted change, continue from there.
+2. Run `python <skill>/scripts/fc_launch.py relaunch --repo "<repo root>" --slug <slug>`. It stops the old session if it is alive, then starts a new one in the same worktree with the same brief. The first prompt adds: read `git log` and `git status` first, keep every commit and every uncommitted change, continue from there.
 3. The default is a fresh conversation. `--continue` adds `claude --continue`, which resumes the most recent conversation in that directory. Use it only when the old session ended by accident, not when it was confused. `--continue` together with a first prompt is **unverified** on this version.
 4. One task, one worktree. `relaunch` takes the worktree from the record. `spawn` with the same slug and a different worktree is refused with exit 7. Never create a second worktree to get around a stuck session.
 5. Uncommitted work in the worktree is kept. It belongs to the task, and the new session is told to continue from it.
