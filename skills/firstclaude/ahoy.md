@@ -10,7 +10,7 @@ A real user message is one the user typed. A crewmate's message, a background co
 
 ## Step 1: Which ahoy is this
 
-A fresh first mate session (a start, a resume, a /clear or a compaction) starts from the start-up digest when its hook is installed ([compaction.md](compaction.md) "Install"): `scripts/fc_digest.py` puts the open tasks with state and age, the Backlog count, the open decisions, away mode, the watcher and the crewmates at or over `fresh-at` into the session's context. It is a summary for orientation; the board and the recap below still read the files.
+A fresh first mate session (a start, a resume, a /clear or a compaction) starts from the start-up digest when its hook is installed ([compaction.md](compaction.md) "Install"): `scripts/fc_digest.py` puts the open tasks with state and age, the Backlog count, the open decisions, away mode, the watcher and the crewmates at or over `fresh-at` into the session's context; for a first mate outside every repo it ends with the crewmates at or over `fresh-at`, once for the whole crew, then the projects registered without a crew, then the registered folders that are missing. It is a summary for orientation; the board and the recap below still read the files.
 
 1. Check that `ListAgents` and `SendMessage` are available, as SKILL.md says before its step 1. If not, say so and stop.
 2. If `.firstclaude/away.md` exists, the user is back. Note the time in it, then delete `away.md` first, so that step 4 may ask again. Then do step 3 (recap) with that time as the starting point, then step 4.
@@ -49,7 +49,7 @@ Crew: <name> (busy), <name> (idle: <why it has no task>), <name> (not reachable)
 (empty: "Nothing is waiting.")
 ```
 
-7. One line per item. Write what the task achieves, not its slug alone. With two or more projects registered, the board gets a Project column: every item line starts with its project's name (`tally: the --version flag, tests green`), the Crew line names each busy crewmate's project, and the Backlog count on the Crew line is the sum over all projects (`Backlog: 5 items, 2 ready; tally 3, notes 2`). Details stay in the briefs and reports.
+7. One line per item. Write what the task achieves, not its slug alone. With two or more projects registered, start from `python <skill>/scripts/fc_board.py` (one table over every project with its Project column; [projects.md](projects.md) step 4), add points 2 to 4 per project, and show the board with a Project column: every item line starts with its project's name (`tally: the --version flag, tests green`), the Crew line names each busy crewmate's project, and the Backlog count on the Crew line is the sum over all projects (`Backlog: 5 items, 2 ready; tally 3, notes 2`). Details stay in the briefs and reports.
 8. An item appears in one section only. A running task that also has an open decision is listed under Running, and its decision under Needs you. A reported ship task whose pull request waits for the user's merge is listed under Needs you, not under Waiting.
 
 ## Step 3: The recap (every later ahoy)

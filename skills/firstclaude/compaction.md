@@ -23,6 +23,7 @@ The hook runs in the crewmate's terminal, which may sit in another folder than t
 - On a hand-over, write the new crewmate's file and delete the old one.
 - Deleted when the task ends: `landed`, `dropped` or `taken back`, a scout at `reported` (step 6.8); for a launched crewmate in `direct-PR` already when its pull request is open and checked, and written again for the fresh spawn that takes a fix ([landing.md](landing.md) step 5.7, 5.8).
 - The crewmate name must be letters, digits, `.`, `_` or `-`; any other name gets no pointer.
+- The pointer names the repo of the task, so a crewmate whose terminal sits in another project gets the brief of the project its task is in. The pointer and session files are read from `CLAUDE_CONFIG_DIR` when it is set, else `~/.claude`.
 
 ## What the hook does
 
@@ -32,7 +33,7 @@ No pointer, no matching session, a closed task, a missing brief, damaged JSON or
 
 ## The fill
 
-glendonize's status line ([statusline.py](../glendonize/templates/statusline/statusline.py)) gets the session's `context_window.used_percentage` from Claude Code on each refresh. After printing the line it writes `~/.claude/firstclaude/fill/<name>.json` (`CLAUDE_CONFIG_DIR` if set): name, session_id, used_percentage, time; not again while the value and the minute are unchanged. `python scripts/fc_fill.py --name <crewmate>` prints `<name> <percent>% <age> min`, or exits 3 with a reason when there is no record or it is older than `--max-age` (default 30 minutes); with no `--name` it prints a table for the Crew table of `crew.md`. The first mate uses the fill for one thing: of two free crewmates the emptier gets the next task; the start-up digest shows those at or above `fresh-at` and `fresh-hard`. Limits: it works only where that status line is installed, and the number is from the last refresh, so an idle terminal's number ages and is then not used. Tests: `scripts/test_fc_fill.py` and `test_statusline.py`.
+glendonize's status line ([statusline.py](../glendonize/templates/statusline/statusline.py)) gets the session's `context_window.used_percentage` from Claude Code on each refresh. After printing the line it writes `~/.claude/firstclaude/fill/<name>.json` (`CLAUDE_CONFIG_DIR` if set): name, session_id, used_percentage, time; not again while the value and the minute are unchanged. `python scripts/fc_fill.py --name <crewmate>` prints `<name> <percent>% <age> min`, or exits 3 with a reason when there is no record or it is older than `--max-age` (default 30 minutes); with no `--name` it prints a table for the Crew table of `crew.md`; `--all` (or a run outside a repo) prints the one crew of all projects with fill, age, and the project and task each crewmate holds (`-` free, `?` pointer not checked). The first mate uses the fill for one thing: of two free crewmates the emptier gets the next task; the start-up digest shows those at or above `fresh-at` and `fresh-hard`. Limits: it works only where that status line is installed, and the number is from the last refresh, so an idle terminal's number ages and is then not used. Tests: `scripts/test_fc_fill.py` and `test_statusline.py`.
 
 ## Install
 
