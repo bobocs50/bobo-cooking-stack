@@ -39,7 +39,7 @@ def config_dir():
 
 def read_json(path):
     try:
-        with open(path, "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8-sig") as fh:
             data = json.load(fh)
     except (OSError, ValueError):
         return None
@@ -67,9 +67,9 @@ def read_crew(repo, slug):
     """(state, first mate) from <repo>/.firstclaude/crew.md: the slug's State cell and the
     name on the "First mate:" line, read now, because a restarted first mate has a new name."""
     try:
-        with open(os.path.join(repo, ".firstclaude", "crew.md"), "r", encoding="utf-8") as fh:
-            lines = fh.read().splitlines()
-    except OSError:
+        with open(os.path.join(repo, ".firstclaude", "crew.md"), "r", encoding="utf-8-sig") as fh:
+            lines = fh.read().split("\n")
+    except (OSError, UnicodeDecodeError):
         return None, None
     first_mate = None
     for line in lines:
@@ -142,14 +142,17 @@ def reminder(event):
 
 
 def main():
+    # Bytes in, bytes out: a hook's pipes use the console code page (cp1252 here), so a
+    # character outside it made the write fail and the hook went silent (review 2, #7).
     try:
-        raw = sys.stdin.read()
+        raw = sys.stdin.buffer.read().decode("utf-8-sig")
         event = json.loads(raw) if raw.strip() else {}
         if not isinstance(event, dict):
             return 0
         text = reminder(event)
         if text:
-            sys.stdout.write(text + "\n")
+            sys.stdout.buffer.write((text + "\n").encode("utf-8"))
+            sys.stdout.flush()
     except Exception:
         pass
     return 0

@@ -186,6 +186,27 @@ def main():
         write(os.path.join(repo, ".firstclaude", "crew.md"), full_crew(task_rows=rows) + later)
         code, out, _ = run(home, event())
         check("a task only in a second Tasks table later in the file: nothing (the first table wins)", code == 0 and out == "", out)
+
+        # review 2, finding 7: UTF-8 whatever the console code page
+        plain_env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING", "CLAUDE_CONFIG_DIR", "HOMEDRIVE", "HOMEPATH")}
+        cp_root = os.path.join(root, "\u0141ukasz")
+        os.makedirs(cp_root)
+        home2, repo2, worktree2, brief2 = setup(cp_root)
+        env = dict(plain_env, HOME=home2, USERPROFILE=home2)
+        data = json.dumps({"session_id": "sid-a", "hook_event_name": "SessionStart", "source": "compact", "cwd": cp_root}, ensure_ascii=False)
+        proc = subprocess.run([sys.executable, HOOK], input=data.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        out = proc.stdout.decode("utf-8", "replace")
+        check("#7: a brief and worktree under a folder outside cp1252 are still printed, in UTF-8",
+              proc.returncode == 0 and ("read this brief again from the top: " + brief2).lower() in out.lower(), ascii(out[:160]))
+        crew_file = os.path.join(repo2, ".firstclaude", "crew.md")
+        with open(crew_file, "rb") as fh:
+            body = fh.read()
+        with open(crew_file, "wb") as fh:
+            fh.write(b"\xef\xbb\xbf" + body)
+        proc = subprocess.run([sys.executable, HOOK], input=data.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+        out = proc.stdout.decode("utf-8", "replace")
+        check("BOM: a crew.md opening with a BOM still gives the reminder with its first mate",
+              proc.returncode == 0 and "mate-1" in out, ascii(out[:160]))
     finally:
         shutil.rmtree(root, ignore_errors=True)
 
