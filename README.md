@@ -6,7 +6,7 @@
 
 **The only way to use agents.**
 
-Three Claude Code skills for building real software with AI agents.
+Four Claude Code skills for building real software with AI agents.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-orange.svg)](.claude-plugin/plugin.json)
 
@@ -16,23 +16,31 @@ Three Claude Code skills for building real software with AI agents.
 
 <table>
 <tr>
-<td width="33%" align="center" valign="top">
+<td width="50%" align="center" valign="top">
 <img src="assets/glendonize.svg" width="64" alt=""><br>
 <h3><a href="skills/glendonize/README.md">glendonize</a></h3>
 <b>The only harness you need.</b> Drills for every function, a push pipeline that verifies, screenshot proof, and every decision remembered. You check proof, not code.<br><br>
 <code>/glendonize</code>
 </td>
-<td width="33%" align="center" valign="top">
+<td width="50%" align="center" valign="top">
 <img src="assets/grilling.svg" width="64" alt=""><br>
 <h3><a href="skills/grilling/README.md">grilling</a></h3>
 <b>Nothing gets built by guess.</b> Outcome first, Claude researches and proposes, then grills you on every decision and ends with what good looks like.<br><br>
 <code>/grilling</code>
 </td>
-<td width="33%" align="center" valign="top">
+</tr>
+<tr>
+<td width="50%" align="center" valign="top">
 <img src="assets/whiteboard.svg" width="64" alt=""><br>
 <h3><a href="skills/whiteboard/README.md">whiteboard</a></h3>
 Opens a hand-drawn board in your browser. You draw the structure, Claude reads it back.<br><br>
 <code>/whiteboard</code>
+</td>
+<td width="50%" align="center" valign="top">
+<img src="assets/firstclaude.svg" width="64" alt=""><br>
+<h3><a href="skills/firstclaude/README.md">firstclaude</a></h3>
+<b>One session, a whole crew.</b> The Claude Code terminals you already have open become the crew. No tmux, works on Windows.<br><br>
+<code>/firstclaude</code>
 </td>
 </tr>
 </table>
@@ -49,7 +57,7 @@ As a Claude Code plugin:
 Or as editable files, for any agent:
 
 ```bash
-npx skills@latest add bobocs50/bobo-cooking-stack                   # all three
+npx skills@latest add bobocs50/bobo-cooking-stack                   # all four
 npx skills@latest add bobocs50/bobo-cooking-stack --skill grilling  # just one
 ```
 
@@ -57,6 +65,6 @@ Pick one way, not both. Each skill's own page has the details.
 
 ## Credits
 
-[glendonC/1321](https://github.com/glendonC/1321), Kun Chen's [no-mistakes](https://github.com/kunchenguid/no-mistakes) and poteto's [pstack](https://github.com/cursor/plugins/tree/main/pstack) for glendonize, Matt Pocock's [skills](https://github.com/mattpocock/skills) for grilling, [nykooi1/vibe-wise](https://github.com/nykooi1/vibe-wise) for grilling's learning mode.
+[glendonC/1321](https://github.com/glendonC/1321), Kun Chen's [no-mistakes](https://github.com/kunchenguid/no-mistakes) and poteto's [pstack](https://github.com/cursor/plugins/tree/main/pstack) for glendonize, Matt Pocock's [skills](https://github.com/mattpocock/skills) for grilling, [nykooi1/vibe-wise](https://github.com/nykooi1/vibe-wise) for grilling's learning mode, [kunchenguid/firstmate](https://github.com/kunchenguid/firstmate) (MIT) for the idea behind firstclaude.
 
 MIT licensed. Issues and pull requests welcome.

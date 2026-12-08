@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="240" viewBox="0 0 900 240" font-family="Segoe UI, Helvetica, Arial, sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#9CA3AF"/></marker></defs>
+<rect x="10" y="65" width="136" height="70" rx="12" fill="#7C3AED"/>
+<text x="78" y="98" text-anchor="middle" font-size="16" font-weight="700" fill="#FFFFFF">You</text>
+<text x="78" y="116" text-anchor="middle" font-size="12" fill="#FFFFFF" opacity="0.92">one request</text>
+<line x1="146" y1="100" x2="194" y2="100" stroke="#9CA3AF" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="196" y="65" width="136" height="70" rx="12" fill="#6D28D9"/>
+<text x="264" y="98" text-anchor="middle" font-size="16" font-weight="700" fill="#FFFFFF">First mate</text>
+<text x="264" y="116" text-anchor="middle" font-size="12" fill="#FFFFFF" opacity="0.92">splits, writes briefs</text>
+<line x1="332" y1="88" x2="380" y2="42" stroke="#9CA3AF" stroke-width="2.5" marker-end="url(#a)"/>
+<line x1="332" y1="100" x2="380" y2="100" stroke="#9CA3AF" stroke-width="2.5" marker-end="url(#a)"/>
+<line x1="332" y1="112" x2="380" y2="158" stroke="#9CA3AF" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="382" y="14" width="136" height="52" rx="12" fill="#5B21B6"/>
+<text x="450" y="37" text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF">Crewmate</text>
+<text x="450" y="54" text-anchor="middle" font-size="12" fill="#FFFFFF" opacity="0.92">ship, own worktree</text>
+<rect x="382" y="74" width="136" height="52" rx="12" fill="#5B21B6"/>
+<text x="450" y="97" text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF">Crewmate</text>
+<text x="450" y="114" text-anchor="middle" font-size="12" fill="#FFFFFF" opacity="0.92">ship, own worktree</text>
+<rect x="382" y="134" width="136" height="52" rx="12" fill="#5B21B6"/>
+<text x="450" y="157" text-anchor="middle" font-size="15" font-weight="700" fill="#FFFFFF">Crewmate</text>
+<text x="450" y="174" text-anchor="middle" font-size="12" fill="#FFFFFF" opacity="0.92">scout, read only</text>
+<line x1="518" y1="42" x2="566" y2="88" stroke="#9CA3AF" stroke-width="2.5" marker-end="url(#a)"/>
+<line x1="518" y1="100" x2="566" y2="100" stroke="#9CA3AF" stroke-width="2.5" marker-end="url(#a)"/>
+<line x1="518" y1="158" x2="566" y2="112" stroke="#9CA3AF" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="568" y="65" width="136" height="70" rx="12" fill="#4C1D95"/>
+<text x="636" y="98" text-anchor="middle" font-size="16" font-weight="700" fill="#FFFFFF">Reports back</text>
+<text x="636" y="116" text-anchor="middle" font-size="12" fill="#FFFFFF" opacity="0.92">first mate runs proof</text>
+<line x1="704" y1="100" x2="752" y2="100" stroke="#9CA3AF" stroke-width="2.5" marker-end="url(#a)"/>
+<rect x="754" y="65" width="136" height="70" rx="12" fill="#7C3AED"/>
+<text x="822" y="98" text-anchor="middle" font-size="16" font-weight="700" fill="#FFFFFF">You</text>
+<text x="822" y="116" text-anchor="middle" font-size="12" fill="#FFFFFF" opacity="0.92">outcome, your merge</text>
+<text x="450" y="222" text-anchor="middle" font-size="14" fill="#6B7280">the crew is the Claude Code terminals you already have open, no tmux</text>
+</svg>
