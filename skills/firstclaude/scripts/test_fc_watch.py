@@ -1092,6 +1092,91 @@ def case_guard():
     check("folder without .firstclaude: silent", out.returncode == 0 and out.stdout.strip() == b"", out.stdout)
 
 
+def life_env(tag):
+    cfg = tempfile.mkdtemp(prefix="fcwatch-cfg-%s-" % tag)
+    ROOTS.append(cfg)
+    env = dict(os.environ, CLAUDE_CONFIG_DIR=cfg)
+    return cfg, env
+
+
+def put_fill(cfg, name, when, used=40, tokens=None, size=None):
+    folder = os.path.join(cfg, "firstclaude", "fill")
+    os.makedirs(folder, exist_ok=True)
+    record = {"name": name, "session_id": "s", "used_percentage": used, "time": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(when))}
+    if tokens is not None:
+        record["total_input_tokens"] = tokens
+        record["context_window_size"] = size
+    with open(os.path.join(folder, name + ".json"), "w", encoding="utf-8") as fh:
+        json.dump(record, fh)
+
+
+def run_env(repo, env, clock, *extra):
+    return finish(start(repo, "--interval", "15", "--test-clock", repr(clock), *extra, env=env))
+
+
+def case_signs_of_life():
+    print("\n[signs of life] a crewmate the user opened: no pid record, signs from fill, commits, files, report")
+    later = time.time() + 3 * 3600
+    repo = make_repo([("alpha", "ship", "working", True)])
+    cfg, env = life_env("a")
+    code, data, _ = run_env(repo, env, later, "--max-minutes", "1")
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("every sign three hours old: stalled at once, not 15 watcher minutes later",
+          code == 11 and ev.get("signs", {}).get("commit", 0) >= 170 and ev.get("signs", {}).get("fill") is None, (code, data))
+    check("the evidence lists each sign's age in minutes (commit, files, report, fill)", sorted(ev.get("signs", {})) == ["commit", "files", "fill", "report"], ev)
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    cfg, env = life_env("b")
+    run_env(repo, env, later - 40 * 60, "--max-minutes", "1", "--interval", "60")
+    put_fill(cfg, "one", later - 60)
+    code, data, _ = run_env(repo, env, later, "--max-minutes", "10", "--interval", "60")
+    check("watched quiet for 40 minutes, but a fill record one minute old: not stalled for the next 10 minutes (timeout)", code == 15, (code, data))
+    code, data, _ = run_env(repo, env, later + 30 * 60, "--max-minutes", "30")
+    check("the same fill record half an hour later: stalled", code == 11, (code, data))
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    cfg, env = life_env("c")
+    touched = os.path.join(wt(repo, "alpha"), "draft.txt")
+    with open(touched, "w") as fh:
+        fh.write("x\n")
+    run_env(repo, env, later - 40 * 60, "--max-minutes", "1", "--interval", "60")
+    os.utime(touched, (later - 120, later - 120))
+    code, data, _ = run_env(repo, env, later, "--max-minutes", "12", "--interval", "60")
+    check("no fill record, an uncommitted file two minutes old: alive (timeout)", code == 15, (code, data))
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    cfg, env = life_env("d")
+    run_env(repo, env, later - 40 * 60, "--max-minutes", "1", "--interval", "60")
+    commit_env = dict(env, GIT_COMMITTER_DATE="@%d +0000" % int(later - 60), GIT_AUTHOR_DATE="@%d +0000" % int(later - 60))
+    subprocess.run(["git", "-C", wt(repo, "alpha"), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], env=commit_env, check=True)
+    code, data, _ = run_env(repo, env, later + 60, "--max-minutes", "12", "--interval", "60")
+    check("a commit on the branch two minutes old: alive, no stall (it may report the commit)", code in (10, 15), (code, data))
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    cfg, env = life_env("e")
+    write_wait(repo, "alpha", later - 60, later + 3600)
+    code, data, _ = run_env(repo, env, later, "--max-minutes", "20", "--interval", "60")
+    check("old signs but a declared wait: the wait wins (timeout)", code == 15, (code, data))
+
+    repo = make_repo([("look", "scout", "working", False)])
+    cfg, env = life_env("f")
+    put_fill(cfg, "one", later - 3 * 3600)
+    code, data, _ = run_env(repo, env, later, "--max-minutes", "1")
+    ev = data.get("evidence", {}).get("look", {})
+    check("a scout without a worktree, its fill three hours old: stalled", code == 11 and ev.get("signs", {}).get("fill", 0) >= 170, (code, data))
+    repo = make_repo([("look", "scout", "working", False)])
+    cfg, env = life_env("g")
+    code, data, _ = run_env(repo, env, later, "--max-minutes", "20", "--interval", "60")
+    check("a scout with no sign at all: unknown, never stalled (timeout)", code == 15, (code, data))
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    cfg, env = life_env("h")
+    git(repo, "worktree", "remove", "--force", wt(repo, "alpha"))
+    code, data, _ = run_env(repo, env, later, "--max-minutes", "1")
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("the worktree is gone, the branch three hours old: stalled, worktree_missing", code == 11 and ev.get("worktree_missing") is True, (code, data))
+
+
 def case_review2():
     print("\n[review 2] encodings, a BOM, a slug outside the rule, a damaged lock")
     repo = make_repo([("alpha", "ship", "working", True)])
@@ -1197,6 +1282,7 @@ def main():
         case_create_lock()
         case_guard()
         case_review2()
+        case_signs_of_life()
     finally:
         cleanup()
     print("\n%d failed, %.0f s" % (len(FAILS), time.time() - started))

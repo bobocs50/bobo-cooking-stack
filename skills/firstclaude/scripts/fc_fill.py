@@ -41,6 +41,7 @@ import math
 import os
 import re
 import sys
+import time
 
 HERE_TEXT = os.path.dirname(os.path.abspath(__file__))
 if HERE_TEXT not in sys.path:
@@ -87,6 +88,41 @@ def read_fill(name, max_age):
     if age > max_age:
         return None, None, "fill for %s is %d min old (max %d), too old to use" % (name, int(age), max_age)
     return used, age, None
+
+
+def read_record(name):
+    """The crewmate's fill record as a sign of life, or None without a readable one.
+
+    {"time": epoch seconds, "used": percent or None, "total_input_tokens",
+    "context_window_size", "compact_at": each a number or None}. Unlike read_fill it
+    keeps an old record: its age is the evidence. glendonize's status line rewrites
+    the record each time it runs and the minute or the value changed, so at most once
+    a minute; Claude Code runs the status line when the conversation changes. An old
+    record means the session has said nothing since: idle, waiting for its user, or
+    closed (or a status line that does not record).
+    """
+    if not fc_text.whole(SAFE_NAME, name or ""):
+        return None
+    path = os.path.join(config_dir(), "firstclaude", "fill", name + ".json")
+    try:
+        with open(path, "rb") as handle:
+            record = json.loads(fc_text.decode(handle.read(), path))
+        when = time.mktime(time.strptime(str(record["time"])[:19], "%Y-%m-%dT%H:%M:%S"))
+    except Exception:
+        return None
+    if not isinstance(record, dict):
+        return None
+
+    def number(key, low=0, high=None):
+        value = record.get(key)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            return None
+        if value < low or (high is not None and value > high):
+            return None
+        return value
+
+    return {"time": when, "used": number("used_percentage", 0, 100), "total_input_tokens": number("total_input_tokens"),
+            "context_window_size": number("context_window_size"), "compact_at": number("compact_at")}
 
 
 def global_crew_path():

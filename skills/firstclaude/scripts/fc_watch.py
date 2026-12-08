@@ -402,6 +402,107 @@ def row_since(row):
         return None
 
 
+# A sign younger than this makes a crewmate "alive" in fc_board --health.
+ALIVE_S = 300.0
+
+
+def fill_record(crewmate):
+    """fc_fill.read_record for the crewmate, or None."""
+    try:
+        import fc_fill  # type: ignore[import-not-found]
+
+        return fc_fill.read_record(crewmate)
+    except Exception:
+        return None
+
+
+def branch_commit_time(repo, branch, since):
+    """Committer time of the newest commit on the branch, when it is after since; else None."""
+    out = git(repo, "log", "-1", "--format=%ct", "refs/heads/" + branch, "--")
+    try:
+        when = float(out.strip())
+    except (AttributeError, ValueError):
+        return None
+    return when if since is None or when >= since else None
+
+
+def dirty_newest(worktree, since):
+    """The newest modification time among the worktree's uncommitted files after since, or None."""
+    out = git(worktree, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all")
+    if not out:
+        return None
+    newest = None
+    items = out.split("\0")
+    index = 0
+    while index < len(items):
+        entry = items[index]
+        index += 1
+        if len(entry) < 4:
+            continue
+        if entry[0] in "RC":
+            index += 1
+        try:
+            when = os.stat(os.path.join(worktree, entry[3:])).st_mtime
+        except OSError:
+            continue
+        if (since is None or when >= since) and (newest is None or when > newest):
+            newest = when
+    return newest
+
+
+def signs_of_life(repo, fc_dir, row):
+    """What the first mate's machine knows of a crewmate's life, never its screen.
+
+    signs: epoch seconds or None for "fill" (its fill record's time), "commit" (the
+    newest commit by anyone on the row's branch after the row's Since), "files" (the
+    newest uncommitted file in the row's worktree after Since) and "report" (its
+    report file after Since). A scout has no branch or worktree to read. newest is the
+    youngest sign or None; fill is the fill record (context, tokens).
+    """
+    since = row_since(row)
+    scout = row.get("kind", "").strip().lower() == "scout"
+    worktree = None if scout else resolve_worktree(repo, row.get("worktree", ""))
+    branch = "" if scout else row.get("branch", "").strip()
+    record = fill_record(row.get("crewmate", "").strip())
+    signs = {"fill": record["time"] if record else None, "commit": None, "files": None, "report": None}
+    if branch and branch.lower() not in NO_WORKTREE:
+        signs["commit"] = branch_commit_time(repo, branch, since)
+    exists = bool(worktree) and os.path.isdir(worktree)
+    if exists:
+        signs["files"] = dirty_newest(worktree, since)
+    try:
+        when = os.stat(os.path.join(fc_dir, "reports", row["task"] + ".md")).st_mtime
+        if since is None or when >= since:
+            signs["report"] = when
+    except OSError:
+        pass
+    present = [value for value in signs.values() if value is not None]
+    return {"signs": signs, "newest": max(present) if present else None, "fill": record,
+            "worktree": worktree, "worktree_exists": exists, "scout": scout}
+
+
+def life_verdict(state, life, now, stall_s, wait=None):
+    """alive, quiet, stalled, waiting or unknown, from the signs alone."""
+    if wait and now < wait["until"]:
+        return "waiting"
+    if life["newest"] is None:
+        return "unknown"
+    age = now - life["newest"]
+    if age < ALIVE_S:
+        return "alive"
+    if state == "working" and age >= stall_s:
+        return "stalled"
+    return "quiet"
+
+
+def sign_ages(life, now):
+    """Minutes since each sign, None for a sign that is missing."""
+    ages = {}
+    for key, value in life["signs"].items():
+        ages[key] = minutes(now - value) if value is not None else None
+    return ages
+
+
 def sample_task(repo, fc_dir, row, now=None):
     slug = row["task"]
     wait, wait_broken = read_wait(fc_dir, slug, time.time() if now is None else now)
@@ -458,6 +559,8 @@ def sample_task(repo, fc_dir, row, now=None):
             sample["status_digest"] = hashlib.sha1(status.encode("utf-8")).hexdigest()[:12]
             sample["dirty_files"] = len([ln for ln in status.splitlines() if ln.strip()])
         sample["newest_mtime"] = newest_mtime(worktree)
+    if sample["pid"] is None and SAFE_SLUG.fullmatch(slug):
+        sample["life"] = signs_of_life(repo, fc_dir, row)
     return sample
 
 
@@ -502,6 +605,7 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
     if st.get("sig") != sig:
         if st.get("sig") is not None:
             st["last_change"] = now
+            st["seen_change"] = now
             st["stalled_at"] = None
             st["stalled_n"] = 0
             st["never_at"] = None
@@ -585,6 +689,36 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
             st["never_at"] = now
             st["never_n"] = st.get("never_n", 0) + 1
             events.append(("never-started", {"minutes_quiet": minutes(quiet), "repeat": st["never_n"]}))
+    elif sample["state"] == "working" and (sample.get("life") or {}).get("newest") is not None:
+        # A crewmate without a pid record (one the user opened): its signs of life
+        # decide. A change the watcher saw counts as one; a declared wait still wins.
+        life = sample["life"]
+        if wait and now < wait["until"]:
+            return events
+        if life["signs"]["report"] is not None and not sample["worktree"]:
+            # A scout that reported after its Since: the next move is the first mate's.
+            # A ship's announced report does not hide a stall (case_old_report).
+            return events
+        newest = max(life["newest"], st.get("seen_change") or 0)
+        waited = st.get("wait_until") or 0
+        if now - newest < stall_s:
+            return events
+        since = now - max(st.get("stalled_at") or 0, waited, newest)
+        if since >= stall_s:
+            st["stalled_at"] = now
+            st["stalled_n"] = st.get("stalled_n", 0) + 1
+            ev = {
+                "minutes_quiet": minutes(now - newest),
+                "repeat": st["stalled_n"],
+                "head": sample["head"],
+                "dirty_files": sample["dirty_files"],
+                "signs": sign_ages(life, now),
+            }
+            if sample["worktree"] and not sample["worktree_exists"]:
+                ev["worktree_missing"] = True
+            if waited > newest:
+                ev["wait_ended"] = stamp(waited)
+            events.append(("stalled", ev))
     elif sample["state"] == "working" and sample["worktree"]:
         if wait and now < wait["until"]:
             return events
