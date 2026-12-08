@@ -16,7 +16,10 @@ equals the input's "session_id", field "name". That folder is not documented
 by Claude Code; only those two fields are read.
 
 No pointer, no match, a closed task, any error: prints nothing, exits 0. It
-never blocks a session. Python 3, standard library only.
+never blocks a session. "~/.claude" above is CLAUDE_CONFIG_DIR when that is
+set, as in the other scripts. The pointer names the repo, so a crewmate whose
+terminal sits in one project gets the brief of the project its task is in, also
+when the first mate sits outside every repo. Python 3, standard library only.
 """
 
 import glob
@@ -30,8 +33,8 @@ SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 FIRST_MATE = re.compile(r"^First mate:\s*([A-Za-z0-9._-]{1,80})(?:\s|$)", re.IGNORECASE)
 
 
-def home():
-    return os.path.expanduser("~")
+def config_dir():
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
 
 
 def read_json(path):
@@ -46,13 +49,13 @@ def read_json(path):
 def pointer_path(name):
     if not isinstance(name, str) or not SAFE_NAME.match(name):
         return None
-    return os.path.join(home(), ".claude", "firstclaude", "crew", name + ".json")
+    return os.path.join(config_dir(), "firstclaude", "crew", name + ".json")
 
 
 def name_from_sessions(session_id):
     if not isinstance(session_id, str) or not session_id:
         return None
-    folder = os.path.join(home(), ".claude", "sessions")
+    folder = os.path.join(config_dir(), "sessions")
     for path in glob.glob(os.path.join(folder, "*.json")):
         data = read_json(path)
         if data and data.get("sessionId") == session_id and isinstance(data.get("name"), str):

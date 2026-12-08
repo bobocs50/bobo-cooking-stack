@@ -1,17 +1,37 @@
 #!/usr/bin/env python3
-"""fc_fill.py - how full a crewmate's session is, as its status line last recorded it.
+"""fc_fill.py - how full a crewmate's session is, and whether it is free for a task.
 
   python fc_fill.py --name <crewmate> [--max-age 30]
       prints "<name> <percent>% <age> min" and exits 0;
       exits 3 with a one-line reason when there is no record, it cannot be read,
       or it is older than --max-age minutes, so a stale number is never used.
-  python fc_fill.py [--repo <repo root>] [--max-age 30]
-      prints a table of every crewmate in <repo>/.firstclaude/crew.md; exits 0,
-      or 4 when crew.md or its Crew table is missing.
+  python fc_fill.py [--repo <repo root>] [--all] [--max-age 30]
+      prints a table of every crewmate; exits 0, or 4 when no Crew table is found.
+      Which Crew table:
+        --repo given, or ./.firstclaude/crew.md exists: that repo's own table,
+            | Crewmate | Fill | Age |, as before. Only when that crew.md holds no
+            Crew table (its crew is the one crew below) the global one is read.
+        --all, or run outside a repo: the one crew across all projects,
+            <config dir>/firstclaude/crew.md (only "# Crew" with its table and the
+            "Launch up to <N>" line; each repo's crew.md keeps Tasks, Backlog and
+            History). Printed as | Crewmate | Fill | Age | Project | Task |: the
+            project and task each crewmate holds right now, "-" when free.
+  python fc_fill.py --free <crewmate> [--repo <repo root>]
+      is this crewmate free anywhere? Run before a dispatch. One line, and
+        exit 0  free: no open task in any project
+        exit 1  it holds a task; the line names project, task and state
+        exit 5  cannot tell: its pointer names a repo or a task that cannot be read
 
-The records are <config dir>/firstclaude/fill/<name>.json, written by glendonize's
-status line script (CLAUDE_CONFIG_DIR, else ~/.claude). A session without that
-status line has none. Exit 2 is a usage error. Python 3, standard library only.
+What a crewmate holds comes from two places: its pointer file
+<config dir>/firstclaude/crew/<name>.json (written at dispatch, it names the repo)
+and the Tasks table of every registered project (fc_projects.py) plus --repo, so a
+forgotten pointer does not make a busy crewmate look free. A task is held while
+its State is sent, working, orphaned, or reported for a ship that has not landed.
+
+The fill records are <config dir>/firstclaude/fill/<name>.json, written by
+glendonize's status line script (CLAUDE_CONFIG_DIR, else ~/.claude). A session
+without that status line has none. Exit 2 is a usage error. Reads only; Python 3,
+standard library only.
 """
 
 import argparse
@@ -22,6 +42,7 @@ import re
 import sys
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+HELD_STATES = ("sent", "working", "orphaned")
 
 
 def config_dir():
@@ -50,47 +71,198 @@ def read_fill(name, max_age):
     return used, age, None
 
 
-def crew_names(repo):
-    """Names in the Crew table of <repo>/.firstclaude/crew.md, or None when there is none."""
+def global_crew_path():
+    """The one Crew table across all projects, beside the project registry."""
+    return os.path.join(config_dir(), "firstclaude", "crew.md")
+
+
+def read_lines(path):
     try:
-        with open(os.path.join(repo, ".firstclaude", "crew.md"), encoding="utf-8") as handle:
-            lines = handle.read().splitlines()
-    except OSError:
+        with open(path, encoding="utf-8") as handle:
+            return handle.read().splitlines()
+    except (OSError, UnicodeDecodeError):
         return None
-    names = []
-    in_crew = False
-    found = False
+
+
+def table_rows(lines, heading):
+    """Rows (dicts by lower-case header) of the first table under '# <heading>', or None
+    when there is no such table. A later heading ends it."""
+    rows = []
+    inside = False
     header = None
     for line in lines:
         stripped = line.strip()
         if stripped.startswith("#"):
-            if found:
+            if header is not None:
                 break
-            in_crew = stripped.lstrip("#").strip().lower() == "crew"
+            inside = stripped.lstrip("#").strip().lower() == heading
             continue
-        if not in_crew or not stripped.startswith("|"):
+        if not inside or not stripped.startswith("|"):
             continue
         cells = [c.strip() for c in stripped.strip("|").split("|")]
         if header is None:
             header = [c.lower() for c in cells]
-            found = True
             continue
         if all(set(c) <= set("-: ") for c in cells):
             continue
-        row = dict(zip(header, cells))
-        if row.get("crewmate"):
-            names.append(row["crewmate"])
-    return names if found else None
+        rows.append(dict(zip(header, cells)))
+    return rows if header is not None else None
+
+
+def crew_names_in(path):
+    """Names in the Crew table of the crew.md at path, or None when there is none."""
+    lines = read_lines(path)
+    if lines is None:
+        return None
+    rows = table_rows(lines, "crew")
+    if rows is None:
+        return None
+    return [row["crewmate"] for row in rows if row.get("crewmate")]
+
+
+def crew_names(repo):
+    """Names in the Crew table of <repo>/.firstclaude/crew.md, or None when there is none."""
+    return crew_names_in(os.path.join(repo, ".firstclaude", "crew.md"))
+
+
+def global_crew_names():
+    """Names in the one Crew table across all projects, or None when there is none."""
+    return crew_names_in(global_crew_path())
+
+
+def launch_cap(path=None):
+    """N of the "Launch up to <N>" line of a crew.md (default: the global one); 0 without it."""
+    for line in read_lines(path or global_crew_path()) or []:
+        found = re.match(r"^Launch up to\s+(\d+)\s*$", line.strip(), re.IGNORECASE)
+        if found:
+            return int(found.group(1))
+    return 0
+
+
+def same_path(a, b):
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def registered_projects():
+    """The project registry (fc_projects.py); [] when it cannot be read."""
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import fc_projects  # type: ignore[import-not-found]
+
+        return fc_projects.read_projects()
+    except Exception:
+        return []
+
+
+def project_name(repo, projects):
+    """The registered name of the repo, else its folder name."""
+    for project in projects:
+        if same_path(project["path"], repo):
+            return project["name"]
+    return os.path.basename(os.path.normpath(repo)) or repo
+
+
+def is_held(row):
+    """Does this Tasks row still occupy its crewmate?"""
+    state = row.get("state", "").strip().lower()
+    if state in HELD_STATES:
+        return True
+    return state == "reported" and row.get("kind", "").strip().lower() != "scout"
+
+
+def holdings(name, extra_repos=()):
+    """What the crewmate holds across all projects: (held, unknown).
+
+    held: dicts with project, repo, task, state, one per open task. unknown:
+    one-line reasons why a pointer could not be checked.
+    """
+    projects = registered_projects()
+    held = []
+    unknown = []
+    seen = set()
+
+    def add(repo, row):
+        key = (os.path.normcase(os.path.realpath(repo)), row.get("task"))
+        if key not in seen:
+            seen.add(key)
+            held.append({"project": project_name(repo, projects), "repo": repo, "task": row.get("task"), "state": row.get("state", "").strip().lower()})
+
+    pointer_path = os.path.join(config_dir(), "firstclaude", "crew", name + ".json")
+    if os.path.isfile(pointer_path):
+        pointer = None
+        try:
+            with open(pointer_path, encoding="utf-8") as handle:
+                pointer = json.load(handle)
+        except (OSError, ValueError):
+            pass
+        repo = pointer.get("repo") if isinstance(pointer, dict) else None
+        slug = pointer.get("slug") if isinstance(pointer, dict) else None
+        if not (isinstance(repo, str) and repo and isinstance(slug, str) and slug):
+            unknown.append("the pointer of %s cannot be read: %s" % (name, pointer_path))
+        else:
+            lines = read_lines(os.path.join(repo, ".firstclaude", "crew.md"))
+            rows = table_rows(lines, "tasks") if lines is not None else None
+            if rows is None:
+                unknown.append("the pointer of %s names task %s in %s, whose crew.md cannot be read" % (name, slug, repo))
+            else:
+                match = [row for row in rows if row.get("task") == slug]
+                if not match:
+                    unknown.append("the pointer of %s names task %s, which %s does not list" % (name, slug, repo))
+                elif is_held(match[0]):
+                    add(repo, match[0])
+
+    repos = [project["path"] for project in projects] + [repo for repo in extra_repos if repo]
+    for repo in repos:
+        lines = read_lines(os.path.join(repo, ".firstclaude", "crew.md"))
+        if lines is None:
+            continue
+        for row in table_rows(lines, "tasks") or []:
+            if row.get("task") and row.get("crewmate") == name and is_held(row):
+                add(repo, row)
+    return held, unknown
+
+
+def free_check(name, extra_repos=()):
+    """(exit code, one line): 0 free, 1 holds a task, 5 cannot tell."""
+    if not SAFE_NAME.match(name or ""):
+        return 2, "not a crewmate name: %r" % name
+    held, unknown = holdings(name, extra_repos)
+    if held:
+        listed = "; ".join("%s in %s (%s)" % (h["task"], h["project"], h["state"]) for h in held)
+        return 1, "%s holds %d open task(s): %s" % (name, len(held), listed)
+    if unknown:
+        return 5, "cannot tell whether %s is free: %s" % (name, "; ".join(unknown))
+    return 0, "%s is free: no open task in any project" % name
+
+
+def fill_cells(name, max_age):
+    used, age, reason = read_fill(name, max_age)
+    if reason or used is None or age is None:
+        return "-", reason
+    return "%d%%" % int(round(used)), "%d min" % int(age)
 
 
 def main():
-    parser = argparse.ArgumentParser(description="A crewmate's context fill, from its status line record.")
-    parser.add_argument("--name", help="the crewmate's session name")
-    parser.add_argument("--repo", default=".", help="repo root holding .firstclaude/ (table mode)")
+    parser = argparse.ArgumentParser(description="A crewmate's context fill and whether it is free, from its records.",
+                                     epilog="Which Crew table is read and the exit codes: see the top of this file.")
+    parser.add_argument("--name", help="the crewmate's session name: print its fill")
+    parser.add_argument("--free", metavar="NAME", help="is this crewmate free in every project? exit 0 free, 1 holds a task, 5 cannot tell")
+    parser.add_argument("--repo", help="repo root holding .firstclaude/ (table mode; default: the current folder if it has one)")
+    parser.add_argument("--all", action="store_true", help="table mode: the one crew across all projects, with the project and task each holds")
     parser.add_argument("--max-age", type=int, default=30, help="minutes after which a record is too old (default 30)")
     args = parser.parse_args()
     if args.max_age < 0:
         parser.error("--max-age must be 0 or more")
+    if args.name is not None and args.free is not None:
+        parser.error("--name and --free do not go together")
+    if args.free is not None:
+        code, line = free_check(args.free, [args.repo] if args.repo else [])
+        if code == 2:
+            parser.error(line)
+        print(line)
+        return code
     if args.name is not None:
         used, age, reason = read_fill(args.name, args.max_age)
         if reason or used is None or age is None:
@@ -98,18 +270,33 @@ def main():
             return 3
         print("%s %d%% %d min" % (args.name, int(round(used)), int(age)))
         return 0
-    names = crew_names(args.repo)
+
+    repo = args.repo
+    if repo is None and not args.all and os.path.isfile(os.path.join(".", ".firstclaude", "crew.md")):
+        repo = "."
+    names = None
+    if repo is not None and not args.all:
+        names = crew_names(repo)
+        if names is not None:
+            print("| Crewmate | Fill | Age |")
+            print("|---|---|---|")
+            for name in names:
+                print("| %s | %s | %s |" % ((name,) + fill_cells(name, args.max_age)))
+            return 0
+    names = global_crew_names()
     if names is None:
-        print("no Crew table in %s" % os.path.join(args.repo, ".firstclaude", "crew.md"))
-        return 4
-    print("| Crewmate | Fill | Age |")
-    print("|---|---|---|")
-    for name in names:
-        used, age, reason = read_fill(name, args.max_age)
-        if reason or used is None or age is None:
-            print("| %s | - | %s |" % (name, reason))
+        if repo is not None and not args.all:
+            print("no Crew table in %s" % os.path.join(repo, ".firstclaude", "crew.md"))
         else:
-            print("| %s | %d%% | %d min |" % (name, int(round(used)), int(age)))
+            print("no Crew table in %s" % global_crew_path())
+        return 4
+    print("| Crewmate | Fill | Age | Project | Task |")
+    print("|---|---|---|---|---|")
+    for name in names:
+        held, unknown = holdings(name, [repo] if repo else []) if SAFE_NAME.match(name) else ([], [])
+        project = ", ".join(h["project"] for h in held) or ("?" if unknown else "-")
+        task = ", ".join("%s (%s)" % (h["task"], h["state"]) for h in held) or ("?" if unknown else "-")
+        print("| %s | %s | %s | %s | %s |" % ((name,) + fill_cells(name, args.max_age) + (project, task)))
     return 0
 
 

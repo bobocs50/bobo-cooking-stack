@@ -5,11 +5,15 @@ Run by Claude Code's SessionStart hook (startup, resume, clear, compact). Reads 
 hook's JSON on stdin and looks for .firstclaude/crew.md in the session's cwd or a
 folder above it. When none is there (a first mate that lives in its own folder), it
 reads the project registry instead and prints one part per registered project whose
-first mate this session is (fc_projects.py). If this session is the first mate named on crew.md's "First mate:"
+first mate this session is (fc_projects.py); a registered folder that is gone is
+named as missing. If this session is the first mate named on crew.md's "First mate:"
 line, it prints a short digest; Claude Code adds a SessionStart hook's plain stdout
 to the session's context. The digest holds: open tasks with state and age, the
 Backlog count, open or held decisions, away mode, whether a watcher lives, and the
 crewmates whose recorded fill is at or above fresh-at or fresh-hard.
+
+The crew is the repo's own Crew table, or, when its crew.md holds none, the one crew
+across all projects in <config dir>/firstclaude/crew.md (fc_fill.py).
 
 A session that is not the first mate and not a crewmate either (its name is not in
 the Crew table) gets one line instead: the crew's first mate and how to take over.
@@ -157,7 +161,32 @@ def fills(names, values):
     return found
 
 
-def digest(repo, me, lines, now):
+def global_crew():
+    """Names in the one Crew table across all projects (fc_fill.py); [] when there is none."""
+    try:
+        sys.path.insert(0, HERE)
+        import fc_fill  # type: ignore[import-not-found]
+
+        return fc_fill.global_crew_names() or []
+    except Exception:
+        return []
+
+
+def crew_of(lines):
+    """The crewmates of a repo: its own Crew table, else the one crew across all projects."""
+    own = [r.get("crewmate") for r in table(lines, "crew") if r.get("crewmate")]
+    return own or global_crew()
+
+
+def fill_lines(names, values):
+    out = []
+    for name, used in fills(names, values):
+        level = "fresh-hard" if used >= values["fresh-hard"] else "fresh-at"
+        out.append("%s is %d%% full (at or above %s)." % (name, used, level))
+    return out
+
+
+def digest(repo, me, lines, now, with_fills=True):
     fc_dir = os.path.join(repo, ".firstclaude")
     values = config_values(fc_dir)
     out = ["firstclaude digest: you are the first mate %s of the crew in %s (SKILL.md step 8 reads the rest)." % (me, repo)]
@@ -191,11 +220,8 @@ def digest(repo, me, lines, now):
 
     out.append(watcher_state(fc_dir).capitalize() + ".")
 
-    crew = [r.get("crewmate") for r in table(lines, "crew") if r.get("crewmate")]
-    full = fills(crew, values)
-    for name, used in full:
-        level = "fresh-hard" if used >= values["fresh-hard"] else "fresh-at"
-        out.append("%s is %d%% full (at or above %s)." % (name, used, level))
+    if with_fills:
+        out.extend(fill_lines(crew_of(lines), values))
     return "\n".join(out)
 
 
@@ -223,7 +249,13 @@ def registry_message(event, now=None):
         return None
     parts = []
     idle = []
+    missing = []
+    crew = []
+    values = dict(CONFIG_DEFAULTS)
     for project in projects:
+        if not os.path.isdir(project["path"]):
+            missing.append(project["name"])
+            continue
         text = read_text(os.path.join(project["path"], ".firstclaude", "crew.md"))
         if not text:
             idle.append(project["name"])
@@ -231,7 +263,10 @@ def registry_message(event, now=None):
         lines = text.splitlines()
         if first_mate_of(lines) != me:
             continue
-        parts.append((project["name"], digest(os.path.normpath(project["path"]), me, lines, now or datetime.datetime.now())))
+        parts.append((project["name"], digest(os.path.normpath(project["path"]), me, lines, now or datetime.datetime.now(), with_fills=False)))
+        crew += [name for name in crew_of(lines) if name not in crew]
+        theirs = config_values(os.path.join(project["path"], ".firstclaude"))
+        values = {key: min(values[key], theirs[key]) for key in values}
     if not parts:
         return None
     out = ["firstclaude: you are the first mate %s for %d registered project(s): %s. Name the project in every message to the user and pass --repo on every script call."
@@ -240,9 +275,16 @@ def registry_message(event, now=None):
         out.append("")
         out.append("Project %s" % name)
         out.append(text)
+    full = fill_lines(crew, values)
+    if full:
+        out.append("")
+        out.extend(full)
     if idle:
         out.append("")
         out.append("Registered without a crew yet: %s." % ", ".join(idle))
+    if missing:
+        out.append("")
+        out.append("Registered but missing (the folder is gone): %s." % ", ".join(missing))
     return "\n".join(out)
 
 
@@ -267,7 +309,7 @@ def message(event, now=None):
     me = session_name(event)
     if me and me == first_mate:
         return digest(repo, me, lines, now or datetime.datetime.now())
-    crew = [r.get("crewmate") for r in table(lines, "crew")]
+    crew = crew_of(lines)
     crew += [r.get("crewmate") for r in table(lines, "tasks")]
     if me and me in crew:
         return None

@@ -140,7 +140,7 @@ def main():
         check("one digest with a part per project this session is first mate of", code == 0 and err == "" and "Project tally" in out and "Project shop" in out and "Project closed" in out, out[:200])
         check("its first line names the first mate and the projects, and tells it to name the project and pass --repo", out.splitlines()[0].startswith("firstclaude: you are the first mate mate for 3 registered project(s): tally, shop, closed") and "--repo" in out.splitlines()[0], out.splitlines()[0] if out else "")
         check("each part lists that project's open tasks", "- flag (ship, one): working" in out and "- cart (ship, one): sent" in out and "- pay (ship, one): working" in out and "- old" not in out, out[:400])
-        check("a project of another first mate is not in it; one without a crew is listed as such", "theirs" not in out and "Project other" not in out and "Registered without a crew yet: bare, gone." in out, out[-200:])
+        check("a project of another first mate is not in it; one without a crew is listed as such, a deleted folder as missing", "theirs" not in out and "Project other" not in out and "Registered without a crew yet: bare." in out and "Registered but missing (the folder is gone): gone." in out, out[-200:])
         silent("a session that is no project's first mate gets nothing", run(DIGEST, config, start_event(home, session="s-one"), home))
         silent("no registry: nothing", run(DIGEST, empty, start_event(home), home))
         code, out, err = run(DIGEST, config, start_event(tally), tally)

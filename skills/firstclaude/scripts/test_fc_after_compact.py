@@ -54,6 +54,7 @@ def write(path, text):
 def run(home, stdin):
     env = dict(os.environ, HOME=home, USERPROFILE=home)
     env.pop("HOMEDRIVE", None)
+    env.pop("CLAUDE_CONFIG_DIR", None)
     env.pop("HOMEPATH", None)
     proc = subprocess.run(
         [sys.executable, HOOK], input=stdin.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env
