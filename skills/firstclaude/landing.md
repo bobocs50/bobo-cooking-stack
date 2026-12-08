@@ -41,6 +41,7 @@ Files this page adds to `.firstclaude/`: `config.md`. It fills the PR column of 
 5. `base`: with a remote, `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`; without one, `git branch --show-current` in the main checkout. `merge-method` is `squash` unless the user or the repo's rules say otherwise.
 6. `branch-prefix` is `fc/` unless the user names another. Branches are `<branch-prefix><slug>`; read `fc/<slug>` in SKILL.md and below that way. Changing the prefix affects new tasks only. `fresh-after` is `3` unless the user names another number: how many tasks a terminal the user opened takes before the first mate asks for a /clear there, used only when its fill is unknown (an unrelated task then asks after one). `fresh-at` is `60` unless the user names another: the context fill in percent at or above which the first mate asks for the /clear; a known fill below it never asks, whatever the count and whatever the task ([SKILL.md](SKILL.md) step 5.2).
 7. A plain instruction from the user for one task ("open a pull request for this one", "do not push this") wins for that task and does not change the file. `yolo` changes only when the user says so; never switch it on yourself.
+8. Two optional keys are described in [validate.md](validate.md): `validate` (one row per command the repo checks a change with) and `ship-command` (the repo's own push pipeline).
 
 Firstmate's `no-mistakes` mode is not included. It runs a separate tool that reviews, tests and publishes a change before the pull request. In its place firstclaude has two things: the first mate runs the brief's proving command itself and reads the diff, and the repo's own CI runs on the pull request. If the user wants more than that, the answer is a stricter proving command or more CI, not a hand-made review round.
 
@@ -51,6 +52,7 @@ A task may land only when all of this holds:
 2. `git -C "<worktree>" status --short` prints nothing. Uncommitted changes are not landed work; send them back to the crewmate.
 3. Note the commit you proved: `git -C "<worktree>" rev-parse HEAD`. If the branch moves afterwards, prove it again.
 4. Every proof on this page runs inside the task's worktree: `cd "<worktree>" && <proving command>`, never from the main checkout, which holds the base branch and not the change.
+5. If `config.md` has `validate` rows or a `ship-command`, [validate.md](validate.md) comes before any landing: the repo's checks run on the committed branch tip in a clean copy, and a repo's own push pipeline is run by the crewmate and is the landing.
 
 ## Step 4: local-only
 

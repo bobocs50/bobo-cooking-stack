@@ -1,0 +1,59 @@
+# Validate: the repo's own checks on a clean copy, before landing
+
+The first mate reads the diff and runs the brief's proving command inside the crewmate's worktree ([SKILL.md](SKILL.md) step 6.4). That worktree can hold files that were never committed, so a proof there can pass on something the branch does not contain. `scripts/fc_validate.py` runs the repo's checks on the committed branch tip alone, in a throwaway copy. It follows firstmate's rule that work is validated before a pull request is opened, in the smallest form: the commands the repo already has, no reviewer and no fix loop of its own.
+
+Two optional rows in the Config table of `.firstclaude/config.md` ([landing.md](landing.md) step 2) switch it on:
+
+```markdown
+| validate | python -m pytest -q |
+| validate | python tools/lint.py |
+| ship-command | python tools/ship.py |
+```
+
+`validate` may appear several times; the rows run in file order. `ship-command` appears once (step 3 below). Ask the user for them when you write `config.md`, and take them from the repo's `AGENTS.md` or `CLAUDE.md` where those name the checks. Never invent a command the repo does not have.
+
+## Step 1: Run it
+
+After your own proof passed and before the row is set to `reported`:
+
+`python <skill>/scripts/fc_validate.py --repo "<repo root>" --slug <slug>`
+
+1. It refuses before running anything when the task's worktree has changed or untracked files or is not at the branch tip (`dirty`), or when the branch has no commit over the base (`no commits`).
+2. It writes the committed files of the branch tip into a new temp folder (`git archive`: no `.git` folder, nothing untracked, nothing ignored) and runs each `validate` row there. It stops at the first row that does not exit 0. One command may run 15 minutes (`--timeout <seconds>`); past that it is stopped with everything it started.
+3. The temp folder is removed afterwards; `--keep` leaves it and prints its path, to look at a failure.
+4. It prints one JSON line: `verdict`, `why`, `tip` (the commit that was checked), and per command its words, exit code, seconds and last 20 lines of output.
+
+## Step 2: Read the verdict
+
+| Exit | Verdict | What you do |
+|---|---|---|
+| 0 | `passed` | Add the History line "validated, <commit>" and go on to `reported`. The commit must be the one you note in [landing.md](landing.md) step 3.3 |
+| 1 | `failed` | Not `reported`. Send the command and its output lines to the same crewmate; the row stays `working`. After the fix, prove and validate again |
+| 3 | `dirty` or `no commits` | Not `reported`. Ask the crewmate to commit or remove what `files` lists, or to say why nothing is committed |
+| 5 | `nothing to run` | No `validate` row exists. Say so in your report to the user in these words; never "validated", never "checks passed". Your own proof from step 6.4 is then all there is |
+| 6 | `error` | A command could not start. That is a fault in `config.md`, not in the task: fix the row or ask the user, then run it again |
+| 2, 4 | an `error` line | Bad slug, a scout row, or a missing file or row; read the line |
+
+A red validation is never waved through by you. Only the user can say that a failing check does not count, and their words go into the History line.
+
+## Step 3: The repo's own push pipeline (`ship-command`)
+
+Some repos land through their own script: it reviews, tests, pushes and sometimes opens the pull request. Then that script is the landing, and firstclaude neither replaces it nor adds a second one beside it.
+
+1. Set the row when [landing.md](landing.md) step 1 finds such a script, in the words the repo's rules use for it. The mode is `direct-PR`. If the rules forbid pushing by an agent, there is no `ship-command`: landing.md step 1.4 holds.
+2. Every ship brief then gets a last step, "when the work is committed and the proving command passes, run `<ship-command>` from your worktree and put its last lines and its exit code into your report", and in its rules "push only through that command, never with a plain `git push`" in place of "do not push". If the pipeline needs a go that only the user can give, the crewmate asks you first and you ask the user.
+3. The crewmate runs it, not you. You do not push the branch (landing.md step 5.2 is skipped), you do not run the pipeline a second time, and you add no `validate` row for a check the pipeline already runs.
+4. Your check is its output: the exit code and the lines in the report, and that the remote branch is at the commit the report names (`git -C "<repo root>" ls-remote origin fc/<slug>`, which only reads). A pipeline that failed or was cut short means the task is not `reported`; the output goes back to the crewmate.
+5. If the pipeline opened the pull request, write its URL into the PR cell and continue at landing.md step 5.5. If it only pushed, continue at step 5.3.
+6. `fc_validate.py` never runs the `ship-command`, because it pushes. It prints it under `ship_command`, and with no `validate` row its verdict is `nothing to run`, which is correct here: the pipeline was the check.
+
+## How a command line is read
+
+A `validate` row is split into words the way a POSIX shell splits them (quotes group words, a backslash escapes the next character) and then started directly, without a shell. Nothing in it is interpreted: no pipe, no redirect, no `&&`, no `;`, no `$VARIABLE`, no `*.py`. A row that holds `|`, `&&`, `>` or the like as its own word is refused with `error` instead of being run with another meaning. Put anything that needs a shell into a script in the repo and name the script. Write Windows paths with forward slashes or in single quotes. The rows are read from `config.md` in the main checkout, which only you and the user write, so a branch cannot change which commands run.
+
+## Limits
+
+- The copy holds committed files only. Dependencies that live in ignored folders (`node_modules`, a virtual environment) are not there: a `validate` command must work from a fresh checkout or install what it needs.
+- The commands run with your session's environment and rights. It is a clean folder, not a sandbox.
+- It is firstmate's validation in name only: no review of the change against the ask, no automatic fix round, no documentation step. It runs what the repo has and reports honestly.
+- Tested with `scripts/test_fc_validate.py` on made-up repositories. Not yet run on a real task of a real crew, and the `ship-command` rule is instruction text that no script enforces.
