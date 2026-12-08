@@ -8,6 +8,7 @@ read or written. No git, no Claude session.
 
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -157,6 +158,19 @@ def main():
         code, data, out, _ = run(CREW, "set-cap", "2", "--repo", solo)
         got = solo_text()
         check("set-cap --repo changes only the repo's Launch line", code == 0 and ("Launch up to 2" + CR) in got and got.count("Launch up to") == 1 and got.endswith(rest), got[-200:])
+        mixed = os.path.join(tmp, "work", "mixed")
+        mixed_crew = os.path.join(mixed, ".firstclaude", "crew.md")
+        os.makedirs(os.path.dirname(mixed_crew))
+        before = ("# Crew\r\n\r\nFirst mate: mate [aa11]\n\r\n| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |\r\n|---|---|---|---|---|---|\r\n"
+                  "| old | r1 | s1 | user | 2026-12-01 09:00 | 5 |\n\r\nLaunch up to 1\r\n\r\n# Tasks\n\nno newline at the end")
+        with open(mixed_crew, "w", encoding="utf-8", newline="") as fh:
+            fh.write(before)
+        code, data, out, _ = run(CREW, "add", "--name", "new", "--repo", mixed)
+        with open(mixed_crew, encoding="utf-8", newline="") as fh:
+            got = fh.read()
+        new_row = re.findall(r"\| new \|[^\r\n]*\r\n", got)
+        check("mixed endings: every line add did not touch keeps its own ending (LF or CRLF), the missing last one stays missing; the new row takes the usual CRLF",
+              code == 0 and len(new_row) == 1 and got.replace(new_row[0], "", 1) == before, repr(got))
         code, _, out, _ = run(FILL, "--repo", solo)
         check("fc_fill.py --repo reads the table the command wrote", code == 0 and "| a |" in out and "Project" not in out, out)
         code, data, out, _ = run(CREW, "remove", "--name", "a", "--repo", solo)
