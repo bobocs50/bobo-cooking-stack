@@ -21,7 +21,7 @@ Go through the visible session once and compare it with the files. Write only wh
 | A question put to the user with no row, or an answer not recorded | `decisions.md`, as [ahoy.md](../firstclaude/ahoy.md) step 5 says |
 | A change of the ask the user made for a running task | that task's brief, under "The ask", in the user's words ([SKILL.md](../firstclaude/SKILL.md) step 4) |
 | A landing choice the user made (mode, yolo, base, merge method) | `config.md` ([landing.md](../firstclaude/landing.md) step 2) |
-| A task agreed with the user but not dispatched | a `crew.md` row with an empty Crewmate cell |
+| Work agreed with the user, or that appeared since (a remark, a finding, a follow-up), but not dispatched | a row in the Backlog table of `crew.md` ([crew-busy.md](../firstclaude/crew-busy.md)) |
 
 Then report in a few lines: what was written where, and anything you found in the chat that has no place in these files. Do not invent a file for it; say it, so the user can decide.
 

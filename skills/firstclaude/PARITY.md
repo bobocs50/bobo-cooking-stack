@@ -69,8 +69,8 @@ Most important `not yet` here: the durable message record. A SendMessage that ar
 | A change of the ask mid-task is appended to the brief in the user's words and relayed | `AGENTS.md` | same | Step 4, last paragraph |
 | The brief names what is out of scope; unrequested hardening is a note, not work | `AGENTS.md` | same | Brief "Out of scope" |
 | Workers send sparse events only, never progress chatter | `AGENTS.md` | same | Brief rule: started, a question, the final report |
-| A durable queue of work items that outlives the session | `bin/fm-tasks-axi.sh` | same | Tasks table in `.firstclaude/crew.md` |
-| Queued work is looked at again after every landing and dispatched when its blocker clears | `AGENTS.md` | this round | `landing.md` step 8.5 |
+| A durable queue of work items that outlives the session | `bin/fm-tasks-axi.sh` | same | Tasks and Backlog tables in `.firstclaude/crew.md` |
+| Queued work is looked at again after every landing and dispatched when its blocker clears | `AGENTS.md` | this round | `crew-busy.md` and `SKILL.md` step 6.9: at every report, landing, user message and watcher wake-up, each idle crewmate gets the top ready Backlog item without asking; `landing.md` step 8.5 |
 | Independent tasks start at once with no cap; touching the same file is a risk signal, not a reason to wait | `AGENTS.md` | same | Step 2.5: both are dispatched, the overlap is named as a risk in both briefs |
 | A scout is promoted in place to a ship once building is authorised | `bin/fm-promote.sh` | not yet | Change the row's kind, give it a worktree, send a new brief |
 | An investigation is complete only after its open questions for the user are inventoried | `.agents/skills/scout-completion/SKILL.md` | this round | `landing.md` step 9: no report file, no completion; every question for the user becomes a row in `decisions.md` and is not closed by the scout ending |

@@ -107,7 +107,7 @@ Put nothing in it that you did not see yourself: a result the crewmate claimed a
 2. Worktrees. First free the folder: a launched crewmate still sitting in it is stopped as step 6.8 of SKILL.md says (the row is already `landed`); for a user-opened one, ask it with `SendMessage` to leave the folder or ask the user to close that terminal, because you cannot close it. Then run `git worktree list`, tell the user which ones you will remove, and `git worktree remove <path>` for each. If git refuses for any reason (changes, untracked files, or a folder still in use), stop, say what it printed and leave the worktree. Never `--force` without the user's word to discard that work.
 3. Local branch, after its worktree is gone. `local-only`: `git branch -d fc/<slug>`; a refusal means it is not merged, so stop. Merged pull request: check that `git rev-parse fc/<slug>` equals `gh pr view <url> --json headRefOid --jq .headRefOid`; then `git branch -D fc/<slug>` is allowed, because after a squash `-d` cannot see the merge. If they differ, keep the branch and tell the user.
 4. Remote branch of a merged pull request: `git push origin --delete fc/<slug>`, subject to step 1. A branch that is not merged is never deleted, local or remote, unless the user dropped the task and says so.
-5. Look at the tasks that waited on this one and dispatch those that are free now.
+5. Look at the Backlog items that waited on this one and dispatch those that are free now ([crew-busy.md](crew-busy.md)).
 
 ## Step 9: A scout ends
 

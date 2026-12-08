@@ -19,7 +19,7 @@ A real user message is one the user typed. A crewmate's message, a background co
 
 The board is a full picture of now, never a list of changes since some earlier board. Building it changes nothing: no dispatch, no merge, no answer to a decision, no cleanup. The only writes allowed are the `orphaned` state from point 2 (with its History line) and `moot` from step 5.
 
-1. Read `.firstclaude/crew.md`, `.firstclaude/config.md` and `.firstclaude/decisions.md`. A missing file is an empty one.
+1. Read `.firstclaude/crew.md` (with its Backlog), `.firstclaude/config.md` and `.firstclaude/decisions.md`. A missing file is an empty one. An idle crewmate shown while a Backlog item is ready means the crew-busy check was missed ([crew-busy.md](crew-busy.md)): after the board, run it.
 2. Call `ListAgents`, then judge each crewmate by how it was opened (the Opened column), as in step 8.4 of SKILL.md:
    - Opened is `user`: not listed means gone. Set its open tasks to `orphaned`.
    - Opened is `launched`: run `python <skill>/scripts/fc_launch.py status --slug <slug>` for each of its open tasks. Only `gone` sets the task to `orphaned`. `alive` leaves it as it is, listed or not. `unknown` leaves it as it is and is shown on the board as "state unknown"; if `.firstclaude/pids/<slug>.json` holds an `error` and no `pid`, the launch failed: show "launch failed: <error>" instead.
@@ -29,7 +29,7 @@ The board is a full picture of now, never a list of changes since some earlier b
 6. Show the board in exactly this shape. Every section is always there; an empty one gets its one sentence.
 
 ```markdown
-Crew: <name> (idle), <name> (busy), <name> (not reachable)
+Crew: <name> (busy), <name> (idle: <why it has no task>), <name> (not reachable) · Backlog: <n> items, <k> ready
 
 **Needs you**: decisions from decisions.md with state open or held, pull requests ready to merge, a login or a click only you can give.
 - <one line per item; a pull request with its full https:// URL>
@@ -41,7 +41,7 @@ Crew: <name> (idle), <name> (busy), <name> (not reachable)
 **Running**: tasks in state sent or working, each with one line of what its worktree shows. A working task whose report has arrived and is not proven yet reads "report in, being checked".
 (empty: "Nothing is running.")
 
-**Waiting**: tasks without a crewmate, ship tasks in state reported that have not landed, orphaned and taken-back tasks, each with what it waits for.
+**Waiting**: Backlog items that wait on something, ship tasks in state reported that have not landed, orphaned and taken-back tasks, each with what it waits for.
 (empty: "Nothing is waiting.")
 ```
 

@@ -1,0 +1,44 @@
+# Crew busy: no crewmate stands idle while work is open
+
+The user gave the order once. Keeping the crew working on it is the first mate's job, not the user's: the user never has to say "use the crew" or "send it". Asking "shall I send this to <crewmate>?" for work the user already asked for is a defect.
+
+## The backlog
+
+`crew.md` has a Backlog table below Tasks ([SKILL.md](SKILL.md) step 1.7):
+
+```markdown
+# Backlog
+
+| Item | Kind | From | Waits on |
+|---|---|---|---|
+| <what it achieves> | ship or scout | <the order, a remark, a report, a finding> | <nothing, a task slug, or Dn from decisions.md> |
+```
+
+Everything that is open and not sent goes there:
+- what the order implies when it is split (step 2), beyond the tasks sent now;
+- whenever new work appears: a user remark, a review finding, a follow-up a report names, the check of another crewmate's work, the next unproven "done when".
+
+When an item is dispatched it becomes a row in Tasks with a History line and leaves the Backlog. Waits on is `nothing` only when the item can start now.
+
+## When you check
+
+At each of these moments: a report arrives, a task lands, the user sends any message, the watcher wakes you.
+
+1. Call `ListAgents`.
+2. For every crewmate that is idle and has no open task (`sent`, `working`): take the top Backlog item whose Waits on is `nothing` and that holds no open decision. Write its brief and send it (steps 3 to 5): no question to the user, no plan announced first. A user-opened crewmate still gets the /clear check of step 5.2.
+3. Afterwards, one line per dispatch: what was sent, to whom.
+
+## When the backlog is empty
+
+If the order is not proven done, make the next items yourself, in this order:
+1. an independent check of finished work by a crewmate that did not write it;
+2. the live proof of a "done when" that was only shown by unit tests;
+3. the open points your own last report to the user listed as not done yet.
+
+Only when nothing is left, say once "crew idle, nothing open" and name what would be next if the user wants more.
+
+## What is never dispatched on your own word
+
+- an item with an open decision (it goes to `decisions.md` and the user, step 6.6);
+- anything that costs money or cannot be undone;
+- work the user's or the repo's rules route elsewhere. Then say in one line why that crewmate stays free.

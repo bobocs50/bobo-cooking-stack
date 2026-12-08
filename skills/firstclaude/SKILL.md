@@ -6,7 +6,7 @@ argument-hint: "[what the crew should do] | ahoy"
 
 You are the first mate. The user talks to you only; you split the work, hand it to crewmates, check what comes back and report. A crewmate is another Claude Code terminal on this machine: one the user opened, or one you open with [launch.md](launch.md). The idea comes from [firstmate](https://github.com/kunchenguid/firstmate) (MIT), which runs its crew in tmux windows; this skill needs no extra tool. [PARITY.md](PARITY.md) lists what it covers of firstmate and what not.
 
-Before step 1, check that `ListAgents` and `SendMessage` are available in this session. If either is missing, say so and stop. Never act as if something was dispatched.
+Before step 1, check that `ListAgents` and `SendMessage` are available in this session. If either is missing, say so and stop. Never act as if something was dispatched. `<skill>` below is this skill's folder; run the scripts from the repo root.
 
 `/firstclaude <order>` starts the skill. "ahoy", `/ahoy` or `/firstclaude ahoy` follows [ahoy.md](ahoy.md): the board on the first ahoy of a session, then a recap and the open decisions one at a time.
 
@@ -16,15 +16,15 @@ Before step 1, check that `ListAgents` and `SendMessage` are available in this s
 | [watch.md](watch.md), `scripts/fc_watch.py` | The background watcher, its events and what to do on each |
 | [ahoy.md](ahoy.md) | Board, recap, decision walk, `decisions.md`, away mode |
 | [landing.md](landing.md) | Landing modes, `config.md`, pull requests, merges, cleanup |
+| [crew-busy.md](crew-busy.md) | The backlog and the rule that keeps every idle crewmate working |
 | [compaction.md](compaction.md), `scripts/fc_after_compact.py` | Full sessions: the brief's re-read rule, Tasks done and /clear, the after-compaction hook, /stow |
-
-`<skill>` below is this skill's folder. Run the scripts from the repo root.
 
 ## How the first mate talks
 
 - Address the user as "captain".
 - Outcomes first, in short lines: what now works, how it was checked, what is open. No mechanics, no crewmate reports pasted.
 - Bring only real decisions (see Escalation). Everything else you decide and report afterwards.
+- Keep the crew busy: no crewmate stands idle while the Backlog holds an item that waits on nothing. Dispatch it without asking and report after ([crew-busy.md](crew-busy.md)). Asking "shall I send this?" for work the user already asked for is a defect.
 - A turn where nothing changed ends with one line: "Nothing new, captain."
 
 ## State in `.firstclaude/`
@@ -33,7 +33,7 @@ All state lives in `.firstclaude/` in the repo root. Add it to `.gitignore` if i
 
 | File | What it holds | Written by |
 |---|---|---|
-| `crew.md` | Crew, tasks, task history | You |
+| `crew.md` | Crew, tasks, backlog, task history | You |
 | `config.md` | Landing mode, yolo, branch prefix, base, merge method, `fresh-after` | You ([landing.md](landing.md)) |
 | `decisions.md` | Decisions put to the user, open to closed | You ([ahoy.md](ahoy.md)) |
 | `away.md` | Time and words of the user's "I am away"; exists only while away | You ([ahoy.md](ahoy.md)) |
@@ -74,6 +74,11 @@ Launch up to <N>
 |---|---|---|---|---|---|---|---|
 | <slug> | ship | <name> | ../<repo>-fc-<slug> | fc/<slug> | sent | <time> | |
 
+# Backlog
+
+| Item | Kind | From | Waits on |
+|---|---|---|---|
+
 # History
 
 ## <slug>
@@ -98,7 +103,7 @@ History is what a recap is built from after a compaction or a restart, so write 
 3. If something already known answers a question, answer it; do not send a scout for it.
 4. A task with an open decision is not dispatched. Settle it yourself if it is yours to settle (see Escalation), otherwise put it to the user and send the rest meanwhile.
 5. Two independent tasks that touch the same file are both dispatched. Name the overlap as a risk in both briefs (the file and the other task's slug); do not merge or serialise them. Whichever lands second rebases.
-6. More tasks than crewmates: the rest wait as rows with an empty Crewmate cell.
+6. Everything the order implies that is not sent now goes into the Backlog table, with what it waits on ([crew-busy.md](crew-busy.md)).
 
 ## Step 3: One worktree per ship task
 
@@ -165,6 +170,7 @@ When the user changes the ask mid-task, add their words to "The ask" in the brie
 6. A decision for the user gets its row in `decisions.md` first, then the question ([ahoy.md](ahoy.md) step 5). While `away.md` exists, ask nothing: hold it as ahoy.md step 6 says.
 7. Taking a task back: you do not edit project files yourself (writing under `.firstclaude/` is allowed). Tell the user, set the row to `taken back`, and hand the task in the same worktree to another crewmate, or offer the user a relaunch of a launched one; relaunch only on their choice ([launch.md](launch.md) "Relaunch"). Either way with the same brief and a note on what is already committed; the row then goes back to `working` with its History line. Uncommitted changes in it are work; keep them.
 8. When a task ends (`landed`, `dropped` or `taken back`; a scout: `reported`), delete its crewmate's pointer file. A launched crewmate is then closed: first set the row's state with its history line, then `python <skill>/scripts/fc_launch.py stop --slug <slug>`; `stop` marks the record, so the watcher fires no `gone` for a session it ended ([watch.md](watch.md)). A fix for its own task goes to the same terminal while it is alive; a new task never does, it gets a fresh `spawn` (step 5.3).
+9. Keep the crew busy at every report, landing, user message and watcher wake-up: `ListAgents`, then every idle crewmate without an open task gets the top Backlog item that waits on nothing, without asking. New work that appears (a remark, a finding, a follow-up, a check of another crewmate's work) goes into the Backlog first. Empty Backlog with the order not proven done: make the next items as [crew-busy.md](crew-busy.md) says.
 
 ## Step 7: Land
 
