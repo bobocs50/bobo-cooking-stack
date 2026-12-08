@@ -209,6 +209,75 @@ def main():
                 fc_crew.os.replace = real_replace
             left = [n for n in os.listdir(os.path.dirname(odd_file)) if n.endswith(".tmp")]
             check("%s with a rename that fails: exit 4, crew.md byte for byte as it was, no temp file left" % label, failed == 4 and open(odd_file, "rb").read() == before and left == [], str((failed, left)))
+
+        print("-- the global crew.md is locked from read to rename")
+        lock = crew_file + ".lock"
+        write(crew_file, "# Crew\n\n| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |\n|---|---|---|---|---|---|\n\nLaunch up to 2\n")
+        names = ["w%d" % n for n in range(8)]
+        procs = [subprocess.Popen([sys.executable, CREW, "add", "--name", name], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=home) for name in names]
+        codes = [proc.wait() for proc in procs]
+        for proc in procs:
+            proc.stdout.close()
+            proc.stderr.close()
+        got = text()
+        check("eight writers at once: all exit 0, all eight rows there, one table, no lock left", codes == [0] * 8 and all("| %s |" % name in got for name in names) and got.count("| Crewmate |") == 1 and not os.path.exists(lock), str(codes) + got)
+        import threading
+
+        real_save = fc_crew.save
+
+        def slow_save(*args):
+            time.sleep(0.3)
+            return real_save(*args)
+
+        os.environ["CLAUDE_CONFIG_DIR"] = config
+        fc_crew.save = slow_save
+        try:
+            results = []
+            threads = [threading.Thread(target=lambda name=name: results.append(fc_crew.add(name)["added"])) for name in ("slow-a", "slow-b")]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        finally:
+            fc_crew.save = real_save
+            os.environ.pop("CLAUDE_CONFIG_DIR", None)
+        got = text()
+        check("two writers whose reads overlap (save slowed by 0.3 s): the second waits, both rows are there", results == [True, True] and "| slow-a |" in got and "| slow-b |" in got and not os.path.exists(lock), got)
+        before = text()
+        write(lock, "999999 held\n")
+        start = time.time()
+        code, data, out, _ = run(CREW, "add", "--name", "late")
+        took = time.time() - start
+        check("a held lock: exit 6 after about 2 s of waiting, crew.md as it was, the other writer's lock left alone", code == 6 and took >= 1.9 and text() == before and os.path.exists(lock) and "held by another writer" in data.get("error", ""), "%s %.1fs" % (out, took))
+        code, data, out, _ = run(CREW, "set-cap", "5")
+        check("set-cap on a held lock: exit 6 too, nothing written", code == 6 and text() == before, out)
+        code, data, out, _ = run(CREW, "list")
+        check("list takes no lock: exit 0 while it is held", code == 0, out)
+        waiter = subprocess.Popen([sys.executable, CREW, "add", "--name", "patient"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=home)
+        time.sleep(0.6)
+        os.remove(lock)
+        out_bytes, _ = waiter.communicate()
+        check("the second writer waits: once the lock goes it writes its row", waiter.returncode == 0 and "| patient |" in text() and not os.path.exists(lock), out_bytes.decode("utf-8", "replace"))
+        write(lock, "999999 died\n")
+        old = time.time() - 60
+        os.utime(lock, (old, old))
+        code, data, out, _ = run(CREW, "add", "--name", "after-crash")
+        check("a lock older than 30 s is taken over with a note, the row written, no lock left", code == 0 and "stale lock" in data.get("lock_note", "") and "| after-crash |" in text() and not os.path.exists(lock)
+              and not [n for n in os.listdir(os.path.dirname(crew_file)) if ".stale." in n], out)
+        import fc_text  # type: ignore[import-not-found]
+
+        try:
+            with fc_text.locked(crew_file):
+                held_inside = os.path.exists(lock)
+                raise ValueError("boom")
+        except ValueError:
+            pass
+        check("an exception inside the lock: the lock file is gone", held_inside and not os.path.exists(lock))
+        odd_lock = odd_file + ".lock"
+        write(odd_lock, "999999 held\n")
+        code, data, out, _ = run(CREW, "set-cap", "2", "--repo", odd)
+        check("a repo's crew.md takes no lock: set-cap --repo is exit 0 beside a lock file", code == 0 and "lock_note" not in data, out)
+        os.remove(odd_lock)
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 

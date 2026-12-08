@@ -24,6 +24,12 @@ Two helpers for any reader:
   fc_text.decode(raw, path)           # text of UTF-8 bytes without a BOM; NotUtf8 for UTF-16 or non-UTF-8
   fc_text.whole(PATTERN, value)       # fullmatch: a name, slug, id or time with a trailing line break fails
 
+and one for a file that several first mates share (the global crew.md and
+projects.md; a repo's own files take none):
+
+  with fc_text.locked(path) as note:  # LockBusy (an OSError) when held; note says when a stale one was taken over
+      doc = fc_text.read(path) ... fc_text.write(path, doc, lines)
+
 Which old line a new line is matched with comes from difflib's longest common
 subsequence over the line texts: an equal line keeps its ending, a replaced block
 keeps the old endings line by line.
@@ -31,9 +37,11 @@ keeps the old endings line by line.
 Python 3, standard library only.
 """
 
+import contextlib
 import difflib
 import os
 import re
+import time
 
 
 BOM = "\ufeff"
@@ -133,6 +141,78 @@ def whole(pattern, value):
     if isinstance(pattern, str):
         pattern = re.compile(pattern)
     return pattern.fullmatch(value)
+
+
+LOCK_WAIT = 2.0
+LOCK_STALE = 30.0
+
+
+class LockBusy(OSError):
+    """Another writer holds <path>.lock and it is not stale; nothing was read or written."""
+
+
+@contextlib.contextmanager
+def locked(path, wait=LOCK_WAIT, stale=LOCK_STALE):
+    """Hold <path>.lock from the read to the rename of a file several first mates share.
+
+    Taken by an exclusive create; while another writer holds it, tried again for
+    `wait` seconds, then LockBusy. A lock older than `stale` seconds belongs to a
+    process that died: it is moved aside by one rename (so two waiters cannot both
+    take it over) and taken; the yielded note says so, else the note is None. The
+    lock is removed when the block ends, by a return or an exception alike.
+    """
+    lock = path + ".lock"
+    folder = os.path.dirname(lock)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
+    deadline = time.time() + wait
+    note = None
+    while True:
+        try:
+            handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except FileExistsError:
+            try:
+                age = time.time() - os.path.getmtime(lock)
+            except OSError:
+                continue
+            if age > stale:
+                aside = "%s.stale.%d" % (lock, os.getpid())
+                try:
+                    os.rename(lock, aside)
+                except OSError:
+                    continue
+                try:
+                    fresh = time.time() - os.path.getmtime(aside) <= stale
+                except OSError:
+                    fresh = False
+                if fresh:
+                    try:
+                        os.link(aside, lock)
+                    except OSError:
+                        pass
+                else:
+                    note = "took over a stale lock %s, %d s old" % (lock, age)
+                try:
+                    os.remove(aside)
+                except OSError:
+                    pass
+                continue
+            if time.time() >= deadline:
+                raise LockBusy("%s is held by another writer (its lock is %d s old); nothing was written, try again" % (path, age))
+            time.sleep(0.05)
+            continue
+        try:
+            os.write(handle, ("%d %s\n" % (os.getpid(), time.strftime("%Y-%m-%d %H:%M:%S"))).encode("utf-8"))
+        finally:
+            os.close(handle)
+        break
+    try:
+        yield note
+    finally:
+        try:
+            os.remove(lock)
+        except OSError:
+            pass
 
 
 def read(path):

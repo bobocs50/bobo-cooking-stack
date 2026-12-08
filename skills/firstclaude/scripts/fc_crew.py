@@ -34,7 +34,10 @@ and the line is "Launch up to <N>". fc_fill.py, fc_digest.py and fc_launch.py re
 Every subcommand prints one JSON line with the crew and the cap as they now
 stand. A missing global file is created by add or set-cap; a repo's crew.md never is. Lines of the file that are
 not the Crew table or the Launch line are kept as they are. The file is
-replaced in one step.
+replaced in one step. The global file is shared by every first mate, so add,
+remove and set-cap hold <file>.lock from the read to the rename (fc_text.py
+locked: 2 s of waiting, a lock older than 30 s taken over with a "lock_note");
+a repo's crew.md takes no lock.
 
 Exit codes:
   0  done
@@ -42,11 +45,13 @@ Exit codes:
      --repo on a crew.md without a Crew table
   3  remove refused: the crewmate holds an open task, or that cannot be told
   4  the file cannot be read or written; --repo on a repo without .firstclaude/crew.md
+  6  the global file is locked by another writer for more than 2 s; nothing written
 
 Python 3, standard library only.
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -64,6 +69,7 @@ EXIT_OK = 0
 EXIT_BAD_INPUT = 2
 EXIT_OPEN_TASK = 3
 EXIT_NO_FILE = 4
+EXIT_LOCKED = 6
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 COLUMNS = ("Crewmate", "Ref", "Session ID", "Opened", "Chosen", "Tasks done")
@@ -227,6 +233,25 @@ def cell(label, value):
     return value
 
 
+@contextlib.contextmanager
+def guard(path):
+    """The global crew.md is locked from its read to its rename, since every first mate shares it; a repo's is not."""
+    if not fc_fill.same_path(path, fc_fill.global_crew_path()):
+        yield None
+        return
+    try:
+        with fc_text.locked(path) as note:
+            yield note
+    except fc_text.LockBusy as error:
+        raise CrewError(EXIT_LOCKED, str(error))
+
+
+def noted(record, note):
+    if note:
+        record["lock_note"] = note
+    return record
+
+
 def state(path, rows, cap, **extra):
     record = {"file": path, "crew": rows, "launch_up_to": cap}
     record.update(extra)
@@ -241,6 +266,11 @@ def add(name, ref=None, session_id=None, opened=None, tasks_done=None, repo=None
     if tasks_done is not None and tasks_done < 0:
         raise CrewError(EXIT_BAD_INPUT, "--tasks-done must be 0 or more")
     path = path or crew_file(repo)
+    with guard(path) as note:
+        return noted(add_locked(path, name, ref, session_id, opened, tasks_done), note)
+
+
+def add_locked(path, name, ref, session_id, opened, tasks_done):
     lines, columns, rows, cap, span, launch = load(path)
     given = {}
     if ref is not None:
@@ -271,24 +301,26 @@ def remove(name, with_open_task=False, repo=None):
     if not fc_text.whole(SAFE_NAME, name or ""):
         raise CrewError(EXIT_BAD_INPUT, "not a crewmate name: %r" % name)
     path = crew_file(repo)
-    lines, columns, rows, cap, span, launch = load(path)
-    if not any(row.get("crewmate") == name for row in rows):
-        raise CrewError(EXIT_BAD_INPUT, "no crewmate named %s in %s" % (name, path))
-    code, line = fc_fill.free_check(name, [os.path.abspath(repo)] if repo else [])
-    if code != 0 and not with_open_task:
-        raise CrewError(EXIT_OPEN_TASK, "%s; not removed (hand the task on or end it first, or pass --with-open-task on the user's word)" % line)
-    rows = [row for row in rows if row.get("crewmate") != name]
-    save(path, lines, columns, rows, cap, span, launch)
-    return state(path, rows, cap, command="remove", removed=name, free=line)
+    with guard(path) as note:
+        lines, columns, rows, cap, span, launch = load(path)
+        if not any(row.get("crewmate") == name for row in rows):
+            raise CrewError(EXIT_BAD_INPUT, "no crewmate named %s in %s" % (name, path))
+        code, line = fc_fill.free_check(name, [os.path.abspath(repo)] if repo else [])
+        if code != 0 and not with_open_task:
+            raise CrewError(EXIT_OPEN_TASK, "%s; not removed (hand the task on or end it first, or pass --with-open-task on the user's word)" % line)
+        rows = [row for row in rows if row.get("crewmate") != name]
+        save(path, lines, columns, rows, cap, span, launch)
+    return noted(state(path, rows, cap, command="remove", removed=name, free=line), note)
 
 
 def set_cap(number, repo=None):
     if number < 0:
         raise CrewError(EXIT_BAD_INPUT, "the cap must be 0 or more")
     path = crew_file(repo)
-    lines, columns, rows, _, span, launch = load(path)
-    save(path, lines, columns, rows, number, span, launch)
-    return state(path, rows, number, command="set-cap")
+    with guard(path) as note:
+        lines, columns, rows, _, span, launch = load(path)
+        save(path, lines, columns, rows, number, span, launch)
+    return noted(state(path, rows, number, command="set-cap"), note)
 
 
 def list_crew(repo=None):
