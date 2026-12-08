@@ -38,7 +38,12 @@ def get(path):
         return fh.read().decode("utf-8")
 
 
-NOTE = "\fA note with a\u2028line separator and a lone \r carriage return"
+def get_bytes(path):
+    with open(path, "rb") as fh:
+        return fh.read()
+
+
+NOTE ="\fA note with a\u2028line separator and a lone \r carriage return"
 
 
 def main():
@@ -125,6 +130,35 @@ def main():
 
         check("fc_pointer.py reads the First mate line of a crew.md with a BOM", fc_pointer.first_mate_of(bom_repo) == "mate", str(fc_pointer.first_mate_of(bom_repo)))
 
+        print("-- a UTF-16 or Latin-1 file is refused with exit 4 and left as it is")
+        enc_repo = os.path.join(tmp, "encrepo")
+        enc_state = os.path.join(enc_repo, ".firstclaude")
+        os.makedirs(enc_state)
+        if shutil.which("git"):
+            subprocess.run(["git", "init", "-q", enc_repo], check=True)
+        texts = {"crew.md": "# Crew\n\nFirst mate: mate\n\n" + table + "\nLaunch up to 1\n",
+                 "config.md": "# Config\n\n| Key | Value |\n|---|---|\n| mode | local-only |\n",
+                 "decisions.md": "# Decisions\n\n| Id | Asked | Task | Question | State | Answer | Closed |\n|---|---|---|---|---|---|---|\n"}
+        commands = {"crew.md": [("fc_crew.py", "add", "--name", "bob", "--repo", enc_repo), ("fc_crew.py", "set-cap", "3", "--repo", enc_repo), ("fc_init.py", "--repo", enc_repo, "--first-mate", "mate-2")],
+                    "config.md": [("fc_config.py", "set", "yolo", "on", "--repo", enc_repo), ("fc_config.py", "get", "mode", "--repo", enc_repo)],
+                    "decisions.md": [("fc_decisions.py", "add", "--repo", enc_repo, "--question", "Ship it?")]}
+        for name in ("crew.md", "config.md", "decisions.md"):
+            for encoding, label in (("utf-16", "UTF-16 with its mark"), ("utf-16-le", "UTF-16 without a mark"), ("latin-1", "Latin-1")):
+                raw = ((texts[name] + "\nA café note.\n") if encoding == "latin-1" else texts[name]).encode(encoding)
+                path = os.path.join(enc_state, name)
+                with open(path, "wb") as fh:
+                    fh.write(raw)
+                for command in commands[name]:
+                    code, out = run(*command)
+                    check("%s %s on a %s %s: exit 4, the reason named, the file unchanged, no traceback" % (command[0], command[1], label, name),
+                          code == 4 and ("UTF-8" in out) and get_bytes(path) == raw and "Traceback" not in out, out[-200:])
+        global_crew_16 = os.path.join(tmp, "config", "firstclaude", "crew.md")
+        raw = ("# Crew\n\n" + table).encode("utf-16-le")
+        with open(global_crew_16, "wb") as fh:
+            fh.write(raw)
+        code, out = run("fc_crew.py", "add", "--name", "carol")
+        check("fc_crew.py add on a global crew.md in UTF-16 without a mark: exit 4, no second table written into it", code == 4 and get_bytes(global_crew_16) == raw, out[-200:])
+
         print("-- fc_text.py in process")
         import fc_text  # type: ignore[import-not-found]
 
@@ -134,6 +168,33 @@ def main():
         doc = fc_text.parse("a\r\nb\r\nc")
         check("a line added at the end of a file without a final newline: the old last line gets the file's ending, the new one none", doc.render(["a", "b", "c", "d"]) == "a\r\nb\r\nc\r\nd", doc.render(["a", "b", "c", "d"]))
         check("an empty file gets LF lines", fc_text.parse("").render(["x", "y"]) == "x\ny\n", fc_text.parse("").render(["x", "y"]))
+        print("-- decode and whole")
+        check("decode: UTF-8 bytes give their text", fc_text.decode("# Crew\r\nné\n".encode("utf-8")) == "# Crew\r\nné\n")
+        check("decode: a UTF-8 BOM is taken as none", fc_text.decode(b"\xef\xbb\xbf# Crew\n") == "# Crew\n")
+        check("decode: empty bytes are an empty text", fc_text.decode(b"") == "")
+        for raw, label, word in (("# Crew\n".encode("utf-16"), "UTF-16 with its byte order mark", "UTF-16"), ("# Crew\n".encode("utf-16-be"), "UTF-16 without a byte order mark", "NUL"),
+                                 ("# Crew\n".encode("utf-32"), "UTF-32", "UTF-16"), ("# Crew café\n".encode("latin-1"), "Latin-1", "not UTF-8")):
+            try:
+                fc_text.decode(raw, "crew.md")
+                refused = None
+            except fc_text.NotUtf8 as error:
+                refused = str(error)
+            check("decode refuses %s, naming the file and the reason; a ValueError" % label, refused is not None and "crew.md" in refused and word in refused and issubclass(fc_text.NotUtf8, ValueError), str(refused))
+        latin = os.path.join(tmp, "latin.md")
+        with open(latin, "wb") as fh:
+            fh.write("# Config café\n".encode("latin-1"))
+        try:
+            fc_text.read(latin)
+            refused = False
+        except fc_text.NotUtf8:
+            refused = True
+        check("read refuses a Latin-1 file with NotUtf8", refused)
+        import re
+
+        slug = re.compile(r"[a-z]+")
+        check("whole: a value that fits", fc_text.whole(slug, "abc") is not None and fc_text.whole(r"^[a-z]+$", "abc") is not None)
+        for bad in ("abc\n", "abc\r\n", "\nabc", "ab c", "", None, 5):
+            check("whole refuses %r, even with a pattern ending in $" % (bad,), fc_text.whole(slug, bad) is None and fc_text.whole(r"^[a-z]+$", bad) is None)
         print(json.dumps({"checked": "round trips"}))
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0

@@ -139,7 +139,9 @@ def replace_first_mate(path, line):
     """Rewrite only the First mate line of an existing crew.md. Returns True when it changed."""
     try:
         doc = fc_text.read(path)
-    except (OSError, UnicodeDecodeError) as error:
+    except fc_text.NotUtf8 as error:
+        raise InitError(EXIT_FAILED, str(error))
+    except OSError as error:
         raise InitError(EXIT_FAILED, "cannot read %s: %s" % (path, error))
     lines = list(doc.lines)
     heading = next((i for i, current in enumerate(lines) if current.strip().lstrip("#").strip().lower() == "crew" and current.strip().startswith("#")), None)

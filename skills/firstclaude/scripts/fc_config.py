@@ -152,7 +152,9 @@ def load(path):
         doc = fc_text.read(path)
     except FileNotFoundError:
         raise ConfigError(EXIT_NO_FILE, "no %s: set the repo up first with fc_init.py" % path)
-    except (OSError, UnicodeDecodeError) as error:
+    except fc_text.NotUtf8 as error:
+        raise ConfigError(EXIT_NO_FILE, str(error))
+    except OSError as error:
         raise ConfigError(EXIT_NO_FILE, "cannot read %s: %s" % (path, error))
     lines = list(doc.lines)
     rows = []

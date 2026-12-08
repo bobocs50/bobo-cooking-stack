@@ -14,10 +14,15 @@ module keeps the promise their docstrings make:
     end in CRLF, else LF); a line it replaced keeps the ending of the line it
     replaced.
 
-  doc = fc_text.read(path)            # FileNotFoundError, OSError, UnicodeDecodeError pass through
+  doc = fc_text.read(path)            # FileNotFoundError and OSError pass through; NotUtf8 (a ValueError)
   lines = list(doc.lines)             # the lines without their endings
   ... change lines ...
   fc_text.write(path, doc, lines)     # temp file beside it, then one rename
+
+Two helpers for any reader:
+
+  fc_text.decode(raw, path)           # text of UTF-8 bytes without a BOM; NotUtf8 for UTF-16 or non-UTF-8
+  fc_text.whole(PATTERN, value)       # fullmatch: a name, slug, id or time with a trailing line break fails
 
 Which old line a new line is matched with comes from difflib's longest common
 subsequence over the line texts: an equal line keeps its ending, a replaced block
@@ -28,6 +33,7 @@ Python 3, standard library only.
 
 import difflib
 import os
+import re
 
 
 BOM = "\ufeff"
@@ -93,10 +99,49 @@ def parse(text):
     return Doc(lines, ends, bom)
 
 
+class NotUtf8(ValueError):
+    """The bytes are not UTF-8 text; the message says why and names the file."""
+
+
+def decode(raw, path="the file"):
+    """The text of raw UTF-8 bytes, without a leading byte order mark.
+
+    Refused with NotUtf8, never read as empty or as garbage: a UTF-16 or UTF-32
+    file (its byte order mark, or NUL bytes, which UTF-16 text without a mark is
+    full of), and any byte that is not UTF-8 (a Latin-1 or cp1252 file).
+    """
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")):
+        raise NotUtf8("cannot read %s: it is UTF-16 or UTF-32, not UTF-8; save it as UTF-8" % path)
+    if b"\x00" in raw:
+        raise NotUtf8("cannot read %s: it holds NUL bytes (UTF-16 without a byte order mark?), not UTF-8 text; save it as UTF-8" % path)
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise NotUtf8("cannot read %s: it is not UTF-8 (byte %d; Latin-1 or a Windows code page?); save it as UTF-8" % (path, error.start))
+    return text[len(BOM):] if text.startswith(BOM) else text
+
+
+def whole(pattern, value):
+    """The match when the whole of value fits pattern, else None.
+
+    re.match with a closing $ also passes a value that ends in a line break, so
+    every name, slug, id and time check goes through here. pattern is a string
+    or a compiled pattern; a value that is not a string never fits.
+    """
+    if not isinstance(value, str):
+        return None
+    if isinstance(pattern, str):
+        pattern = re.compile(pattern)
+    return pattern.fullmatch(value)
+
+
 def read(path):
+    """A Doc of the file. FileNotFoundError and OSError pass through; NotUtf8 (a ValueError) when it is not UTF-8."""
     with open(path, "rb") as handle:
         raw = handle.read()
-    return parse(raw.decode("utf-8"))
+    doc = parse(decode(raw, path))
+    doc.bom = raw.startswith(BOM.encode("utf-8"))
+    return doc
 
 
 def write(path, doc, new_lines):

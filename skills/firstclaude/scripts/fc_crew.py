@@ -97,7 +97,9 @@ def read_lines(path):
         return list(fc_text.read(path).lines)
     except FileNotFoundError:
         return []
-    except (OSError, UnicodeDecodeError) as error:
+    except fc_text.NotUtf8 as error:
+        raise CrewError(EXIT_NO_FILE, str(error))
+    except OSError as error:
         raise CrewError(EXIT_NO_FILE, "cannot read %s: %s" % (path, error))
 
 
@@ -212,8 +214,8 @@ def save(path, lines, columns, rows, cap, span, launch):
         except FileNotFoundError:
             doc = fc_text.parse("")
         fc_text.write(path, doc, lines)
-    except UnicodeDecodeError as error:
-        raise CrewError(EXIT_NO_FILE, "cannot read %s: %s" % (path, error))
+    except fc_text.NotUtf8 as error:
+        raise CrewError(EXIT_NO_FILE, str(error))
     except OSError as error:
         raise CrewError(EXIT_NO_FILE, "cannot write %s: %s" % (path, error))
 
