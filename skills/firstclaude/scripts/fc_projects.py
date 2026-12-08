@@ -44,10 +44,14 @@ Exit codes:
      included; a UTF-8 BOM is fine and kept on write)
   5  remove refused: the project's crew.md exists but cannot be read or is not
      UTF-8, so its open tasks are unknown (--with-open-tasks removes it anyway)
+  6  add or remove refused: another writer holds projects.md.lock (fc_text.locked)
+     for more than 2 s; nothing written. A lock older than 30 s is taken over and
+     the answer says so under "lock_note"
   7  add refused: the name or the path is already registered
 """
 
 import argparse
+import contextlib
 import datetime
 import json
 import os
@@ -65,6 +69,7 @@ EXIT_BAD_INPUT = 2
 EXIT_OPEN_TASKS = 3
 EXIT_NO_FILE = 4
 EXIT_CREW_UNREADABLE = 5
+EXIT_LOCKED = 6
 EXIT_CONFLICT = 7
 
 # Checked with fullmatch: re.match with $ also passes a name ending in a line break
@@ -186,6 +191,16 @@ def raw_lines(path):
         raise ProjectsError(EXIT_NO_FILE, str(error))
 
 
+@contextlib.contextmanager
+def registry_lock(registry):
+    """fc_text.locked on the registry; a lock held by another writer is exit 6."""
+    try:
+        with fc_text.locked(registry) as note:
+            yield note
+    except fc_text.LockBusy as error:
+        raise ProjectsError(EXIT_LOCKED, str(error))
+
+
 def describe(project):
     """The project plus what its folder looks like right now (read only)."""
     out = dict(project)
@@ -253,18 +268,23 @@ def add(path, name=None, desc="", today=None):
     if "`" in path or "`" in desc:
         raise ProjectsError(EXIT_BAD_INPUT, "a backtick cannot be stored in the registry")
     registry = registry_path()
-    for project in read_projects(registry):
-        if project["name"].lower() == name.lower():
-            raise ProjectsError(EXIT_CONFLICT, "the name %s is already registered for %s" % (project["name"], project["path"]))
-        if same_path(project["path"], path):
-            raise ProjectsError(EXIT_CONFLICT, "%s is already registered as %s" % (path, project["name"]))
-    project = {"name": name, "path": path.replace("\\", "/"), "desc": desc, "added": today or datetime.date.today().isoformat()}
-    lines, bom = raw_lines(registry)
-    while lines and not lines[-1].strip():
-        lines.pop()
-    lines.append(format_line(project))
-    write_lines(registry, lines, bom)
-    return {"command": "add", "project": describe(project), "registry": registry}
+    # Several first mates share the registry: hold its lock from the read to the rename.
+    with registry_lock(registry) as note:
+        for project in read_projects(registry):
+            if project["name"].lower() == name.lower():
+                raise ProjectsError(EXIT_CONFLICT, "the name %s is already registered for %s" % (project["name"], project["path"]))
+            if same_path(project["path"], path):
+                raise ProjectsError(EXIT_CONFLICT, "%s is already registered as %s" % (path, project["name"]))
+        project = {"name": name, "path": path.replace("\\", "/"), "desc": desc, "added": today or datetime.date.today().isoformat()}
+        lines, bom = raw_lines(registry)
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines.append(format_line(project))
+        write_lines(registry, lines, bom)
+    record = {"command": "add", "project": describe(project), "registry": registry}
+    if note:
+        record["lock_note"] = note
+    return record
 
 
 def list_projects():
@@ -343,16 +363,20 @@ def remove(name, with_open_tasks=False):
     if still_open and not with_open_tasks:
         return {"command": "remove", "removed": False, "project": describe(target), "open_tasks": still_open,
                 "refused": "its crew.md still lists %d open task(s); land or drop them, or pass --with-open-tasks on the user's word" % len(still_open)}, EXIT_OPEN_TASKS
-    kept = []
-    lines, bom = raw_lines(registry)
-    for line in lines:
-        project = parse_line(line)
-        if project and project["name"].lower() == target["name"].lower():
-            continue
-        kept.append(line)
-    write_lines(registry, kept, bom)
-    return {"command": "remove", "removed": True, "project": describe(target), "open_tasks": still_open,
-            "note": "only the registry line is gone; the folder and its .firstclaude/ are untouched"}, EXIT_OK
+    with registry_lock(registry) as lock_note:
+        kept = []
+        lines, bom = raw_lines(registry)
+        for line in lines:
+            project = parse_line(line)
+            if project and project["name"].lower() == target["name"].lower():
+                continue
+            kept.append(line)
+        write_lines(registry, kept, bom)
+    record = {"command": "remove", "removed": True, "project": describe(target), "open_tasks": still_open,
+              "note": "only the registry line is gone; the folder and its .firstclaude/ are untouched"}
+    if lock_note:
+        record["lock_note"] = lock_note
+    return record, EXIT_OK
 
 
 def emit(record):

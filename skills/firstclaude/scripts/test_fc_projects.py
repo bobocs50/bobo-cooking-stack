@@ -9,6 +9,7 @@ empty .git folder: the script runs no git.
 import json
 import os
 import subprocess
+import time
 import sys
 import tempfile
 
@@ -244,6 +245,26 @@ def main():
         check("a registry that cannot be read is exit 4", code == 4 and "error" in data, str(data))
         check("no project folder was written to, by any command", all(tree(p) == before[p] for p in before))
         review2(tmp)
+
+        print("-- the lock on the shared registry (fc_text.locked, a9e4727)")
+        lock_cfg = os.path.join(tmp, "lock-config")
+        lock_reg = os.path.join(lock_cfg, "firstclaude", "projects.md")
+        code, data, _ = run(lock_cfg, "add", "--path", tally)
+        before_lock = open(lock_reg, "rb").read()
+        with open(lock_reg + ".lock", "w") as fh:
+            fh.write("held")
+        code, data, _ = run(lock_cfg, "add", "--path", notes)
+        check("add while another writer holds projects.md.lock: exit 6, the registry unchanged",
+              code == 6 and open(lock_reg, "rb").read() == before_lock and "lock" in data.get("error", ""), str(data))
+        code, data, _ = run(lock_cfg, "remove", "--name", "tally", "--with-open-tasks")
+        check("remove while the lock is held: exit 6, the registry unchanged",
+              code == 6 and open(lock_reg, "rb").read() == before_lock, str(data))
+        old = time.time() - 120
+        os.utime(lock_reg + ".lock", (old, old))
+        code, data, _ = run(lock_cfg, "add", "--path", notes)
+        check("a stale lock (2 min old) is taken over: add works and says so in lock_note",
+              code == 0 and "stale" in data.get("lock_note", ""), str(data))
+        check("the lock is gone after the write", not os.path.exists(lock_reg + ".lock"))
         proc = subprocess.run([sys.executable, SCRIPT, "--help"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         check("--help works", proc.returncode == 0 and b"remove" in proc.stdout)
         with open(SCRIPT, encoding="utf-8") as fh:
