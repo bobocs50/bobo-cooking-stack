@@ -11,7 +11,7 @@ Reading the firstclaude column:
 - `not possible`: needs something those tools cannot do.
 - `not applicable`: only exists because of tmux, other harnesses, or firstmate's own repository and install.
 
-Counts over the 132 rows below: 23 `same`, 27 `this round`, 14 `partly`, 55 `not yet`, 7 `not possible`, 6 `not applicable`.
+Counts over the 132 rows below: 23 `same`, 27 `this round`, 15 `partly`, 54 `not yet`, 7 `not possible`, 6 `not applicable`.
 
 Every row marked `same`, `this round` or `partly` was checked on 2026-12-08 against firstmate's files (default branch of that day) and firstclaude's pages. In firstmate most of these behaviours are scripts that refuse; in firstclaude most are instructions the first mate follows. Where that difference matters to the user, the row says so. Nothing was run for the check: firstmate was read, not started.
 
@@ -122,7 +122,7 @@ Most important `not yet` here: the warning when the user's own checkout was left
 | Stuck worker ladder: look, answer from the brief, interrupt and redirect, relaunch, then report failure | `.agents/skills/stuck-crewmate-recovery/SKILL.md` | partly | What exists: read the worktree, one nudge, then tell the user (`watch.md` event `stalled`); a question the brief answers is pointed back to it (step 6.5). Missing or weaker: "look" is git only, there is no interrupt, and a relaunch is not the first mate's own step: it needs the user's choice each time, is off while the user is away, and does not exist for a user-opened terminal (`launch.md` "Relaunch"). There is no `failed` state |
 | A worker's declared wait is told apart from a blocker and re-checked on its own slow schedule | `bin/fm-classify-lib.sh` | not yet | A "waiting on" message kind and a re-check time in `crew.md` |
 | A timer that looks for missed events and idle work, with a full review when it finds one | `AGENTS.md`, `bin/fm-watch.sh` | not yet | A timer event in the watch script. Today `timeout` only restarts the watcher and runs the crew-busy check |
-| A turn cannot end while work runs with no live watcher | `docs/turnend-guard.md` | not yet | `watch.md` offers an optional Stop hook (`--guard`) the user installs. It prints a warning for the user and does not block, so the turn still ends; that the first mate itself sees the warning is not documented |
+| A turn cannot end while work runs with no live watcher | `docs/turnend-guard.md` | partly | `scripts/fc_watch_guard.py`, a Stop hook the user switches on (`launch.md`): with an open task and no live watcher it blocks the stop once and gives the first mate the command. Weaker: it reminds once per turn and the first mate must still run the command; firstmate's hook holds the watch itself. It works only where the session's name can be read from Claude Code's sessions folder, and it was never run in a real session |
 | The watcher is re-armed after each wake without the model having to remember | `docs/watcher-continuity.md` | not yet | Same Stop hook; this round the first mate restarts it by instruction |
 | `/afk`: the user leaves; decisions are held, the user's parting words are a recorded mandate, a brief is given on return | `.agents/skills/afk/SKILL.md` | this round | `ahoy.md` step 6, `.firstclaude/away.md`; the return brief is the ahoy recap. The rest of firstmate's away contract is its own row below |
 | `/quiet`: the user stays, routine wakes stay out of the chat | `.agents/skills/quiet/SKILL.md` | partly | No message is sent for a routine wake-up (step 6.1, `watch.md` "Waiting is silent"), and the `quiet` command skill says what still reaches the user. Missing: firstmate moves routine wake-ups out of the session; here each one is still a turn in the first mate's chat and costs tokens, and `/quiet off` changes nothing |
@@ -214,9 +214,9 @@ Most important gap here: the subagent guard is text only (the rule at the top of
 
 ## Next
 
-The ten `not yet` rows a daily user would feel most, in that order. Size: small is instruction text, medium is one script or one hook, large is new machinery. Items 2, 3, 5, 9 and 10 are built (10 for a terminal the user opened); the rest is not.
+The ten `not yet` rows a daily user would feel most, in that order. Size: small is instruction text, medium is one script or one hook, large is new machinery. Items 2, 3, 5, 9 and 10 are built (10 for a terminal the user opened), and item 1 in part; the rest is not.
 
-1. A watcher nobody has to remember: the turn-end hook blocks or starts the watcher itself (the two turn-end rows). Medium; the self-starting form is medium to large and needs a live test of the hook.
+1. A watcher nobody has to remember: the turn-end hook blocks or starts the watcher itself (the two turn-end rows). Step A built: `scripts/fc_watch_guard.py` blocks the stop once with the command (`launch.md` "The watcher guard"); the self-starting form is still open, medium to large, and needs a live test of the hook.
 2. Built: a start-up digest that a session-start hook runs by itself (the two digest rows), `scripts/fc_digest.py`; worktree git state and unhandled events are not in it yet. Medium.
 3. Built: a word list for plain words, and a last message that stands alone (the internal-words row and the outcomes row), in `talk.md`. Small.
 4. A declared wait that is not a stall (the declared-wait row). Medium.
