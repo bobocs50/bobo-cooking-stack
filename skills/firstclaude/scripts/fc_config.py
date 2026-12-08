@@ -221,10 +221,17 @@ def snapshot(path, rows):
 
 
 def cross_check(found, key, value):
-    """fresh-at stays below fresh-hard."""
-    at = int(value) if key == "fresh-at" else int(found.get("fresh-at") or KEYS["fresh-at"]["default"])
-    hard = int(value) if key == "fresh-hard" else int(found.get("fresh-hard") or KEYS["fresh-hard"]["default"])
-    if key in ("fresh-at", "fresh-hard") and at >= hard:
+    """fresh-at stays below fresh-hard. A stored row that is no number is a damaged file, exit 4."""
+    if key not in ("fresh-at", "fresh-hard"):
+        return
+    numbers = {}
+    for name in ("fresh-at", "fresh-hard"):
+        stored = value if name == key else (found.get(name) or KEYS[name]["default"])
+        if not str(stored).isdigit():
+            raise ConfigError(EXIT_NO_FILE, "config.md has a damaged %s row, %r, not a whole number; fix it with fc_config.py set %s <n> first" % (name, stored, name))
+        numbers[name] = int(stored)
+    at, hard = numbers["fresh-at"], numbers["fresh-hard"]
+    if at >= hard:
         raise ConfigError(EXIT_BAD_INPUT, "fresh-at (%d) must stay below fresh-hard (%d)" % (at, hard))
 
 

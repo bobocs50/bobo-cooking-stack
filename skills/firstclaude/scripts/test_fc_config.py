@@ -143,6 +143,16 @@ def main():
             if name.endswith(".tmp"):
                 os.remove(os.path.join(os.path.dirname(path), name))
 
+        print("-- a damaged row")
+        saved = text()
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(saved.replace("| mode | local-only |", "| mode | local-only |\r\n| fresh-hard | abc |"))
+        damaged = text()
+        code, data, out, err = run("set", "fresh-at", "50", "--repo", repo)
+        check("set fresh-at beside a damaged fresh-hard row: exit 4, the row named, no traceback, nothing written", code == 4 and "fresh-hard" in data.get("error", "") and "abc" in data.get("error", "") and "Traceback" not in err and text() == damaged, out + err)
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(saved)
+
         print("-- a missing or damaged file")
         code, data, out, _ = run("set", "yolo", "on", "--repo", os.path.join(tmp, "nothing"))
         check("no config.md: exit 4, naming fc_init.py", code == 4 and "fc_init.py" in data.get("error", ""), out)
