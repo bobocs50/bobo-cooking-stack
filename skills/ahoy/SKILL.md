@@ -19,4 +19,4 @@ The decision walk and the file it reads, `.firstclaude/decisions.md`, are in [ah
 
 ## What it never does
 
-An ahoy dispatches nothing, merges nothing and answers no decision for the user. The recap reads only what this session saw, then the History section of `.firstclaude/crew.md`, `.firstclaude/decisions.md` and `.firstclaude/events.log`, in that order ([ahoy.md](../firstclaude/ahoy.md) step 3.2); it does not guess what is true now.
+An ahoy merges nothing and answers no decision for the user. It starts no new work of its own, but it is a user message, so the first mate's crew-busy check runs after the board or the recap ([crew-busy.md](../firstclaude/crew-busy.md)): a Backlog item that is ready goes to an idle crewmate, and the first mate says so in one line. The recap reads only what this session saw, then the History section of `.firstclaude/crew.md`, `.firstclaude/decisions.md` and `.firstclaude/events.log`, in that order ([ahoy.md](../firstclaude/ahoy.md) step 3.2); it does not guess what is true now.

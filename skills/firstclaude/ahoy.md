@@ -17,9 +17,9 @@ A real user message is one the user typed. A crewmate's message, a background co
 
 ## Step 2: The board (first ahoy of a session)
 
-The board is a full picture of now, never a list of changes since some earlier board. Building it changes nothing: no dispatch, no merge, no answer to a decision, no cleanup. The only writes allowed are the `orphaned` state from point 2 (with its History line) and `moot` from step 5.
+The board is a full picture of now, never a list of changes since some earlier board. Building it changes nothing: no merge, no answer to a decision, no cleanup. The only writes allowed are the `orphaned` state from point 2 (with its History line) and `moot` from step 5. An ahoy is a user message, so the crew-busy check runs after the board or the recap ([crew-busy.md](crew-busy.md)): a ready Backlog item goes to an idle crewmate, and you say so in one line per dispatch.
 
-1. Read `.firstclaude/crew.md` (with its Backlog), `.firstclaude/config.md` and `.firstclaude/decisions.md`. A missing file is an empty one. An idle crewmate shown while a Backlog item is ready means the crew-busy check was missed ([crew-busy.md](crew-busy.md)): after the board, run it.
+1. Read `.firstclaude/crew.md` (with its Backlog), `.firstclaude/config.md` and `.firstclaude/decisions.md`. A missing file is an empty one. An idle crewmate shown while a Backlog item is ready means the crew-busy check is due: after the board, run it.
 2. Call `ListAgents`, then judge each crewmate by how it was opened (the Opened column), as in step 8.4 of SKILL.md:
    - Opened is `user`: not listed means gone. Set its open tasks to `orphaned`.
    - Opened is `launched`: run `python <skill>/scripts/fc_launch.py status --slug <slug>` for each of its open tasks. Only `gone` sets the task to `orphaned`. `alive` leaves it as it is, listed or not. `unknown` leaves it as it is and is shown on the board as "state unknown"; if `.firstclaude/pids/<slug>.json` holds an `error` and no `pid`, the launch failed: show "launch failed: <error>" instead.
@@ -56,7 +56,7 @@ Crew: <name> (busy), <name> (idle: <why it has no task>), <name> (not reachable)
    2. The History section of `crew.md`: what was sent, proven, landed, merged, failed, stopped, relaunched, and what the first mate decided itself.
    3. `decisions.md`: what was put to the user, answered, held or closed.
    4. `events.log`, for watcher events only (`report`, `stalled`, `gone`, `never-started`, `pr`). Its times carry seconds (`YYYY-MM-DD HH:MM:SS`). A `pr` line says that GitHub showed a pull request merged or closed; it never says that a task landed or that anything was decided.
-3. Do not call `ListAgents`, `git` or `gh` for the recap. It reports what happened, up to the last thing recorded, and does not guess beyond it.
+3. Do not call `ListAgents`, `git` or `gh` for the recap. It reports what happened, up to the last thing recorded, and does not guess beyond it. The crew-busy check after it (step 2, first paragraph) calls `ListAgents` on its own account.
 4. The starting point in the files. You cannot see the clock time of a user message, so do not compare times with it. Use instead:
    - after away mode: the time you noted from `away.md` before you deleted it (step 1.2);
    - otherwise: every History line, decision row and log line that you did not already report to the user in a visible earlier turn of this session. What you can see yourself having reported is before the boundary; the rest is after it.

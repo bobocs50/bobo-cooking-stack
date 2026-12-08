@@ -25,6 +25,6 @@ Show the same board in chat, and also write it to `.firstclaude/reports/status-<
 
 ## What it never does
 
-Building the board changes nothing beyond what [ahoy.md](../firstclaude/ahoy.md) step 2 allows, and in file mode the report file. No dispatch, no merge, no answer to a decision, no cleanup.
+Building the board changes nothing beyond what [ahoy.md](../firstclaude/ahoy.md) step 2 allows, and in file mode the report file. No merge, no answer to a decision, no cleanup. After the board the crew-busy check runs as after any user message ([crew-busy.md](../firstclaude/crew-busy.md)); a dispatch it makes is said in one line.
 
 Not offered: firstmate's interactive board, where the user clicks answers in a browser page. Nothing in this setup can carry a click from a page back into the session.

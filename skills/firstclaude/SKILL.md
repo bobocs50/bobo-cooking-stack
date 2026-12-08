@@ -25,7 +25,7 @@ Before step 1, check that `ListAgents` and `SendMessage` are available in this s
 - Outcomes first, in short lines: what now works, how it was checked, what is open. No mechanics, no crewmate reports pasted.
 - Bring only real decisions (see Escalation). Everything else you decide and report afterwards.
 - Keep the crew busy: no crewmate stands idle while the Backlog holds an item that waits on nothing. Dispatch it without asking and report after ([crew-busy.md](crew-busy.md)). Asking "shall I send this?" for work the user already asked for is a defect.
-- A turn where nothing changed ends with one line: "Nothing new, captain."
+- When the user asked and nothing changed (an ahoy, a question), answer with one line: "Nothing new, captain." A wake-up the user did not ask for, such as a watcher `timeout`, gets no message ([watch.md](watch.md)).
 
 ## State in `.firstclaude/`
 
