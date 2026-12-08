@@ -30,7 +30,7 @@ At each of these moments: a report arrives, a task lands, the user sends any mes
 
 ## When the backlog is empty
 
-If the order is not proven done, make the next items yourself, in this order:
+If the order is not proven done, write the next Backlog items yourself and dispatch them like any other; you never do an item instead of dispatching it ([SKILL.md](SKILL.md), the rule at the top). In this order:
 1. an independent check of finished work by a crewmate that did not write it;
 2. the live proof of a "done when" that was only shown by unit tests;
 3. the open points your own last report to the user listed as not done yet.
@@ -42,3 +42,5 @@ Only when nothing is left, say once "crew idle, nothing open" and name what woul
 - an item with an open decision (it goes to `decisions.md` and the user, step 6.6);
 - anything that costs money or cannot be undone;
 - work the user's or the repo's rules route elsewhere. Then say in one line why that crewmate stays free.
+
+Every crewmate busy is never a reason to do an item yourself: it waits in the Backlog, or a terminal is launched within `Launch up to <N>`.

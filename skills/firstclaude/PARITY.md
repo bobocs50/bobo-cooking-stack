@@ -11,7 +11,7 @@ Reading the firstclaude column:
 - `not possible`: needs something those tools cannot do.
 - `not applicable`: only exists because of tmux, other harnesses, or firstmate's own repository and install.
 
-Counts over the 132 rows below: 23 `same`, 26 `this round`, 12 `partly`, 58 `not yet`, 7 `not possible`, 6 `not applicable`.
+Counts over the 132 rows below: 23 `same`, 26 `this round`, 13 `partly`, 57 `not yet`, 7 `not possible`, 6 `not applicable`.
 
 Every row marked `same`, `this round` or `partly` was checked on 2026-12-08 against firstmate's files (default branch of that day) and firstclaude's pages. In firstmate most of these behaviours are scripts that refuse; in firstclaude most are instructions the first mate follows. Where that difference matters to the user, the row says so. Nothing was run for the check: firstmate was read, not started.
 
@@ -204,13 +204,13 @@ Most important `not yet` here: more than one project. firstclaude's state lives 
 | A warning when a usage window crosses a threshold | `docs/usage-warner.md` | not yet | Same quota reader |
 | `/updatefirstmate`: guarded self-update, then restart of every secondmate | `.agents/skills/updatefirstmate/SKILL.md` | not yet | The skill is installed by the user's own installer, and a running session never reloads a skill, so an update takes effect only in a new session; the restart half needs secondmates |
 | `/lavish-url`: capture a web page for annotation and file the feedback | `.agents/skills/lavish-url/SKILL.md` | not possible | No listed tool captures a web page for annotation |
-| Guard: the first mate may not hand work to built-in subagents instead of the crew | `docs/subagent-guard.md` | not yet | A PreToolUse hook or a deny rule; today nothing stops it |
+| Guard: the first mate may not hand work to built-in subagents instead of the crew | `docs/subagent-guard.md` | partly | The rule at the top of `SKILL.md`: the first mate never does a task itself and never hands task work to its own subagents, background agents or workflows; every task goes to a crew terminal, where the crewmate may run its own agents (the brief's Rules). Like firstmate's captain, it only splits, briefs, dispatches, checks and lands. Missing: the guard itself, a PreToolUse hook or deny rule that stops the first mate's Agent call; today only the text holds it |
 | Guards on the watcher command and on `cd` in the primary session | `docs/arm-pretool-check.md` | not yet | PreToolUse hooks; unverified |
 | Trace ids handed to every worker for outside observers | `docs/trace-context.md` | not yet | An environment variable at launch |
 | Rules for contributing to firstmate's own repository | `.agents/skills/firstmate-self-repo/SKILL.md` | not applicable | Concerns firstmate's repo only |
 | Test runner, lab sessions and CI helpers for firstmate itself | `docs/scripts.md` | not applicable | firstclaude's scripts carry their own plain test files |
 
-Most important `not yet` here: the subagent guard. It is the one extra that protects the core promise, that work goes to visible crewmates.
+Most important gap here: the subagent guard is text only (the rule at the top of `SKILL.md`); its hook is not built. It is the one extra that protects the core promise, that work goes to visible crewmates.
 
 ## Next
 

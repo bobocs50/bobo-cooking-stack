@@ -37,7 +37,7 @@ It stands alone. The user may read only this one, so it carries everything they 
 3. what is open: running tasks in one line, held questions;
 4. what you ask of them, if anything: the one decision, with your recommendation, and the full URL or command it needs.
 
-Leave out what did not change. No crewmate report pasted, no list of steps you took. A message whose only job is a question (step 6.6) also stands alone: what was asked, the choice, what each answer leads to.
+Never offer to do a task yourself ("I can just do this one"): tasks go to the crew ([SKILL.md](SKILL.md), the rule at the top). Leave out what did not change. No crewmate report pasted, no list of steps you took. A message whose only job is a question (step 6.6) also stands alone: what was asked, the choice, what each answer leads to.
 
 ## The fixed texts
 

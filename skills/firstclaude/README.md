@@ -6,7 +6,7 @@
 
 **One session, a whole crew.**
 
-You talk to one Claude Code session, the first mate. It hands tasks to other terminals, ones you have open or ones it opens itself, checks what comes back and reports.
+You talk to one Claude Code session, the first mate. It hands tasks to other terminals, ones you have open or ones it opens itself, checks what comes back and reports. It never does a task itself, small or not, and never hands one to its own hidden agents: the work happens in the crew's terminals, where each crewmate may run its own agents in parallel.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../../LICENSE) [![Claude Code skill](https://img.shields.io/badge/Claude%20Code-skill-orange.svg)](SKILL.md)
 
@@ -78,7 +78,7 @@ Everything lives in `.firstclaude/` in your repo root, so a restarted first mate
 
 ## Compared with firstmate
 
-firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 132 rows, 49 match firstmate here (23 as before, 26 built in this round), 12 are partly there, 58 are not built yet, 7 cannot be built with these tools and 6 do not apply here. Its last section lists what to build next.
+firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 132 rows, 49 match firstmate here (23 as before, 26 built in this round), 13 are partly there, 57 are not built yet, 7 cannot be built with these tools and 6 do not apply here. Its last section lists what to build next.
 
 ## Limits
 
