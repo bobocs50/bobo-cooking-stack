@@ -226,21 +226,23 @@ def case_report_file():
 def case_stalled():
     print("\n[stalled] working task, nothing changes; quiet time survives restarts")
     repo = make_repo([("alpha", "ship", "working", True)])
-    code, data, _ = run(repo, "--stall", "0.03")
+    # The stall limit (6 s) must be well above one watcher start (about 1.5 s here),
+    # or a restart lands after a full limit and re-fires legitimately.
+    code, data, _ = run(repo, "--stall", "0.1")
     ev = data.get("evidence", {}).get("alpha", {})
     check("exit 11, event stalled, repeat 1", code == 11 and data.get("event") == "stalled" and ev.get("repeat") == 1, (code, data))
-    check("minutes_quiet >= the stall limit", ev.get("minutes_quiet", 0) >= 0.03, ev)
-    code, data, _ = run(repo, "--stall", "0.03", "--max-minutes", "0.01")
+    check("minutes_quiet >= the stall limit", ev.get("minutes_quiet", 0) >= 0.1, ev)
+    code, data, _ = run(repo, "--stall", "0.1", "--max-minutes", "0.01")
     check("restart: stalled not re-fired at once (timeout 15)", code == 15, (code, data))
-    code, data, _ = run(repo, "--stall", "0.03")
+    code, data, _ = run(repo, "--stall", "0.1")
     ev2 = data.get("evidence", {}).get("alpha", {})
     check("still quiet a full limit later: stalled again with repeat 2", code == 11 and ev2.get("repeat") == 2, (code, data))
-    check("quiet time kept counting across the restarts", ev2.get("minutes_quiet", 0) >= 0.06, ev2)
+    check("quiet time kept counting across the restarts", ev2.get("minutes_quiet", 0) >= 0.2, ev2)
     with open(os.path.join(wt(repo, "alpha"), "new.txt"), "w") as fh:
         fh.write("x\n")
-    code, data, _ = run(repo, "--stall", "0.05", "--max-minutes", "0.02")
+    code, data, _ = run(repo, "--stall", "0.15", "--max-minutes", "0.02")
     check("an edited file resets the quiet clock (timeout, not stalled)", code == 15, (code, data))
-    code, data, _ = run(repo, "--stall", "0.03")
+    code, data, _ = run(repo, "--stall", "0.1")
     ev3 = data.get("evidence", {}).get("alpha", {})
     check("after a change the count starts again at repeat 1, dirty_files 1", code == 11 and ev3.get("repeat") == 1 and ev3.get("dirty_files") == 1, (code, data))
 

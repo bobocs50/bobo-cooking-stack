@@ -72,6 +72,7 @@ def test_commands():
     print("-- the claude command")
     prompt = fc.build_prompt("/b/t1.md", "/w")
     check("prompt names the brief and the worktree", "/b/t1.md" in prompt and "/w" in prompt)
+    check("prompt keeps the crewmate in the worktree except the brief's one report file", "Work only in this worktree: /w, except the one report file your brief names." in prompt, prompt)
     check("prompt has no shell-special characters", not any(c in prompt for c in '`"&%|<>^'))
     again = fc.build_prompt("/b/t1.md", "/w", relaunch=True)
     check("relaunch prompt adds git log and git status first", "git log" in again and "git status" in again and again.startswith(prompt))

@@ -259,7 +259,8 @@ def build_prompt(brief, worktree, relaunch=False):
     """The crewmate's first prompt. Plain words only: it travels through a command line."""
     text = (
         "You are a crewmate in a firstclaude crew. Read the brief at %s and follow it. "
-        "Work only in this worktree: %s. When you have read the brief, send the word "
+        "Work only in this worktree: %s, except the one report file your brief names. "
+        "When you have read the brief, send the word "
         "started to the first mate named in it." % (brief, worktree)
     )
     if relaunch:
