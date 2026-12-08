@@ -676,21 +676,25 @@ def case_pid_record():
 
 def case_report_refire():
     print("\n[report] a rewritten report file fires again; an unchanged one does not")
+    # Every run sits on an explicit clock placed from one base time, and no sample lands
+    # on a settle boundary (the watcher rounds the mtime to 3 decimals, so a sample at
+    # exactly mtime + settle flips either way): the result never depends on how many
+    # real seconds pass between the runs or on that rounding.
     repo = make_repo([("gamma", "scout", "working", False)])
     path = fc(repo, "reports", "gamma.md")
     with open(path, "w") as fh:
         fh.write("# first\n")
-    code, data, _ = run(repo, "--max-minutes", "0.5")
+    base = time.time()
+    code, data, _ = run(repo, "--max-minutes", "0.5", clock=base + 100)
     check("first report file fires report", code == 10, (code, data))
-    code, data, _ = run(repo, "--max-minutes", "0.02")
+    code, data, _ = run(repo, "--max-minutes", "0.02", clock=base + 200)
     check("same file, same mtime: not re-fired (timeout)", code == 15, (code, data))
     with open(path, "w") as fh:
         fh.write("# second, after a fix\n")
-    later = time.time() + 5
-    os.utime(path, (later, later))
-    code, data, _ = run(repo, "--max-minutes", "0.02")
-    check("a report file changed under 2 s ago is still being written: not fired yet (timeout)", code == 15, (code, data))
-    code, data, _ = run(repo, "--max-minutes", "0.5")
+    os.utime(path, (base + 300, base + 300))
+    code, data, _ = run(repo, "--max-minutes", "0.02", clock=base + 295)
+    check("a report file changed under the settle time ago is still being written: not fired yet (timeout)", code == 15, (code, data))
+    code, data, _ = run(repo, "--max-minutes", "0.5", clock=base + 400)
     ev = data.get("evidence", {}).get("gamma", {})
     check("rewritten report (new mtime) fires report again", code == 10 and ev.get("report_file") == ".firstclaude/reports/gamma.md", (code, data))
 
