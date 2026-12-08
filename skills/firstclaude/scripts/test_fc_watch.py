@@ -18,6 +18,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WATCH = os.path.join(HERE, "fc_watch.py")
+WAIT = os.path.join(HERE, "fc_wait.py")
 FAILS = []
 ROOTS = []
 
@@ -355,6 +356,78 @@ def case_wait_cap():
         check("wait-cap %r in config.md: the default 60 applies" % value, fc_watch.wait_cap_minutes(fc(repo)) == 60.0)
     write_config(repo, ("Wait-Cap", "`90`"))
     check("the key is read case ignored, backticks stripped", fc_watch.wait_cap_minutes(fc(repo)) == 90.0)
+
+
+def wait_cmd(*args, cwd=None):
+    """Run fc_wait.py; return (exit code, its one JSON line as a dict)."""
+    out = subprocess.run([sys.executable, WAIT] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd)
+    lines = [ln for ln in out.stdout.decode("utf-8", "replace").splitlines() if ln.strip()]
+    try:
+        data = json.loads(lines[-1]) if len(lines) == 1 else {"event": "NOT-ONE-LINE", "raw": lines}
+    except ValueError:
+        data = {"event": "NOT-JSON", "raw": lines}
+    return out.returncode, data
+
+
+def case_wait_script():
+    print("")
+    print("[wait] fc_wait.py declares, lists and clears a wait; nobody writes the JSON by hand")
+    stamp = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+    t0 = time.time()
+    repo = make_repo([("alpha", "ship", "working", True), ("beta", "ship", "working", True)])
+    run(repo, "--max-minutes", "0.02", clock=t0)
+    code, data = wait_cmd("declare", "--repo", repo, "--slug", "alpha", "--minutes", "40", "--reason", "full   test run\n(about 35 min)", "--now", repr(t0))
+    check("declare: exit 0, one JSON line with slug, minutes, end and the row's state", code == 0 and data.get("event") == "wait" and data.get("slug") == "alpha" and data.get("minutes") == 40 and data.get("capped") is False and data.get("until") == stamp(t0 + 2400) and data.get("state") == "working", (code, data))
+    check("the reason is kept as one line", data.get("reason") == "full test run (about 35 min)", data)
+    check("the wait file is .firstclaude/waits/alpha.json, and nothing else was written there", os.listdir(fc(repo, "waits")) == ["alpha.json"], os.listdir(fc(repo, "waits")))
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "10", "--stall", "15", clock=t0 + 20 * 60)
+    check("the watcher holds off stalled for alpha, and beta without a wait stalls as before", code == 11 and data.get("slugs") == ["beta"], (code, data))
+
+    code, data = wait_cmd("status", "--repo", repo, "--now", repr(t0 + 600))
+    waits = data.get("waits") or [{}]
+    check("status: the running wait with its reason, end and minutes left", code == 0 and data.get("event") == "waits" and len(waits) == 1 and waits[0].get("slug") == "alpha" and waits[0].get("running") is True and waits[0].get("minutes_left") == 30 and waits[0].get("until") == stamp(t0 + 2400) and data.get("cap_minutes") == 60, (code, data))
+    code, data = wait_cmd("status", "--repo", repo, "--now", repr(t0 + 3000))
+    waits = data.get("waits") or [{}]
+    check("status after its end: still listed, not running, 0 minutes left", code == 0 and waits[0].get("running") is False and waits[0].get("minutes_left") == 0, (code, data))
+    with open(fc(repo, "waits", "beta.json"), "w") as fh:
+        fh.write("{not json")
+    code, data = wait_cmd("status", "--repo", repo, "--now", repr(t0 + 600))
+    check("status names a broken wait file under broken and does not fail", code == 0 and data.get("broken") == ["beta"] and len(data.get("waits", [])) == 1, (code, data))
+    code, data = wait_cmd("status", "--repo", repo, "--slug", "beta", "--now", repr(t0 + 600))
+    check("status --slug shows only that task", code == 0 and data.get("waits") == [] and data.get("broken") == ["beta"], (code, data))
+
+    code, data = wait_cmd("declare", "--repo", repo, "--slug", "beta", "--minutes", "300", "--reason", "download", "--now", repr(t0))
+    check("declare over a broken file replaces it; 300 minutes are cut to the cap of 60 and the answer says so", code == 0 and data.get("capped") is True and data.get("minutes") == 60 and data.get("asked_minutes") == 300 and data.get("until") == stamp(t0 + 3600), (code, data))
+    write_config(repo, ("wait-cap", "20"))
+    code, data = wait_cmd("declare", "--repo", repo, "--slug", "beta", "--minutes", "45", "--reason", "download", "--now", repr(t0))
+    check("with wait-cap 20 in config.md, 45 minutes are cut to 20", code == 0 and data.get("capped") is True and data.get("minutes") == 20 and data.get("cap_minutes") == 20, (code, data))
+
+    code, data = wait_cmd("clear", "--repo", repo, "--slug", "alpha")
+    check("clear: exit 0, the file is gone", code == 0 and data.get("event") == "wait-cleared" and data.get("existed") is True and not os.path.exists(fc(repo, "waits", "alpha.json")), (code, data))
+    code, data = wait_cmd("clear", "--repo", repo, "--slug", "alpha")
+    check("clear without a wait: exit 0, existed false", code == 0 and data.get("existed") is False, (code, data))
+    code, data = wait_cmd("status", "--repo", repo, "--slug", "alpha")
+    check("a cleared wait is no longer listed", code == 0 and data.get("waits") == [] and data.get("broken") == [], (code, data))
+
+    code, data = wait_cmd("declare", "--slug", "alpha", "--minutes", "5", "--reason", "build", cwd=wt(repo, "alpha"))
+    check("without --repo, from inside the task's worktree, the main checkout is found", code == 0 and os.path.isfile(fc(repo, "waits", "alpha.json")) and os.path.normcase(os.path.realpath(data.get("repo", ""))) == os.path.normcase(os.path.realpath(repo)), (code, data))
+    check("and nothing was written into the worktree", not os.path.exists(os.path.join(wt(repo, "alpha"), ".firstclaude")))
+
+    code, data = wait_cmd("declare", "--repo", repo, "--slug", "nobody", "--minutes", "5", "--reason", "build")
+    check("a slug without a row in crew.md: exit 4, error, no file", code == 4 and data.get("event") == "error" and not os.path.exists(fc(repo, "waits", "nobody.json")), (code, data))
+    code, data = wait_cmd("declare", "--repo", repo, "--slug", "../alpha", "--minutes", "5", "--reason", "build")
+    check("a slug that is a path: exit 2", code == 2 and data.get("event") == "error", (code, data))
+    for minutes in ("0", "-3", "nan"):
+        code, data = wait_cmd("declare", "--repo", repo, "--slug", "alpha", "--minutes", minutes, "--reason", "build")
+        check("--minutes %s: exit 2" % minutes, code == 2 and data.get("event") == "error", (code, data))
+    code, data = wait_cmd("declare", "--repo", repo, "--slug", "alpha", "--minutes", "5", "--reason", "  ")
+    check("an empty reason: exit 2", code == 2 and data.get("event") == "error", (code, data))
+    empty = tempfile.mkdtemp(prefix="fcwatch-nowait-")
+    ROOTS.append(empty)
+    code, data = wait_cmd("status", "--repo", empty)
+    check("a folder without .firstclaude/crew.md: exit 4", code == 4 and data.get("event") == "error", (code, data))
+    out = subprocess.run([sys.executable, WAIT, "--help"], stdout=subprocess.PIPE)
+    check("--help works and names the three commands", out.returncode == 0 and all(w in out.stdout for w in (b"declare", b"clear", b"status")))
 
 
 def case_wait_broken():
@@ -795,6 +868,7 @@ def main():
         case_stalled()
         case_wait()
         case_wait_cap()
+        case_wait_script()
         case_wait_broken()
         case_old_report()
         case_never_started()
