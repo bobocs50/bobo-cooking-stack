@@ -103,7 +103,8 @@ MOVES = {
 }
 POINTER_STATES = ("landed", "dropped", "taken back")
 SAFE_SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
-TIME = re.compile(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}")
+# ASCII digits only: \d also matches Arabic-Indic digits (fixes-review #9).
+TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}")
 # Every pattern check is a fullmatch: re.match with $ also passes a value ending in a
 # line break, which then splits the row (review 2, findings 1 and 2).
 SECTIONS = ("tasks", "backlog", "history")

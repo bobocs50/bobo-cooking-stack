@@ -50,6 +50,8 @@ import fc_text  # type: ignore[import-not-found]  # noqa: E402
 
 # Checked with fullmatch: a trailing line break no longer passes (review 2).
 SAFE_NAME = re.compile(r"[A-Za-z0-9._-]{1,80}")
+# ASCII digits only: strptime also takes Arabic-Indic digits (fixes-review #9).
+FILL_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}")
 # A record this far ahead of the clock is not trusted (review 2, finding 23).
 FUTURE_TOLERANCE_MIN = 5.0
 HELD_STATES = ("sent", "working", "orphaned")
@@ -78,6 +80,8 @@ def read_fill(name, max_age):
             raise ValueError("used_percentage is not a number")
         if not math.isfinite(used) or not 0 <= used <= 100:
             raise ValueError("used_percentage %r is not a percentage" % used)
+        if not fc_text.whole(FILL_TIME, str(record["time"])[:19]):
+            raise ValueError("time %r is not YYYY-MM-DDTHH:MM:SS in ASCII digits" % record["time"])
         when = datetime.datetime.strptime(str(record["time"])[:19], "%Y-%m-%dT%H:%M:%S")
     except Exception as error:
         return None, None, "fill record for %s cannot be read: %s" % (name, str(error)[:80])
@@ -107,6 +111,8 @@ def read_record(name):
     try:
         with open(path, "rb") as handle:
             record = json.loads(fc_text.decode(handle.read(), path))
+        if not fc_text.whole(FILL_TIME, str(record["time"])[:19]):
+            return None
         when = time.mktime(time.strptime(str(record["time"])[:19], "%Y-%m-%dT%H:%M:%S"))
     except Exception:
         return None
@@ -207,7 +213,7 @@ def launch_cap(path=None):
         if stripped.startswith("#"):
             section = stripped.lstrip("#").strip().lower()
             continue
-        found = re.match(r"^Launch up to\s+(\d+)\s*$", stripped, re.IGNORECASE)
+        found = re.match(r"^Launch up to\s+([0-9]+)\s*$", stripped, re.IGNORECASE)
         if found and section == "crew":
             return int(found.group(1))
     return 0
@@ -331,6 +337,12 @@ def fill_cells(name, max_age):
 
 
 def main():
+    # UTF-8 whatever the console code page: a reason quoting a name or a time outside
+    # cp1252 crashed the print (fixes-review #9).
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
     parser = argparse.ArgumentParser(description="A crewmate's context fill and whether it is free, from its records.",
                                      epilog="Which Crew table is read and the exit codes: see the top of this file.")
     parser.add_argument("--name", help="the crewmate's session name: print its fill")

@@ -57,6 +57,9 @@ SOURCES = (None, "startup", "resume", "clear", "compact", "fork")
 FORK_LINE = "This session is a fork of another one: if that one is still open, only one of the two can be the first mate."
 FIRST_MATE = re.compile(r"^First mate:\s*([A-Za-z0-9._-]{1,80})(?:\s|$)", re.IGNORECASE)
 CLOSED = ("landed", "dropped")
+# ASCII digits only: Python's strptime, int and float also take Arabic-Indic and other
+# Unicode digits (fixes-review #9).
+STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}")
 # Characters some viewers break a line at: printed as a space so a cell stays one line.
 SEPARATORS = "\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
 CONFIG_DEFAULTS = {"fresh-at": 60, "fresh-hard": 85}
@@ -212,15 +215,17 @@ def config_values(fc_dir):
     text = read_text(os.path.join(fc_dir, "config.md")) or ""
     for line in lines_of(text):
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) >= 2 and cells[0].lower() in values and cells[1].isdigit():
+        if len(cells) >= 2 and cells[0].lower() in values and fc_text.whole(r"[0-9]+", cells[1]):
             values[cells[0].lower()] = int(cells[1])
     return values
 
 
 def age(cell, now):
+    if not isinstance(cell, str) or not fc_text.whole(STAMP_RE, cell.strip()[:16]):
+        return "age unknown"
     try:
         when = datetime.datetime.strptime(cell.strip()[:16], "%Y-%m-%d %H:%M")
-    except (ValueError, AttributeError):
+    except ValueError:
         return "age unknown"
     minutes = max(0, int((now - when).total_seconds() // 60))
     if minutes < 120:

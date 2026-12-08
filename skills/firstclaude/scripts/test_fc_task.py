@@ -262,6 +262,10 @@ def main():
         check("review 2 #2: a --time ending in a line break is refused with exit 2, file unchanged",
               code == 2 and read(crew_path(r2)) == before, data)
 
+        code, data = run(r2, "add", "--slug", "udig", "--kind", "scout", "--crewmate", "api", "--time", "\u0662\u0660\u0662\u0666-12-08 11:00", no_time=True)
+        check("fixes-review #9: a --time in Arabic-Indic digits is refused with exit 2, file unchanged",
+              code == 2 and read(crew_path(r2)) == before, ascii(data))
+
         ff = repo_with(tmp, "r2-ff", FULL.replace("| reported | 2026-12-07 09:00 | |\n", "| reported | 2026-12-07 09:00 | |\x0c\n| two | ship | api | - | - | sent | 2026-12-07 09:00 | |\n"))
         before = read(crew_path(ff))
         code, data = run(ff, "add", "--slug", "two", "--kind", "ship", "--crewmate", "api")

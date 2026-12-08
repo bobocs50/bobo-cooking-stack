@@ -323,10 +323,9 @@ def wait_cap_minutes(fc_dir):
         cells = split_row(line)
         if len(cells) < 2 or cells[0].lower() != "wait-cap":
             continue
-        try:
-            value = float(cells[1])
-        except ValueError:
+        if not fc_text.whole(ASCII_NUMBER, cells[1]):
             return WAIT_CAP_MIN
+        value = float(cells[1])
         return value if math.isfinite(value) and value > 0 else WAIT_CAP_MIN
     return WAIT_CAP_MIN
 
@@ -393,9 +392,17 @@ def report_ends_wait(repo, sample, evidence):
     return bool(made) and max(made) >= wait["declared"]
 
 
+# ASCII digits only: Python's strptime, int and float also take Arabic-Indic and other
+# Unicode digits (fixes-review #9).
+STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}")
+ASCII_NUMBER = re.compile(r"[0-9]+(?:\.[0-9]+)?")
+
+
 def row_since(row):
     """The row's last state change from its Since (or Time) cell, local YYYY-MM-DD HH:MM, or None."""
     cell = (row.get("since") or row.get("time") or "").strip()
+    if not fc_text.whole(STAMP_RE, cell):
+        return None
     try:
         return time.mktime(time.strptime(cell, "%Y-%m-%d %H:%M"))
     except (ValueError, OverflowError):
@@ -811,8 +818,11 @@ def append_event(fc_dir, record):
 
 def lock_interval(data):
     """The interval a lock record names, or None when it is no positive finite number."""
+    raw = data.get("interval") or 30
+    if isinstance(raw, str) and not fc_text.whole(ASCII_NUMBER, raw):
+        return None
     try:
-        value = float(data.get("interval") or 30)
+        value = float(raw)
     except (TypeError, ValueError, OverflowError):
         return None
     return value if math.isfinite(value) and value > 0 else None

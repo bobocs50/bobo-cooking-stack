@@ -303,6 +303,14 @@ def main():
             else:
                 os.environ["CLAUDE_CONFIG_DIR"] = saved
 
+        # fixes-review #9: ASCII digits only; a Unicode digit in config.md or a Time cell is no number
+        sup = cp_repo("sup", "Merge?")
+        write(os.path.join(sup, ".firstclaude", "config.md"), "| Setting | Value |\n|---|---|\n| fresh-at | \u00b2 |\n")
+        code, out = run_raw(cfg2, sup)
+        check("a fresh-at of a superscript two: the digest still comes, with the default", code == 0 and out.startswith("firstclaude digest"), ascii(out[:120]))
+        import fc_digest as digest_module
+        check("a Time cell in Arabic-Indic digits has no age", digest_module.age("\u0662\u0660\u0662\u0666-12-08 11:00", datetime.datetime.now()) == "age unknown")
+
         for stdin, label in (("", "empty stdin"), ("{oops", "damaged stdin"), ("[1, 2]", "stdin not an object")):
             code, out, err = run(config, home, stdin)
             check(label + ": nothing, exit 0", code == 0 and out == "" and "Traceback" not in err, out + err)

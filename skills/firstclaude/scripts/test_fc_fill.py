@@ -150,6 +150,17 @@ def main():
         code, out, _ = run(config, "--free", "crew-c", "--repo", u16)
         check("encoding: --free with an unreadable crew.md cannot tell (5), never free", code == 5, (code, out))
 
+        sys.path.insert(0, HERE)
+        import fc_fill as fill_module
+        arabic = os.path.join(root, "arabic-crew.md")
+        with open(arabic, "w", encoding="utf-8") as handle:
+            handle.write(CREW.replace("Launch up to 0", "Launch up to \u0662"))
+        check("fixes-review #9: a Launch line in Arabic-Indic digits is no cap (0)", fill_module.launch_cap(arabic) == 0, fill_module.launch_cap(arabic))
+        arabic_now = stamp(0).translate(dict((ord(str(n)), chr(0x0660 + n)) for n in range(10)))
+        put(config, "crew-u", 12, raw='{"name": "crew-u", "used_percentage": 12, "time": "%s"}' % arabic_now)
+        code, out, _ = run(config, "--name", "crew-u")
+        check("fixes-review #9: a fill record dated in Arabic-Indic digits cannot be read (3)", code == 3, (code, out))
+
         home = os.path.join(root, "home")
         put(os.path.join(home, ".claude"), "crew-h", 41, minutes_ago=0)
         code, out, _ = run(config, "--name", "crew-h", home=home)

@@ -1114,6 +1114,21 @@ def run_env(repo, env, clock, *extra):
     return finish(start(repo, "--interval", "15", "--test-clock", repr(clock), *extra, env=env))
 
 
+def case_ascii_digits():
+    print("\n[digits] ASCII digits only in a Time cell, the wait-cap and the lock interval (fixes-review #9)")
+    sys.path.insert(0, HERE)
+    import fc_watch
+
+    check("a Time cell in Arabic-Indic digits has no Since", fc_watch.row_since({"time": "\u0662\u0660\u0662\u0666-12-08 11:00"}) is None)
+    check("a Time cell in ASCII digits still has one", fc_watch.row_since({"time": "2026-12-08 11:00"}) is not None)
+    folder = tempfile.mkdtemp(prefix="fcwatch-digits-")
+    ROOTS.append(folder)
+    with open(os.path.join(folder, "config.md"), "w", encoding="utf-8") as fh:
+        fh.write("| Setting | Value |\n|---|---|\n| wait-cap | \u0663\u0660 |\n")
+    check("a wait-cap in Arabic-Indic digits is the default", fc_watch.wait_cap_minutes(folder) == fc_watch.WAIT_CAP_MIN, fc_watch.wait_cap_minutes(folder))
+    check("a lock interval in Arabic-Indic digits is damaged", fc_watch.lock_interval({"interval": "\u0663\u0660"}) is None)
+
+
 def case_signs_of_life():
     print("\n[signs of life] a crewmate the user opened: no pid record, signs from fill, commits, files, report")
     later = time.time() + 3 * 3600
@@ -1283,6 +1298,7 @@ def main():
         case_guard()
         case_review2()
         case_signs_of_life()
+        case_ascii_digits()
     finally:
         cleanup()
     print("\n%d failed, %.0f s" % (len(FAILS), time.time() - started))
