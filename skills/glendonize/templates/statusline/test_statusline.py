@@ -167,6 +167,23 @@ def main():
         res = run(json.dumps({"context_window": {"used_percentage": 73, "total_input_tokens": float("nan"), "context_window_size": 1000000}}).replace("NaN", "NaN"), home)
         expect(res.returncode == 0 and res.stdout.endswith("| ctx 73%"), "NaN tokens: plain (got %r)" % res.stdout)
 
+
+        # stdin is UTF-8 whatever the console code page (fixes-review #7): name, folder and branch present
+        if shutil.which("git"):
+            for folder in ("Jürgen repo", "Łukasz repo"):
+                path = os.path.join(tmp, folder)
+                os.makedirs(path)
+                subprocess.run(["git", "init", "-q", "-b", "topic", path], capture_output=True)
+                subprocess.run(["git", "-C", path, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], capture_output=True)
+                plain = dict(os.environ, HOME=home, USERPROFILE=home)
+                for key in ("PYTHONUTF8", "PYTHONIOENCODING", "CLAUDE_CONFIG_DIR"):
+                    plain.pop(key, None)
+                data = json.dumps({"session_id": "id-api", "cwd": path, "model": {"display_name": "Model X"},
+                                   "context_window": {"used_percentage": 73, "total_input_tokens": 219000, "context_window_size": 1000000}}, ensure_ascii=False)
+                res = subprocess.run([sys.executable, SCRIPT], input=data.encode("utf-8"), env=plain, capture_output=True)
+                out = res.stdout.decode("utf-8", "replace")
+                expect(out == "api | Model X | %s | topic | ctx 73%% · 219k of ~300k" % folder, "a folder %s: name, folder and branch in UTF-8 (got %s)" % (ascii(folder), ascii(out)))
+
         res = status(home, session_id="id-api", cwd=os.path.join(tmp, "gone", "away"))
         expect(res.returncode == 0 and res.stdout == "api | Model X | away | ctx 12%", "a folder that does not exist: no branch, no error")
 

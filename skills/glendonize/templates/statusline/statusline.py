@@ -43,7 +43,7 @@ import sys
 import tempfile
 
 NEAR_FULL = 90
-SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+SAFE_NAME = re.compile(r"[A-Za-z0-9._-]{1,80}")
 
 
 def config_dir():
@@ -176,7 +176,7 @@ def used_percentage(data):
 def record_fill(data, name):
     """Write <config dir>/firstclaude/fill/<name>.json for the first mate; silent on any failure."""
     used = used_percentage(data)
-    if used is None or not SAFE_NAME.match(name or ""):
+    if used is None or not SAFE_NAME.fullmatch(name or ""):
         return
     now = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
     folder = os.path.join(config_dir(), "firstclaude", "fill")
@@ -227,7 +227,9 @@ def line(data, name=None):
 
 def main():
     try:
-        data = json.load(sys.stdin)
+        # Bytes, not the console code page: a folder such as Jürgen otherwise arrives
+        # garbled and its branch is lost (fixes-review #7).
+        data = json.loads(sys.stdin.buffer.read().decode("utf-8-sig"))
     except Exception:
         data = {}
     name = ""
