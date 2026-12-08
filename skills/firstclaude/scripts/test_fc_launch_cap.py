@@ -130,7 +130,7 @@ def main():
         check("the line says how many are alive and which", "1 launched crewmate alive (fc-a (a))" in message and "Launch up to 1" in message and fc.read_record(state_b, "b") is None, message)
         refused("--allow-once does not pass a cap that is set", lambda: fc.spawn(state_b, "b", wt_b, brief_b, allow_once=True, **options))
         again = fc.relaunch(state, "a", platform="linux", which=options["which"], env=options["env"], opener=headless)
-        check("a relaunch of fc-a at the cap: its own slug does not count", again["launched"] is True and again["cap"]["alive"] == 0, json.dumps(again)[:200])
+        check("a relaunch of fc-a at the cap: its own slug does not count", again["launched"] is True and again["cap"] == {"replaces": "a"}, json.dumps(again)[:200])
         rows = crew_rows(global_crew)
         check("the relaunch keeps one Crew row for fc-a", list(rows).count("fc-a") == 1 and rows["fc-a"]["opened"] == "launched", str(rows))
         fc.stop(state, "a")
@@ -151,6 +151,34 @@ def main():
         state_s, wt_d, brief_d = task(solo, "d")
         message = refused("a second launch there: exit 9 by its own Launch up to 1", lambda: fc.spawn(state_s, "d", wt_d, brief_d, **options))
         check("the refusal names fc-c and the repo's crew file", "fc-c (c)" in message and solo_crew in message, message)
+
+        print("-- relaunch: every refusal comes before the stop, and it replaces a session the cap already allowed")
+        state_s = os.path.join(solo, ".firstclaude")
+        code, _, out = run("fc_crew.py", "set-cap", "0", "--repo", solo)
+        live = fc.status(state_s, "c")
+        try:
+            fc.relaunch(state_s, "c", platform="linux", which=lambda name: None, env={}, opener=headless)
+            got = None
+        except fc.LaunchError as error:
+            got = error.code
+        after = fc.status(state_s, "c")
+        check("a relaunch with no terminal is refused (exit 3) and the live session still runs, same pid", got == fc.EXIT_NO_TERMINAL and after["state"] == "alive" and after["pid"] == live["pid"], "exit %s, %s" % (got, after))
+        os.rename(brief_c, brief_c + ".away")
+        try:
+            fc.relaunch(state_s, "c", **{k: v for k, v in options.items() if k != "command"})
+            got = None
+        except fc.LaunchError as error:
+            got = error.code
+        os.rename(brief_c + ".away", brief_c)
+        after = fc.status(state_s, "c")
+        check("a relaunch whose brief is gone is refused (exit 2) and the session still runs", got == fc.EXIT_BAD_INPUT and after["state"] == "alive" and after["pid"] == live["pid"], "exit %s, %s" % (got, after))
+        again = fc.relaunch(state_s, "c", platform="linux", which=options["which"], env=options["env"], opener=headless)
+        check("with Launch up to 0, a relaunch of a launched crewmate is not refused: it replaces its own session", again["launched"] is True and again["stopped_first"] is True and again["cap"].get("replaces") == "c", json.dumps(again)[:300])
+        fc.stop(state_s, "c")
+        again = fc.relaunch(state_s, "c", platform="linux", which=options["which"], env=options["env"], opener=headless)
+        check("a dead launched crewmate is relaunched at Launch up to 0 too (the pages' one relaunch without asking)", again["launched"] is True and fc.status(state_s, "c")["state"] == "alive", json.dumps(again)[:300])
+        refused("a spawn of a new slug there is still refused at Launch up to 0", lambda: fc.spawn(state_s, "d", wt_d, brief_d, **options))
+        run("fc_crew.py", "set-cap", "1", "--repo", solo)
 
         print("-- a state dir that is no .firstclaude folder")
         odd = os.path.join(tmp, "odd-state")

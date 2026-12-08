@@ -21,16 +21,22 @@ stop --clear-pointer, passed at the task's end, removes it. The repo is the
 folder that holds the state dir, so no pointer is written for a state dir that
 is not named .firstclaude.
 
-spawn and relaunch keep to "Launch up to <N>" of the crew file that applies:
+spawn keeps to "Launch up to <N>" of the crew file that applies:
 the repo's own crew.md when it holds a Crew table (fc_init.py --crew local),
 else the global <config dir>/firstclaude/crew.md (fc_crew.py set-cap). They
 count the launched crewmates alive now from the pid records, pids/*.json: with
 the repo's own cap in this state dir alone, with the global cap in this state
 dir and in the .firstclaude/ of every registered project. The task's own slug
-is not counted, so a relaunch replaces its session. N of them alive already is
-a refusal, exit 9, and the line names them. Without the line, or with N = 0,
-it refuses too, unless --allow-once, which the first mate passes only on the
-user's word for this one launch.
+is not counted. N of them alive already is a refusal, exit 9, and the line
+names them. Without the line, or with N = 0, it refuses too, unless
+--allow-once, which the first mate passes only on the user's word for this one
+launch; --allow-once never passes a cap that is set.
+
+relaunch replaces a session that was launched with permission: with a pid
+record for the slug it is not counted against the cap and not refused at N = 0
+or without the line (without a record it refuses, exit 5: use spawn). Every
+check that can refuse a launch runs before relaunch stops the live session,
+so a refused relaunch leaves that session running.
 
 At a confirmed launch spawn also writes the crewmate's row, Opened "launched",
 into that crew file (fc_crew.py add); a row that is there keeps its other cells.
@@ -656,7 +662,10 @@ def spawn(
     check_in_seconds=CHECK_IN_SECONDS,
     confirm_seconds=CONFIRM_SECONDS,
     allow_once=False,
+    preflight=False,
 ):
+    """Open a terminal running the crewmate. preflight=True runs every check that can
+    refuse, opens nothing and writes nothing; relaunch calls it before it stops anything."""
     platform = platform or sys.platform
     env = os.environ if env is None else env
     check_slug(slug)
@@ -680,7 +689,7 @@ def spawn(
                 "slug %s is recorded with worktree %s; one task has one worktree"
                 % (slug, old.get("worktree")),
             )
-        if state_of(old) == "alive":
+        if state_of(old) == "alive" and not preflight:
             raise LaunchError(
                 EXIT_CONFLICT, "slug %s already has a live session (pid %s)" % (slug, old["pid"])
             )
@@ -693,7 +702,11 @@ def spawn(
             pointers.check(name, repo, slug)
         except pointers.PointerError as error:
             raise LaunchError(EXIT_POINTER, error.message + "; nothing was launched")
-    counted = check_cap(state_dir, slug, allow_once)
+    if relaunch and old:
+        # a relaunch replaces a session that was launched with permission: the cap is not asked again
+        counted = {"replaces": slug}
+    else:
+        counted = check_cap(state_dir, slug, allow_once)
     if command:
         argv, shown = None, command
     else:
@@ -708,6 +721,8 @@ def spawn(
         raise LaunchError(
             EXIT_NO_TERMINAL, "no terminal found on %s; nothing was launched" % platform
         )
+    if preflight:
+        return {"preflight": True, "slug": slug, "cap": counted}
 
     inner = build_inner_argv(sys.executable, os.path.abspath(__file__), state_dir, slug)
     record = {
@@ -852,21 +867,19 @@ def relaunch(state_dir, slug, continue_session=False, **spawn_options):
     record = read_record(state_dir, slug)
     if not record:
         raise LaunchError(EXIT_NO_RECORD, "no pid record for slug %s; use spawn" % slug)
-    stopped = None
-    if state_of(record) == "alive":
-        stopped = stop(state_dir, slug)
-    result = spawn(
-        state_dir,
-        slug,
-        record["worktree"],
-        record["brief"],
+    replay = dict(
         name=record.get("name"),
         permission_mode=record.get("permission_mode"),
         command=record.get("command"),
         relaunch=True,
         continue_session=continue_session,
-        **spawn_options
     )
+    # every refusal comes before the stop, so a refused relaunch leaves the session running
+    spawn(state_dir, slug, record.get("worktree", ""), record.get("brief", ""), preflight=True, **dict(spawn_options, **replay))
+    stopped = None
+    if state_of(record) == "alive":
+        stopped = stop(state_dir, slug)
+    result = spawn(state_dir, slug, record["worktree"], record["brief"], **dict(spawn_options, **replay))
     result["relaunched"] = True
     result["stopped_first"] = bool(stopped and stopped.get("stopped"))
     return result
