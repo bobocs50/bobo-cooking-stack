@@ -192,10 +192,14 @@ def main():
                  (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--fresh-at", "90"), "fresh-at above fresh-hard", fresh),
                  (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--validate", "pytest | tee x"), "a validate line that needs a shell", fresh),
                  (("--repo", fresh, "--first-mate", "../x", "--base", "main"), "a bad first mate name", fresh),
-                 (("--repo", fresh, "--base", "main"), "no --first-mate on a repo without crew.md", fresh))
+                 (("--repo", fresh, "--base", "main"), "no --first-mate on a repo without crew.md", fresh),
+                 (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--crew", "global", "--launch-up-to", "3"), "--launch-up-to with --crew global", fresh),
+                 (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--crew", "global", "--launch-up-to", "0"), "--launch-up-to 0 with --crew global", fresh))
         for args, label, where in cases:
             code, data, out, err = run("fc_init.py", *args)
             check("%s: exit 2, no .firstclaude/ made, no traceback" % label, code == 2 and not os.path.exists(os.path.join(where, ".firstclaude")) and "Traceback" not in err, "exit %d %s %s" % (code, out[:160], err[-160:]))
+            if "--launch-up-to" in args:
+                check("  and the line names fc_crew.py set-cap as the way to set the one crew's cap", "fc_crew.py set-cap" in data.get("error", ""), out)
         code, data, out, _ = run("fc_init.py", "--repo", fresh, "--first-mate", "mate", "--base", "main")
         check("the detached HEAD with --base: exit 0", code == 0 and "| base | main |" in open(os.path.join(fresh, ".firstclaude", "config.md")).read(), out)
         check("nothing was written into the home folder the test pointed away from", not os.path.exists(os.path.join(tmp, "empty home")))

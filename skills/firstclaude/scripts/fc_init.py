@@ -248,7 +248,7 @@ def exclude(repo):
     return "added"
 
 
-def init(repo, first_mate=None, first_mate_ref=None, crew=None, launch_up_to=0, **options):
+def init(repo, first_mate=None, first_mate_ref=None, crew=None, launch_up_to=None, **options):
     if not repo or not os.path.isdir(repo):
         raise InitError(EXIT_BAD_INPUT, "no such folder: %s" % repo)
     repo = os.path.abspath(repo)
@@ -269,7 +269,7 @@ def init(repo, first_mate=None, first_mate_ref=None, crew=None, launch_up_to=0, 
     ref = first_mate_ref.strip("[]") if first_mate_ref else None
     if crew not in (None, "local", "global"):
         raise InitError(EXIT_BAD_INPUT, "--crew is local or global, not %r" % crew)
-    if launch_up_to is None or launch_up_to < 0:
+    if launch_up_to is not None and launch_up_to < 0:
         raise InitError(EXIT_BAD_INPUT, "--launch-up-to must be 0 or more")
 
     state = os.path.join(repo, ".firstclaude")
@@ -283,6 +283,9 @@ def init(repo, first_mate=None, first_mate_ref=None, crew=None, launch_up_to=0, 
     project = registered(repo)
     if crew is None:
         crew = "global" if project or os.path.isfile(fc_fill.global_crew_path()) else "local"
+    if launch_up_to is not None and (has_crew or crew != "local"):
+        where = "--repo %s" % repo if has_crew and crew == "local" else "without --repo, for the one crew in %s" % fc_fill.global_crew_path()
+        raise InitError(EXIT_BAD_INPUT, "--launch-up-to sets the cap of a new local crew only; %s, so it would not be written: set the cap with fc_crew.py set-cap <N> %s" % ("this repo has a crew.md already" if has_crew else "the crew here is the global one", where))
     config_text, chosen = (None, None) if has_config else config_lines(repo, options)
     if has_config:
         # not applied to a config.md that is there, but a value that could never be stored is still refused
@@ -301,7 +304,7 @@ def init(repo, first_mate=None, first_mate_ref=None, crew=None, launch_up_to=0, 
     else:
         lines = ["# Crew", "", first_mate_line(first_mate, ref), ""]
         if crew == "local":
-            lines += CREW_TABLE + ["", "Launch up to %d" % launch_up_to, ""]
+            lines += CREW_TABLE + ["", "Launch up to %d" % (launch_up_to or 0), ""]
         files["crew.md"] = "created" if write_new(crew_path, lines + TASKS) else "kept"
     files["config.md"] = "created" if config_text and write_new(config_path, config_text) else "kept"
     files["decisions.md"] = "created" if write_new(decisions_path, DECISIONS) else "kept"
@@ -340,7 +343,7 @@ def main(argv=None):
     parser.add_argument("--first-mate", help="the first mate's session name; on a set-up repo it rewrites only that line")
     parser.add_argument("--first-mate-ref", help="the first mate's ListAgents ref")
     parser.add_argument("--crew", choices=("local", "global"), help="local: a Crew table in this repo; global: the one crew across all projects")
-    parser.add_argument("--launch-up-to", type=fc_text.arg_number, default=0, help="--crew local: the Launch up to line (default 0)")
+    parser.add_argument("--launch-up-to", type=fc_text.arg_number, default=None, help="a new --crew local only: the Launch up to line (default 0); refused (exit 2) for the global crew or a crew.md already there, set that cap with fc_crew.py set-cap")
     for key in CONFIG_OPTIONS:
         if key == "validate":
             parser.add_argument("--validate", action="append", default=[], help="a validate row; may be given more than once")
