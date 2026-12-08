@@ -252,6 +252,101 @@ def case_stalled():
     check("after a change the count starts again at repeat 1, dirty_files 1", code == 11 and ev3.get("repeat") == 1 and ev3.get("dirty_files") == 1, (code, data))
 
 
+def write_wait(repo, slug, declared, until, reason="full test run"):
+    os.makedirs(fc(repo, "waits"), exist_ok=True)
+    with open(fc(repo, "waits", slug + ".json"), "w", encoding="utf-8") as fh:
+        json.dump({"slug": slug, "reason": reason, "declared": declared, "until": until}, fh)
+
+
+def case_wait():
+    print("")
+    print("[wait] a declared wait holds off stalled and ends by itself (fake clock)")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    t0 = time.time()
+    code, data, _ = run(repo, "--max-minutes", "0.02", clock=t0)
+    check("first sample starts the quiet clock (timeout)", code == 15, (code, data))
+    write_wait(repo, "alpha", t0, t0 + 40 * 60)
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "10", clock=t0 + 20 * 60)
+    check("20 to 30 quiet minutes inside a 40 minute wait: no stalled (timeout)", code == 15, (code, data))
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "5", clock=t0 + 45 * 60)
+    check("5 to 10 minutes after the wait ended: the stall clock started at its end, no stalled yet", code == 15, (code, data))
+    code, data, _ = run(repo, "--interval", "300", clock=t0 + 50 * 60)
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("a full stall limit after the wait ended: stalled, repeat 1", code == 11 and ev.get("repeat") == 1, (code, data))
+    check("the evidence carries the quiet minutes since the last change (>= 55) and when the wait ended", ev.get("minutes_quiet", 0) >= 55 and ev.get("wait_ended") == time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t0 + 40 * 60)), ev)
+    code, data, _ = run(repo, "--interval", "300", clock=t0 + 60 * 60)
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("the ended wait holds nothing off any more: stalled again, repeat 2", code == 11 and ev.get("repeat") == 2, (code, data))
+    write_wait(repo, "alpha", t0 + 80 * 60, t0 + 100 * 60, "second run")
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "10", clock=t0 + 85 * 60)
+    check("a new wait on a task that stalled before holds off stalled again", code == 15, (code, data))
+    code, data, _ = run(repo, "--interval", "300", clock=t0 + 110 * 60)
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("and after it the count starts again at repeat 1", code == 11 and ev.get("repeat") == 1, (code, data))
+
+    print("")
+    print("[wait] a wait file removed before its time: the stall clock starts at the removal")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    run(repo, "--max-minutes", "0.02", clock=t0)
+    write_wait(repo, "alpha", t0, t0 + 40 * 60)
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "10", clock=t0 + 20 * 60)
+    check("inside the wait: no stalled", code == 15, (code, data))
+    os.remove(fc(repo, "waits", "alpha.json"))
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "5", clock=t0 + 31 * 60)
+    check("just after the removal: no stalled yet, although 31 minutes were quiet", code == 15, (code, data))
+    code, data, _ = run(repo, "--interval", "300", clock=t0 + 40 * 60)
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("stalled a stall limit after the removal, before the old end plus the limit (quiet < 55)", code == 11 and 46 <= ev.get("minutes_quiet", 0) < 55, (code, data))
+
+    print("")
+    print("[wait] a wait changes nothing else: a commit still reports, a dead pid is still gone")
+    repo = make_repo([("alpha", "ship", "working", True), ("beta", "ship", "working", True)])
+    write_wait(repo, "alpha", t0, t0 + 40 * 60)
+    write_wait(repo, "beta", t0, t0 + 40 * 60)
+    commit_in(repo, "alpha", "two")
+    with open(fc(repo, "pids", "beta.json"), "w") as fh:
+        json.dump({"pid": dead_pid()}, fh)
+    code, data, _ = run(repo, "--max-minutes", "0.5", clock=t0 + 60)
+    other = [o.get("event") for o in data.get("other", [])]
+    check("report for alpha and gone for beta fire inside their waits", code == 10 and data.get("slugs") == ["alpha"] and other == ["gone"], (code, data))
+
+
+def case_wait_broken():
+    print("")
+    print("[wait] a broken wait file is ignored, never a crash")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    t0 = time.time()
+    run(repo, "--max-minutes", "0.02", clock=t0)
+    os.makedirs(fc(repo, "waits"))
+    with open(fc(repo, "waits", "alpha.json"), "w") as fh:
+        fh.write("{not json")
+    code, data, text = run(repo, "--interval", "300", clock=t0 + 20 * 60)
+    check("not JSON: the task stalls as if there were no wait (11)", code == 11 and data.get("event") == "stalled", (code, text[-200:]))
+    sys.path.insert(0, HERE)
+    import fc_watch
+
+    fc_dir = fc(repo)
+    bad = {
+        "a list": "[1, 2]",
+        "no until": json.dumps({"declared": t0}),
+        "until as text": json.dumps({"declared": t0, "until": "tomorrow"}),
+        "until true": json.dumps({"declared": t0, "until": True}),
+        "until Infinity": '{"declared": %r, "until": Infinity}' % t0,
+        "until NaN": '{"declared": %r, "until": NaN}' % t0,
+        "until before declared": json.dumps({"declared": t0, "until": t0 - 60}),
+        "declared an hour ahead of the clock": json.dumps({"declared": t0 + 3600, "until": t0 + 7200}),
+        "empty file": "",
+    }
+    for label, text in sorted(bad.items()):
+        with open(fc(repo, "waits", "alpha.json"), "w") as fh:
+            fh.write(text)
+        check("ignored and marked broken: " + label, fc_watch.read_wait(fc_dir, "alpha", t0) == (None, True))
+    write_wait(repo, "alpha", t0, t0 + 600)
+    wait, broken = fc_watch.read_wait(fc_dir, "alpha", t0)
+    check("a good file reads as reason, declared and until", broken is False and wait == {"reason": "full test run", "declared": t0, "until": t0 + 600}, wait)
+    check("no file: no wait, not broken", fc_watch.read_wait(fc_dir, "nobody", t0) == (None, False))
+
+
 def case_scout_by_kind():
     print("\n[scout] F6: a scout row is never sampled as a worktree, whatever its cells say")
     repo = make_repo([("alpha", "ship", "working", True)])
@@ -652,6 +747,8 @@ def main():
         case_report_before_first_watch()
         case_report_file()
         case_stalled()
+        case_wait()
+        case_wait_broken()
         case_old_report()
         case_never_started()
         case_gone()

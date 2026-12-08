@@ -13,7 +13,8 @@ Exit codes:
    4  error: .firstclaude/crew.md is missing or has no Tasks table
    5  superseded: another watcher took the lock over (--takeover); no event
   10  report         a report file appeared or a new commit is on the task branch
-  11  stalled        a working task changed nothing for --stall minutes
+  11  stalled        a working task changed nothing for --stall minutes, outside a
+                     wait it declared in .firstclaude/waits/<slug>.json
   12  gone           the recorded pid is dead and there is no report file
   13  never-started  a sent task changed nothing for --start-grace minutes
   14  no-tasks       no task is in state sent or working
@@ -36,6 +37,7 @@ Standard library only. Runs on Windows, macOS and Linux.
 import argparse
 import hashlib
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -81,6 +83,8 @@ SKIP_DIRS = {
     "target",
 }
 NO_WORKTREE = {"", "-", "none", "n/a"}
+# A wait file whose "declared" time lies further ahead of the clock than this is broken.
+WAIT_FUTURE_S = 300.0
 
 
 # ---------------------------------------------------------------- crew.md
@@ -250,6 +254,39 @@ def task_pid_alive(pid, token):
     return True
 
 
+def wait_path(fc_dir, slug):
+    return os.path.join(fc_dir, "waits", slug + ".json")
+
+
+def read_wait(fc_dir, slug, now):
+    """Return (wait, broken) for the task's declared wait, as fc_wait.py writes it.
+
+    wait is {"reason", "declared", "until"} with both times in epoch seconds, or None.
+    No file: (None, False). A file that is not such a record (not JSON, a time that is
+    no finite number, "until" not after "declared", "declared" in the future) is
+    ignored: (None, True). It never raises.
+    """
+    try:
+        with open(wait_path(fc_dir, slug), "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+    except FileNotFoundError:
+        return None, False
+    except (OSError, ValueError, RecursionError):
+        return None, True
+    if not isinstance(data, dict):
+        return None, True
+    declared, until = data.get("declared"), data.get("until")
+    for value in (declared, until):
+        if isinstance(value, bool) or not isinstance(value, NUMBER) or not math.isfinite(value):
+            return None, True
+    if until <= declared or declared > now + WAIT_FUTURE_S:
+        return None, True
+    reason = data.get("reason")
+    if not isinstance(reason, str):
+        reason = ""
+    return {"reason": reason, "declared": float(declared), "until": float(until)}, False
+
+
 def row_since(row):
     """The row's last state change from its Since (or Time) cell, local YYYY-MM-DD HH:MM, or None."""
     cell = (row.get("since") or row.get("time") or "").strip()
@@ -259,8 +296,9 @@ def row_since(row):
         return None
 
 
-def sample_task(repo, fc_dir, row):
+def sample_task(repo, fc_dir, row, now=None):
     slug = row["task"]
+    wait, wait_broken = read_wait(fc_dir, slug, time.time() if now is None else now)
     worktree = resolve_worktree(repo, row.get("worktree", ""))
     branch = row.get("branch", "").strip()
     if row.get("kind", "").strip().lower() == "scout":
@@ -287,6 +325,8 @@ def sample_task(repo, fc_dir, row):
         "pid_stopped": False,
         "pid_ended": None,
         "pid_exit_code": None,
+        "wait": wait,
+        "wait_broken": wait_broken,
     }
     try:
         sample["report_mtime"] = round(os.stat(os.path.join(fc_dir, "reports", slug + ".md")).st_mtime, 3)
@@ -363,6 +403,20 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
         st["sig"] = sig
     quiet = now - st["last_change"]
 
+    # A declared wait (fc_wait.py) holds off `stalled` until its "until" time; the
+    # stall clock then starts from there, or from the moment the wait was cleared.
+    wait = sample.get("wait")
+    if wait:
+        if st.get("wait_declared") != wait["declared"]:
+            # A new declaration is a sign of life: the repeat count starts again.
+            st["wait_declared"] = wait["declared"]
+            st["stalled_at"] = None
+            st["stalled_n"] = 0
+        st["wait_until"] = wait["until"]
+    elif st.get("wait_open"):
+        st["wait_until"] = min(st.get("wait_until") or now, now)
+    st["wait_open"] = bool(wait)
+
     evidence = {}
     tip = sample["branch_tip"] or sample["head"]
     if st.get("commit") is None:
@@ -423,7 +477,10 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
             st["never_n"] = st.get("never_n", 0) + 1
             events.append(("never-started", {"minutes_quiet": minutes(quiet), "repeat": st["never_n"]}))
     elif sample["state"] == "working" and sample["worktree"]:
-        since = now - (st.get("stalled_at") or st["last_change"])
+        if wait and now < wait["until"]:
+            return events
+        waited = st.get("wait_until") or 0
+        since = now - max(st.get("stalled_at") or st["last_change"], waited)
         if since >= stall_s:
             st["stalled_at"] = now
             st["stalled_n"] = st.get("stalled_n", 0) + 1
@@ -435,6 +492,8 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
             }
             if not sample["worktree_exists"]:
                 ev["worktree_missing"] = True
+            if waited > st["last_change"]:
+                ev["wait_ended"] = stamp(waited)
             events.append(("stalled", ev))
     return events
 
@@ -443,7 +502,7 @@ def valid_entry(st):
     """A task entry the watcher can use; a damaged one is started afresh."""
     if not isinstance(st, dict) or not isinstance(st.get("last_change"), NUMBER):
         return False
-    for key in ("stalled_at", "never_at", "report_fired_at", "report_mtime"):
+    for key in ("stalled_at", "never_at", "report_fired_at", "report_mtime", "wait_until", "wait_declared"):
         if st.get(key) is not None and not isinstance(st.get(key), NUMBER):
             return False
     for key in ("stalled_n", "never_n"):
@@ -828,7 +887,7 @@ def run_watch(args, repo, fc_dir, lock_path):
                 if done:
                     fired["pr"] = done
                 for row in watched or []:
-                    sample = sample_task(repo, fc_dir, row)
+                    sample = sample_task(repo, fc_dir, row, now)
                     st = state.get(sample["slug"])
                     if not valid_entry(st):
                         if st is not None:
