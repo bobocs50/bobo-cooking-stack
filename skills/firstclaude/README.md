@@ -78,7 +78,7 @@ Everything lives in `.firstclaude/` in your repo root, so a restarted first mate
 
 ## Compared with firstmate
 
-firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 132 rows, 50 match firstmate here (23 as before, 27 built in this round), 19 are partly there, 50 are not built yet, 7 cannot be built with these tools and 6 do not apply here. Its last section lists what to build next.
+firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 132 rows, 50 match firstmate here (23 as before, 27 built in this round), 21 are partly there, 48 are not built yet, 7 cannot be built with these tools and 6 do not apply here. Its last section lists what to build next.
 
 ## Limits
 
@@ -98,6 +98,8 @@ firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) go
 ```sh
 npx skills@latest add bobocs50/bobo-cooking-stack --skill firstclaude
 ```
+
+From a checkout of this repo, install or update with `python skills/firstclaude/scripts/fc_install.py install --from <checkout> [--commit <rev>]`. It copies the skills of that commit over `<config dir>/skills` and deletes nothing: files the commit no longer holds are counted as `left`. It writes `VERSION` into each skill folder; `fc_install.py version` prints which commit a copy came from, and the start-up digest names it in its first line.
 
 The commands are separate skills in the same repo: add each the same way (`--skill ahoy`, `--skill bearings`, ...), or install the plugin, which brings them all: see the [root README](../../README.md#install).
 

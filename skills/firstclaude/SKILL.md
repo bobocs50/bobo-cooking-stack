@@ -31,7 +31,7 @@ All state lives in `.firstclaude/` in the repo root; with several projects, in e
 | File | What it holds | Written by |
 |---|---|---|
 | `crew.md` | Crew, tasks, backlog, task history | `fc_task.py` (Tasks, Backlog, History); you (the Crew part) |
-| `config.md` | Landing mode, yolo, branch prefix, base, merge method, `launch-mode`, `fresh-at`, `fresh-hard`, `validate`, `ship-command` | You ([landing.md](landing.md)) |
+| `config.md` | Landing mode, yolo, branch prefix, base, merge method, `launch-mode`, `fresh-at`, `fresh-hard`, `wait-cap`, `validate`, `ship-command` | You ([landing.md](landing.md)) |
 | `decisions.md` | Decisions put to the user, open to closed | You ([ahoy.md](ahoy.md)) |
 | `away.md` | Time and words of the user's "I am away"; exists only while away | You ([ahoy.md](ahoy.md)) |
 | `briefs/<slug>.md` | One brief per task | You |
@@ -39,8 +39,8 @@ All state lives in `.firstclaude/` in the repo root; with several projects, in e
 | `reports/<slug>.md` | A scout's report; `<slug>-pr.md` a pull request body | Crewmate; you |
 | `pids/<slug>.json` | Process record of a launched crewmate | `fc_launch.py` |
 | `events.log` | Every watcher event, one JSON line each, appended | `fc_watch.py` |
-| `watch-state.json` | The watcher's last sample per task; do not edit | `fc_watch.py` |
-| `watch.lock` | The running watcher's pid | `fc_watch.py` |
+| `watch-state.json`, `watch.lock` | The watcher's last sample per task, do not edit; the running watcher's pid | `fc_watch.py` |
+| `waits/<slug>.json` | A crewmate's declared wait: reason and end time | The crewmate, through `fc_wait.py`; the watcher removes it at the next report ([watch.md](watch.md)) |
 | `~/.claude/firstclaude/projects.md`, `~/.claude/firstclaude/crew.md` | Outside every repo (config dir: `CLAUDE_CONFIG_DIR`, else `~/.claude`): the registry, one line per project; and, for a first mate of several projects, the one Crew table with `Launch up to <N>` and nothing else, so each repo's `crew.md` then holds its `First mate:` line, Tasks, Backlog and History and no Crew table | `fc_projects.py`; `fc_crew.py` ([projects.md](projects.md)) |
 | `~/.claude/firstclaude/crew/<crewmate>.json` | Outside the repo: one pointer per crewmate with an open task, read by the after-compaction hook | `fc_pointer.py`; `fc_launch.py spawn` for a launched one ([compaction.md](compaction.md)) |
 
@@ -143,9 +143,9 @@ Brief: <absolute repo root>/.firstclaude/briefs/<slug>.md
 - Scout: change no file except your report, `<absolute repo root>/.firstclaude/reports/<slug>.md`. It is the one file you may write outside your worktree, if you have one. A report may recommend a change; it does not start one.
 - Commit on your branch. Do not push, do not merge, do not remove the worktree. (A repo with a `ship-command`: push only by running `<ship-command>` from your worktree, never with a plain git push; put its last lines and exit code in your report, [validate.md](validate.md) step 3.2.)
 - You may run your own subagents for this task, several at once where it splits: one writer per file, within this machine's memory, and you check their work and report as one.<If the task needs it: " Your agents use <model>.">
+- Before a step that runs long and changes nothing in your worktree (a build, a full test run, a download), declare it: `python <skill>/scripts/fc_wait.py declare --repo "<repo root>" --slug <slug> --minutes <n> --reason "<what you wait on>"`. This script may write under <repo root>/.firstclaude/waits/; it is the second exception to 'work only in your worktree'. A question is never a wait: ask the first mate.
 - Blocked or unsure: ask the first mate with SendMessage, never the user. Read this brief again first.
-- If your conversation was compacted or cleared, read this brief again from the top and check `git -C "<worktree>" status --short` and `git -C "<worktree>" log --oneline -5` before you continue.
-- Send three kinds of message only: "started", a question, the final report. No progress updates.
+- If your conversation was compacted or cleared, read this brief again from the top and check `git -C "<worktree>" status --short` and `git -C "<worktree>" log --oneline -5` before you continue. Send three kinds of message only: "started", a question, the final report. No progress updates.
 
 ## Report (send with SendMessage to the first mate)
 1. Outcome 2. Files changed 3. Checks run, with their output 4. Skipped 5. Untouched
