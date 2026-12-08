@@ -2,7 +2,7 @@
 
 `scripts/fc_watch.py` watches the open tasks without a model call. It runs as a background command and exits only when a task needs you. A background command that exits re-invokes your session, so its exit is your wake-up. While it sleeps, you spend no tokens.
 
-Exit codes: `0` `--once` or `--guard` finished. `2` bad arguments. `3` refused, another watcher holds the lock. `4` no `.firstclaude/crew.md`, one that is not UTF-8 (a UTF-16 file from PowerShell, a stray Latin-1 byte; the line says why), or no Tasks table: tell the user which file, and start the watcher again once it is UTF-8; `--guard` stays silent on it. `5` superseded by `--takeover`. `10` report. `11` stalled. `12` gone. `13` never-started. `14` no-tasks. `15` timeout. `16` pr.
+Exit codes: `0` `--once` or `--guard` finished. `2` bad arguments. `3` refused, another watcher holds the lock. `4` no `.firstclaude/crew.md`, one that is not UTF-8 (a UTF-16 file from PowerShell, a stray Latin-1 byte; the line says why), or no Tasks table, at start and while it runs (a `crew.md` that turns unreadable mid-watch ends it with exit 4 too), or an open row whose slug breaks the slug rule, named under `refused`: tell the user which file or row, and start the watcher again once it is fixed; `--guard` stays silent on an unreadable file. `5` superseded by `--takeover`. `10` report. `11` stalled. `12` gone. `13` never-started. `14` no-tasks. `15` timeout. `16` pr.
 
 ## Start it
 
