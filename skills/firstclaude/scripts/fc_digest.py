@@ -53,8 +53,9 @@ def config_dir():
 
 
 def read_text(path):
+    """The file's text (a UTF-8 BOM taken off), or None when it is missing or unreadable."""
     try:
-        with open(path, encoding="utf-8") as handle:
+        with open(path, encoding="utf-8-sig") as handle:
             return handle.read()
     except (OSError, UnicodeDecodeError):
         return None
@@ -271,13 +272,19 @@ def registry_message(event, now=None):
     parts = []
     idle = []
     missing = []
+    unreadable = []
     crew = []
     values = dict(CONFIG_DEFAULTS)
     for project in projects:
         if not os.path.isdir(project["path"]):
             missing.append(project["name"])
             continue
-        text = read_text(os.path.join(project["path"], ".firstclaude", "crew.md"))
+        crew_file = os.path.join(project["path"], ".firstclaude", "crew.md")
+        text = read_text(crew_file)
+        if text is None and os.path.isfile(crew_file):
+            # There but unreadable (not UTF-8): its tasks are unknown, never none (review 2, #27).
+            unreadable.append(project["name"])
+            continue
         if not text:
             idle.append(project["name"])
             continue
@@ -306,6 +313,9 @@ def registry_message(event, now=None):
     if missing:
         out.append("")
         out.append("Registered but missing (the folder is gone): %s." % ", ".join(missing))
+    if unreadable:
+        out.append("")
+        out.append("Cannot read the crew.md of: %s (not UTF-8?); its tasks are unknown, fix the file." % ", ".join(unreadable))
     if event.get("source") == "fork":
         out.insert(1, FORK_LINE)
     return "\n".join(out)
@@ -351,13 +361,16 @@ def message(event, now=None):
 
 
 def main():
+    # Bytes in, bytes out: a hook's pipes use the console code page (cp1252 here), so a
+    # character outside it made the write fail and the hook went silent (review 2, #6).
     try:
-        raw = sys.stdin.read()
+        raw = sys.stdin.buffer.read().decode("utf-8-sig")
         event = json.loads(raw) if raw.strip() else {}
         if isinstance(event, dict):
             text = message(event)
             if text:
-                sys.stdout.write(text + "\n")
+                sys.stdout.buffer.write((text + "\n").encode("utf-8"))
+                sys.stdout.flush()
     except Exception:
         pass
     return 0

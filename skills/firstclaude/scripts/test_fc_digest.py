@@ -206,6 +206,57 @@ def main():
         code, out, _ = run(config, home, event(repo))
         check("fresh-at read from config.md (95): crew-c at 91 not named", "crew-c is" not in out, out)
 
+        # review 2, findings 6 and 27: UTF-8 whatever the console code page; an unreadable crew is not "no crew"
+        sys.path.insert(0, os.path.dirname(DIGEST))
+        from fc_crew_fixture import full_crew
+        plain_env = {k: v for k, v in os.environ.items() if k not in ("PYTHONUTF8", "PYTHONIOENCODING")}
+
+        def run_raw(cfg, cwd, title="mate-1"):
+            data = json.dumps({"hook_event_name": "SessionStart", "source": "startup", "cwd": cwd, "session_title": title}, ensure_ascii=False)
+            env = dict(plain_env, CLAUDE_CONFIG_DIR=cfg)
+            proc = subprocess.run([sys.executable, DIGEST], input=data.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+            return proc.returncode, proc.stdout.decode("utf-8", "replace")
+
+        def cp_repo(name, question):
+            path = os.path.join(root, name)
+            write(os.path.join(path, ".firstclaude", "crew.md"), full_crew(first_mate="mate-1 [abc123]"))
+            write(os.path.join(path, ".firstclaude", "decisions.md"),
+                  "# Decisions\n\n| Id | Asked | Task | Question | State | Answer | Closed |\n|---|---|---|---|---|---|---|\n"
+                  "| D1 | 2026-12-08 10:00 | fix-date | %s | open | - | - |\n" % question)
+            return path
+
+        cfg2 = os.path.join(root, "cfg-r2")
+        os.makedirs(cfg2)
+        code, out = run_raw(cfg2, cp_repo("arrow", "Merge fix-date \u2192 main?"))
+        check("#6: a question holding an arrow (outside cp1252) still gives the digest, in UTF-8",
+              code == 0 and out.startswith("firstclaude digest") and "\u2192" in out, ascii(out[:120]))
+        code, out = run_raw(cfg2, cp_repo("J\u00fcrgen", "Merge fix-date to main?"))
+        check("#6: a cwd holding a non-ASCII letter is found", code == 0 and out.startswith("firstclaude digest"), ascii(out[:120]))
+        bom_repo = cp_repo("bom", "Merge?")
+        crew_path = os.path.join(bom_repo, ".firstclaude", "crew.md")
+        with open(crew_path, "rb") as fh:
+            body = fh.read()
+        with open(crew_path, "wb") as fh:
+            fh.write(b"\xef\xbb\xbf" + body)
+        code, out = run_raw(cfg2, bom_repo)
+        check("BOM: a crew.md opening with a BOM still gives the digest", code == 0 and out.startswith("firstclaude digest"), ascii(out[:120]))
+
+        cfg3 = os.path.join(root, "cfg-r2-registry")
+        alpha = cp_repo("alpha", "Merge?")
+        beta = cp_repo("beta", "Merge?")
+        beta_crew = os.path.join(beta, ".firstclaude", "crew.md")
+        with open(beta_crew, "r", encoding="utf-8") as fh:
+            beta_text = fh.read()
+        with open(beta_crew, "wb") as fh:
+            fh.write(beta_text.encode("utf-16"))
+        write(os.path.join(cfg3, "firstclaude", "projects.md"),
+              "# Projects\n\n- alpha `%s` (added 2026-12-08)\n- beta `%s` (added 2026-12-08)\n" % (alpha.replace("\\", "/"), beta.replace("\\", "/")))
+        outside = os.path.join(root, "outside")
+        os.makedirs(outside)
+        code, out = run_raw(cfg3, outside)
+        check("#27: an unreadable crew.md is named as unreadable, never as a project without a crew",
+              code == 0 and "without a crew yet: beta" not in out and "beta" in out and "cannot read" in out.lower(), ascii(out[-300:]))
+
         for stdin, label in (("", "empty stdin"), ("{oops", "damaged stdin"), ("[1, 2]", "stdin not an object")):
             code, out, err = run(config, home, stdin)
             check(label + ": nothing, exit 0", code == 0 and out == "" and "Traceback" not in err, out + err)
