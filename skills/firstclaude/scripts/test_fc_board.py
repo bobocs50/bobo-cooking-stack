@@ -65,6 +65,134 @@ def snapshot(root):
     return found
 
 
+def git(cwd, *args, when=None):
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    if when is not None:
+        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = "@%d +0000" % int(when)
+    return subprocess.run(["git", "-C", cwd] + list(args), env=env, capture_output=True, text=True, check=True).stdout
+
+
+def health_repo(root, rows):
+    """A git repo with one worktree per ship row (branch fc/<slug>) and a crew.md with the given rows.
+
+    rows: (slug, kind, crewmate, state); every Time is now, so every sign is after Since.
+    """
+    repo = os.path.join(root, "proj")
+    os.makedirs(repo)
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "start")
+    since = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 60))
+    table = ["First mate: mate [aa11]", "", "# Tasks", "", "| Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |", "|---|---|---|---|---|---|---|---|"]
+    for slug, kind, crewmate, state in rows:
+        if kind == "ship":
+            worktree = os.path.join(root, "proj-" + slug)
+            git(repo, "worktree", "add", "-q", worktree, "-b", "fc/" + slug)
+            git(worktree, "commit", "-q", "--allow-empty", "-m", "begin " + slug)
+            table.append("| %s | ship | %s | %s | fc/%s | %s | %s | |" % (slug, crewmate, worktree.replace("\\", "/"), slug, state, since))
+        else:
+            table.append("| %s | scout | %s | - | - | %s | %s | |" % (slug, crewmate, state, since))
+    write(os.path.join(repo, ".firstclaude", "crew.md"), "\n".join(table) + "\n")
+    return repo
+
+
+def put_fill(config, name, when, used=41, tokens=None, size=None, compact_at=None):
+    record = {"name": name, "used_percentage": used, "time": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(when))}
+    if tokens is not None:
+        record.update({"total_input_tokens": tokens, "context_window_size": size, "compact_at": compact_at})
+    write(os.path.join(config, "firstclaude", "fill", name + ".json"), json.dumps(record))
+
+
+def health_run(config, repo, clock, *extra):
+    env = dict(os.environ, CLAUDE_CONFIG_DIR=config)
+    proc = subprocess.run([sys.executable, BOARD, "--health", "--repo", repo, "--json", "--test-clock", repr(clock)] + list(extra),
+                          env=env, capture_output=True, text=True, encoding="utf-8")
+    try:
+        data = json.loads(proc.stdout)
+    except ValueError:
+        data = {}
+    rows = {}
+    for row in data.get("rows", []):
+        rows[row["task"]] = row
+    return proc.returncode, rows, proc.stdout + proc.stderr
+
+
+def health_checks(tmp):
+    print("-- --health: signs of life per task (fill, commit, files, report), on the fake clock")
+    later = time.time() + 3 * 3600
+    root = os.path.join(tmp, "h1")
+    repo = health_repo(root, [("alpha", "ship", "one", "working"), ("look", "scout", "two", "working"),
+                              ("idle", "scout", "three", "sent"), ("bad slug", "scout", "four", "working")])
+    config = os.path.join(root, "config")
+    before = snapshot(root)
+    code, rows, raw = health_run(config, repo, later)
+    alpha = rows.get("alpha", {})
+    check("every sign three hours old, no fill record: stalled, fill and context '-', commit and files aged",
+          code == 0 and alpha.get("health") == "stalled" and alpha.get("fill") is None and alpha.get("context") == "-" and (alpha.get("commit") or 0) >= 170, raw[:400])
+    check("a scout with no sign at all: unknown, never stalled", rows.get("look", {}).get("health") == "unknown", rows.get("look"))
+    check("a refused slug: unknown, with a note, never a path", rows.get("bad slug", {}).get("health") == "unknown" and "refused" in rows.get("bad slug", {}).get("note", ""), rows.get("bad slug"))
+    check("the run changed no file", snapshot(root) == before)
+
+    put_fill(config, "one", later - 60, used=73, tokens=219000, size=1000000, compact_at=300000)
+    code, rows, raw = health_run(config, repo, later)
+    alpha = rows.get("alpha", {})
+    check("a fill record one minute old: alive, however old the other signs", alpha.get("health") == "alive" and round(alpha.get("fill") or 0) == 1, alpha)
+    check("context from the fill record: used, tokens and the compaction point", alpha.get("context") == "73% \u00b7 219k of ~300k", ascii(alpha.get("context")))
+    code, rows, raw = health_run(config, repo, later + 30 * 60)
+    check("the same fill record half an hour later: stalled", rows.get("alpha", {}).get("health") == "stalled", rows.get("alpha"))
+    code, rows, raw = health_run(config, repo, later + 10 * 60)
+    check("eleven minutes after the last sign, under --stall 15: quiet", rows.get("alpha", {}).get("health") == "quiet", rows.get("alpha"))
+    code, rows, raw = health_run(config, repo, later + 10 * 60, "--stall", "5")
+    check("the same with --stall 5: stalled", rows.get("alpha", {}).get("health") == "stalled", rows.get("alpha"))
+
+    put_fill(config, "three", later - 3 * 3600)
+    code, rows, raw = health_run(config, repo, later)
+    check("a sent row with old signs is quiet, not stalled (only working stalls)", rows.get("idle", {}).get("health") == "quiet", rows.get("idle"))
+    put_fill(config, "two", later - 3 * 3600)
+    code, rows, raw = health_run(config, repo, later)
+    check("a scout without a worktree, its fill three hours old: stalled; commit and files '-'",
+          rows.get("look", {}).get("health") == "stalled" and rows["look"]["commit"] is None and rows["look"]["files"] is None, rows.get("look"))
+    put_fill(config, "two", later - 120, used=22)
+    code, rows, raw = health_run(config, repo, later)
+    check("the scout's fill two minutes old: alive, context '22%'", rows.get("look", {}).get("health") == "alive" and rows["look"]["context"] == "22%", rows.get("look"))
+
+    root = os.path.join(tmp, "h2")
+    repo = health_repo(root, [("alpha", "ship", "one", "working")])
+    config = os.path.join(root, "config")
+    draft = os.path.join(root, "proj-alpha", "draft.txt")
+    write(draft, "x\n")
+    os.utime(draft, (later - 120, later - 120))
+    code, rows, raw = health_run(config, repo, later)
+    check("an uncommitted file two minutes old: alive (files 2 min)", rows.get("alpha", {}).get("health") == "alive" and round(rows["alpha"]["files"] or 0) == 2, rows.get("alpha"))
+    os.remove(draft)
+    git(os.path.join(root, "proj-alpha"), "commit", "-q", "--allow-empty", "-m", "more", when=later - 180)
+    code, rows, raw = health_run(config, repo, later)
+    check("a commit on the branch three minutes old: alive (commit 3 min)", rows.get("alpha", {}).get("health") == "alive" and round(rows["alpha"]["commit"] or 0) == 3, rows.get("alpha"))
+    write(os.path.join(repo, ".firstclaude", "reports", "alpha.md"), "# alpha\n")
+    os.utime(os.path.join(repo, ".firstclaude", "reports", "alpha.md"), (later - 240, later - 240))
+    code, rows, raw = health_run(config, repo, later + 3600)
+    check("a report file: its age in the report column", round(rows.get("alpha", {}).get("report") or 0) == 64, rows.get("alpha"))
+    write(os.path.join(repo, ".firstclaude", "waits", "alpha.json"), json.dumps({"declared": later + 3000, "until": later + 4000, "reason": "CI run"}))
+    code, rows, raw = health_run(config, repo, later + 3600)
+    check("a declared wait still holding wins: waiting, the note says on what",
+          rows.get("alpha", {}).get("health") == "waiting" and "CI run" in rows["alpha"]["note"], rows.get("alpha"))
+    os.remove(os.path.join(repo, ".firstclaude", "waits", "alpha.json"))
+    git(repo, "worktree", "remove", "--force", os.path.join(root, "proj-alpha"))
+    code, rows, raw = health_run(config, repo, later + 3600)
+    check("the worktree is gone: files '-', a note naming it, still judged by the other signs (stalled)",
+          rows.get("alpha", {}).get("files") is None and "worktree not found" in rows["alpha"]["note"] and rows["alpha"]["health"] == "stalled", rows.get("alpha"))
+
+    env = dict(os.environ, CLAUDE_CONFIG_DIR=config)
+    proc = subprocess.run([sys.executable, BOARD, "--health", "--repo", repo, "--test-clock", repr(later + 3600)], env=env, capture_output=True, text=True, encoding="utf-8")
+    lines = [line for line in proc.stdout.split("\n") if line.startswith("| proj")]
+    check("the table: one line per task, 12 separators, the signs in minutes",
+          proc.returncode == 0 and len(lines) == 1 and lines[0].count("|") == 12 and "64 min" in lines[0], proc.stdout[-400:])
+    proc = subprocess.run([sys.executable, BOARD, "--health", "--repo", os.path.join(tmp, "nowhere")], env=env, capture_output=True, text=True)
+    check("--repo without a crew.md: exit 4, one line", proc.returncode == 4 and "crew.md" in proc.stdout, proc.stdout + proc.stderr)
+    with open(BOARD, encoding="utf-8") as fh:
+        source = fh.read()
+    check("--health messages nobody: no SendMessage, no fc_launch, no subprocess of its own", "SendMessage" not in source and "fc_launch" not in source and "subprocess" not in source)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         config = os.path.join(tmp, "config")
@@ -194,6 +322,7 @@ def main():
         write(os.path.join(config, "firstclaude", "projects.md"), b"\xff\xfe not a registry", raw=True)
         code, out, err = run()
         check("a registry that cannot be read: exit 4, a reason, no traceback", code == 4 and "cannot read" in out and "Traceback" not in err, "exit %d %s %s" % (code, out, err))
+        health_checks(tmp)
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 
