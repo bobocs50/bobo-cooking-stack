@@ -37,5 +37,5 @@ Each file stays under 40 lines. When one grows past it, merge lines that say the
 ## Where they are used
 
 - Step 8, every start: read both, before anything is sent.
-- Step 4, every brief: copy the lines that bind this task into its Steps or Rules: a preference that changes how the crewmate works, a fact it needs. Not the whole file.
+- Step 4, every brief: pass the lines that bind this task to `fc_brief.py new` as a `--step` or an `--out-of-scope`: a preference that changes how the crewmate works, a fact it needs. Not the whole file.
 - [/stow](../stow/SKILL.md): a preference or a learned fact that so far lives only in the chat is written here.

@@ -34,7 +34,7 @@ All state lives in `.firstclaude/` in the repo root; with several projects, in e
 | `config.md` | Landing mode, yolo, branch prefix, base, merge method, `launch-mode`, `fresh-at`, `fresh-hard`, `wait-cap`, `validate`, `ship-command` | `fc_init.py`, then `fc_config.py` ([landing.md](landing.md)) |
 | `decisions.md` | Decisions put to the user, open to closed | `fc_decisions.py` ([ahoy.md](ahoy.md)) |
 | `away.md` | Time and words of the user's "I am away"; exists only while away | `fc_decisions.py away` ([ahoy.md](ahoy.md)) |
-| `briefs/<slug>.md` | One brief per task | You |
+| `briefs/<slug>.md` | One brief per task | `fc_brief.py` (step 4) |
 | `preferences.md`, `learned.md` | The user's wishes in their words, dated; repo facts the crew found. Read at every start | You ([memory.md](memory.md)) |
 | `reports/<slug>.md` | A scout's report; `<slug>-pr.md` a pull request body | Crewmate; you |
 | `pids/<slug>.json` | Process record of a launched crewmate | `fc_launch.py` |
@@ -113,45 +113,19 @@ History is what a recap is built from after a compaction or a restart, so write 
 
 ## Step 4: Write the brief
 
-A crewmate has none of your conversation. Everything it needs goes into `<repo root>/.firstclaude/briefs/<slug>.md`. Every path in a brief is absolute: the worktree, the brief itself, the report file and any file it names, because a crewmate may sit in a worktree where a relative `.firstclaude/` is a different folder. Keep the user's request in their own words, apart from what you add, so the crewmate can tell the ask from your reading of it. Copy into Steps or Rules the lines of `preferences.md` and `learned.md` that bind this task, not the whole files ([memory.md](memory.md)).
+A crewmate has none of your conversation. Everything it needs goes into its brief, `<repo root>/.firstclaude/briefs/<slug>.md`, written by one call, never by hand:
 
-```markdown
-# <slug>
-
-Kind: ship | scout
-Report to: <first mate's session name>
-Worktree: <absolute path> (scout without one: "none, read only in <absolute repo path>")
-Branch: fc/<slug> (scout: -)
-Brief: <absolute repo root>/.firstclaude/briefs/<slug>.md
-
-## The ask
-<the user's own words for this task, unchanged, plus the context needed to read them>
-
-## Steps
-1. <numbered, concrete, with exact paths>
-
-## Out of scope
-<what not to touch; an improvement nobody asked for is a note in the report, not work>
-<a file another task also touches: "Risk: <file> is also changed by <slug>">
-
-## Done when
-<the condition>, proven by: `<command>`
-
-## Rules
-- Read AGENTS.md and CLAUDE.md in the worktree first: they are this project's rules.
-- Ship: before the first edit, check that `git -C "<worktree>" rev-parse --show-toplevel` prints the worktree above. If not, stop and report. Your shell may go back to the folder your session started in after every command, so every git command names the folder (`git -C "<worktree>" ...`), every other command starts with `cd "<worktree>" &&`, and files are edited by their absolute path in the worktree.
-- Scout: change no file except your report, `<absolute repo root>/.firstclaude/reports/<slug>.md`. It is the one file you may write outside your worktree, if you have one. A report may recommend a change; it does not start one.
-- Commit on your branch. Do not push, do not merge, do not remove the worktree. (A repo with a `ship-command`: push only by running `<ship-command>` from your worktree, never with a plain git push; put its last lines and exit code in your report, [validate.md](validate.md) step 3.2.)
-- You may run your own subagents for this task, several at once where it splits: one writer per file, within this machine's memory, and you check their work and report as one.<If the task needs it: " Your agents use <model>.">
-- Before a step that runs long and changes nothing in your worktree (a build, a full test run, a download), declare it: `python <skill>/scripts/fc_wait.py declare --repo "<repo root>" --slug <slug> --minutes <n> --reason "<what you wait on>"`. This script may write under <repo root>/.firstclaude/waits/; it is the second exception to 'work only in your worktree'. A question is never a wait: ask the first mate.
-- Blocked or unsure: ask the first mate with SendMessage, never the user. Read this brief again first.
-- If your conversation was compacted or cleared, read this brief again from the top and check `git -C "<worktree>" status --short` and `git -C "<worktree>" log --oneline -5` before you continue. Send three kinds of message only: "started", a question, the final report. No progress updates.
-
-## Report (send with SendMessage to the first mate)
-1. Outcome 2. Files changed 3. Checks run, with their output 4. Skipped 5. Untouched
+```
+python <skill>/scripts/fc_brief.py new --repo "<repo root>" --slug <slug> --kind ship|scout --report-to <your session name>
+  --worktree <abs worktree> --ask "<the user's own words>" --step "<concrete, with exact paths>" ... --out-of-scope "<what not to touch>" ...
+  --done-when "<the condition>" --proof "<command>" [--model <model for its agents>] [--report-file <abs path>]
 ```
 
-When the user changes the ask mid-task, add their words to "The ask" in the brief and send the crewmate one line that says the brief changed.
+It fills the header (Kind, Report to, Worktree, Branch, Brief, every path absolute) and the Rules and Report blocks from the one template, [scripts/fc_brief_template.md](scripts/fc_brief_template.md): the AGENTS.md line, the ship or scout rule, the push rule (with a `ship-command` in `config.md`: push only through it, also as the last step), a commit-everything note for `validate` rows, the wait rule, the re-read line and the three kinds of message. It never overwrites a brief (exit 5), and its JSON line says whether `fc_brief.py check` passes; a brief that does not pass is not dispatched.
+- `--ask` holds the user's request in their own words (`--ask-file` for a long one); your context goes into the steps, so the crewmate can tell the ask from your reading of it.
+- The lines of `preferences.md` and `learned.md` that bind this task become a `--step` or an `--out-of-scope` ([memory.md](memory.md)). A file another task also touches: `--out-of-scope "Risk: <file> is also changed by <slug>"`.
+
+When the user changes the ask mid-task, or a fix goes back to the crewmate: `fc_brief.py append --repo "<repo root>" --slug <slug> --heading "<The ask changed, or Fix sent back>" --text "<their words or the failing output>"`, which keeps everything above, then send one line that the brief changed.
 
 ## Step 5: Dispatch
 
@@ -171,7 +145,7 @@ When the user changes the ask mid-task, add their words to "The ask" in the brie
 5. A question arrives: if the brief answers it, point to the section. Otherwise decide it, or escalate it (see Escalation) and send the answer back. A crewmate confused after a compaction is pointed back to its brief, not re-explained in chat.
 6. A decision for the user gets its row first, `python <skill>/scripts/fc_decisions.py add --repo "<repo root>" --question "<one sentence>" --task <slug>`, then the question ([ahoy.md](ahoy.md) step 5). While `away.md` exists, ask nothing: hold it as ahoy.md step 6 says.
 7. Taking a task back: you do not edit project files yourself (writing under `.firstclaude/` is allowed). Tell the user, `fc_task.py state --slug <slug> --to "taken back"`, and hand the task in the same worktree to another crewmate, or offer the user a relaunch of a launched one that is alive but stuck; relaunch it only on their choice ([launch.md](launch.md) "Relaunch"). Either way with the same brief and a note on what is already committed; then `state --to working --crewmate <name>` (or `--to sent` until its "started"). Uncommitted changes in it are work; keep them.
-8. When a task ends (`landed`, `dropped` or `taken back`; a scout: `reported`), `fc_task.py state --slug <slug> --to <state> --note <why>`, whose `pointers` list names a pointer still set; then clear it: a user-opened crewmate's with `python <skill>/scripts/fc_pointer.py clear --name <crewmate> --slug <slug> --repo "<repo root>"`; a launched one is closed with `python <skill>/scripts/fc_launch.py stop --repo "<repo root>" --slug <slug> --clear-pointer`; `stop` marks the record, so the watcher fires no `gone` for a session it ended ([watch.md](watch.md)). In `direct-PR` mode it is closed earlier, once its pull request is open and checked ([landing.md](landing.md) step 5.7); a failed check or a requested change then goes to a fresh `spawn` with the same slug, worktree and brief, the failing output or review text added under "The ask" (landing.md step 5.8). Otherwise a fix for its own task goes to the same terminal while it is alive. A new task never goes to it; it gets a fresh `spawn` (step 5.3).
+8. When a task ends (`landed`, `dropped` or `taken back`; a scout: `reported`), `fc_task.py state --slug <slug> --to <state> --note <why>`, whose `pointers` list names a pointer still set; then clear it: a user-opened crewmate's with `python <skill>/scripts/fc_pointer.py clear --name <crewmate> --slug <slug> --repo "<repo root>"`; a launched one is closed with `python <skill>/scripts/fc_launch.py stop --repo "<repo root>" --slug <slug> --clear-pointer`; `stop` marks the record, so the watcher fires no `gone` for a session it ended ([watch.md](watch.md)). In `direct-PR` mode it is closed earlier, once its pull request is open and checked ([landing.md](landing.md) step 5.7); a failed check or a requested change then goes to a fresh `spawn` with the same slug, worktree and brief, the failing output or review text added with `fc_brief.py append` (landing.md step 5.8). Otherwise a fix for its own task goes to the same terminal while it is alive. A new task never goes to it; it gets a fresh `spawn` (step 5.3).
 9. Keep the crew busy at every report, landing, user message and watcher wake-up: `ListAgents`, then every idle crewmate without an open task gets the top Backlog item that waits on nothing, without asking. New work that appears (a remark, a finding, a follow-up, a check of another crewmate's work) goes into the Backlog first. Empty Backlog with the order not proven done: make the next items as [crew-busy.md](crew-busy.md) says.
 
 ## Step 7: Land
@@ -183,7 +157,7 @@ Read [landing.md](landing.md) and follow it. The repo's own rules (`AGENTS.md`, 
 Nothing is kept in memory. On every start, and after "same crew?". Your own session fills up too: before the user clears or compacts it, run [/stow](../stow/SKILL.md), which writes what lives only in the chat into `.firstclaude/`; after it, this step reads it back. With several projects, points 1 to 5 run for each registered project in turn ([projects.md](projects.md) step 4).
 
 1. If a task is `sent` or `working`, or a `reported` row has a URL in its PR cell, start the watcher with `--takeover` added, in the background ([watch.md](watch.md)). With nothing left to watch, do not start it.
-2. Read `crew.md`, `config.md`, `decisions.md`, `away.md`, `preferences.md` and `learned.md` ([memory.md](memory.md)). Then read `.firstclaude/events.log`. Its times carry seconds (`YYYY-MM-DD HH:MM:SS`), History times do not: take the newest History time as `YYYY-MM-DD HH:MM:00` and read every log line at or after it. Lines in that same minute may already be handled; check them against the History lines of their task before acting. The rest are the watcher events you did not handle. If History is empty, read the last 50 lines and say that you cannot tell which of them were handled. Call `ListAgents` and compare your own name from its "This session is ..." line with the `First mate:` line of `crew.md`. If it differs, you are a new session and the crew still reports to the old one: `python <skill>/scripts/fc_init.py --repo "<repo root>" --first-mate <name> --first-mate-ref <ref>` rewrites only that line; in the brief of every task that is `sent` or `working`, replace the `Report to:` value with your name; run `fc_pointer.py set` again for each of those tasks, which reads the new `First mate:` line; send each of those crewmates one message, "The first mate is now <name>; send your questions and your report there.", and `fc_task.py history --slug <slug> --line "first mate is now <name>"` for each task. The after-compaction hook reads the first mate from `crew.md` when it runs ([compaction.md](compaction.md)).
+2. Read `crew.md`, `config.md`, `decisions.md`, `away.md`, `preferences.md` and `learned.md` ([memory.md](memory.md)). Then read `.firstclaude/events.log`. Its times carry seconds (`YYYY-MM-DD HH:MM:SS`), History times do not: take the newest History time as `YYYY-MM-DD HH:MM:00` and read every log line at or after it. Lines in that same minute may already be handled; check them against the History lines of their task before acting. The rest are the watcher events you did not handle. If History is empty, read the last 50 lines and say that you cannot tell which of them were handled. Call `ListAgents` and compare your own name from its "This session is ..." line with the `First mate:` line of `crew.md`. If it differs, you are a new session and the crew still reports to the old one: `python <skill>/scripts/fc_init.py --repo "<repo root>" --first-mate <name> --first-mate-ref <ref>` rewrites only that line; for every task that is `sent` or `working`, `fc_brief.py retarget --repo "<repo root>" --slug <slug> --report-to <name>`; run `fc_pointer.py set` again for each of those tasks, which reads the new `First mate:` line; send each of those crewmates one message, "The first mate is now <name>; send your questions and your report there.", and `fc_task.py history --slug <slug> --line "first mate is now <name>"` for each task. The after-compaction hook reads the first mate from `crew.md` when it runs ([compaction.md](compaction.md)).
 3. For each task not `landed` or `dropped`, read its worktree with the two git commands from step 6. For a `launched` row also run `python <skill>/scripts/fc_launch.py status --repo "<repo root>" --slug <slug>`.
 4. A user-opened crewmate (Opened is `user`) no longer listed, or a launched one whose status is `gone`: `fc_task.py state --slug <slug> --to orphaned`. A launched crewmate is judged by `status` only, never by its absence from `ListAgents`; `alive` or `unknown` leaves the row as it is. The commits and files in the worktree are still there. A launched one is relaunched once as step 6.3 says; for the rest offer the user: another crewmate continues in the same worktree, a relaunch, or the task is dropped.
 5. Handle the missed events from the log by the table in [watch.md](watch.md), then continue at the step each remaining task is in. If this start carried a new order, take it at step 2.
