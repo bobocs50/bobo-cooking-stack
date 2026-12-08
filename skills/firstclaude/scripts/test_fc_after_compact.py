@@ -79,7 +79,7 @@ def setup(root, state="working"):
         "slug": "fix-date",
         "brief": brief,
         "worktree": worktree,
-        "first_mate": "mate-1",
+        "first_mate": "mate-old",
         "time": "2026-12-08 10:05",
     }
     write(os.path.join(home, ".claude", "firstclaude", "crew", "crew-a.json"), json.dumps(pointer))
@@ -100,8 +100,16 @@ def main():
         code, out, err = run(home, event())
         check("open task: exit 0", code == 0, err)
         check("open task: names the brief to read again", ("read this brief again from the top: " + brief).lower() in out.lower(), out)
-        check("open task: names the worktree for git status and git log", worktree in out and "git status" in out and "git log" in out, out)
+        check("open task: git commands name the worktree with git -C", ('git -C "%s" status' % worktree) in out and ('git -C "%s" log' % worktree) in out, out)
         check("open task: names crewmate, first mate and task", "crew-a" in out and "mate-1" in out and "fix-date" in out, out)
+        check("the first mate comes from crew.md now, not from the pointer (a restarted first mate)", "mate-old" not in out, out)
+        write(os.path.join(repo, ".firstclaude", "crew.md"), (CREW % "working").replace("First mate: mate-1 [abc123]", "First mate: mate-2"))
+        code, out, _ = run(home, event())
+        check("a renamed first mate in crew.md is the one named", "mate-2" in out and "mate-1" not in out, out)
+        write(os.path.join(repo, ".firstclaude", "crew.md"), (CREW % "working").replace("First mate: mate-1 [abc123]\n", ""))
+        code, out, _ = run(home, event())
+        check("no First mate line: says 'the first mate', still prints the brief", "the first mate" in out and brief in out, out)
+        write(os.path.join(repo, ".firstclaude", "crew.md"), CREW % "working")
 
         code, out, _ = run(home, event(session_id="unknown", session_title="crew-a"))
         check("name taken from session_title when the session file has none", "fix-date" in out and code == 0, out)
