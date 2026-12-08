@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""test_fc_crew.py - the command that keeps the one Crew table. Run: python test_fc_crew.py
+
+fc_crew.py is run as its own process under a temp CLAUDE_CONFIG_DIR; one made-up
+project with a registry for the open-task check. The real ~/.claude is never
+read or written. No git, no Claude session.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CREW = os.path.join(HERE, "fc_crew.py")
+FILL = os.path.join(HERE, "fc_fill.py")
+PROJECTS = os.path.join(HERE, "fc_projects.py")
+FAILED = []
+
+
+def check(label, condition, detail=""):
+    print("%s  %s%s" % ("ok  " if condition else "FAIL", label, ("  [%s]" % detail) if detail and not condition else ""))
+    if not condition:
+        FAILED.append(label)
+
+
+def write(path, text):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(text)
+
+
+def main():
+    with tempfile.TemporaryDirectory() as tmp:
+        config = os.path.join(tmp, "config")
+        home = os.path.join(tmp, "mate home")
+        os.makedirs(home)
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=config)
+        env["HOME"] = env["USERPROFILE"] = os.path.join(tmp, "empty home")
+        env.pop("HOMEDRIVE", None)
+        env.pop("HOMEPATH", None)
+        crew_file = os.path.join(config, "firstclaude", "crew.md")
+
+        def run(script, *args):
+            proc = subprocess.run([sys.executable, script] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=home)
+            out = proc.stdout.decode("utf-8", "replace").strip()
+            try:
+                data = json.loads(out)
+            except ValueError:
+                data = {}
+            return proc.returncode, data, out, proc.stderr.decode("utf-8", "replace").strip()
+
+        def text():
+            with open(crew_file, encoding="utf-8") as fh:
+                return fh.read()
+
+        code, data, out, err = run(CREW, "list")
+        check("list without a file: exit 0, an empty crew, cap 0, and nothing is created", code == 0 and data.get("crew") == [] and data.get("launch_up_to") == 0 and data.get("exists") is False and not os.path.exists(crew_file), out)
+
+        print("-- add")
+        code, data, out, err = run(CREW, "add", "--name", "one", "--ref", "bb22", "--session-id", "s-one")
+        check("add creates the file: exit 0, one JSON line", code == 0 and err == "" and data.get("added") is True and "\n" not in out, "exit %d %s %s" % (code, out, err))
+        print(text())
+        stamp = time.strftime("%Y-%m-%d")
+        check("the file is # Crew, the table in the step 1.7 columns, and Launch up to 0", text().startswith("# Crew\n\n| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |\n|---|---|---|---|---|---|\n| one | bb22 | s-one | user | " + stamp) and text().endswith(" | 0 |\n\nLaunch up to 0\n"), text())
+        code, data, out, _ = run(CREW, "add", "--name", "two", "--ref", "[cc33]", "--opened", "launched", "--tasks-done", "2")
+        check("a second crewmate: appended; a ref given as [ref] is stored bare", code == 0 and "| two | cc33 |  | launched | " in text() and text().rstrip().endswith("| 2 |\n\nLaunch up to 0"), text())
+        code, _, out, _ = run(FILL, "--all")
+        check("fc_fill.py reads the table the command wrote", code == 0 and [l.split("|")[1].strip() for l in out.splitlines()[2:]] == ["one", "two"], out)
+        chosen = [row["chosen"] for row in data["crew"] if row["crewmate"] == "one"][0]
+        code, data, out, _ = run(CREW, "add", "--name", "one", "--tasks-done", "3")
+        row = [r for r in data.get("crew", []) if r["crewmate"] == "one"]
+        check("add for a name already listed updates only the cells given", code == 0 and data.get("added") is False and data.get("updated") is True and len(row) == 1 and row[0] == {"crewmate": "one", "ref": "bb22", "session id": "s-one", "opened": "user", "chosen": chosen, "tasks done": "3"}, out)
+        check("and adds no second row", text().count("| one |") == 1, text())
+        for args, label in ((("--name", "../x"), "a path-like name"), (("--name", "x", "--ref", "a|b"), "a cell with | in it"), (("--name", "x", "--opened", "robot"), "an unknown --opened"), (("--name", "x", "--tasks-done", "-1"), "a negative count")):
+            before = text()
+            code, data, out, _ = run(CREW, "add", *args)
+            check("add with %s: exit 2, the file unchanged" % label, code == 2 and text() == before, out)
+
+        print("-- set-cap")
+        code, data, out, _ = run(CREW, "set-cap", "3")
+        check("set-cap 3 rewrites the Launch line and nothing else", code == 0 and data.get("launch_up_to") == 3 and text().endswith("\n\nLaunch up to 3\n") and text().count("Launch up to") == 1 and "| one | bb22 |" in text() and "| two | cc33 |" in text(), text())
+        code, _, out, _ = run(sys.executable if False else CREW, "list")
+        check("list shows both crewmates and the cap", code == 0 and [r["crewmate"] for r in json.loads(out)["crew"]] == ["one", "two"] and json.loads(out)["launch_up_to"] == 3, out)
+        code, data, out, _ = run(CREW, "set-cap", "-1")
+        check("a negative cap: exit 2", code == 2 and "Launch up to 3" in text(), out)
+        code, data, out, _ = run(CREW, "set-cap", "many")
+        check("a cap that is no number: usage error, exit 2", code == 2 and "Launch up to 3" in text())
+
+        print("-- remove")
+        project = os.path.join(tmp, "work", "tally")
+        os.makedirs(os.path.join(project, ".git"))
+        stamp = time.strftime("%Y-%m-%d %H:%M")
+        write(os.path.join(project, ".firstclaude", "crew.md"), "First mate: mate\n\n# Tasks\n\n| Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |\n|---|---|---|---|---|---|---|---|\n| flag | ship | one | - | - | working | %s | |\n" % stamp)
+        run(PROJECTS, "add", "--path", project, "--name", "tally")
+        code, data, out, _ = run(CREW, "remove", "--name", "one")
+        print(out)
+        check("remove of a crewmate with an open task: exit 3, the line names the task, the row stays", code == 3 and "flag in tally (working)" in data.get("error", "") and "| one |" in text(), out)
+        code, data, out, _ = run(CREW, "remove", "--name", "two")
+        check("remove of a free crewmate: exit 0, its row is gone, the other and the cap stay", code == 0 and "| two |" not in text() and "| one | bb22 |" in text() and "Launch up to 3" in text(), text())
+        code, data, out, _ = run(CREW, "remove", "--name", "two")
+        check("remove of a name not in the table: exit 2", code == 2, out)
+        write(os.path.join(config, "firstclaude", "crew", "three.json"), "{not json")
+        run(CREW, "add", "--name", "three")
+        code, data, out, _ = run(CREW, "remove", "--name", "three")
+        check("remove while the free check cannot tell: exit 3", code == 3 and "cannot tell" in data.get("error", "") and "| three |" in text(), out)
+        code, data, out, _ = run(CREW, "remove", "--name", "one", "--with-open-task")
+        check("--with-open-task removes it anyway", code == 0 and "| one |" not in text(), out)
+
+        print("-- a file that holds more than the table")
+        write(crew_file, "# Crew\n\nA note the user wrote.\n\n| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |\n|---|---|---|---|---|---|\n| old | r1 | s1 | user | 2026-12-01 09:00 | 5 |\n\nLaunch up to 1\n\n# Notes\n\n| a | b |\n|---|---|\n| keep | me |\n")
+        code, data, out, _ = run(CREW, "add", "--name", "new")
+        got = text()
+        check("the other lines are kept as they are: the note, a later section and its table", code == 0 and "A note the user wrote." in got and got.endswith("# Notes\n\n| a | b |\n|---|---|\n| keep | me |\n") and "| old | r1 | s1 | user | 2026-12-01 09:00 | 5 |\n| new |" in got and got.count("Launch up to 1") == 1, got)
+        code, data, out, _ = run(CREW, "set-cap", "4")
+        check("set-cap there changes only its line", code == 0 and text() == got.replace("Launch up to 1", "Launch up to 4"), text())
+        write(crew_file, "Launch up to 2\n")
+        code, data, out, _ = run(CREW, "add", "--name", "solo")
+        check("a file with only the Launch line: the table is put in, the cap is kept, once", code == 0 and "| solo |" in text() and text().count("Launch up to 2") == 1 and data.get("launch_up_to") == 2, text())
+        code, _, out, _ = run(FILL, "--all")
+        check("and fc_fill.py still reads it", code == 0 and "| solo |" in out, out)
+        with open(crew_file, "wb") as fh:
+            fh.write(b"\xff\xfe\x00 not text")
+        code, data, out, err = run(CREW, "add", "--name", "x")
+        check("a file that cannot be read: exit 4, not overwritten, no traceback", code == 4 and open(crew_file, "rb").read() == b"\xff\xfe\x00 not text" and "Traceback" not in err, out + err)
+        check("no temp file is left", [n for n in os.listdir(os.path.dirname(crew_file)) if n.endswith(".tmp")] == [])
+    print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

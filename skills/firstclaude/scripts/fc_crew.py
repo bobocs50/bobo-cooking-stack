@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""fc_crew.py - keep the one Crew table across all projects, so nobody edits it by hand.
+
+The file is <config dir>/firstclaude/crew.md (config dir: CLAUDE_CONFIG_DIR, else
+~/.claude), beside the project registry. It holds "# Crew", the table
+
+  | Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |
+
+and the line "Launch up to <N>". fc_fill.py and fc_digest.py read it.
+
+  python fc_crew.py add     --name <crewmate> [--ref <ref>] [--session-id <id>]
+                            [--opened user|launched] [--tasks-done <n>]
+      a new row (Opened user, Chosen now, Tasks done 0 unless given), or, for a
+      name already in the table, an update of exactly the cells given.
+  python fc_crew.py remove  --name <crewmate> [--with-open-task]
+      takes the row out. Refused while the crewmate holds an open task in any
+      project, or while that cannot be told (fc_fill.py's free check).
+  python fc_crew.py set-cap <N>
+      writes "Launch up to <N>": how many terminals the first mate may have
+      open at once that it launched itself; 0 means none.
+  python fc_crew.py list
+
+Every subcommand prints one JSON line with the crew and the cap as they now
+stand. A missing file is created by add or set-cap. Lines of the file that are
+not the Crew table or the Launch line are kept as they are. The file is
+replaced in one step.
+
+Exit codes:
+  0  done
+  2  bad input: bad name, a cell with | in it, no such crewmate to remove
+  3  remove refused: the crewmate holds an open task, or that cannot be told
+  4  the file cannot be read or written
+
+Python 3, standard library only.
+"""
+
+import argparse
+import json
+import os
+import re
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+
+import fc_fill  # type: ignore[import-not-found]  # noqa: E402
+
+EXIT_OK = 0
+EXIT_BAD_INPUT = 2
+EXIT_OPEN_TASK = 3
+EXIT_NO_FILE = 4
+
+SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+COLUMNS = ("Crewmate", "Ref", "Session ID", "Opened", "Chosen", "Tasks done")
+LAUNCH_RE = re.compile(r"^Launch up to\s+(\d+)\s*$", re.IGNORECASE)
+
+
+class CrewError(Exception):
+    def __init__(self, code, message):
+        Exception.__init__(self, message)
+        self.code = code
+        self.message = message
+
+
+def is_rule(cells):
+    return all(set(c) <= set("-: ") for c in cells)
+
+
+def split(line):
+    return [c.strip() for c in line.strip().strip("|").split("|")]
+
+
+def load(path):
+    """(lines, columns, rows, cap, table span, launch index) of the file; a missing file is empty.
+
+    table span is (first, last) line index of the Crew table, or None; rows are
+    dicts by lower-case column name.
+    """
+    try:
+        with open(path, encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except FileNotFoundError:
+        lines = []
+    except (OSError, UnicodeDecodeError) as error:
+        raise CrewError(EXIT_NO_FILE, "cannot read %s: %s" % (path, error))
+    columns = list(COLUMNS)
+    rows = []
+    span = None
+    launch = None
+    cap = 0
+    inside = False
+    done = False
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        found = LAUNCH_RE.match(stripped)
+        if found and launch is None:
+            launch, cap = index, int(found.group(1))
+        if stripped.startswith("#"):
+            if span is not None:
+                done = True
+            inside = not done and stripped.lstrip("#").strip().lower() == "crew"
+            continue
+        if not inside or done:
+            continue
+        if not stripped.startswith("|"):
+            if span is not None and stripped:
+                done = True
+            continue
+        cells = split(stripped)
+        if span is None:
+            columns = cells
+            span = (index, index)
+            continue
+        span = (span[0], index)
+        if not is_rule(cells):
+            rows.append(dict(zip([c.lower() for c in columns], cells)))
+    return lines, columns, rows, cap, span, launch
+
+
+def save(path, lines, columns, rows, cap, span, launch):
+    table = ["| " + " | ".join(columns) + " |", "|" + "---|" * len(columns)]
+    for row in rows:
+        table.append("| " + " | ".join(row.get(c.lower(), "") for c in columns) + " |")
+    lines = list(lines)
+    if span is not None:
+        lines[span[0]:span[1] + 1] = table
+        shift = len(table) - (span[1] - span[0] + 1)
+        end = span[0] + len(table)
+        if launch is not None and launch > span[1]:
+            launch += shift
+    else:
+        heading = next((i for i, line in enumerate(lines) if line.strip().startswith("#") and line.strip().lstrip("#").strip().lower() == "crew"), None)
+        if heading is None:
+            lines[0:0] = ["# Crew", ""] + table + [""]
+            end = 2 + len(table)
+            shift = end + 1
+        else:
+            lines[heading + 1:heading + 1] = [""] + table
+            end = heading + 2 + len(table)
+            shift = 1 + len(table)
+        if launch is not None:
+            launch += shift
+    if launch is not None:
+        lines[launch] = "Launch up to %d" % cap
+    else:
+        lines[end:end] = ["", "Launch up to %d" % cap]
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        tmp = "%s.%d.tmp" % (path, os.getpid())
+        with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("\n".join(lines).rstrip("\n") + "\n")
+        os.replace(tmp, path)
+    except OSError as error:
+        raise CrewError(EXIT_NO_FILE, "cannot write %s: %s" % (path, error))
+
+
+def cell(label, value):
+    value = " ".join(str(value).split())
+    if "|" in value:
+        raise CrewError(EXIT_BAD_INPUT, "%s cannot hold a | : %r" % (label, value))
+    return value
+
+
+def state(path, rows, cap, **extra):
+    record = {"file": path, "crew": rows, "launch_up_to": cap}
+    record.update(extra)
+    return record
+
+
+def add(name, ref=None, session_id=None, opened=None, tasks_done=None):
+    if not SAFE_NAME.match(name or ""):
+        raise CrewError(EXIT_BAD_INPUT, "not a crewmate name: %r (letters, digits, . _ - only)" % name)
+    if opened is not None and opened not in ("user", "launched"):
+        raise CrewError(EXIT_BAD_INPUT, "--opened is user or launched, not %r" % opened)
+    if tasks_done is not None and tasks_done < 0:
+        raise CrewError(EXIT_BAD_INPUT, "--tasks-done must be 0 or more")
+    path = fc_fill.global_crew_path()
+    lines, columns, rows, cap, span, launch = load(path)
+    given = {}
+    if ref is not None:
+        given["ref"] = cell("--ref", ref).strip("[]")
+    if session_id is not None:
+        given["session id"] = cell("--session-id", session_id)
+    if opened is not None:
+        given["opened"] = opened
+    if tasks_done is not None:
+        given["tasks done"] = str(tasks_done)
+    present = next((row for row in rows if row.get("crewmate") == name), None)
+    if present is not None:
+        present.update(given)
+        row, added = present, False
+    else:
+        row = {"crewmate": name, "ref": "", "session id": "", "opened": "user", "chosen": time.strftime("%Y-%m-%d %H:%M"), "tasks done": "0"}
+        row.update(given)
+        rows.append(row)
+        added = True
+    for key in row:
+        if key not in [c.lower() for c in columns]:
+            columns.append(next(c for c in COLUMNS if c.lower() == key))
+    save(path, lines, columns, rows, cap, span, launch)
+    return state(path, rows, cap, command="add", added=added, updated=(not added and bool(given)), row=row)
+
+
+def remove(name, with_open_task=False):
+    if not SAFE_NAME.match(name or ""):
+        raise CrewError(EXIT_BAD_INPUT, "not a crewmate name: %r" % name)
+    path = fc_fill.global_crew_path()
+    lines, columns, rows, cap, span, launch = load(path)
+    if not any(row.get("crewmate") == name for row in rows):
+        raise CrewError(EXIT_BAD_INPUT, "no crewmate named %s in %s" % (name, path))
+    code, line = fc_fill.free_check(name)
+    if code != 0 and not with_open_task:
+        raise CrewError(EXIT_OPEN_TASK, "%s; not removed (hand the task on or end it first, or pass --with-open-task on the user's word)" % line)
+    rows = [row for row in rows if row.get("crewmate") != name]
+    save(path, lines, columns, rows, cap, span, launch)
+    return state(path, rows, cap, command="remove", removed=name, free=line)
+
+
+def set_cap(number):
+    if number < 0:
+        raise CrewError(EXIT_BAD_INPUT, "the cap must be 0 or more")
+    path = fc_fill.global_crew_path()
+    lines, columns, rows, _, span, launch = load(path)
+    save(path, lines, columns, rows, number, span, launch)
+    return state(path, rows, number, command="set-cap")
+
+
+def list_crew():
+    path = fc_fill.global_crew_path()
+    _, _, rows, cap, span, _ = load(path)
+    return state(path, rows, cap, command="list", exists=os.path.isfile(path), has_table=span is not None)
+
+
+def emit(record):
+    sys.stdout.write(json.dumps(record, sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="firstclaude: keep the one Crew table across all projects.",
+                                     epilog="The file's shape and the exit codes: see the top of this file.")
+    sub = parser.add_subparsers(dest="command", required=True)
+    part = sub.add_parser("add", help="a new crewmate, or new cells for one already listed")
+    part.add_argument("--name", required=True, help="the crewmate's session name, as ListAgents shows it")
+    part.add_argument("--ref", help="its ListAgents ref")
+    part.add_argument("--session-id", help="its session id")
+    part.add_argument("--opened", help="user (default for a new row) or launched")
+    part.add_argument("--tasks-done", type=int, help="its Tasks done count")
+    part = sub.add_parser("remove", help="take a crewmate out of the table")
+    part.add_argument("--name", required=True)
+    part.add_argument("--with-open-task", action="store_true", help="remove it although it holds an open task")
+    part = sub.add_parser("set-cap", help="write the line Launch up to <N>")
+    part.add_argument("number", type=int)
+    sub.add_parser("list")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "add":
+            emit(add(args.name, args.ref, args.session_id, args.opened, args.tasks_done))
+        elif args.command == "remove":
+            emit(remove(args.name, args.with_open_task))
+        elif args.command == "set-cap":
+            emit(set_cap(args.number))
+        else:
+            emit(list_crew())
+        return EXIT_OK
+    except CrewError as error:
+        emit({"command": args.command, "error": error.message, "exit": error.code})
+        return error.code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
