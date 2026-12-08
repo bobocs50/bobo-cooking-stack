@@ -4,10 +4,10 @@
 A crewmate is a visible Claude Code terminal running in the task's worktree.
 Standard library only; Windows, macOS, Linux. Described in ../launch.md.
 
-  python fc_launch.py spawn    --worktree <path> --slug <slug> --brief <path> [--name <n>]
+  python fc_launch.py spawn    --worktree <path> --slug <slug> --brief <path> [--name <n>] [--allow-once]
   python fc_launch.py status   --slug <slug>
   python fc_launch.py stop     --slug <slug> [--clear-pointer]
-  python fc_launch.py relaunch --slug <slug> [--continue]
+  python fc_launch.py relaunch --slug <slug> [--continue] [--allow-once]
 
 Every subcommand prints one JSON line. State: <state dir>/pids/<slug>.json,
 state dir = --state, default ./.firstclaude (run it from the repo root), or
@@ -21,6 +21,22 @@ stop --clear-pointer, passed at the task's end, removes it. The repo is the
 folder that holds the state dir, so no pointer is written for a state dir that
 is not named .firstclaude.
 
+spawn and relaunch keep to "Launch up to <N>" of the crew file that applies:
+the repo's own crew.md when it holds a Crew table (fc_init.py --crew local),
+else the global <config dir>/firstclaude/crew.md (fc_crew.py set-cap). They
+count the launched crewmates alive now from the pid records, pids/*.json: with
+the repo's own cap in this state dir alone, with the global cap in this state
+dir and in the .firstclaude/ of every registered project. The task's own slug
+is not counted, so a relaunch replaces its session. N of them alive already is
+a refusal, exit 9, and the line names them. Without the line, or with N = 0,
+it refuses too, unless --allow-once, which the first mate passes only on the
+user's word for this one launch.
+
+At a confirmed launch spawn also writes the crewmate's row, Opened "launched",
+into that crew file (fc_crew.py add); a row that is there keeps its other cells.
+A failure there is a note in the result, "crew_note", not a failed launch.
+Like the pointer, no row is written for a state dir not named .firstclaude.
+
 Exit codes:
   0  done (status: read the "state" field: alive, gone or unknown)
   2  bad input: missing worktree or brief, bad slug, refused permission mode
@@ -31,6 +47,8 @@ Exit codes:
   7  the slug already has a live session, or is recorded with another worktree
   8  a crewmate of that name already holds another open task (the line names it),
      or its present pointer cannot be checked; nothing was launched
+  9  the launch cap is reached, or there is none (no "Launch up to" line, or 0)
+     and no --allow-once; nothing was launched
 
 How the pid is obtained: the terminal does not run `claude` directly. It runs
 this file's hidden `_run` subcommand, which reads the record, starts the
@@ -57,6 +75,7 @@ EXIT_NO_RECORD = 5
 EXIT_STOP_FAILED = 6
 EXIT_CONFLICT = 7
 EXIT_POINTER = 8
+EXIT_CAP = 9
 
 SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # bypassPermissions and dontAsk are never passed. auto is allowed because it is only
@@ -317,6 +336,85 @@ def clear_pointer(state_dir, slug, record):
     return bool(done.get("cleared")), done.get("note")
 
 
+def crew_modules():
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import fc_crew  # type: ignore[import-not-found]
+    import fc_fill  # type: ignore[import-not-found]
+
+    return fc_crew, fc_fill
+
+
+def alive_launched(state_dir, slug, every_project):
+    """Names of the launched crewmates alive now, from the pid records; the slug itself left out."""
+    _, fill = crew_modules()
+    folders = [os.path.abspath(state_dir)]
+    if every_project:
+        for project in fill.registered_projects():
+            folder = os.path.join(project["path"], ".firstclaude")
+            if not any(fill.same_path(folder, seen) for seen in folders if os.path.exists(seen)) and folder not in folders:
+                folders.append(folder)
+    alive = []
+    for folder in folders:
+        pids = os.path.join(folder, "pids")
+        try:
+            names = sorted(os.listdir(pids))
+        except OSError:
+            continue
+        for file_name in names:
+            if not file_name.endswith(".json"):
+                continue
+            other = file_name[:-5]
+            if other == slug and fill.same_path(folder, state_dir):
+                continue
+            record = read_record(folder, other)
+            if record and state_of(record) == "alive":
+                alive.append("%s (%s)" % (record.get("name") or "fc-" + other, other))
+    return alive
+
+
+def check_cap(state_dir, slug, allow_once=False):
+    """Raise EXIT_CAP when this launch would pass "Launch up to N"; returns what was counted."""
+    crew, fill = crew_modules()
+    repo = pointer_repo(state_dir)
+    path = crew.applies_to(repo)
+    cap = fill.launch_cap(path)
+    local = not fill.same_path(path, fill.global_crew_path())
+    alive = alive_launched(state_dir, slug, every_project=not local)
+    counted = {"cap": cap, "cap_file": path, "alive": len(alive)}
+    if cap <= 0:
+        if allow_once:
+            return dict(counted, allowed_once=True)
+        raise LaunchError(
+            EXIT_CAP,
+            "no launch cap: %s has no \"Launch up to N\" line, or N is 0; ask the user how many terminals "
+            "may be opened (fc_crew.py set-cap), or pass --allow-once on the user's word for this launch; "
+            "nothing was launched" % path,
+        )
+    if len(alive) >= cap:
+        raise LaunchError(
+            EXIT_CAP,
+            "launch cap reached: %d launched crewmate%s alive (%s), Launch up to %d in %s; nothing was launched"
+            % (len(alive), "" if len(alive) == 1 else "s", ", ".join(alive), cap, path),
+        )
+    return counted
+
+
+def write_crew_row(state_dir, name):
+    """The launched crewmate's row in the crew file that applies. Returns (path, note)."""
+    repo = pointer_repo(state_dir)
+    if repo is None:
+        return None, "no Crew row written: the state dir is not a .firstclaude folder"
+    try:
+        crew, _ = crew_modules()
+        path = crew.applies_to(repo)
+        crew.add(name, opened="launched", path=path)
+        return path, None
+    except Exception as error:
+        return None, "the Crew row could not be written: %s" % getattr(error, "message", error)
+
+
 # ------------------------------------------------------- command construction
 
 
@@ -547,6 +645,7 @@ def spawn(
     opener=open_terminal,
     check_in_seconds=CHECK_IN_SECONDS,
     confirm_seconds=CONFIRM_SECONDS,
+    allow_once=False,
 ):
     platform = platform or sys.platform
     env = os.environ if env is None else env
@@ -585,6 +684,7 @@ def spawn(
             pointers.check(name, repo, slug)
         except pointers.PointerError as error:
             raise LaunchError(EXIT_POINTER, error.message + "; nothing was launched")
+    counted = check_cap(state_dir, slug, allow_once)
     if command:
         argv, shown = None, command
     else:
@@ -655,6 +755,8 @@ def spawn(
                     "command": shown,
                     "record": record_path(state_dir, slug),
                     "pointer": None,
+                    "cap": counted,
+                    "crew_row": None,
                 }
                 if repo is None:
                     result["pointer_note"] = "no pointer written: the state dir is not a .firstclaude folder"
@@ -664,6 +766,9 @@ def spawn(
                         result["pointer"] = pointer_module().pointer_path(name)
                     except OSError as error:
                         result["pointer_note"] = "the pointer could not be written: %s" % error
+                result["crew_row"], crew_note = write_crew_row(state_dir, name)
+                if crew_note:
+                    result["crew_note"] = crew_note
                 return result
             time.sleep(0.25)
         update_record(state_dir, slug, {"error": "no check-in within %gs" % check_in_seconds})
@@ -817,7 +922,8 @@ def build_parser():
         prog="fc_launch.py",
         description="Start, check, stop and relaunch a firstclaude crewmate terminal.",
         epilog="Exit codes: 0 done, 2 bad input, 3 no terminal, 4 launch unconfirmed, "
-        "5 no pid record, 6 stop failed, 7 slug conflict, 8 the crewmate holds another open task.",
+        "5 no pid record, 6 stop failed, 7 slug conflict, 8 the crewmate holds another open task, "
+        "9 launch cap reached or none set.",
     )
     sub = parser.add_subparsers(
         dest="action", required=True, metavar="{spawn,status,stop,relaunch}"
@@ -846,6 +952,12 @@ def build_parser():
         "the prompt), python, or cmd /c echo, and no token holds | & < > ^ %% $ or `",
     )
 
+    p.add_argument(
+        "--allow-once",
+        action="store_true",
+        help="no launch cap is set: launch this one anyway; only on the user's word",
+    )
+
     p = sub.add_parser("status", help="alive, gone or unknown from the recorded pid")
     common(p)
     p = sub.add_parser("stop", help="end the recorded process tree")
@@ -862,6 +974,11 @@ def build_parser():
         dest="continue_session",
         action="store_true",
         help="pass claude --continue (resume the worktree's last conversation)",
+    )
+    p.add_argument(
+        "--allow-once",
+        action="store_true",
+        help="no launch cap is set: relaunch anyway; only on the user's word",
     )
     p = sub.add_parser("_run")
     common(p)
@@ -884,13 +1001,14 @@ def main(argv=None):
                 name=args.name,
                 permission_mode=args.permission_mode,
                 command=args.command,
+                allow_once=args.allow_once,
             )
         elif args.action == "status":
             result = status(args.state, args.slug)
         elif args.action == "stop":
             result = stop(args.state, args.slug, clear=args.clear_pointer)
         else:
-            result = relaunch(args.state, args.slug, continue_session=args.continue_session)
+            result = relaunch(args.state, args.slug, continue_session=args.continue_session, allow_once=args.allow_once)
     except LaunchError as error:
         failed = {"launched": False} if args.action in ("spawn", "relaunch") else {}
         failed.update({"slug": args.slug, "error": error.message, "exit": error.code})

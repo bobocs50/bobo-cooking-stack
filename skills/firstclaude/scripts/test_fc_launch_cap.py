@@ -1,0 +1,174 @@
+#!/usr/bin/env python3
+"""test_fc_launch_cap.py - spawn keeps to "Launch up to" and writes the Crew row. Run: python test_fc_launch_cap.py
+
+Three made-up git repos set up by fc_init.py under a temp folder and a temp
+CLAUDE_CONFIG_DIR: two registered ones that share the global crew, one with a
+crew of its own. fc_launch.py's spawn, relaunch and stop run with the
+launcher's stand-in, as in test_fc_pointer.py: no terminal is opened and no
+claude runs; the one real process per launch is a sleeping Python child behind
+the check-in wrapper. The real ~/.claude is never read or written.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+LAUNCH = os.path.join(HERE, "fc_launch.py")
+FAILED = []
+
+
+def check(label, condition, detail=""):
+    print("%s  %s%s" % ("ok  " if condition else "FAIL", label, ("  [%s]" % detail) if detail and not condition else ""))
+    if not condition:
+        FAILED.append(label)
+
+
+def g(cwd, *args):
+    done = subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"] + list(args),
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    if done.returncode != 0:
+        raise RuntimeError("git %s: %s" % (" ".join(args), done.stderr.decode("utf-8", "replace")))
+
+
+def main():
+    if not shutil.which("git"):
+        print("git is not on PATH; this test needs it")
+        return 1
+    with tempfile.TemporaryDirectory() as tmp:
+        config = os.path.join(tmp, "config")
+        os.environ["CLAUDE_CONFIG_DIR"] = config
+        env = dict(os.environ)
+        env["HOME"] = env["USERPROFILE"] = os.path.join(tmp, "empty home")
+        env.pop("HOMEDRIVE", None)
+        env.pop("HOMEPATH", None)
+
+        def run(script, *args):
+            done = subprocess.run([sys.executable, os.path.join(HERE, script)] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp)
+            out = done.stdout.decode("utf-8", "replace").strip()
+            try:
+                data = json.loads(out)
+            except ValueError:
+                data = {}
+            return done.returncode, data, out
+
+        def repo(name, *init_args):
+            path = os.path.join(tmp, name)
+            os.makedirs(path)
+            g(path, "init", "-q", "-b", "main")
+            with open(os.path.join(path, "a.txt"), "w") as fh:
+                fh.write("a\n")
+            g(path, "add", "a.txt")
+            g(path, "commit", "-q", "-m", "first")
+            code, _, out = run("fc_init.py", "--repo", path, "--first-mate", "mate", *init_args)
+            if code != 0:
+                raise RuntimeError(out)
+            return path
+
+        tally = repo("tally", "--crew", "global")
+        shop = repo("shop", "--crew", "global")
+        solo = repo("solo", "--crew", "local", "--launch-up-to", "1")
+        run("fc_projects.py", "add", "--path", tally, "--name", "tally")
+        run("fc_projects.py", "add", "--path", shop, "--name", "shop")
+        global_crew = os.path.join(config, "firstclaude", "crew.md")
+
+        sys.path.insert(0, HERE)
+        import fc_launch as fc  # type: ignore[import-not-found]
+
+        sleeper = '"%s" -c "import time; time.sleep(60)"' % sys.executable
+        wrappers = []
+
+        def headless(terminal, argv, inner, worktree):
+            wrappers.append(subprocess.Popen(inner, cwd=worktree, env=env))
+            return None
+
+        options = dict(command=sleeper, platform="linux", which=lambda name: {"xterm": "xterm"}.get(name), env={"DISPLAY": ":0"}, opener=headless)
+
+        def task(where, slug):
+            worktree = os.path.join(tmp, "%s-fc-%s" % (os.path.basename(where), slug))
+            os.makedirs(worktree, exist_ok=True)
+            brief = os.path.join(where, ".firstclaude", "briefs", slug + ".md")
+            with open(brief, "w") as fh:
+                fh.write("# %s\n" % slug)
+            return os.path.join(where, ".firstclaude"), worktree, brief
+
+        def refused(label, call):
+            try:
+                call()
+            except fc.LaunchError as error:
+                check(label, error.code == fc.EXIT_CAP, "exit %d: %s" % (error.code, error.message[:200]))
+                return error.message
+            check(label, False, "no refusal")
+            return ""
+
+        def crew_rows(path):
+            import fc_crew  # type: ignore[import-not-found]
+
+            return {row["crewmate"]: row for row in fc_crew.load(path)[2]}
+
+        print("-- no cap yet")
+        state, wt_a, brief_a = task(tally, "a")
+        message = refused("no Launch up to line: exit 9", lambda: fc.spawn(state, "a", wt_a, brief_a, **options))
+        check("the line says how to set one and names --allow-once; nothing was launched", "fc_crew.py set-cap" in message and "--allow-once" in message and "nothing was launched" in message and fc.read_record(state, "a") is None and wrappers == [], message)
+        done = subprocess.run([sys.executable, LAUNCH, "spawn", "--repo", tally, "--slug", "a", "--worktree", wt_a, "--brief", brief_a, "--command", sleeper], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp)
+        line = json.loads(done.stdout.decode("utf-8"))
+        check("cli: exit 9, launched false, one JSON line", done.returncode == 9 and line["launched"] is False and line["exit"] == 9, done.stdout.decode("utf-8").strip())
+        result = fc.spawn(state, "a", wt_a, brief_a, allow_once=True, **options)
+        check("--allow-once on the user's word: launched, and the result says so", result["launched"] is True and result["cap"].get("allowed_once") is True, json.dumps(result)[:300])
+        rows = crew_rows(global_crew)
+        check("the launch wrote the crewmate's Crew row, Opened launched, in the global crew file", result["crew_row"] and fc.crew_modules()[1].same_path(result["crew_row"], global_crew) and rows.get("fc-a", {}).get("opened") == "launched", str(rows))
+        check("the repo's crew.md (no Crew table) is left alone", "| Crewmate | Ref |" not in open(os.path.join(tally, ".firstclaude", "crew.md")).read())
+
+        print("-- Launch up to 1 across the registered projects")
+        code, _, out = run("fc_crew.py", "set-cap", "1")
+        check("fc_crew.py set-cap 1", code == 0, out)
+        state_b, wt_b, brief_b = task(shop, "b")
+        message = refused("a second launch in another project while fc-a lives: exit 9", lambda: fc.spawn(state_b, "b", wt_b, brief_b, **options))
+        check("the line says how many are alive and which", "1 launched crewmate alive (fc-a (a))" in message and "Launch up to 1" in message and fc.read_record(state_b, "b") is None, message)
+        refused("--allow-once does not pass a cap that is set", lambda: fc.spawn(state_b, "b", wt_b, brief_b, allow_once=True, **options))
+        again = fc.relaunch(state, "a", platform="linux", which=options["which"], env=options["env"], opener=headless)
+        check("a relaunch of fc-a at the cap: its own slug does not count", again["launched"] is True and again["cap"]["alive"] == 0, json.dumps(again)[:200])
+        rows = crew_rows(global_crew)
+        check("the relaunch keeps one Crew row for fc-a", list(rows).count("fc-a") == 1 and rows["fc-a"]["opened"] == "launched", str(rows))
+        fc.stop(state, "a")
+        code, _, out = run("fc_crew.py", "add", "--name", "fc-b", "--ref", "bb22", "--opened", "user", "--tasks-done", "3")
+        result = fc.spawn(state_b, "b", wt_b, brief_b, **options)
+        rows = crew_rows(global_crew)
+        check("fc-a stopped: fc-b launches", result["launched"] is True and result["cap"] == {"cap": 1, "cap_file": global_crew, "alive": 0}, json.dumps(result)[:300])
+        check("a row that was there gets Opened launched and keeps its other cells", rows["fc-b"]["opened"] == "launched" and rows["fc-b"]["ref"] == "bb22" and rows["fc-b"]["tasks done"] == "3", str(rows))
+
+        print("-- a repo with a crew of its own")
+        state_s, wt_c, brief_c = task(solo, "c")
+        global_before = open(global_crew, "rb").read()
+        result = fc.spawn(state_s, "c", wt_c, brief_c, **options)
+        solo_crew = os.path.join(solo, ".firstclaude", "crew.md")
+        check("its own cap counts its own launches only: fc-b alive elsewhere does not block it", result["launched"] is True and fc.crew_modules()[1].same_path(result["cap"]["cap_file"], solo_crew) and result["cap"]["alive"] == 0, json.dumps(result)[:300])
+        rows = crew_rows(solo_crew)
+        check("the Crew row goes into the repo's own crew.md; the global file is unchanged", rows.get("fc-c", {}).get("opened") == "launched" and open(global_crew, "rb").read() == global_before, str(rows))
+        state_s, wt_d, brief_d = task(solo, "d")
+        message = refused("a second launch there: exit 9 by its own Launch up to 1", lambda: fc.spawn(state_s, "d", wt_d, brief_d, **options))
+        check("the refusal names fc-c and the repo's crew file", "fc-c (c)" in message and solo_crew in message, message)
+
+        print("-- a state dir that is no .firstclaude folder")
+        odd = os.path.join(tmp, "odd-state")
+        refused("it counts against the global cap too (fc-b alive): exit 9", lambda: fc.spawn(odd, "loose", wt_a, brief_a, **options))
+        fc.stop(state_b, "b")
+        result = fc.spawn(odd, "loose", wt_a, brief_a, **options)
+        check("once there is room: launched, no Crew row, and the result says why", result["launched"] is True and result["crew_row"] is None and "not a .firstclaude folder" in result.get("crew_note", "") and "fc-loose" not in crew_rows(global_crew), json.dumps(result)[:300])
+        for state_dir, slug in ((odd, "loose"), (state_s, "c")):
+            fc.stop(state_dir, slug)
+        for wrapper in wrappers:
+            try:
+                wrapper.wait(timeout=15)
+            except subprocess.TimeoutExpired:
+                wrapper.kill()
+        check("every stand-in session has ended", all(w.poll() is not None for w in wrappers))
+    print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

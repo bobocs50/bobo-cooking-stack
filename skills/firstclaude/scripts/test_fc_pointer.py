@@ -58,6 +58,8 @@ def main():
         work = os.path.join(tmp, "work")
         os.makedirs(home)
         os.environ["CLAUDE_CONFIG_DIR"] = config
+        # a launch cap, so the launches below are not refused for want of one (test_fc_launch_cap.py tests the cap)
+        write(os.path.join(config, "firstclaude", "crew.md"), "# Crew\n\nLaunch up to 20\n")
         env = dict(os.environ)
         env["HOME"] = env["USERPROFILE"] = os.path.join(tmp, "empty home")
         env.pop("HOMEDRIVE", None)

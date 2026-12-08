@@ -363,6 +363,10 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         # spawn writes a pointer file: keep it out of the real ~/.claude
         os.environ["CLAUDE_CONFIG_DIR"] = os.path.join(tmp, "config")
+        # a launch cap, so the launches below are not refused for want of one (test_fc_launch_cap.py tests the cap)
+        os.makedirs(os.path.join(tmp, "config", "firstclaude"))
+        with open(os.path.join(tmp, "config", "firstclaude", "crew.md"), "w", encoding="utf-8") as fh:
+            fh.write("# Crew\n\nLaunch up to 20\n")
         test_commands()
         test_refusal_routes()
         test_run_checks(tmp)
