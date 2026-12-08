@@ -186,6 +186,29 @@ def main():
         got = open(odd_file, encoding="utf-8").read()
         check("set-cap writes its line under the Crew table and leaves History as it was", code == 0 and got.endswith(history) and "| a |  |  | user |  |  |\n\nLaunch up to 1\n\n# Tasks" in got, got)
         check("fc_fill.py then reads 1", fc_fill.launch_cap(odd_file) == 1)
+
+        print("-- a save whose rename fails leaves crew.md as it was (in process)")
+        sys.path.insert(0, os.path.dirname(CREW))
+        import fc_crew  # type: ignore[import-not-found]
+
+        before = open(odd_file, "rb").read()
+        real_replace = fc_crew.os.replace
+
+        def failing_replace(src, dst):
+            raise OSError(13, "denied")
+
+        for call, label in ((lambda: fc_crew.add("zed", path=odd_file), "add"), (lambda: fc_crew.set_cap(4, repo=odd), "set-cap"), (lambda: fc_crew.remove("a", repo=odd), "remove")):
+            fc_crew.os.replace = failing_replace
+            try:
+                failed = None
+                try:
+                    call()
+                except fc_crew.CrewError as error:
+                    failed = error.code
+            finally:
+                fc_crew.os.replace = real_replace
+            left = [n for n in os.listdir(os.path.dirname(odd_file)) if n.endswith(".tmp")]
+            check("%s with a rename that fails: exit 4, crew.md byte for byte as it was, no temp file left" % label, failed == 4 and open(odd_file, "rb").read() == before and left == [], str((failed, left)))
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 
