@@ -119,6 +119,30 @@ def main():
         check("unset fresh-at: the row goes, the default stands, the reply says so", code == 0 and data["config"]["fresh-at"] == "60" and "default" in data.get("note", ""), out)
         check("after all that, the lines it never touched are still byte for byte there", text().startswith("# Config\r\n\r\nNotes the user keeps above the table.\r\n\r\n| Key | Value |\r\n|---|---|\r\n| mode | local-only |\r\n") and text().endswith("\r\n\r\n# Later\r\n\r\n| a | b |\r\n|---|---|\r\n| mode | not this one |\r\n"), text())
 
+        print("-- a | that no other check refuses, and a write that fails")
+        got = text()
+        code, data, out, _ = run("add", "validate", 'python -c "print(1|2)"', "--repo", repo)
+        check("a | inside a quoted word: exit 2, nothing written (it would end the table cell)", code == 2 and "|" in data.get("error", "") and text() == got, out)
+        import fc_config  # type: ignore[import-not-found]
+
+        real_replace = fc_config.os.replace
+
+        def refuse_replace(*args):
+            raise OSError("the disk is full")
+
+        fc_config.os.replace = refuse_replace
+        try:
+            fc_config.set_key(repo, "yolo", "on" if "| yolo | off |" in got else "off")
+            failed = None
+        except fc_config.ConfigError as error:
+            failed = error.code
+        finally:
+            fc_config.os.replace = real_replace
+        check("the final rename fails: exit 4 and config.md is as it was, never half written", failed == 4 and text() == got, str(failed))
+        for name in os.listdir(os.path.dirname(path)):
+            if name.endswith(".tmp"):
+                os.remove(os.path.join(os.path.dirname(path), name))
+
         print("-- a missing or damaged file")
         code, data, out, _ = run("set", "yolo", "on", "--repo", os.path.join(tmp, "nothing"))
         check("no config.md: exit 4, naming fc_init.py", code == 4 and "fc_init.py" in data.get("error", ""), out)
