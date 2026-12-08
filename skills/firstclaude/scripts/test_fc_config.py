@@ -143,6 +143,21 @@ def main():
             if name.endswith(".tmp"):
                 os.remove(os.path.join(os.path.dirname(path), name))
 
+        print("-- shell operators inside a word, line breaks, quoted whitespace")
+        got = text()
+        for bad in ("make test>log;rm -rf x", "tools/v.bat x&echo INJECTED", "python a.py x^y", "python a.py %PATH%", "python a.py `id`", "python a.py $HOME",
+                    "python a.py x<y", "python a.py a;b", "python a.py\nrm -rf x", "python a.py\rx"):
+            code, data, out, _ = run("add", "validate", bad, "--repo", repo)
+            check("validate %r: exit 2, nothing written" % bad, code == 2 and text() == got, out)
+            code, data, out, _ = run("set", "ship-command", bad, "--repo", repo)
+            check("ship-command %r: exit 2, nothing written" % bad, code == 2 and text() == got, out)
+        code, data, out, _ = run("set", "mode", "local-only\ndirect-PR", "--repo", repo)
+        check("a line break in any value: exit 2", code == 2 and text() == got, out)
+        code, data, out, _ = run("add", "validate", "python -c 'print(\"a  b\")'", "--repo", repo)
+        code2, _, out2, _ = run("get", "validate", "--repo", repo)
+        check("whitespace inside quotes is kept as written", code == 0 and "python -c 'print(\"a  b\")'" in out2.splitlines(), out + out2)
+        run("remove", "validate", "python -c 'print(\"a  b\")'", "--repo", repo)
+
         print("-- a damaged row")
         saved = text()
         with open(path, "w", encoding="utf-8", newline="") as fh:

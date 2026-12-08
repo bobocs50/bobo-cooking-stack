@@ -27,6 +27,10 @@ The keys, what a value must be, and the default a missing row stands for:
                  per command, kept in order: add and remove, never set
   ship-command   a command line that runs without a shell; optional
 
+A command line may hold none of & | < > ^ % ; ` $ anywhere, inside a word or
+inside quotes, since a .bat or .cmd program would hand it to cmd.exe; whitespace
+inside it is kept as written. No value may hold a line break.
+
 set replaces the key's row, or adds it at the end of the table. unset takes the
 row out (every validate row with "unset validate"). An unknown key, a value of
 the wrong kind, or a | in a value is refused and nothing is written. Every line
@@ -67,7 +71,8 @@ EXIT_NO_FILE = 4
 
 PREFIX_RE = re.compile(r"^[A-Za-z0-9._/-]{1,40}$")
 BRANCH_RE = re.compile(r"^(?!-)(?!.*\.\.)(?!.*//)[A-Za-z0-9._/-]{1,200}(?<![./])$")
-SHELL_WORDS = ("|", "||", "&", "&&", ";", "<", ">", ">>", "2>", "2>&1", "1>")
+SHELL_MARKS = ("&", "|", "<", ">", "^", "%", ";", "`", "$")
+LINE_BREAKS = ("\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", " ", " ")
 KEYS = {
     "mode": {"choices": ("local-only", "direct-PR"), "default": None},
     "yolo": {"choices": ("on", "off"), "default": "off"},
@@ -96,7 +101,10 @@ def check_value(key, value):
     spec = KEYS.get(key)
     if spec is None:
         raise ConfigError(EXIT_BAD_INPUT, "unknown key %r; known: %s" % (key, ", ".join(ORDER)))
-    value = " ".join(str(value).split())
+    value = str(value)
+    if any(mark in value for mark in LINE_BREAKS):
+        raise ConfigError(EXIT_BAD_INPUT, "a value is one line; %s holds a line break: %r" % (key, value))
+    value = value.strip() if spec.get("kind") == "command" else " ".join(value.split())
     if "|" in value:
         raise ConfigError(EXIT_BAD_INPUT, "a value cannot hold a |, which would end the table cell: %r" % value)
     if not value:
@@ -124,9 +132,9 @@ def check_value(key, value):
         raise ConfigError(EXIT_BAD_INPUT, "%s cannot be split into words: %s" % (key, error))
     if not argv:
         raise ConfigError(EXIT_BAD_INPUT, "%s is empty" % key)
-    for word in argv:
-        if word in SHELL_WORDS:
-            raise ConfigError(EXIT_BAD_INPUT, "%s %r needs a shell (%r); validate.md: commands run without one" % (key, value, word))
+    for mark in SHELL_MARKS:
+        if mark in value:
+            raise ConfigError(EXIT_BAD_INPUT, "%s %r holds %r, which a shell or cmd.exe would read as an operator; validate.md: commands run without one" % (key, value, mark))
     return value
 
 
