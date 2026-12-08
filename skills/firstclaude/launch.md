@@ -20,14 +20,14 @@ Only exit 0 with `"launched": true` is a launch. On any other result, say what t
 
 In step 1 the user chooses, per crew or per crewmate:
 
-- **Opened by the user.** A terminal the user already has open. You reach it with `SendMessage` and never start or stop it. This file does not apply to it.
-- **Launched by you.** A new visible terminal that you open with `spawn`. You may stop and relaunch it. A launched terminal serves one task. A fix for that task goes back to it while it is alive; a new task never goes to it, it gets a fresh spawn. Tasks done is `-` in a launched crewmate's Crew row; the /clear ask of SKILL.md step 5.2 is for user-opened terminals only.
+- **Opened by the user, the default.** A terminal the user already has open. These are the crew and come first: while one is free, a task goes to it and you open nothing. You reach it with `SendMessage` and never start or stop it, and you never ask the user to /clear it: Claude Code compacts it when it fills, and the after-compaction hook and the brief's re-read rule bring it back to its task ([compaction.md](compaction.md)). This file does not apply to it.
+- **Launched by you, the exception.** A new visible terminal that you open with `spawn`, only when the user has no terminal open, when the user asks for more hands, or when every user-opened crewmate is busy and `Launch up to <N>` allows one ([SKILL.md](SKILL.md) step 1.5). You may stop and relaunch it. It serves one task: a fix or follow-up of that task goes back to it while it is alive, a new task never does. When the task has landed or was dropped you close it with `stop` as part of the cleanup. Tasks done is `-` in its Crew row.
 
-The user's own terminals are the normal way. Ask second, as an option, whether you may also open terminals yourself and how many at once ([SKILL.md](SKILL.md) step 1.5). That cap is the line `Launch up to <N>` under the Crew table. It counts launched terminals that are alive now (`status` says `alive`), not tasks: one closed after its pull request opened (Stop, step 1) frees its place. A launched crewmate's row gets `launched` in the Opened column of the Crew table in `crew.md` when its "started" arrives (`user` for one the user opened), so a restart knows which rows you may stop. Never run `stop` on a terminal the user opened; it has no pid record, and the script refuses.
+Ask once, as an option, whether you may launch terminals when every crewmate is busy, how many at once, and which permission mode they start in ([SKILL.md](SKILL.md) step 1.5). That cap is the line `Launch up to <N>` under the Crew table; `0`, the default, means never, and more tasks wait in the Backlog. What you cannot do in a launched terminal: answer its permission prompts (the user clicks them in that tab) or change its mode once it runs; it starts in the user's default mode unless `launch-mode` in `config.md` names one. It counts launched terminals that are alive now (`status` says `alive`), not tasks: one closed after its pull request opened (Stop, step 1) frees its place. A launched crewmate's row gets `launched` in the Opened column of the Crew table in `crew.md` when its "started" arrives (`user` for one the user opened), so a restart knows which rows you may stop. Never run `stop` on a terminal the user opened; it has no pid record, and the script refuses.
 
 ## Start a crewmate
 
-Launching is how a task gets done sooner when every crewmate is busy; the first mate never does it itself instead ([SKILL.md](SKILL.md), the rule at the top).
+Launching is how a task gets done sooner when every crewmate is busy and the user allowed it; the first mate never does the task itself instead ([SKILL.md](SKILL.md), the rule at the top).
 
 1. The worktree exists (step 3) and the brief is written (step 4). `spawn` does not create either. A launched scout needs a worktree too (SKILL.md step 3.2): `spawn` opens the terminal in it.
 2. Run:
@@ -37,7 +37,7 @@ Launching is how a task gets done sooner when every crewmate is busy; the first 
    Optional: `--name <session name>` (default `fc-<slug>`). The name follows the slug's rule: letters, digits, `.`, `_`, `-`, at most 64, not starting with `-`; any other is refused with exit 2.
 3. Read the JSON line. `"launched": true` with a `pid`: a terminal is open in the worktree and `claude` was started in it and was still running 2 seconds after it checked in. A session that ends at once (a refused flag, a bad mode) gives exit 4 with a first prompt that says to read and follow the brief and to send "started".
 4. Set the task's row to `sent`. Set it to `working` when "started" arrives, as for any crewmate. Write the pointer `~/.claude/firstclaude/crew/<name>.json` for the launched session, keyed by its `--name` (default `fc-<slug>`), as for any crewmate ([compaction.md](compaction.md)). Claude Code passes that name to the after-compaction hook as `session_title`.
-5. No "started": the `never-started` row of the event table in [watch.md](watch.md) is the one answer (resend once, then tell the user). For a launched crewmate, run `status` first, as the check before the resend: `alive` usually means a prompt waits on its screen, in the tab named `fc-<slug>`.
+5. No "started": the `never-started` row of the event table in [watch.md](watch.md) is the one answer. For a launched crewmate run `status` first. `alive`: a prompt most likely waits on its screen (the trust-this-folder question or a permission prompt; the first real launch waited about ten minutes for one), so tell the user once to look at the tab named `fc-<slug>`, and do not relaunch. Not `alive`: relaunch it once ("Relaunch" below).
 6. Exit 3 or 4: tell the user, and offer the other way: the user opens a terminal in the worktree, and you send the brief with `SendMessage`.
 
 What `spawn` runs is `claude --name <name> "<prompt>"`. These flags were read from `claude --help`, version 2.1.339.
@@ -79,7 +79,7 @@ How it holds:
 
 ## Relaunch
 
-Relaunch only after the user chose it (the `gone` row of [watch.md](watch.md)); never on your own, and never while `.firstclaude/away.md` exists. It is for a launched crewmate that is gone, stuck, or confused past one nudge.
+A launched crewmate that died (the `gone` row of [watch.md](watch.md), or `never-started` with `status` not `alive`) is relaunched once without asking, also while `.firstclaude/away.md` exists, and the user gets one line that it was. A relaunch reopens the same worktree and loses nothing committed. If that relaunch fails, or the crewmate is gone a second time on the same task (count the History lines "relaunched"), offer the user a relaunch, a hand-over or a drop, and relaunch only on their choice. A crewmate that is alive but stuck or confused past one nudge is relaunched only on the user's choice too.
 
 1. First read the worktree: `git -C "<worktree>" log --oneline -5` and `git -C "<worktree>" status --short`. If the task is in fact done, go to the report check instead.
 2. Run `python <skill>/scripts/fc_launch.py relaunch --slug <slug>`. It stops the old session if it is alive, then starts a new one in the same worktree with the same brief. The first prompt adds: read `git log` and `git status` first, keep every commit and every uncommitted change, continue from there.

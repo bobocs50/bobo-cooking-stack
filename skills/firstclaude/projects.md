@@ -66,7 +66,7 @@ The board, the backlog, the decisions, a restart and `/stow` each read every pro
 
 ## Limits
 
-- No crew table shared by all projects. Tasks done is counted in the project where the task ran; for a /clear decision with no fill (SKILL.md step 5.2) add up that crewmate's Tasks done over the projects.
+- No crew table shared by all projects. Tasks done is counted in the project where the task ran, for the record only.
 - No clones and no new repos: firstmate can create a project; here the user names a checkout that exists.
 - One landing mode per project, in its own `config.md`.
 - Not yet run with real terminals: two projects, one order each, and several watchers at once.

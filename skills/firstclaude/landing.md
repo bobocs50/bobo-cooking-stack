@@ -34,13 +34,13 @@ Files this page adds to `.firstclaude/`: `config.md`. It fills the PR column of 
 | branch-prefix | fc/ |
 | base | <base branch> |
 | merge-method | squash, merge or rebase |
-| fresh-after | 3 |
+| launch-mode | default |
 | fresh-at | 60 |
 | fresh-hard | 85 |
 ```
 
 5. `base`: with a remote, `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`; without one, `git branch --show-current` in the main checkout. `merge-method` is `squash` unless the user or the repo's rules say otherwise.
-6. `branch-prefix` is `fc/` unless the user names another. Branches are `<branch-prefix><slug>`; read `fc/<slug>` in SKILL.md and below that way. Changing the prefix affects new tasks only. `fresh-after` is `3` unless the user names another number: how many tasks a terminal the user opened takes before the first mate asks for a /clear there, used only when its fill is unknown (an unrelated task then asks after one). `fresh-at` is `60` unless the user names another: the context fill in percent at or above which the first mate adds a /clear line to its report, still sending the task; a known fill below it never asks, whatever the count and whatever the task. `fresh-hard` is `85` unless the user names another: the fill at or above which that terminal does not get a new task; below it a /clear ask never holds the task ([SKILL.md](SKILL.md) step 5.2).
+6. `branch-prefix` is `fc/` unless the user names another. Branches are `<branch-prefix><slug>`; read `fc/<slug>` in SKILL.md and below that way. Changing the prefix affects new tasks only. `launch-mode` is `default` (the user's own default permission mode) unless the user named a mode for the launched crew ([SKILL.md](SKILL.md) step 1.5, [launch.md](launch.md) "Permission mode"); it changes only on the user's word. `fresh-at` (`60`) and `fresh-hard` (`85`), unless the user names others, are context fills in percent that the start-up digest shows; for a dispatch the first mate only sends to the emptier of two free crewmates. They never hold a task, never trigger a launch, and nobody is asked to /clear ([SKILL.md](SKILL.md) step 5.2).
 7. A plain instruction from the user for one task ("open a pull request for this one", "do not push this") wins for that task and does not change the file. `yolo` changes only when the user says so; never switch it on yourself.
 8. Two optional keys are described in [validate.md](validate.md): `validate` (one row per command the repo checks a change with) and `ship-command` (the repo's own push pipeline).
 
