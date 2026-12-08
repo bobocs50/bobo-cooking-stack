@@ -634,6 +634,17 @@ def case_gone():
         fh.write("# alpha\n")
     code, data, _ = run(repo2, "--max-minutes", "0.5")
     check("dead pid with a report file: report (10), not gone", code == 10 and "other" not in data, (code, data))
+    repo3 = make_repo([("alpha", "ship", "working", True)])
+    set_row_time(repo3, "alpha", time.strftime("%Y-%m-%d %H:%M"))
+    with open(fc(repo3, "pids", "alpha.json"), "w") as fh:
+        json.dump({"pid": pid}, fh)
+    old = fc(repo3, "reports", "alpha.md")
+    with open(old, "w") as fh:
+        fh.write("# alpha, from its scout days\n")
+    hour_ago = time.time() - 3600
+    os.utime(old, (hour_ago, hour_ago))
+    code, data, _ = run(repo3, "--max-minutes", "0.5")
+    check("dead pid with a report older than the row (review 2, finding 3): gone (12), not silence", code == 12 and data.get("event") == "gone", (code, data))
 
 
 def case_pid_record():

@@ -530,7 +530,10 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
     # to another crewmate, or relaunched under a new pid, is watched again.
     dead_here = dead and st.get("dead_key") == [sample["pid"], sample["crewmate"]]
     deliberate = dead and sample["pid_stopped"]
-    if dead and not deliberate and not sample["report"] and st.get("gone_pid") != sample["pid"]:
+    # A report file older than the row (old_report) is old news and does not stand in
+    # for the crewmate's end, so it never silences `gone`.
+    reported = sample["report"] and not old_report
+    if dead and not deliberate and not reported and st.get("gone_pid") != sample["pid"]:
         st["gone_pid"] = sample["pid"]
         events.append(
             (
