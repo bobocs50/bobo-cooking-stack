@@ -9,7 +9,7 @@ A restarted first mate knows only what is on disk ([SKILL.md](../firstclaude/SKI
 
 ## Needs a crew
 
-Read `.firstclaude/crew.md` (outside a repo: the `crew.md` of every project `fc_projects.py list` shows with `has_state`). If it is missing everywhere, or its crew table is empty and its `Launch up to` line is missing or `0`, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
+Read `.firstclaude/crew.md` (outside a repo: the `crew.md` of every project `fc_projects.py list` shows with `has_state`). Also read the one crew of several projects with `python <skill>/scripts/fc_crew.py list` (`~/.claude/firstclaude/crew.md`; a project set up with `--crew global` has no Crew table of its own). If no `crew.md` exists, or none lists a crewmate and none has a `Launch up to` line above `0`, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
 
 ## What to do
 
