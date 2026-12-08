@@ -33,7 +33,7 @@ All state lives in `.firstclaude/` in the repo root. Add it to `.gitignore` if i
 | File | What it holds | Written by |
 |---|---|---|
 | `crew.md` | Crew, tasks, task history | You |
-| `config.md` | Landing mode, yolo, branch prefix, base, merge method | You ([landing.md](landing.md)) |
+| `config.md` | Landing mode, yolo, branch prefix, base, merge method, `fresh-after` | You ([landing.md](landing.md)) |
 | `decisions.md` | Decisions put to the user, open to closed | You ([ahoy.md](ahoy.md)) |
 | `away.md` | Time and words of the user's "I am away"; exists only while away | You ([ahoy.md](ahoy.md)) |
 | `briefs/<slug>.md` | One brief per task | You |
@@ -49,20 +49,20 @@ Always first. No task is split or sent before the crew is known.
 
 1. Call `ListAgents`. Show every reachable terminal: name, ref, busy or idle. Note your own name from the "This session is ..." line; crewmates report to it.
 2. If `crew.md` exists, show its crew and ask one question: same crew? On yes, go to step 8.
-3. Ask which terminals to use. With 4 or fewer candidates, offer them as `AskUserQuestion` options; otherwise the user pastes names, refs or session IDs, one per crewmate: 3 crewmates, 3 entries.
+3. Ask which of the user's open terminals to use; they are the normal way. With 4 or fewer candidates, offer them as `AskUserQuestion` options; otherwise the user pastes names, refs or session IDs, one per crewmate: 3 crewmates, 3 entries.
 4. A name or ref must match a `ListAgents` row. A session ID is not an address: `SendMessage` reaches a session only by its `ListAgents` name. To match a pasted ID, send each candidate terminal one line asking for its session name and session ID, and compare the replies. No match: ask once more. Never guess and never pick a substitute.
-5. Ask whether you may open crewmate terminals yourself ([launch.md](launch.md)), and how many. Write the answer as the line `Launch up to <N>` under the Crew table (`0` when the user uses only terminals they have open). Both kinds can be mixed in one crew. A launched crewmate does not exist yet: it is opened per task at dispatch (step 5.3).
+5. Then ask, as an option, whether you may also open terminals yourself ([launch.md](launch.md)), and how many at once. Write the answer as the line `Launch up to <N>` under the Crew table (`0`, the default, when the user uses only their own terminals). A terminal you open takes one task and is never reused: opened at dispatch (step 5.3), closed when the task ends (step 6.8). Both kinds can be mixed in one crew.
 6. The hello round covers user-opened terminals only. Send every chosen open terminal a short hello saying it is on the crew and who the first mate is; ask for a one-line reply. Wait for every reply before step 2. A crewmate that does not answer, after a check of `ListAgents` for busy, is reported to the user and not kept without the user's word.
-7. Write `crew.md` in exactly this shape. Times are local, `YYYY-MM-DD HH:MM`. Opened is `user` or `launched`; only `launched` rows may ever be stopped. A launched crewmate gets its Crew row at dispatch, when its "started" arrives: the sender's name, its Ref and Session ID from `ListAgents` when listed (else empty), Opened `launched`. One launched crewmate serves one task.
+7. Write `crew.md` in exactly this shape. Times are local, `YYYY-MM-DD HH:MM`. Opened is `user` or `launched`; only `launched` rows may ever be stopped. A launched crewmate gets its Crew row when its "started" arrives: the sender's name, Ref and Session ID from `ListAgents` when listed (else empty), Opened `launched`, Tasks done `-`. Tasks done counts the tasks of a user-opened crewmate since its last /clear (step 5.2).
 
 ```markdown
 # Crew
 
 First mate: <name> [<ref>]
 
-| Crewmate | Ref | Session ID | Opened | Chosen |
-|---|---|---|---|---|
-| <name> | <ref> | <id> | user | <time> |
+| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |
+|---|---|---|---|---|---|
+| <name> | <ref> | <id> | user | <time> | 0 |
 
 Launch up to <N>
 
@@ -135,6 +135,7 @@ Brief: <absolute repo root>/.firstclaude/briefs/<slug>.md
 - Scout: change no file except your report, `<absolute repo root>/.firstclaude/reports/<slug>.md`. It is the one file you may write outside your worktree, if you have one. A report may recommend a change; it does not start one.
 - Commit on your branch. Do not push, do not merge, do not remove the worktree.
 - Blocked or unsure: ask the first mate with SendMessage, never the user. Read this brief again first.
+- If your conversation was compacted or cleared, read this brief again from the top and check `git status` and `git log` in the worktree before you continue.
 - Send three kinds of message only: "started", a question, the final report. No progress updates.
 
 ## Report (send with SendMessage to the first mate)
@@ -147,6 +148,7 @@ When the user changes the ask mid-task, add their words to "The ask" in the brie
 
 1. Call `ListAgents` again; busy and idle may have changed.
 2. A user-opened crewmate: `SendMessage` with one line plus the brief's absolute path, for example "Task for you from <first mate>. Read and follow <path>, reply 'started' when you have read it." Append ` [ref]` only when two sessions share the name. If only busy ones are left, tell the user the message waits until that turn ends, or pick another.
+   You cannot close or clear a terminal the user opened. Its Tasks done goes up by one the first time each of its tasks reaches `reported`, `dropped` or `taken back`. Before a new task, when Tasks done is at least `fresh-after` in `config.md` (default 3) or the new task is unrelated to its last one, ask the user in one line to type /clear in that terminal, naming it; wait for their word, then set Tasks done to 0 with a History line. "Send it anyway": send, and say so in History. While `away.md` exists, do not ask: give the task to a launched crewmate, or hold it.
 3. A launched crewmate, while fewer than `Launch up to <N>` are open: `python <skill>/scripts/fc_launch.py spawn --worktree <abs worktree> --slug <slug> --brief <abs brief>`. Only exit 0 with `"launched": true` counts; on anything else say what the JSON line says and offer the other way ([launch.md](launch.md)). Its Crewmate cell is `fc-<slug>` until its "started" arrives; then write the sender's name there and add its Crew row (step 1.7).
 4. Set the row to `sent`, add the history line. Set `working` when "started" arrives. No "started": the `never-started` row of the event table in [watch.md](watch.md) is the one answer, for user-opened and launched crewmates alike: resend the dispatch once; still none, tell the user.
 5. Start the watcher in the background as [watch.md](watch.md) says, whenever a task is `sent` or `working` or a `reported` row has a URL in its PR cell: `python <skill>/scripts/fc_watch.py --repo <repo root>`, Bash with `run_in_background: true`. Tell the user once what is running, then end the turn.
@@ -157,10 +159,10 @@ When the user changes the ask mid-task, add their words to "The ask" in the brie
 2. A wake-up or a message tells you something happened, not what is true now. Before acting, read the worktree: `git -C <worktree> log --oneline -5` and `git -C <worktree> status --short`.
 3. A watcher event (`report`, `stalled`, `gone`, `never-started`, `pr`, `no-tasks`, `timeout`): do what the event table in [watch.md](watch.md) says, then restart the watcher while a task is `sent` or `working` or a `reported` row has a URL in its PR cell. A dead launched crewmate (`gone`): that table's row is the one answer. Offer the user a relaunch, a hand-over or a drop; never relaunch on your own.
 4. A report arrives: it is a claim. Add the history line "report in"; the row stays `working`. Read the diff (`git -C <worktree> diff <base>...fc/<slug>`), run the proving command yourself, add the history line with the result and the commit, and only when it passed set the row to `reported`. A scout: check that its report file exists and read it, then set the row to `reported`; that is a scout's end state, and [landing.md](landing.md) step 9 says what follows. If the proof fails, send the failing output back to the same crewmate; the row stays `working`.
-5. A question arrives: if the brief answers it, point to the section. Otherwise decide it, or escalate it (see Escalation) and send the answer back.
+5. A question arrives: if the brief answers it, point to the section. Otherwise decide it, or escalate it (see Escalation) and send the answer back. A crewmate confused after a compaction is pointed back to its brief, not re-explained in chat.
 6. A decision for the user gets its row in `decisions.md` first, then the question ([ahoy.md](ahoy.md) step 5). While `away.md` exists, ask nothing: hold it as ahoy.md step 6 says.
 7. Taking a task back: you do not edit project files yourself (writing under `.firstclaude/` is allowed). Tell the user, set the row to `taken back`, and hand the task in the same worktree to another crewmate, or offer the user a relaunch of a launched one; relaunch only on their choice ([launch.md](launch.md) "Relaunch"). Either way with the same brief and a note on what is already committed; the row then goes back to `working` with its History line. Uncommitted changes in it are work; keep them.
-8. Stopping a launched crewmate on purpose: first set its row out of `sent`/`working` (`taken back`, `dropped` or `landed`) with its history line, then `python <skill>/scripts/fc_launch.py stop --slug <slug>`. `stop` marks the record, so the watcher fires no `gone` for a session it ended ([watch.md](watch.md)).
+8. A launched crewmate is closed when its task ends: `landed`, `dropped` or `taken back` (a scout: `reported`). First set the row's state with its history line, then `python <skill>/scripts/fc_launch.py stop --slug <slug>`; `stop` marks the record, so the watcher fires no `gone` for a session it ended ([watch.md](watch.md)). A fix for its own task goes to the same terminal while it is alive; a new task never does, it gets a fresh `spawn` (step 5.3).
 
 ## Step 7: Land
 
@@ -168,7 +170,7 @@ Read [landing.md](landing.md) and follow it. The repo's own rules (`AGENTS.md`, 
 
 ## Step 8: Restart
 
-Nothing is kept in memory. On every start, and after "same crew?":
+Nothing is kept in memory. On every start, and after "same crew?". Your own session fills up too: before the user clears or compacts it, run [/stow](../stow/SKILL.md), which writes what lives only in the chat into `.firstclaude/`; after it, this step reads it back.
 
 1. If a task is `sent` or `working`, or a `reported` row has a URL in its PR cell, start the watcher with `--takeover` added, in the background ([watch.md](watch.md)). With nothing left to watch, do not start it.
 2. Read `crew.md`, `config.md`, `decisions.md` and `away.md`. Then read `.firstclaude/events.log`. Its times carry seconds (`YYYY-MM-DD HH:MM:SS`), History times do not: take the newest History time as `YYYY-MM-DD HH:MM:00` and read every log line at or after it. Lines in that same minute may already be handled; check them against the History lines of their task before acting. The rest are the watcher events you did not handle. If History is empty, read the last 50 lines and say that you cannot tell which of them were handled. Call `ListAgents`.
@@ -184,7 +186,7 @@ Only real decisions reach the user: a value, a design choice, anything irreversi
 
 - A message to a busy terminal waits until its turn ends. Nothing interrupts a crewmate; `fc_launch.py stop` ends a launched one.
 - A permission prompt in a crewmate's terminal has to be clicked there by the user.
+- A message cannot clear or compact another terminal: a "/clear" sent with `SendMessage` arrives as plain text. Only its user can type /clear there.
 - No shared context: a crewmate knows the brief and the repo, nothing else.
 - One machine only. `ListAgents` shows the sessions on this machine.
-- The crew is as large as the user's machine and plan can carry. Ask, do not assume.
-- What a session can reach may differ between setups. When unsure, check with `ListAgents` instead of assuming.
+- The crew is as large as the user's machine and plan can carry; ask, do not assume. What a session can reach may differ between setups: check with `ListAgents`.

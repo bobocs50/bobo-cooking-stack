@@ -10,7 +10,7 @@ Reading the firstclaude column:
 - `not possible`: needs something those tools cannot do.
 - `not applicable`: only exists because of tmux, other harnesses, or firstmate's own repository.
 
-Counts over the 115 rows below: 31 `same`, 23 `this round`, 49 `not yet`, 7 `not possible`, 5 `not applicable`.
+Counts over the 116 rows below: 31 `same`, 24 `this round`, 49 `not yet`, 7 `not possible`, 5 `not applicable`.
 
 Source paths are paths inside the firstmate repository.
 
@@ -43,6 +43,7 @@ Most important `not yet` here: the note inbox. Without it the user can reach the
 | The first mate starts its own workers; the user opens nothing | `bin/fm-spawn.sh` | this round | `launch.md`, `scripts/fc_launch.py`; narrower: the user chooses it per crew and caps it (`Launch up to <N>`, `SKILL.md` step 1.5), and the worktree and brief are made first (`SKILL.md` steps 3 and 4). A launch with a real `claude` session is untested; the scripts are tested with a stand-in process |
 | Each worker runs somewhere the user can watch and type into | `README.md` | same | Crewmates are ordinary Claude Code terminals |
 | Interrupt a running worker | `docs/agent-control.md` | not possible | No listed tool reaches into a running turn: a message waits until the turn ends, and `fc_launch.py stop` ends the whole session (`launch.md` Limits) |
+| Every task gets a fresh worker in its own window, closed when the task is done; a worker is never reused for a new task | `bin/fm-spawn.sh`, `bin/fm-teardown.sh` | this round | Only as an option: `SKILL.md` steps 1.5, 5.3 and 6.8, a terminal the first mate opens takes one task and is closed with `fc_launch.py stop`. The default is the user's own terminals, which are reused and cleared only by the user (`SKILL.md` step 5.2 asks for /clear after `fresh-after` tasks); a launch with a real `claude` session is untested |
 | Stop a worker and start a replacement in the same worktree with the brief and a progress note | `bin/fm-control.sh` | this round | `launch.md` "Stop" and "Relaunch"; the replacement is told to read `git log` and `git status`, there is no note written by the first mate |
 | Text for the worker and lifecycle commands travel on separate channels | `docs/agent-control.md` | this round | `launch.md`: SendMessage for text, the script for start and stop |
 | A message to a worker is a durable record plus a short doorbell, re-rung until acknowledged | `bin/fm-task-inbox-lib.sh` | not yet | Write the message to `.firstclaude/inbox/<slug>/`, send only the path, let the watcher re-send |
