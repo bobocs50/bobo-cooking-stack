@@ -30,7 +30,7 @@ You talk to one Claude Code session, the first mate. It hands tasks to other ter
 | 4. Take the order | Your request is split into independent tasks. A `ship` task changes code and ends in a commit on its own branch and worktree. A `scout` task reads only and ends in a report file. A task with an open decision is not sent |
 | 5. Brief and dispatch | The brief is a file: your ask in your words, steps, out of scope, "done when" and the command that proves it. Your terminal gets it by message; when its context is 60% full (`fresh-at`, read from glendonize's status line), the first mate still sends the task and adds one line asking you to type /clear there when you can; only from 85% (`fresh-hard`) does that terminal not get it, and another one does. An unanswered ask never leaves the crew idle. When the fill is unknown it counts instead: the line comes after 3 tasks (`fresh-after`), or before an unrelated task once the terminal has done one. On request, a fresh terminal the first mate opens starts with the brief and is closed when the task ends; it never takes a second task |
 | 6. Watcher | A background script watches every worktree at no token cost and wakes the first mate only on a report, a stall, a crewmate gone, one that never started, or a pull request merged or closed (checked about every 2 minutes, needs `gh`) |
-| 7. Supervise | A report is a claim: the first mate reads the diff and runs the proving command itself. Decisions for you are written down before they are asked. No crewmate stands idle while open work waits in the backlog: the first mate sends it without being told |
+| 7. Supervise | A report is a claim: the first mate reads the diff and runs the proving command itself. If the repo names its check commands, the first mate also runs them on the committed work in a clean copy before it calls a task done ([validate.md](validate.md)). Decisions for you are written down before they are asked. No crewmate stands idle while open work waits in the backlog: the first mate sends it without being told |
 | 8. Land | By the mode: a local merge, or a pull request with its checks. Nothing is merged without your word or `+yolo`. A branch is pushed only in `direct-PR`, by the first mate, never by a crewmate. The repo's own rules come first |
 
 Type `/ahoy` (or say "ahoy") at any time: the first time a board of what needs you, what landed, what runs and what waits; later a recap since your last message, then the open decisions one at a time. Say you are away and decisions are held until you are back.
@@ -78,7 +78,7 @@ Everything lives in `.firstclaude/` in your repo root, so a restarted first mate
 
 ## Compared with firstmate
 
-firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 132 rows, 50 match firstmate here (23 as before, 27 built in this round), 15 are partly there, 54 are not built yet, 7 cannot be built with these tools and 6 do not apply here. Its last section lists what to build next.
+firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 132 rows, 50 match firstmate here (23 as before, 27 built in this round), 16 are partly there, 53 are not built yet, 7 cannot be built with these tools and 6 do not apply here. Its last section lists what to build next.
 
 ## Limits
 
