@@ -284,6 +284,12 @@ def init(repo, first_mate=None, first_mate_ref=None, crew=None, launch_up_to=0, 
     if crew is None:
         crew = "global" if project or os.path.isfile(fc_fill.global_crew_path()) else "local"
     config_text, chosen = (None, None) if has_config else config_lines(repo, options)
+    if has_config:
+        # not applied to a config.md that is there, but a value that could never be stored is still refused
+        for key in CONFIG_OPTIONS:
+            given = options.get(key)
+            for one in (given if isinstance(given, list) else [given] if given is not None else []):
+                fc_config.check_value(key, one)
 
     files = {}
     try:
@@ -334,7 +340,7 @@ def main(argv=None):
     parser.add_argument("--first-mate", help="the first mate's session name; on a set-up repo it rewrites only that line")
     parser.add_argument("--first-mate-ref", help="the first mate's ListAgents ref")
     parser.add_argument("--crew", choices=("local", "global"), help="local: a Crew table in this repo; global: the one crew across all projects")
-    parser.add_argument("--launch-up-to", type=int, default=0, help="--crew local: the Launch up to line (default 0)")
+    parser.add_argument("--launch-up-to", type=fc_text.arg_number, default=0, help="--crew local: the Launch up to line (default 0)")
     for key in CONFIG_OPTIONS:
         if key == "validate":
             parser.add_argument("--validate", action="append", default=[], help="a validate row; may be given more than once")

@@ -115,9 +115,9 @@ def check_value(key, value):
         return value
     kind = spec["kind"]
     if kind == "number":
-        if not value.isdigit() or not spec["low"] <= int(value) <= spec["high"]:
+        if fc_text.number(value) is None or not spec["low"] <= fc_text.number(value) <= spec["high"]:
             raise ConfigError(EXIT_BAD_INPUT, "%s is a whole number from %d to %d, not %r" % (key, spec["low"], spec["high"], value))
-        return str(int(value))
+        return str(fc_text.number(value))
     if kind == "prefix":
         if not fc_text.whole(PREFIX_RE, value) or value[-1] not in "/-" or value.startswith(("-", "/")) or ".." in value:
             raise ConfigError(EXIT_BAD_INPUT, "branch-prefix is letters, digits, . _ - /, ending in / or -, like fc/: not %r" % value)
@@ -237,9 +237,9 @@ def cross_check(found, key, value):
     numbers = {}
     for name in ("fresh-at", "fresh-hard"):
         stored = value if name == key else (found.get(name) or KEYS[name]["default"])
-        if not str(stored).isdigit():
+        if fc_text.number(str(stored)) is None or fc_text.number(str(stored)) < 0:
             raise ConfigError(EXIT_NO_FILE, "config.md has a damaged %s row, %r, not a whole number; fix it with fc_config.py set %s <n> first" % (name, stored, name))
-        numbers[name] = int(stored)
+        numbers[name] = fc_text.number(str(stored))
     at, hard = numbers["fresh-at"], numbers["fresh-hard"]
     if at >= hard:
         raise ConfigError(EXIT_BAD_INPUT, "fresh-at (%d) must stay below fresh-hard (%d)" % (at, hard))

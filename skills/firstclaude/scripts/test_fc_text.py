@@ -47,6 +47,7 @@ NOTE ="\fA note with a\u2028line separator and a lone \r carriage return"
 
 
 def main():
+    sys.stdout.reconfigure(errors="backslashreplace")
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, CLAUDE_CONFIG_DIR=os.path.join(tmp, "config"))
 
@@ -183,6 +184,26 @@ def main():
         before = get_bytes(os.path.join(names_state, "decisions.md"))
         code, out = run("fc_decisions.py", "state", "--repo", names_repo, "--id", "D1\n", "--to", "moot", "--answer", "x")
         check("fc_decisions.py state --id 'D1\\n': exit 2, nothing written", code == 2 and get_bytes(os.path.join(names_state, "decisions.md")) == before, out[-200:])
+        print("-- numbers are ASCII digits only")
+        superscript, arabic = "²", "٦٠"
+        snapshot = dict((name, get_bytes(os.path.join(names_state, name))) for name in ("crew.md", "config.md", "decisions.md"))
+        for command in (("fc_config.py", "set", "fresh-at", superscript, "--repo", names_repo), ("fc_config.py", "set", "fresh-at", arabic, "--repo", names_repo),
+                        ("fc_config.py", "set", "wait-cap", arabic, "--repo", names_repo),
+                        ("fc_crew.py", "set-cap", "٣", "--repo", names_repo), ("fc_crew.py", "add", "--name", "bob", "--tasks-done", "٣", "--repo", names_repo),
+                        ("fc_decisions.py", "add", "--repo", names_repo, "--question", "Digits?", "--time", "٢٠٢٦-12-08 11:00"),
+                        ("fc_init.py", "--repo", names_repo, "--first-mate", "mate", "--fresh-at", superscript),
+                        ("fc_init.py", "--repo", names_repo, "--first-mate", "mate", "--crew", "local", "--launch-up-to", "٣")):
+            code, out = run(*command)
+            check("%s %s %s: exit 2, nothing written, no traceback" % (command[0], command[1], " ".join(a for a in command[2:] if not a.startswith(tmp))), code == 2 and "Traceback" not in out
+                  and all(get_bytes(os.path.join(names_state, name)) == snapshot[name] for name in snapshot), out[-200:])
+        import fc_text as text_module  # type: ignore[import-not-found]
+
+        check("fc_text.number: ASCII digits, an optional minus", text_module.number("60") == 60 and text_module.number("-1") == -1 and text_module.number("007") == 7)
+        check("fc_text.number refuses other digits, signs, spaces and line breaks", all(text_module.number(bad) is None for bad in (superscript, arabic, "+3", " 3", "3\n", "", "3.0", None)))
+        launch_odd = os.path.join(tmp, "launchodd")
+        put(os.path.join(launch_odd, ".firstclaude", "crew.md"), "# Crew\n\n" + table + "\nLaunch up to ٣\n")
+        code, out = run("fc_crew.py", "list", "--repo", launch_odd)
+        check("a hand-written Launch line in other digits is no cap line (0, the side that refuses)", code == 0 and '"launch_up_to": 0' in out, out)
         import fc_install  # type: ignore[import-not-found]
 
         for call, label in ((lambda: fc_install.split_keep("firstclaude\n/SKILL.md"), "--keep 'firstclaude\\n/SKILL.md'"),

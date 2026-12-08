@@ -73,7 +73,7 @@ EXIT_LOCKED = 6
 
 SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 COLUMNS = ("Crewmate", "Ref", "Session ID", "Opened", "Chosen", "Tasks done")
-LAUNCH_RE = re.compile(r"^Launch up to\s+(\d+)\s*$", re.IGNORECASE)
+LAUNCH_RE = re.compile(r"^Launch up to\s+([0-9]+)\s*$", re.IGNORECASE)
 FIRST_MATE = re.compile(r"^First mate:", re.IGNORECASE)
 
 
@@ -342,12 +342,12 @@ def main(argv=None):
     part.add_argument("--ref", help="its ListAgents ref")
     part.add_argument("--session-id", help="its session id")
     part.add_argument("--opened", help="user (default for a new row) or launched")
-    part.add_argument("--tasks-done", type=int, help="its Tasks done count")
+    part.add_argument("--tasks-done", type=fc_text.arg_number, help="its Tasks done count")
     part = sub.add_parser("remove", help="take a crewmate out of the table")
     part.add_argument("--name", required=True)
     part.add_argument("--with-open-task", action="store_true", help="remove it although it holds an open task")
     part = sub.add_parser("set-cap", help="write the line Launch up to <N>")
-    part.add_argument("number", type=int)
+    part.add_argument("number", type=fc_text.arg_number)
     sub.add_parser("list")
     for part in sub.choices.values():
         part.add_argument("--repo", help="the Crew table in <repo>/.firstclaude/crew.md instead of the one across all projects")

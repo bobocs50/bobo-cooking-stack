@@ -72,7 +72,7 @@ STATES = ("open", "held", "answered", "declined", "moot")
 CLOSED = ("answered", "declined", "moot")
 ID_RE = re.compile(r"^D([1-9][0-9]{0,5})$")
 LINE_BREAKS = ("\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029")
-TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
+TIME_RE = re.compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$")
 
 
 class DecisionError(Exception):

@@ -37,6 +37,7 @@ keeps the old endings line by line.
 Python 3, standard library only.
 """
 
+import argparse
 import contextlib
 import difflib
 import os
@@ -141,6 +142,26 @@ def whole(pattern, value):
     if isinstance(pattern, str):
         pattern = re.compile(pattern)
     return pattern.fullmatch(value)
+
+
+NUMBER_RE = re.compile(r"-?[0-9]+")
+
+
+def number(value):
+    """The int of a whole number written in ASCII digits (an optional minus), else None.
+
+    int() and str.isdigit() also take a superscript or an Arabic-Indic digit, so
+    every number a user or a file gives goes through here."""
+    found = whole(NUMBER_RE, value)
+    return int(found.group(0)) if found else None
+
+
+def arg_number(value):
+    """An argparse type: number(), or a usage error (exit 2)."""
+    found = number(value)
+    if found is None:
+        raise argparse.ArgumentTypeError("not a whole number in the digits 0-9: %r" % value)
+    return found
 
 
 LOCK_WAIT = 2.0
