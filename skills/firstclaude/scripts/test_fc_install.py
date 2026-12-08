@@ -173,6 +173,38 @@ def main():
                             (("--from", src, "--to", os.path.join(src, "skills")), "a target inside the checkout")):
             code, data, out, err = run("install", *args)
             check("install with %s: exit 2, nothing written, no traceback" % label, code == 2 and "error" in data and tree(skills) == before and "Traceback" not in err, "exit %d %s %s" % (code, out[:160], err[-160:]))
+
+        print("-- files the owner changed on purpose: --keep and KEEP")
+        g(src, "checkout", "-q", "main")
+        run("install", "--from", src)
+        hand = b"# the owner's own fill script, different on purpose\n"
+        write(os.path.join(skills, "firstclaude", "scripts", "fc_fill.py"), hand.decode())
+        write(os.path.join(skills, "firstclaude", "new-page.md"), "the owner's own page\n")
+        code, data, out, _ = run("install", "--from", src, "--keep", "firstclaude/scripts/fc_fill.py")
+        mine = [s for s in data.get("skills", []) if s["skill"] == "firstclaude"]
+        got = tree(skills)
+        check("--keep: the kept file is not written over and is named under kept", code == 0 and got["firstclaude/scripts/fc_fill.py"].replace(b"\r\n", b"\n") == hand and mine[0]["kept"] == ["scripts/fc_fill.py"], out[:300])
+        check("a changed file that is not kept is still written over", got["firstclaude/new-page.md"] == b"new\n")
+        keep_text = read(os.path.join(skills, "firstclaude", "KEEP"))
+        check("--keep wrote the path into the skill's KEEP file, after a comment line", keep_text.splitlines()[-1] == "scripts/fc_fill.py" and keep_text.startswith("#"), keep_text)
+        check("KEEP is not counted under left", "KEEP" not in mine[0]["left_files"], str(mine[0]["left_files"]))
+        with open(os.path.join(skills, "firstclaude", "KEEP"), "a", encoding="utf-8") as fh:
+            fh.write("new-page.md  # mine too\n")
+        write(os.path.join(skills, "firstclaude", "new-page.md"), "the owner's own page\n")
+        code, data, out, _ = run("install", "--from", src)
+        mine = [s for s in data.get("skills", []) if s["skill"] == "firstclaude"]
+        got = tree(skills)
+        check("a later install without --keep keeps both: the KEEP file is read", code == 0 and got["firstclaude/scripts/fc_fill.py"].replace(b"\r\n", b"\n") == hand and got["firstclaude/new-page.md"] == b"the owner's own page\n" and mine[0]["kept"] == ["new-page.md", "scripts/fc_fill.py"] and mine[0]["written"] == 0, str(mine)[:300])
+        keep_before = read(os.path.join(skills, "firstclaude", "KEEP"))
+        run("install", "--from", src, "--keep", "firstclaude/scripts/fc_fill.py")
+        check("the same --keep again does not add a second line", read(os.path.join(skills, "firstclaude", "KEEP")) == keep_before)
+        os.remove(os.path.join(skills, "firstclaude", "new-page.md"))
+        code, data, out, _ = run("install", "--from", src)
+        check("a kept file that is missing is written from the commit", code == 0 and tree(skills).get("firstclaude/new-page.md") == b"new\n", out[:200])
+        before = tree(skills)
+        for keep, label in (("firstclaude/../x", "a path with .."), ("firstclaude", "no path"), ("firstclaude/VERSION", "VERSION"), ("other-skill/SKILL.md", "a skill this install does not touch")):
+            code, data, out, err = run("install", "--from", src, "--keep", keep)
+            check("--keep %s: exit 2, nothing written" % label, code == 2 and tree(skills) == before and "Traceback" not in err, "exit %d %s" % (code, out[:160]))
         check("the checkout holds no VERSION file", not [n for n in tree(src) if n.endswith("VERSION") and not n.startswith(".git/")])
         check("nothing was written into the home folder the test pointed away from", not os.path.exists(os.path.join(tmp, "empty home")))
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))

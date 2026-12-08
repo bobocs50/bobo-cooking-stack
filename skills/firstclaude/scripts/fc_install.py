@@ -2,6 +2,7 @@
 """fc_install.py - copy the skills of one git commit into Claude Code's skills folder, and say which commit an install came from.
 
   python fc_install.py install --from <git checkout> [--commit <rev>] [--to <skills folder>] [--skill <name> ...]
+                               [--keep <skill>/<path> ...]
   python fc_install.py version [--skill-dir <skill folder>]
 
 install takes the files under skills/ exactly as they are in the commit (default
@@ -19,6 +20,15 @@ VERSION into each installed skill folder:
 
 so a copy can say where it came from, and a stale copy can be noticed. The
 target may not lie inside the checkout.
+
+A file the owner changed on purpose in the installed copy is kept: list it in
+the file KEEP of its installed skill folder, one path per line relative to that
+folder (# starts a comment), or pass --keep <skill>/<path>, which also adds the
+path to that KEEP file, so every later install keeps it too. install never
+writes over a kept file that exists, reports it under "kept" when the commit's
+version differs, and writes it only when it is missing. KEEP itself is never
+written over and is not counted under "left". A --keep for a skill this run
+does not install, or a path with "..", is refused before anything is written.
 
 version prints the VERSION of the skill folder this script sits in (or
 --skill-dir) as one line, "firstclaude <hash> of <date>, installed <time>". The
@@ -52,6 +62,7 @@ EXIT_BAD_INPUT = 2
 EXIT_FAILED = 4
 SKILL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 VERSION_FILE = "VERSION"
+KEEP_FILE = "KEEP"
 
 
 class InstallError(Exception):
@@ -104,7 +115,34 @@ def inside(path, folder):
     return path == folder or path.startswith(folder + os.sep)
 
 
-def install(source, commit="HEAD", target=None, skills=None):
+def read_keep(folder):
+    """The paths the KEEP file of an installed skill folder names, as a list in file order."""
+    try:
+        with open(os.path.join(folder, KEEP_FILE), encoding="utf-8") as handle:
+            lines = handle.read().splitlines()
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError) as error:
+        raise InstallError(EXIT_FAILED, "cannot read %s: %s" % (os.path.join(folder, KEEP_FILE), error))
+    found = []
+    for line in lines:
+        line = line.split("#", 1)[0].strip().replace("\\", "/")
+        if line and line not in found:
+            found.append(line)
+    return found
+
+
+def split_keep(entry):
+    """(skill, path) of a --keep value, or InstallError."""
+    parts = [part for part in str(entry).replace("\\", "/").split("/")]
+    if len(parts) < 2 or not SKILL_NAME.match(parts[0]) or any(part in ("", ".", "..") for part in parts[1:]):
+        raise InstallError(EXIT_BAD_INPUT, "--keep is <skill>/<path inside it>, like glendonize/templates/hooks/ship_briefs/fix.md: not %r" % entry)
+    if "/".join(parts[1:]) in (VERSION_FILE, KEEP_FILE):
+        raise InstallError(EXIT_BAD_INPUT, "%s is written by the install itself and cannot be kept" % entry)
+    return parts[0], "/".join(parts[1:])
+
+
+def install(source, commit="HEAD", target=None, skills=None, keep=None):
     if not source or not os.path.isdir(source):
         raise InstallError(EXIT_BAD_INPUT, "no such folder: %s" % source)
     source = os.path.abspath(source)
@@ -123,6 +161,10 @@ def install(source, commit="HEAD", target=None, skills=None):
     for name in skills or []:
         if not SKILL_NAME.match(name):
             raise InstallError(EXIT_BAD_INPUT, "not a skill name: %r" % name)
+    asked = {}
+    for entry in keep or []:
+        name, relative = split_keep(entry)
+        asked.setdefault(name, []).append(relative)
 
     packed = git(top, "archive", "--format=tar", full, "skills")
     if packed.returncode != 0:
@@ -141,6 +183,9 @@ def install(source, commit="HEAD", target=None, skills=None):
         raise InstallError(EXIT_BAD_INPUT, "commit %s holds no skill named %s" % (full[:12], ", ".join(missing)))
     if not files:
         raise InstallError(EXIT_BAD_INPUT, "commit %s holds no file under skills/" % full[:12])
+    outside = sorted(name for name in asked if name not in files)
+    if outside:
+        raise InstallError(EXIT_BAD_INPUT, "--keep names %s, which this install does not touch" % ", ".join(outside))
 
     stamp = "commit %s\ndate %s\ninstalled %s\nsource %s\n" % (full, date, time.strftime("%Y-%m-%d %H:%M"), top)
     report = []
@@ -148,8 +193,35 @@ def install(source, commit="HEAD", target=None, skills=None):
         for name in sorted(files):
             folder = os.path.join(target, name)
             written = unchanged = 0
+            kept_list = read_keep(folder)
+            added = [relative for relative in asked.get(name, []) if relative not in kept_list]
+            if added:
+                os.makedirs(folder, exist_ok=True)
+                keep_path = os.path.join(folder, KEEP_FILE)
+                fresh = not os.path.isfile(keep_path) or os.path.getsize(keep_path) == 0
+                if not fresh:
+                    with open(keep_path, "rb") as handle:
+                        handle.seek(-1, os.SEEK_END)
+                        fresh_line = handle.read(1) != b"\n"
+                    if fresh_line:
+                        with open(keep_path, "ab") as handle:
+                            handle.write(b"\n")
+                with open(keep_path, "a", encoding="utf-8", newline="\n") as handle:
+                    if fresh:
+                        handle.write("# files fc_install.py never writes over: the owner changed them on purpose\n")
+                    for relative in added:
+                        handle.write(relative + "\n")
+                kept_list = kept_list + added
+            kept = []
             for relative, content in sorted(files[name].items()):
                 path = os.path.join(folder, *relative.split("/"))
+                if relative in kept_list and os.path.isfile(path):
+                    with open(path, "rb") as handle:
+                        if handle.read() != content:
+                            kept.append(relative)
+                        else:
+                            unchanged += 1
+                    continue
                 try:
                     with open(path, "rb") as handle:
                         same = handle.read() == content
@@ -167,11 +239,12 @@ def install(source, commit="HEAD", target=None, skills=None):
                 folders[:] = [f for f in folders if f != "__pycache__"]
                 for one in names:
                     relative = os.path.relpath(os.path.join(base, one), folder).replace(os.sep, "/")
-                    if relative != VERSION_FILE and relative not in files[name] and not one.endswith(".pyc"):
+                    if relative not in (VERSION_FILE, KEEP_FILE) and relative not in files[name] and not one.endswith(".pyc"):
                         left.append(relative)
             with open(os.path.join(folder, VERSION_FILE), "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(stamp)
-            report.append({"skill": name, "folder": folder, "files": len(files[name]), "written": written, "unchanged": unchanged, "left": len(left), "left_files": sorted(left)[:20]})
+            report.append({"skill": name, "folder": folder, "files": len(files[name]), "written": written, "unchanged": unchanged, "left": len(left), "left_files": sorted(left)[:20],
+                           "kept": kept, "keep_list": kept_list})
     except OSError as error:
         raise InstallError(EXIT_FAILED, "could not write into %s: %s" % (target, error))
     return {"command": "install", "commit": full, "date": date, "source": top, "target": target, "skills": report,
@@ -187,6 +260,7 @@ def main(argv=None):
     part.add_argument("--commit", default="HEAD", help="the commit to install (default HEAD)")
     part.add_argument("--to", dest="target", help="the skills folder to write into (default <config dir>/skills)")
     part.add_argument("--skill", action="append", help="install only this skill folder; may be given more than once")
+    part.add_argument("--keep", action="append", help="<skill>/<path>: never write over this installed file, now and in later installs (added to the skill's KEEP file)")
     part = sub.add_parser("version", help="print the commit this copy of the skill was installed from")
     part.add_argument("--skill-dir", help="the skill folder to ask (default: the one this script sits in)")
     args = parser.parse_args(argv)
@@ -199,7 +273,7 @@ def main(argv=None):
         print("%s %s, installed %s" % (os.path.basename(folder), version_text(version), version.get("installed", "?")))
         return EXIT_OK
     try:
-        record = install(args.source, args.commit, args.target, args.skill)
+        record = install(args.source, args.commit, args.target, args.skill, args.keep)
     except InstallError as error:
         print(json.dumps({"command": "install", "error": error.message, "exit": error.code}))
         return error.code
