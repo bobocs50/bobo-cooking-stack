@@ -62,7 +62,7 @@ Mate:   The date test is fixed: I ran it 20 times, green. One commit on fc/flaky
 
 ## State on disk
 
-Everything lives in `.firstclaude/` in your repo root, so a restarted first mate picks up where it stopped. The first mate hides the folder from git in `.git/info/exclude`, never in your `.gitignore`, so no tracked file changes.
+Everything lives in `.firstclaude/` in your repo root, so a restarted first mate picks up where it stopped. Several projects: start the first mate in a folder of its own, outside every repo; it keeps a list of your checkouts in `~/.claude/firstclaude/projects.md`, asks which project a request is for when it cannot tell, names the project in every message and shows one board over all of them ([projects.md](projects.md)). The first mate hides the folder from git in `.git/info/exclude`, never in your `.gitignore`, so no tracked file changes.
 
 | Topic | Description |
 |---|---|
@@ -78,7 +78,7 @@ Everything lives in `.firstclaude/` in your repo root, so a restarted first mate
 
 ## Compared with firstmate
 
-firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 132 rows, 50 match firstmate here (23 as before, 27 built in this round), 16 are partly there, 53 are not built yet, 7 cannot be built with these tools and 6 do not apply here. Its last section lists what to build next.
+firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 132 rows, 50 match firstmate here (23 as before, 27 built in this round), 19 are partly there, 50 are not built yet, 7 cannot be built with these tools and 6 do not apply here. Its last section lists what to build next.
 
 ## Limits
 

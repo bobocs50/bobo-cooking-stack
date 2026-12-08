@@ -1,6 +1,6 @@
 # Launch: the first mate starts, stops and relaunches a crewmate
 
-Script: `scripts/fc_launch.py` (Python 3, standard library, one file). Run it from the repo root, so that `.firstclaude/` is the state folder; otherwise pass `--state <path to .firstclaude>`.
+Script: `scripts/fc_launch.py` (Python 3, standard library, one file). Run it from the repo root, so that `.firstclaude/` is the state folder, or from any folder with `--repo "<repo root>"`, which uses `<repo root>/.firstclaude/`; `--state <path to .firstclaude>` names the state folder itself. A first mate that works for several projects always passes `--repo` ([projects.md](projects.md) step 1.4).
 
 Every subcommand prints one JSON line. Exit codes:
 

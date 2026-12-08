@@ -11,9 +11,9 @@ Reading the firstclaude column:
 - `not possible`: needs something those tools cannot do.
 - `not applicable`: only exists because of tmux, other harnesses, or firstmate's own repository and install.
 
-Counts over the 132 rows below: 23 `same`, 27 `this round`, 16 `partly`, 53 `not yet`, 7 `not possible`, 6 `not applicable`.
+Counts over the 132 rows below: 23 `same`, 27 `this round`, 19 `partly`, 50 `not yet`, 7 `not possible`, 6 `not applicable`.
 
-Every row marked `same`, `this round` or `partly` was checked on 2026-12-08 against firstmate's files (default branch of that day) and firstclaude's pages. In firstmate most of these behaviours are scripts that refuse; in firstclaude most are instructions the first mate follows. Where that difference matters to the user, the row says so. Nothing was run for the check: firstmate was read, not started.
+Every row marked `same`, `this round` or `partly` was checked on 2026-12-08 against firstmate's files (default branch of that day) and firstclaude's pages. In firstmate most of these behaviours are scripts that refuse; in firstclaude most are instructions the first mate follows. Where that difference matters to the user, the row says so. Nothing was run for the check: firstmate was read, not started. The three rows on several projects (one under Tasks and briefs, two under Scale) were moved to `partly` later the same day from firstclaude's pages and scripts only; firstmate's side of them was not read again.
 
 Source paths are paths inside the firstmate repository.
 
@@ -86,7 +86,7 @@ Most important `not yet` here: the durable message record. A SendMessage that ar
 | A scout is promoted in place to a ship once building is authorised | `bin/fm-promote.sh` | partly | `landing.md` step 9.4, for a scout in a terminal the user opened: the same crewmate continues, the row's Kind becomes `ship` with a worktree and branch, the build steps and a new "Done when" are appended to the same brief, the report stays. Missing: a scout the first mate launched is closed at its report, so its change goes to a new task and a fresh terminal. By instruction, where firstmate has a script; not yet run with a real crew |
 | An investigation is complete only after its open questions for the user are inventoried | `.agents/skills/captain-hold-lifecycle/SKILL.md` (`scout-completion` points there) | partly | `landing.md` step 9.3: every question for the user becomes a row in `decisions.md` and is not closed by the scout ending. Missing: the gate. Steps 6.4 and 6.8 of `SKILL.md` set the scout to its end state, and close a launched one, before step 9 is done, and nothing records "no questions" or blocks when the inventory is missing; in firstmate a script step records it and cleanup refuses without it |
 | A diagnosis or recommendation is evidence, never permission to change code | `AGENTS.md` | same | Scout rule in the brief |
-| Requests are matched to one of many registered projects | `.agents/skills/project-management/SKILL.md` | not yet | firstclaude runs inside one repo |
+| Requests are matched to one of many registered projects | `.agents/skills/project-management/SKILL.md` | partly | `projects.md` step 2, `scripts/fc_projects.py find`: one confident match (the name as a word of its own, or one unique prefix) goes on, two or none are asked once, never guessed; SKILL.md step 2.1 runs it first and every message names the project. Weaker: the match reads names, folder names and the one-line descriptions only, not the projects' contents, and it was never run in a live session with real terminals |
 | An escalation from a review gate is decided by the first mate when it is inside the accepted ask, and goes to the user only when it widens it | `.agents/skills/ask-user-authority/SKILL.md` | not yet | A paragraph in the Escalation section; today the line is drawn more loosely |
 | A standing text the user writes once, appended to every worker brief | `docs/configuration.md` (home brief include) | not yet | A file under `.firstclaude/` whose lines step 4 copies into each brief |
 
@@ -131,7 +131,7 @@ Most important `not yet` here: the warning when the user's own checkout was left
 | The rest of the away contract: an expected return time, a read-back of the parting words, a return brief with fixed parts, open blockers cleared before new work, and a marker on work done under the away words | `.agents/skills/afk/SKILL.md` | not yet | Text in `ahoy.md` step 6; the spend cap is in the cost row |
 | Backstops so nothing sits unanswered: a reminder for an old open decision, a ceiling on a declared wait, a sweep for idle queue items | `docs/configuration.md`, `bin/fm-progress-sweep.sh` | not yet | Checks in the watch script; depends on the declared-wait and timer rows |
 
-Most important `not yet` here: the turn-end backstop. The watcher works only while the first mate remembers to restart it; the optional guard only warns the user and does not block.
+Most important `not yet` here: the turn-end backstop. The guard now blocks the stop once and names the command (`scripts/fc_watch_guard.py`), but the first mate must still run it; firstmate's hook keeps the watch itself.
 
 ## Landing and project modes
 
@@ -181,8 +181,8 @@ Most important `not yet` here: the session lock. Two terminals that both start f
 
 | firstmate capability | source | firstclaude | how |
 |---|---|---|---|
-| One first mate for all of the user's projects, with a registry and clones | `.agents/skills/project-management/SKILL.md` | not yet | A projects table and one state folder outside any single repo |
-| Add, create and remove projects, with consent before anything public and a preflight before removal | `.agents/skills/project-management/SKILL.md` | not yet | Instructions plus `gh repo create` after an explicit yes |
+| One first mate for all of the user's projects, with a registry and clones | `.agents/skills/project-management/SKILL.md` | partly | `projects.md`, `scripts/fc_projects.py`: a registry in `~/.claude/firstclaude/projects.md`, a first mate in its own folder outside every project, `--repo` on every script call, one board, backlog and decision walk over all projects (`ahoy.md`), the watcher guard and the start-up digest over every registered project. Missing: clones (the user's own checkouts only), a crew table shared by all projects (each project's `crew.md` holds a copy), and a live test with two projects |
+| Add, create and remove projects, with consent before anything public and a preflight before removal | `.agents/skills/project-management/SKILL.md` | partly | `projects.md` steps 1 and 5: `add` registers an existing checkout, `remove` runs only on the user's word and refuses while the project has open tasks. Missing: creating a project (`gh repo create`) |
 | Delivery mode stored per project | `bin/fm-project-mode.sh` | this round | `landing.md`, one mode in `.firstclaude/config.md` for the one repo |
 | Secondmates: persistent sub-first-mates with their own home, queue and scope | `.agents/skills/secondmate-provisioning/SKILL.md` | not yet | A peer session running firstclaude in another repo, reporting by SendMessage |
 | Work is routed to a secondmate by its written scope; queued items can be handed over | `bin/fm-backlog-handoff.sh` | not yet | Depends on the row above |
@@ -190,7 +190,7 @@ Most important `not yet` here: the session lock. Two terminals that both start f
 | A whole home on another machine over SSH | `docs/remote-secondmates.md` | not possible | ListAgents and SendMessage reach one machine; an SSH route is unverified |
 | Preferences and local settings pushed from the primary to secondmates | `bin/fm-config-push.sh` | not yet | Depends on secondmates |
 
-Most important `not yet` here: more than one project. firstclaude's state lives inside one repo, so a second repo is a second, unrelated first mate.
+Most important `not yet` here: secondmates. One first mate now works for several projects (`projects.md`), but every project still answers to that one session.
 
 ## Extras: Relay, calm mode, quota arrays, self-update, hooks
 
@@ -214,7 +214,7 @@ Most important gap here: the subagent guard is text only (the rule at the top of
 
 ## Next
 
-The ten `not yet` rows a daily user would feel most, in that order. Size: small is instruction text, medium is one script or one hook, large is new machinery. Items 2, 3, 5, 9 and 10 are built (10 for a terminal the user opened), item 1 in part and item 8 in its small form; the rest is not.
+The ten `not yet` rows a daily user would feel most, in that order. Size: small is instruction text, medium is one script or one hook, large is new machinery. Items 2, 3, 5, 9 and 10 are built (10 for a terminal the user opened), items 1 and 7 in part and item 8 in its small form; the rest is not.
 
 1. A watcher nobody has to remember: the turn-end hook blocks or starts the watcher itself (the two turn-end rows). Step A built: `scripts/fc_watch_guard.py` blocks the stop once with the command (`launch.md` "The watcher guard"); the self-starting form is still open, medium to large, and needs a live test of the hook.
 2. Built: a start-up digest that a session-start hook runs by itself (the two digest rows), `scripts/fc_digest.py`; worktree git state and unhandled events are not in it yet. Medium.
@@ -222,7 +222,7 @@ The ten `not yet` rows a daily user would feel most, in that order. Size: small 
 4. A declared wait that is not a stall (the declared-wait row). Medium.
 5. Built: after a merge, a scripted landed check, cleanup, and a refresh of the local base (the landed-script row and the refresh row), in `scripts/fc_land.py`. Medium.
 6. A ready pull request that turns red or conflicts wakes the first mate. Medium.
-7. One first mate for all of the user's projects. Large.
+7. Built in part: one first mate for all of the user's projects (`projects.md`, `scripts/fc_projects.py`, `--repo` on every script, one board over all projects). Open: a crew table shared by all projects, clones, and a live test with two projects. Large.
 8. Built in its small form: a validation step before a task counts as reported, the repo's own checks in a clean copy and its own push pipeline as the landing (`validate.md`, `scripts/fc_validate.py`). Firstmate's own tool (review, fix rounds, CI watch) stays out. Small to medium that way, large with firstmate's own tool.
 9. Built: preferences and learned facts read at every start, in `memory.md`. Small.
 10. Built for a user-opened terminal: a scout promoted in place to a ship, in `landing.md` step 9.4. Small. Open: a launched one, medium.

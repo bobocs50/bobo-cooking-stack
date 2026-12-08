@@ -4,6 +4,8 @@ What the first mate does when the user says "ahoy", `/ahoy` or `/firstclaude aho
 
 Files this page adds to `.firstclaude/`: `decisions.md` (open and closed decisions) and `away.md` (exists only while the user is away). It reads `crew.md` (with its History section), `config.md` and `events.log` and does not change their shape. Column names and task states are the ones in [SKILL.md](SKILL.md) step 1.
 
+A first mate that works for several projects ([projects.md](projects.md)) runs every step below over all of them: `fc_projects.py list`, then each file read and each command for every project with `has_state`, with `--repo "<project root>"` or `git -C "<project root>"`. Every `.firstclaude/` file named here is then that project's own. The result is one board, one recap and one decision walk, never one per project.
+
 A real user message is one the user typed. A crewmate's message, a background command that ended, a watcher wake-up and hook output are not user messages, even when they show up in the user's place in the session. An earlier "ahoy" is a real user message.
 
 ## Step 1: Which ahoy is this
@@ -47,7 +49,7 @@ Crew: <name> (busy), <name> (idle: <why it has no task>), <name> (not reachable)
 (empty: "Nothing is waiting.")
 ```
 
-7. One line per item. Write what the task achieves, not its slug alone. Details stay in the briefs and reports.
+7. One line per item. Write what the task achieves, not its slug alone. With two or more projects registered, the board gets a Project column: every item line starts with its project's name (`tally: the --version flag, tests green`), the Crew line names each busy crewmate's project, and the Backlog count on the Crew line is the sum over all projects (`Backlog: 5 items, 2 ready; tally 3, notes 2`). Details stay in the briefs and reports.
 8. An item appears in one section only. A running task that also has an open decision is listed under Running, and its decision under Needs you. A reported ship task whose pull request waits for the user's merge is listed under Needs you, not under Waiting.
 
 ## Step 3: The recap (every later ahoy)
@@ -69,7 +71,7 @@ Crew: <name> (busy), <name> (idle: <why it has no task>), <name> (not reachable)
 
 ## Step 4: The decision walk
 
-1. Read `.firstclaude/decisions.md` and take every row with state `open` or `held`. Add any decision that was put to the user earlier in this session, is not answered, and has no row yet; write its row first.
+1. Read `.firstclaude/decisions.md` (with several projects, every project's) and take every row with state `open` or `held`; a decision of another project than the one in hand is shown with its project's name. Add any decision that was put to the user earlier in this session, is not answered, and has no row yet; write its row first.
 2. Count each decision once. Two wordings of the same question are one decision.
 3. Before showing a decision, check that its subject still exists. Close it as `moot` (step 5), and say so in one line, only when one of these holds: its task is a ship task that is now `landed`; its task was `dropped`; the question itself no longer arises. A scout that reached `reported` never makes its questions moot: they are what the scout was for.
 4. None left: say that no decision is open, and stop.

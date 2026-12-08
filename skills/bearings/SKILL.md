@@ -13,15 +13,15 @@ Read `.firstclaude/crew.md`. If it is missing, or its crew table is empty and it
 
 ## Plain `/bearings`
 
-Build and show the board exactly as [ahoy.md](../firstclaude/ahoy.md) step 2 says: the four sections Needs you, Recently landed, Running, Waiting, every one present. Pull request state is read only for tasks whose PR cell is filled (step 2.4). Do not recap and do not start the decision walk; if a decision is open, say that `/ahoy` walks it.
+Build and show the board exactly as [ahoy.md](../firstclaude/ahoy.md) step 2 says: the four sections Needs you, Recently landed, Running, Waiting, every one present. Pull request state is read only for tasks whose PR cell is filled (step 2.4). A first mate that works for several projects shows one board over all of them, with the Project column of step 2.7 ([projects.md](../firstclaude/projects.md) step 4). Do not recap and do not start the decision walk; if a decision is open, say that `/ahoy` walks it.
 
 ## `/bearings include PRs`
 
-Also list open pull requests of this repo that belong to the crew: `gh pr list --state open --json number,title,url,headRefName,isDraft`, keeping only those whose `headRefName` starts with the branch prefix from `.firstclaude/config.md` (`fc/` by default). For each one, `gh pr checks <url>` as in step 2.4. A pull request with no row in `crew.md` goes under Waiting, marked "not in crew.md". Without `gh` or without a login, say so in one line and show the board without it.
+Also list open pull requests of this repo that belong to the crew: `gh pr list --state open --json number,title,url,headRefName,isDraft`, keeping only those whose `headRefName` starts with the branch prefix from `.firstclaude/config.md` (`fc/` by default). For each one, `gh pr checks <url>` as in step 2.4. A pull request with no row in `crew.md` goes under Waiting, marked "not in crew.md". With several projects, run it in each project's folder (`cd "<project root>" && gh pr list ...`), against that project's prefix. Without `gh` or without a login, say so in one line and show the board without it.
 
 ## `/bearings file`
 
-Show the same board in chat, and also write it to `.firstclaude/reports/status-<YYYY-MM-DD-HHMM>.md`, with one more part per open task: its brief path, its last five commits and the evidence behind each line on the board. Give the path in the chat. Combines with `include PRs`.
+Show the same board in chat, and also write it to `.firstclaude/reports/status-<YYYY-MM-DD-HHMM>.md`, with one more part per open task: its brief path, its last five commits and the evidence behind each line on the board. Give the path in the chat. A first mate working for several projects writes it to `~/.claude/firstclaude/reports/status-<YYYY-MM-DD-HHMM>.md`, since its own folder holds no `.firstclaude/`. Combines with `include PRs`.
 
 ## What it never does
 

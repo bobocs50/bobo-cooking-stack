@@ -9,11 +9,11 @@ A restarted first mate knows only what is on disk ([SKILL.md](../firstclaude/SKI
 
 ## Needs a crew
 
-Read `.firstclaude/crew.md`. If it is missing, or its crew table is empty and its `Launch up to` line is missing or `0`, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
+Read `.firstclaude/crew.md` (outside a repo: the `crew.md` of every project `fc_projects.py list` shows with `has_state`). If it is missing everywhere, or its crew table is empty and its `Launch up to` line is missing or `0`, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
 
 ## What to do
 
-Go through the visible session once and compare it with the files. Write only what is missing or wrong; change no project file.
+Go through the visible session once and compare it with the files. Write only what is missing or wrong; change no project file. A first mate that works for several projects ([projects.md](../firstclaude/projects.md)) goes through every registered project with a `crew.md` and writes each line into the files of the project it belongs to; a remark that fits no project is said in the report, not filed.
 
 | In the chat | Goes to |
 |---|---|
