@@ -185,6 +185,22 @@ def main():
         refused("it counts against the global cap too (fc-b alive): exit 9", lambda: fc.spawn(odd, "loose", wt_a, brief_a, **options))
         fc.stop(state_b, "b")
 
+        print("-- a launch in flight (a record without a pid yet)")
+        import time as clock
+
+        state_f, wt_f, brief_f = task(tally, "f")
+        state_g, wt_g, brief_g = task(tally, "g")
+        flight = {"slug": "f", "worktree": wt_f, "brief": brief_f, "name": "fc-f", "pid": None, "child_pid": None, "requested": clock.strftime("%Y-%m-%d %H:%M:%S")}
+        fc.write_record(state_f, "f", flight)
+        message = refused("a launch that has not checked in yet counts against Launch up to 1: exit 9", lambda: fc.spawn(state_g, "g", wt_g, brief_g, **options))
+        check("the refusal names it as in flight", "fc-f (f, launching)" in message, message)
+        fc.write_record(state_f, "f", dict(flight, requested=clock.strftime("%Y-%m-%d %H:%M:%S", clock.localtime(clock.time() - 61))))
+        result = fc.spawn(state_g, "g", wt_g, brief_g, **options)
+        check("a record without a pid older than 60 s does not block for ever", result["launched"] is True and result["cap"]["alive"] == 0, json.dumps(result)[:200])
+        fc.write_record(state_f, "f", dict(flight, error="no check-in within 20s"))
+        check("a young record that already failed (error set) is not counted", fc.alive_launched(state_f, "zz", every_project=True) == ["fc-g (g)"], str(fc.alive_launched(state_f, "zz", every_project=True)))
+        fc.stop(state_g, "g", clear=True)
+
         print("-- the Crew row cannot be written at a confirmed launch")
         import fc_crew  # type: ignore[import-not-found]
 

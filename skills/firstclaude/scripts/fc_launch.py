@@ -27,8 +27,10 @@ else the global <config dir>/firstclaude/crew.md (fc_crew.py set-cap). They
 count the launched crewmates alive now from the pid records, pids/*.json: with
 the repo's own cap in this state dir alone, with the global cap in this state
 dir and in the .firstclaude/ of every registered project. The task's own slug
-is not counted. N of them alive already is a refusal, exit 9, and the line
-names them. Without the line, or with N = 0, it refuses too, unless
+is not counted. A launch in flight counts too: a record written by spawn that
+has no pid, no error and no end yet, requested less than 60 s ago (three times
+the 20 s check-in); an older one without a pid no longer blocks. N of them
+already is a refusal, exit 9, and the line names them. Without the line, or with N = 0, it refuses too, unless
 --allow-once, which the first mate passes only on the user's word for this one
 launch; --allow-once never passes a cap that is set.
 
@@ -107,6 +109,7 @@ CLAUDE_SUFFIXES = ("", ".exe", ".cmd")
 LINUX_TERMINALS = ("x-terminal-emulator", "gnome-terminal", "konsole", "xterm")
 CHECK_IN_SECONDS = 20.0
 CONFIRM_SECONDS = 2.0
+IN_FLIGHT_SECONDS = 60.0
 
 
 class LaunchError(Exception):
@@ -387,7 +390,20 @@ def alive_launched(state_dir, slug, every_project):
             record = read_record(folder, other)
             if record and state_of(record) == "alive":
                 alive.append("%s (%s)" % (record.get("name") or "fc-" + other, other))
+            elif record and in_flight(record):
+                alive.append("%s (%s, launching)" % (record.get("name") or "fc-" + other, other))
     return alive
+
+
+def in_flight(record):
+    """A launch written but not checked in yet: no pid, no error, no end, requested under IN_FLIGHT_SECONDS ago."""
+    if record.get("pid") or record.get("error") or record.get("ended"):
+        return False
+    try:
+        requested = time.mktime(time.strptime(record.get("requested") or "", "%Y-%m-%d %H:%M:%S"))
+    except (ValueError, OverflowError):
+        return False
+    return 0 <= time.time() - requested < IN_FLIGHT_SECONDS
 
 
 def check_cap(state_dir, slug, allow_once=False):
