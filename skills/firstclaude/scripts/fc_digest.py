@@ -24,6 +24,10 @@ or of a bystander did not come to take the crew over.
 A crewmate, a repo without .firstclaude/crew.md, or any error: prints nothing,
 exit 0. It never blocks a session.
 
+When this copy of the skill was installed by fc_install.py, the digest's first line
+ends with "Skill version <hash> of <date>."; a working copy has no version and says
+nothing.
+
 The session's name comes from the input's "session_title", else from
 <config dir>/sessions/*.json (sessionId == session_id, field "name"), an
 undocumented location. Python 3, standard library only.
@@ -166,6 +170,18 @@ def fills(names, values):
     return found
 
 
+def version_note():
+    """ ' Skill version <hash> of <date>.' for an installed copy (fc_install.py), else ''."""
+    try:
+        sys.path.insert(0, HERE)
+        import fc_install  # type: ignore[import-not-found]
+
+        version = fc_install.read_version()
+        return " Skill version %s." % fc_install.version_text(version) if version else ""
+    except Exception:
+        return ""
+
+
 def global_crew():
     """Names in the one Crew table across all projects (fc_fill.py); [] when there is none."""
     try:
@@ -194,7 +210,7 @@ def fill_lines(names, values):
 def digest(repo, me, lines, now, with_fills=True):
     fc_dir = os.path.join(repo, ".firstclaude")
     values = config_values(fc_dir)
-    out = ["firstclaude digest: you are the first mate %s of the crew in %s (SKILL.md step 8 reads the rest)." % (me, repo)]
+    out = ["firstclaude digest: you are the first mate %s of the crew in %s (SKILL.md step 8 reads the rest).%s" % (me, repo, version_note() if with_fills else "")]
 
     tasks = [r for r in table(lines, "tasks") if r.get("task") and r.get("state", "").lower() not in CLOSED]
     if tasks:
@@ -274,8 +290,8 @@ def registry_message(event, now=None):
         values = {key: min(values[key], theirs[key]) for key in values}
     if not parts:
         return None
-    out = ["firstclaude: you are the first mate %s for %d registered project(s): %s. Name the project in every message to the user and pass --repo on every script call."
-           % (me, len(parts), ", ".join(name for name, _ in parts))]
+    out = ["firstclaude: you are the first mate %s for %d registered project(s): %s. Name the project in every message to the user and pass --repo on every script call.%s"
+           % (me, len(parts), ", ".join(name for name, _ in parts), version_note())]
     for name, text in parts:
         out.append("")
         out.append("Project %s" % name)
