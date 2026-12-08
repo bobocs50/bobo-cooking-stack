@@ -126,6 +126,30 @@ def main():
         code, out, _ = run(config, "--name", "crew-a", "--max-age", "-1")
         check("negative --max-age: usage error exit 2", code == 2, out)
 
+        # review 2: a number that is no percentage, a record from the future, a crew file that is not UTF-8
+        for label, raw in (("NaN", '{"name": "crew-n", "used_percentage": NaN, "time": "%s"}' % stamp(0)),
+                           ("Infinity", '{"name": "crew-n", "used_percentage": Infinity, "time": "%s"}' % stamp(0)),
+                           ("150", '{"name": "crew-n", "used_percentage": 150, "time": "%s"}' % stamp(0))):
+            put(config, "crew-n", 0, raw=raw)
+            code, out, err = run(config, "--name", "crew-n")
+            check("#14: used_percentage %s: exit 3 with a reason, no traceback" % label, code == 3 and "Traceback" not in err, (code, out, err[-120:]))
+        code, out, err = run(config, "--repo", repo)
+        check("#14: table mode with a NaN record still prints the table", code == 0 and "| crew-a |" in out and "Traceback" not in err, (code, out, err[-120:]))
+        put(config, "crew-f", 12, raw='{"name": "crew-f", "used_percentage": 12, "time": "2099-01-01T00:00:00"}')
+        code, out, _ = run(config, "--name", "crew-f", "--max-age", "0")
+        check("#23: a record dated in the future is not used: exit 3", code == 3, (code, out))
+        code, out, _ = run(config, "--name", "crew-a\n")
+        check("a name ending in a line break is no crewmate name: exit 3", code == 3 and "not a crewmate name" in out, (code, out))
+
+        u16 = os.path.join(root, "u16")
+        os.makedirs(os.path.join(u16, ".firstclaude"))
+        with open(os.path.join(u16, ".firstclaude", "crew.md"), "wb") as handle:
+            handle.write((CREW + "| busy | ship | crew-c | - | fc/busy | working | 2026-12-08 10:00 | |\n").encode("utf-16"))
+        code, out, _ = run(config, "--repo", u16)
+        check("encoding: a UTF-16 repo crew.md is exit 4 and says so, never the global crew", code == 4 and "UTF-8" in out, (code, out))
+        code, out, _ = run(config, "--free", "crew-c", "--repo", u16)
+        check("encoding: --free with an unreadable crew.md cannot tell (5), never free", code == 5, (code, out))
+
         home = os.path.join(root, "home")
         put(os.path.join(home, ".claude"), "crew-h", 41, minutes_ago=0)
         code, out, _ = run(config, "--name", "crew-h", home=home)

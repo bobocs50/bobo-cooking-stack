@@ -37,11 +37,15 @@ standard library only.
 import argparse
 import datetime
 import json
+import math
 import os
 import re
 import sys
 
-SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+# Checked with fullmatch: a trailing line break no longer passes (review 2).
+SAFE_NAME = re.compile(r"[A-Za-z0-9._-]{1,80}")
+# A record this far ahead of the clock is not trusted (review 2, finding 23).
+FUTURE_TOLERANCE_MIN = 5.0
 HELD_STATES = ("sent", "working", "orphaned")
 
 
@@ -51,7 +55,7 @@ def config_dir():
 
 def read_fill(name, max_age):
     """Return (percent, age_minutes, None) for a fresh record, else (None, None, reason)."""
-    if not SAFE_NAME.match(name or ""):
+    if not SAFE_NAME.fullmatch(name or ""):
         return None, None, "not a crewmate name: %r" % name
     path = os.path.join(config_dir(), "firstclaude", "fill", name + ".json")
     if not os.path.isfile(path):
@@ -62,10 +66,15 @@ def read_fill(name, max_age):
         used = record["used_percentage"]
         if isinstance(used, bool) or not isinstance(used, (int, float)):
             raise ValueError("used_percentage is not a number")
+        if not math.isfinite(used) or not 0 <= used <= 100:
+            raise ValueError("used_percentage %r is not a percentage" % used)
         when = datetime.datetime.strptime(str(record["time"])[:19], "%Y-%m-%dT%H:%M:%S")
     except Exception as error:
         return None, None, "fill record for %s cannot be read: %s" % (name, str(error)[:80])
-    age = max(0.0, (datetime.datetime.now() - when).total_seconds() / 60.0)
+    age = (datetime.datetime.now() - when).total_seconds() / 60.0
+    if age < -FUTURE_TOLERANCE_MIN:
+        return None, None, "fill record for %s is dated %d min in the future, not used" % (name, int(-age))
+    age = max(0.0, age)
     if age > max_age:
         return None, None, "fill for %s is %d min old (max %d), too old to use" % (name, int(age), max_age)
     return used, age, None
@@ -77,11 +86,25 @@ def global_crew_path():
 
 
 def read_lines(path):
+    """The lines of a UTF-8 file (a BOM taken off), split on \\n only, or None when it is
+    missing or unreadable; unreadable() tells the two apart."""
     try:
-        with open(path, encoding="utf-8-sig") as handle:
-            return handle.read().splitlines()
+        with open(path, encoding="utf-8-sig", newline="") as handle:
+            text = handle.read()
     except (OSError, UnicodeDecodeError):
         return None
+    lines = []
+    for line in text.split("\n"):
+        lines.append(line[:-1] if line.endswith("\r") else line)
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def unreadable(path):
+    """True when the file is there but cannot be read as UTF-8 (a UTF-16 file, a Latin-1
+    byte): its rows are unknown, never none (review 2)."""
+    return os.path.isfile(path) and read_lines(path) is None
 
 
 def table_rows(lines, heading):
@@ -154,8 +177,8 @@ def same_path(a, b):
     return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
-def registered_projects():
-    """The project registry (fc_projects.py); [] when it cannot be read."""
+def read_registry():
+    """The project registry (fc_projects.py), or None when it cannot be read."""
     try:
         here = os.path.dirname(os.path.abspath(__file__))
         if here not in sys.path:
@@ -164,7 +187,13 @@ def registered_projects():
 
         return fc_projects.read_projects()
     except Exception:
-        return []
+        return None
+
+
+def registered_projects():
+    """The project registry (fc_projects.py); [] when it cannot be read."""
+    projects = read_registry()
+    return projects if projects is not None else []
 
 
 def project_name(repo, projects):
@@ -189,10 +218,13 @@ def holdings(name, extra_repos=()):
     held: dicts with project, repo, task, state, one per open task. unknown:
     one-line reasons why a pointer could not be checked.
     """
-    projects = registered_projects()
+    projects = read_registry()
     held = []
     unknown = []
     seen = set()
+    if projects is None:
+        unknown.append("the project registry cannot be read")
+        projects = []
 
     def add(repo, row):
         key = (os.path.normcase(os.path.realpath(repo)), row.get("task"))
@@ -226,8 +258,11 @@ def holdings(name, extra_repos=()):
 
     repos = [project["path"] for project in projects] + [repo for repo in extra_repos if repo]
     for repo in repos:
-        lines = read_lines(os.path.join(repo, ".firstclaude", "crew.md"))
+        crew_file = os.path.join(repo, ".firstclaude", "crew.md")
+        lines = read_lines(crew_file)
         if lines is None:
+            if unreadable(crew_file):
+                unknown.append("%s cannot be read (not UTF-8?)" % crew_file)
             continue
         for row in table_rows(lines, "tasks") or []:
             if row.get("task") and row.get("crewmate") == name and is_held(row):
@@ -237,7 +272,7 @@ def holdings(name, extra_repos=()):
 
 def free_check(name, extra_repos=()):
     """(exit code, one line): 0 free, 1 holds a task, 5 cannot tell."""
-    if not SAFE_NAME.match(name or ""):
+    if not SAFE_NAME.fullmatch(name or ""):
         return 2, "not a crewmate name: %r" % name
     held, unknown = holdings(name, extra_repos)
     if held:
@@ -287,6 +322,10 @@ def main():
         repo = "."
     names = None
     if repo is not None and not args.all:
+        crew_file = os.path.join(repo, ".firstclaude", "crew.md")
+        if unreadable(crew_file):
+            print("cannot read %s: it is not UTF-8 (UTF-16?); save it as UTF-8" % crew_file)
+            return 4
         names = crew_names(repo)
         if names is not None:
             print("| Crewmate | Fill | Age |")
@@ -304,7 +343,7 @@ def main():
     print("| Crewmate | Fill | Age | Project | Task |")
     print("|---|---|---|---|---|")
     for name in names:
-        held, unknown = holdings(name, [repo] if repo else []) if SAFE_NAME.match(name) else ([], [])
+        held, unknown = holdings(name, [repo] if repo else []) if SAFE_NAME.fullmatch(name) else ([], [])
         project = ", ".join(h["project"] for h in held) or ("?" if unknown else "-")
         task = ", ".join("%s (%s)" % (h["task"], h["state"]) for h in held) or ("?" if unknown else "-")
         print("| %s | %s | %s | %s | %s |" % ((name,) + fill_cells(name, args.max_age) + (project, task)))
