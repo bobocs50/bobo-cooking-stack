@@ -102,6 +102,14 @@ def one_line(label, value):
     return value
 
 
+def proof_value(value):
+    """The proving command, one line, never holding the backtick that encloses it in the brief."""
+    proof = one_line("--proof", value)
+    if "`" in (proof or ""):
+        raise BriefError(EXIT_BAD_INPUT, "--proof cannot hold a backtick")
+    return proof
+
+
 def absolute(label, path):
     if path is None:
         return None
@@ -221,9 +229,7 @@ def new(args):
         raise BriefError(EXIT_BAD_INPUT, "give at least one --step")
     out_of_scope = [one_line("--out-of-scope", s) for s in (args.out_of_scope or [])]
     done_when = one_line("--done-when", args.done_when)
-    proof = one_line("--proof", args.proof)
-    if "`" in (proof or ""):
-        raise BriefError(EXIT_BAD_INPUT, "--proof cannot hold a backtick")
+    proof = proof_value(args.proof)
     model = one_line("--model", args.model) if args.model else None
     worktree = absolute("--worktree", args.worktree)
     found, config_note = config_values(repo)
@@ -391,7 +397,7 @@ def append(args):
         found, _ = config_values(repo)
         branch = one_line("--branch", args.branch) if args.branch else (found.get("branch-prefix") or "fc/") + slug
         done_when = one_line("--done-when", args.done_when)
-        proof = one_line("--proof", args.proof)
+        proof = proof_value(args.proof)
         if not done_when or not proof:
             raise BriefError(EXIT_BAD_INPUT, "--promote needs --done-when and --proof")
         ship_command = found.get("ship-command")

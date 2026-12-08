@@ -211,6 +211,13 @@ def main():
         code, data = run("retarget", "--repo", crlf, "--slug", "c", "--report-to", "mate 3")
         check("retarget --report-to with U+2028: exit 2", code == 2 and read(brief_file(crlf, "c")) == before, data)
 
+        # --- review 2, #24: a backtick in the proof of a promotion
+        run("new", "--repo", repo, "--slug", "tz2", "--kind", "scout", "--report-to", "mate", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p")
+        before = read(brief_file(repo, "tz2"))
+        code, data = run("append", "--repo", repo, "--slug", "tz2", "--heading", "Promoted to ship", "--promote", "--worktree", repo + "-fc-tz2",
+                         "--done-when", "ok", "--proof", "a`b", "--text", "go", "--time", T1)
+        check("promote with a backtick in --proof: exit 2, the brief unchanged", code == 2 and read(brief_file(repo, "tz2")) == before, data)
+
         # --- review 2, #25: a --repo that does not exist
         ghost = os.path.join(tmp, "ghost").replace("\\", "/")
         code, data = run("new", "--repo", ghost, "--slug", "s3", "--kind", "scout", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p")
