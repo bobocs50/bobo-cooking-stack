@@ -2,7 +2,7 @@
 
 `scripts/fc_watch.py` watches the open tasks without a model call. It runs as a background command and exits only when a task needs you. A background command that exits re-invokes your session, so its exit is your wake-up. While it sleeps, you spend no tokens.
 
-Exit codes: `0` `--once` or `--guard` finished. `2` bad arguments. `3` refused, another watcher holds the lock. `4` no `.firstclaude/crew.md` or no Tasks table. `5` superseded by `--takeover`. `10` report. `11` stalled. `12` gone. `13` never-started. `14` no-tasks. `15` timeout. `16` pr.
+Exit codes: `0` `--once` or `--guard` finished. `2` bad arguments. `3` refused, another watcher holds the lock. `4` no `.firstclaude/crew.md`, one that is not UTF-8 (a UTF-16 file from PowerShell, a stray Latin-1 byte; the line says why), or no Tasks table: tell the user which file, and start the watcher again once it is UTF-8; `--guard` stays silent on it. `5` superseded by `--takeover`. `10` report. `11` stalled. `12` gone. `13` never-started. `14` no-tasks. `15` timeout. `16` pr.
 
 ## Start it
 
@@ -15,7 +15,7 @@ Exit codes: `0` `--once` or `--guard` finished. `2` bad arguments. `3` refused, 
 2. Start one watcher per repo. A second start prints `{"event": "locked", "pid": ...}` and exits `3`. That means a watcher is already running; do nothing.
 3. Do not wrap it in a loop, do not add `&`, do not poll its output. End your turn. The exit brings you back.
 4. Defaults: a sample every 30 seconds (`--interval`), `stalled` after 15 quiet minutes (`--stall`), `never-started` after 5 (`--start-grace`), `timeout` after 120 (`--max-minutes`), a pull request checked at most every 120 seconds (`--pr-interval`). Change them only when the user asks.
-5. To look without waiting: `python ".../fc_watch.py" --repo "<repo root>" --once`. It prints the current sample of every open task (HEAD, branch tip, dirty files, newest file time, report file, pid, minutes quiet, a declared wait under `wait`, the running watcher's pid), the reported rows with a pull request URL under `prs`, and writes nothing. It does not call `gh`.
+5. To look without waiting: `python ".../fc_watch.py" --repo "<repo root>" --once`. It prints the current sample of every open task (HEAD, branch tip, dirty files, newest file time, report file, pid, minutes quiet, a declared wait under `wait`, the running watcher's pid), the reported rows with a pull request URL under `prs`, and writes nothing. Under `refused` it names the open rows it does not watch because their slug breaks the slug rule (letters, digits, `.`, `_`, `-`; for example a hand-typed `fix date`). Such a row was not written by `fc_task.py`, and nothing watches it: tell the user, who decides how to correct it. It does not call `gh`.
 
 ## What it samples
 
@@ -101,7 +101,7 @@ Known limits. A wait holds off `stalled` only; the watcher does not check that t
 
 All under `.firstclaude/` in the repo:
 
-- `events.log`: every event as one JSON line, appended, with `time` in local time as `YYYY-MM-DD HH:MM:SS`. Never truncated by the watcher. Two kinds of line are notes and never a wake-up: `state-reset` and `wait`.
+- `events.log`: every event as one JSON line, appended, with `time` in local time as `YYYY-MM-DD HH:MM:SS`. Never truncated by the watcher. Three kinds of line are notes and never a wake-up: `state-reset`, `wait`, and `note` (for example a damaged `watch.lock` taken as stale and replaced). You act on none of them; read them when a wake-up seems to be missing.
 - `waits/<slug>.json`: a crewmate's declared wait, written by `fc_wait.py`. The watcher only reads it, and removes it when the task reports after the declaration. A file left over after its time is harmless; the next `declare` replaces it.
 - `watch-state.json`: the last sample per task, when it last changed, and what was already reported. Because of it a restarted watcher does not fire the same commit, report file or dead pid twice, and quiet minutes keep counting across restarts. Do not edit it. Deleting it is safe: the next watcher reports commits that are ahead of the branch point once more. A damaged entry (a task's, or a pull request's under `_pr`) is reset for that slug with a `state-reset` line in `events.log`; the watcher does not crash on it, and that task's quiet clock starts again.
 - Known limits. The event is written to `events.log` before `watch-state.json` is saved, so a watcher killed between the two fires that event once more on the next start; handle it as a repeat. A pull request closed, reopened and closed again fires `CLOSED` only the first time, so a reopened pull request is checked by hand. On a file system without hard links the lock file is created empty and then written, and a second watcher may in that moment read it as damaged; between a watcher's last read of a stale lock and its removal, another watcher may have replaced it, and the fresh lock is then removed. Both need two watchers starting within the same second; the loser exits `5` at its next sample.

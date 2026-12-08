@@ -67,7 +67,7 @@ npx skills@latest add bobocs50/bobo-cooking-stack --skill firstclaude
 
 The commands (`ahoy`, `afk`, `bearings`, `quiet`, `stow`) are separate skills: add each the same way, or install the plugin ([root README](../../README.md#install)).
 
-From a checkout, install or update to one commit with `python skills/firstclaude/scripts/fc_install.py install --from <checkout> [--commit <rev>]`. It copies over `<config dir>/skills`, deletes nothing, and writes a `VERSION` file; `fc_install.py version` says which commit a copy came from.
+From a checkout, install or update to one commit with `python skills/firstclaude/scripts/fc_install.py install --from <checkout> [--commit <rev>]`. It copies over `<config dir>/skills`, deletes nothing, and writes a `VERSION` file; `fc_install.py version` says which commit a copy came from. A file you changed on purpose in the installed copy stays yours: pass `--keep <skill>/<path>` once. It goes into that skill's `KEEP` file, and every later install leaves it alone and lists it under `kept`.
 
 ## Read more
 

@@ -1397,7 +1397,8 @@ run it once before offering). It prints the session's name, the model, the folde
 the context fill as a plain `ctx N%`, for example `api | Opus | shop | main | ctx 50%`. It gives
 no advice, because nobody has to clear or compact by hand: Claude Code compacts a session by itself
 near the full window, and from 90% the line adds `compacts by itself soon`. With several terminals open in one folder the
-name is the only part that differs, and it is the name `ListAgents` shows. It also records the fill
+name is the only part that differs, and it is the name `ListAgents` shows. Its percentage counts toward the
+auto-compact window, so it shows `ctx 73% · 219k of ~300k`: tokens, and the derived compaction point. It also records the fill
 in `~/.claude/firstclaude/fill/<name>.json`, so a firstclaude first mate can send the next task to
 the emptier of two free crewmates and show the fill in its start-up digest; nobody is asked for a
 /clear ([compaction.md](../firstclaude/compaction.md)). Phase 6 offers it, for
