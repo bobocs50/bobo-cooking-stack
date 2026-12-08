@@ -10,7 +10,8 @@ Exit codes:
    0  --once or --guard finished
    2  bad arguments
    3  refused: another watcher holds the lock for this repo
-   4  error: .firstclaude/crew.md is missing or has no Tasks table
+   4  error: .firstclaude/crew.md is missing, is not UTF-8 (a UTF-16 file, a Latin-1
+     byte) or has no Tasks table; the error says which. --guard stays silent instead
    5  superseded: another watcher took the lock over (--takeover); no event
   10  report         a report file appeared or a new commit is on the task branch
   11  stalled        a working task changed nothing for --stall minutes, outside a
@@ -55,6 +56,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -113,6 +115,37 @@ WAIT_CAP_MIN = 60.0
 # ---------------------------------------------------------------- crew.md
 
 
+# A task slug, checked with fullmatch before any path is built from it: a hand-edited
+# row such as "../crew" would otherwise read files outside the task's own (review 2, #20).
+SAFE_SLUG = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+class CrewUnreadable(Exception):
+    """crew.md is there but is not UTF-8 text; the message says why (review 2, #18)."""
+
+
+def read_crew_lines(crew_path):
+    """The lines of crew.md, a UTF-8 BOM taken off (#19), split on \\n only.
+
+    OSError passes through; a UTF-16 file or a byte that is not UTF-8 raises
+    CrewUnreadable with a message that names the fix.
+    """
+    with open(crew_path, "rb") as fh:
+        raw = fh.read()
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise CrewUnreadable(".firstclaude/crew.md is UTF-16, not UTF-8; save it as UTF-8")
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise CrewUnreadable(".firstclaude/crew.md is not UTF-8 (byte %d); save it as UTF-8" % error.start)
+    if text.startswith("\ufeff"):
+        text = text[1:]
+    lines = []
+    for line in text.split("\n"):
+        lines.append(line[:-1] if line.endswith("\r") else line)
+    return lines
+
+
 def split_row(line):
     cells = line.strip().strip("|").split("|")
     return [c.strip().strip("`").strip() for c in cells]
@@ -124,8 +157,7 @@ def parse_tasks(crew_path):
     Returns None when the file has no Tasks table. A heading after the table (# Backlog,
     # History, ## <slug>) ends it; the first Tasks table wins, a later one is ignored.
     """
-    with open(crew_path, "r", encoding="utf-8") as fh:
-        lines = fh.read().splitlines()
+    lines = read_crew_lines(crew_path)
     in_tasks = False
     header = None
     rows = []
@@ -646,16 +678,31 @@ def append_event(fc_dir, record):
 # ---------------------------------------------------------------- lock
 
 
+def lock_interval(data):
+    """The interval a lock record names, or None when it is no positive finite number."""
+    try:
+        value = float(data.get("interval") or 30)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return value if math.isfinite(value) and value > 0 else None
+
+
 def lock_holder(lock_path):
-    """Return the lock's record if a live watcher holds it, else None."""
+    """Return the lock's record if a live watcher holds it, else None.
+
+    A record that is no JSON object, or whose interval is no number, is stale
+    (review 2, #21)."""
     data = load_json(lock_path, None)
     if not isinstance(data, dict):
+        return None
+    interval = lock_interval(data)
+    if interval is None:
         return None
     try:
         age = time.time() - os.stat(lock_path).st_mtime
     except OSError:
         return None
-    limit = max(120.0, 5.0 * float(data.get("interval") or 30))
+    limit = max(120.0, 5.0 * interval)
     if age > limit:
         return None
     if not pid_alive(data.get("pid")):
@@ -703,6 +750,13 @@ def acquire_lock(lock_path, interval, takeover):
                 return holder
             if load_json(lock_path, None) != judged:
                 continue
+            if not isinstance(judged, dict) or lock_interval(judged) is None:
+                try:
+                    append_event(os.path.dirname(lock_path), {
+                        "event": "note", "time": stamp(time.time()),
+                        "note": "watch.lock was damaged (no record or no number as its interval); taken as stale and replaced"})
+                except OSError:
+                    pass
             try:
                 os.remove(lock_path)
             except OSError:
@@ -726,16 +780,33 @@ def release_lock(lock_path):
 # ---------------------------------------------------------------- modes
 
 
-def read_watched(repo, fc_dir):
-    """Return (all rows, rows in a watched state), or (None, None) without a table."""
+def read_watched(repo, fc_dir, errors=None):
+    """Return (all rows, rows in a watched state), or (None, None) without a table.
+
+    A crew.md that is not UTF-8 counts as no table; its reason goes into errors when
+    a list is given. A watched row whose slug breaks SAFE_SLUG is left out (refused).
+    """
     try:
         rows = parse_tasks(os.path.join(fc_dir, "crew.md"))
     except OSError:
         return None, None
+    except CrewUnreadable as error:
+        if errors is not None:
+            errors.append(str(error))
+        return None, None
     if rows is None:
         return None, None
-    watched = [r for r in rows if r.get("state", "").lower() in WATCHED_STATES]
+    watched = [r for r in rows if r.get("state", "").lower() in WATCHED_STATES and SAFE_SLUG.fullmatch(r.get("task", ""))]
     return rows, watched
+
+
+def refused_slugs(rows):
+    """Slugs of watched-state rows that break SAFE_SLUG: never sampled, never a path."""
+    found = []
+    for r in rows or []:
+        if r.get("state", "").lower() in WATCHED_STATES and not SAFE_SLUG.fullmatch(r.get("task", "")):
+            found.append(r.get("task", ""))
+    return found
 
 
 def pr_rows(rows):
@@ -905,9 +976,10 @@ def once_prs(rows, state):
 
 
 def run_once(repo, fc_dir, lock_path):
-    rows, watched = read_watched(repo, fc_dir)
+    errors = []
+    rows, watched = read_watched(repo, fc_dir, errors)
     if rows is None:
-        emit({"event": "error", "error": "no Tasks table in .firstclaude/crew.md", "repo": repo})
+        emit({"event": "error", "error": errors[0] if errors else "no Tasks table in .firstclaude/crew.md", "repo": repo})
         return EXIT_ERROR
     state = load_json(os.path.join(fc_dir, "watch-state.json"), {})
     now = time.time()
@@ -930,6 +1002,7 @@ def run_once(repo, fc_dir, lock_path):
             "repo": repo,
             "watcher_pid": holder.get("pid") if holder else None,
             "tasks": tasks,
+            "refused": refused_slugs(rows),
             "prs": once_prs(rows, state),
         }
     )
@@ -973,9 +1046,10 @@ def run_guard(start):
 
 
 def run_watch(args, repo, fc_dir, lock_path):
-    rows, watched = read_watched(repo, fc_dir)
+    errors = []
+    rows, watched = read_watched(repo, fc_dir, errors)
     if rows is None:
-        emit({"event": "error", "error": "no Tasks table in .firstclaude/crew.md", "repo": repo})
+        emit({"event": "error", "error": errors[0] if errors else "no Tasks table in .firstclaude/crew.md", "repo": repo})
         return EXIT_ERROR
     holder = acquire_lock(lock_path, args.interval, args.takeover)
     if holder is not None:

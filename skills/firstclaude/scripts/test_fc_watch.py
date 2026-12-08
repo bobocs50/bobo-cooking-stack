@@ -1092,6 +1092,57 @@ def case_guard():
     check("folder without .firstclaude: silent", out.returncode == 0 and out.stdout.strip() == b"", out.stdout)
 
 
+def case_review2():
+    print("\n[review 2] encodings, a BOM, a slug outside the rule, a damaged lock")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    crew = fc(repo, "crew.md")
+    with open(crew, encoding="utf-8") as fh:
+        text = fh.read()
+    with open(crew, "wb") as fh:
+        fh.write(text.encode("utf-16"))
+    proc = subprocess.run([sys.executable, WATCH, "--once", "--repo", repo], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out = proc.stdout.decode("utf-8", "replace").strip()
+    data = json.loads(out.splitlines()[-1]) if out else {}
+    check("#18: --once on a UTF-16 crew.md: exit 4, an error naming UTF-16, no traceback",
+          proc.returncode == 4 and "UTF-16" in data.get("error", "") and b"Traceback" not in proc.stderr, (proc.returncode, out, proc.stderr[-200:]))
+    proc = subprocess.run([sys.executable, WATCH, "--guard", "--repo", repo], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    check("#18: --guard on a UTF-16 crew.md: silent, exit 0, no traceback",
+          proc.returncode == 0 and proc.stdout.strip() == b"" and b"Traceback" not in proc.stderr, (proc.returncode, proc.stdout, proc.stderr[-200:]))
+    with open(crew, "wb") as fh:
+        fh.write(text.replace("| one |", "| J\u00fcrgen |").encode("latin-1"))
+    proc = subprocess.run([sys.executable, WATCH, "--once", "--repo", repo], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out = proc.stdout.decode("utf-8", "replace").strip()
+    data = json.loads(out.splitlines()[-1]) if out else {}
+    check("#18: --once on a Latin-1 crew.md: exit 4, an error naming UTF-8", proc.returncode == 4 and "UTF-8" in data.get("error", ""), (proc.returncode, out, proc.stderr[-200:]))
+    proc = start(repo, "--interval", "15", "--test-clock", repr(time.time()), "--max-minutes", "0.5")
+    code, data, _ = finish(proc)
+    check("#18: the watcher on a Latin-1 crew.md stops cleanly: exit 4, an error naming UTF-8", code == 4 and "UTF-8" in data.get("error", ""), (code, data))
+
+    tasks_only = text[text.index("# Tasks"):]
+    with open(crew, "wb") as fh:
+        fh.write(b"\xef\xbb\xbf" + tasks_only.encode("utf-8"))
+    code, data, _ = run(repo, "--once")
+    check("#19: a crew.md opening with a BOM and # Tasks: the task is sampled", code == 0 and [t["slug"] for t in data.get("tasks", [])] == ["alpha"], (code, data))
+
+    with open(crew, "w", encoding="utf-8") as fh:
+        fh.write(text.replace("| alpha |", "| ../crew |"))
+    code, data, _ = run(repo, "--once")
+    check("#20: a slug outside the rule is not sampled and is named as refused",
+          code == 0 and data.get("tasks") == [] and data.get("refused") == ["../crew"], (code, data))
+    code, data, _ = run(repo, "--max-minutes", "0.02")
+    check("#20: the watcher never reads reports/../crew.md as a report", code != 10, (code, data))
+
+    with open(crew, "w", encoding="utf-8") as fh:
+        fh.write(text)
+    with open(fc(repo, "watch.lock"), "w", encoding="utf-8") as fh:
+        json.dump({"pid": os.getpid(), "interval": "abc", "started": "x"}, fh)
+    code, data, raw = run(repo, "--once")
+    check("#21: --once beside a lock with a damaged interval: exit 0, no traceback", code == 0, (code, raw[-200:]))
+    code, data, _ = run(repo, "--max-minutes", "0.02")
+    check("#21: a lock with a damaged interval is stale: the watcher takes it and runs to timeout", code == 15, (code, data))
+    check("#21: and events.log notes the damaged lock", any(e.get("event") == "note" and "lock" in e.get("note", "") for e in log_events(repo)), log_events(repo))
+
+
 def case_help():
     print("\n[help] --help works")
     out = subprocess.run([sys.executable, WATCH, "--help"], stdout=subprocess.PIPE)
@@ -1145,6 +1196,7 @@ def main():
         case_lock()
         case_create_lock()
         case_guard()
+        case_review2()
     finally:
         cleanup()
     print("\n%d failed, %.0f s" % (len(FAILS), time.time() - started))
