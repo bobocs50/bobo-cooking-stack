@@ -18,6 +18,15 @@
         answered, declined, moot: closed for good
   python fc_decisions.py list  --repo <root> [--all]
       the open and held rows (--all: every row), read only.
+  python fc_decisions.py away on --note <the user's words> --repo <root>
+      away mode (ahoy.md step 6): writes .firstclaude/away.md, one line, the time
+      and the user's words unchanged. A second "on" while away replaces the words
+      and keeps the first time (/afk).
+  python fc_decisions.py away off --repo <root>
+      the user is back (ahoy.md step 1.2): prints the time away began, which the
+      recap starts from, then deletes away.md. Not away: changed false, exit 0.
+  python fc_decisions.py away show --repo <root>
+      whether away.md exists, with its time and words; read only.
 
 --repo defaults to the current folder; every command takes --time
 "YYYY-MM-DD HH:MM" (default: now, local) and prints one JSON line. The table is
@@ -33,7 +42,8 @@ Exit codes:
   2  bad input: a | or a line break in a cell, a bad id, state or time, no --answer
   3  refused: a move the list above does not allow, an id that is not there, the
      same question already open or held
-  4  decisions.md is missing, cannot be read or written, or has no Decisions table
+  4  decisions.md is missing, cannot be read or written, or has no Decisions
+     table; away.md or .firstclaude/ cannot be read or written
 
 Python 3, standard library only.
 """
@@ -231,6 +241,57 @@ def list_rows(repo, every=False):
     return {"command": "list", "file": path, "decisions": picked, "open": sum(1 for r in rows if r["state"] == "open"), "held": sum(1 for r in rows if r["state"] == "held")}
 
 
+def away_path(repo):
+    return os.path.join(os.path.abspath(repo or "."), ".firstclaude", "away.md")
+
+
+def read_away(path):
+    """(time, words) of away.md, or None when the user is not away."""
+    try:
+        with open(path, encoding="utf-8") as handle:
+            text = handle.read()
+    except FileNotFoundError:
+        return None
+    except (OSError, UnicodeDecodeError) as error:
+        raise DecisionError(EXIT_NO_FILE, "cannot read %s: %s" % (path, error))
+    first = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    if TIME_RE.match(first[:16]):
+        return first[:16], first[16:].strip()
+    return "", first
+
+
+def away(repo, action, note=None, stamp=None):
+    path = away_path(repo)
+    if not os.path.isdir(os.path.dirname(path)):
+        raise DecisionError(EXIT_NO_FILE, "no %s: set the repo up first with fc_init.py" % os.path.dirname(path))
+    current = read_away(path)
+    if action == "show":
+        record = {"command": "away", "action": "show", "file": path, "away": current is not None}
+        if current is not None:
+            record.update({"since": current[0], "words": current[1]})
+        return record
+    if action == "off":
+        if current is None:
+            return {"command": "away", "action": "off", "file": path, "changed": False, "note": "the user was not away"}
+        try:
+            os.remove(path)
+        except OSError as error:
+            raise DecisionError(EXIT_NO_FILE, "cannot delete %s: %s" % (path, error))
+        return {"command": "away", "action": "off", "file": path, "changed": True, "since": current[0], "words": current[1]}
+    words = " ".join(str(note or "").split())
+    if not words:
+        raise DecisionError(EXIT_BAD_INPUT, "away on needs --note: the user's words, unchanged (an empty /afk: --note afk)")
+    since = current[0] if current is not None and current[0] else now_or(stamp)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("%s %s\n" % (since, words))
+        os.replace(tmp, path)
+    except OSError as error:
+        raise DecisionError(EXIT_NO_FILE, "cannot write %s: %s" % (path, error))
+    return {"command": "away", "action": "on", "file": path, "changed": True, "since": since, "words": words, "again": current is not None}
+
+
 def emit(record):
     sys.stdout.write(json.dumps(record, sort_keys=True) + "\n")
     sys.stdout.flush()
@@ -253,6 +314,9 @@ def build_parser():
     part.add_argument("--answer", help="the user's own words, the reason for moot, or a note such as 'later'")
     part = sub.add_parser("list", help="the open and held decisions")
     part.add_argument("--all", action="store_true", help="every row")
+    part = sub.add_parser("away", help="away mode: on, off, show")
+    part.add_argument("action", choices=("on", "off", "show"))
+    part.add_argument("--note", help="away on: the user's words, unchanged")
     return parser, sub
 
 
@@ -267,6 +331,8 @@ def main(argv=None):
             emit(add(args.repo, args.question, args.task, args.state, args.options, args.recommendation, args.evidence, args.time))
         elif args.command == "state":
             emit(set_state(args.repo, args.id, args.to, args.answer, args.time))
+        elif args.command == "away":
+            emit(away(args.repo, args.action, args.note, args.time))
         else:
             emit(list_rows(args.repo, args.all))
         return EXIT_OK

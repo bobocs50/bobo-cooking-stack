@@ -112,6 +112,29 @@ def main():
         check("list --all: every row, in order", code == 0 and [(d["id"], d["state"]) for d in data["decisions"]] == [("D1", "answered"), ("D2", "moot"), ("D3", "open")], out)
         check("no temp file is left", [n for n in os.listdir(state) if n.endswith(".tmp")] == [])
 
+        print("-- away")
+        away = os.path.join(state, "away.md")
+        code, data, out, _ = run("fc_decisions.py", "away", "show", "--repo", repo)
+        check("away show before: not away, exit 0", code == 0 and data.get("away") is False, out)
+        code, data, out, _ = run("fc_decisions.py", "away", "off", "--repo", repo)
+        check("away off while not away: changed false, exit 0", code == 0 and data.get("changed") is False, out)
+        code, data, out, _ = run("fc_decisions.py", "away", "on", "--repo", repo)
+        check("away on without --note: exit 2, no file", code == 2 and not os.path.exists(away), out)
+        code, data, out, _ = run("fc_decisions.py", "away", "on", "--repo", repo, "--note", "back in two hours, merge nothing", "--time", "2026-12-08 12:00")
+        with open(away, encoding="utf-8") as fh:
+            check("away on: one line, the time and the words unchanged", code == 0 and fh.read() == "2026-12-08 12:00 back in two hours, merge nothing\n", out)
+        code, _, out, _ = run("fc_digest.py", stdin=json.dumps({"session_id": "s-mate", "hook_event_name": "SessionStart", "source": "startup", "cwd": repo}), cwd=repo)
+        check("the digest sees away mode", "Away mode is on (away.md: 2026-12-08 12:00 back in two hours" in out, out)
+        code, data, out, _ = run("fc_decisions.py", "away", "on", "--repo", repo, "--note", "make it three hours", "--time", "2026-12-08 12:30")
+        with open(away, encoding="utf-8") as fh:
+            check("a second /afk: the words replaced, the first time kept", code == 0 and data.get("again") is True and fh.read() == "2026-12-08 12:00 make it three hours\n", out)
+        code, data, out, _ = run("fc_decisions.py", "away", "show", "--repo", repo)
+        check("away show: the time and the words", code == 0 and data.get("away") is True and data.get("since") == "2026-12-08 12:00" and data.get("words") == "make it three hours", out)
+        code, data, out, _ = run("fc_decisions.py", "away", "off", "--repo", repo)
+        check("away off: the time the recap starts from, and away.md is gone", code == 0 and data.get("changed") is True and data.get("since") == "2026-12-08 12:00" and not os.path.exists(away), out)
+        code, data, out, _ = run("fc_decisions.py", "away", "on", "--repo", os.path.join(tmp, "nothing"), "--note", "x")
+        check("away on in a folder that is not set up: exit 4, nothing made", code == 4 and not os.path.exists(os.path.join(tmp, "nothing")), out)
+
         print("-- CRLF, a missing or damaged file")
         with open(path, "rb") as fh:
             raw = fh.read()
