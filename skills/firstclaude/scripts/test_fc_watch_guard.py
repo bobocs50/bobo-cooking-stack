@@ -66,7 +66,7 @@ def run(config, event, args=(), raw=None, cwd=None):
     env = dict(os.environ, CLAUDE_CONFIG_DIR=config)
     data = raw if raw is not None else json.dumps(event).encode("utf-8")
     started = time.perf_counter()
-    proc = subprocess.run([sys.executable, SCRIPT] + list(args), input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd or config)
+    proc = subprocess.run([sys.executable, SCRIPT] + list(args), input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd or tempfile.gettempdir())
     elapsed = time.perf_counter() - started
     return proc.returncode, proc.stdout.decode("utf-8").strip(), proc.stderr.decode("utf-8").strip(), elapsed
 
