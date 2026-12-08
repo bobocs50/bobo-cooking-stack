@@ -433,7 +433,6 @@ def case_wait_script():
 def case_wait_report():
     print("")
     print("[wait] the next report ends a wait; a report from before the declaration does not")
-    t0 = time.time()
     repo = make_repo([("alpha", "ship", "working", True), ("beta", "ship", "working", True), ("gamma", "scout", "working", False)])
     commit_in(repo, "beta", "before the wait")
     time.sleep(1.1)
@@ -812,7 +811,7 @@ def case_health_pure():
 
 
 def case_pr_health():
-    print("\n[pr-health] an open pull request that turns red or conflicts fires once, again only after ok (gh injected)")
+    print("\n[pr-health] an open pull request that turns bad fires once per kind, again after ok or a new kind (gh injected)")
     repo = make_repo([])
     url = "https://github.com/example/repo/pull/21"
     write_pr_crew(repo, [("hotel", "reported", url)])
@@ -851,9 +850,19 @@ def case_pr_health():
     check("the pr line is in events.log", [e["event"] for e in log_events(repo)][-1:] == ["pr"])
     code, data, _ = quiet()
     check("stays red: no second event (timeout)", code == 15, (code, data))
-    answer(gh_body(checks=RED, mergeable="CONFLICTING"))
+    answer(gh_body(checks=[{"name": "lint", "conclusion": "FAILURE"}]))
     code, data, _ = quiet()
-    check("red then conflict, with no ok between: no event (the rule is bad after ok)", code == 15 and entry().get("health") == "red", (code, data, entry()))
+    check("red then red with other failed checks: same kind, no event", code == 15 and entry().get("failed_checks") == ["lint"], (code, data, entry()))
+    answer(gh_body(checks=GREEN, mergeable="CONFLICTING"))
+    code, data, _ = loud()
+    check("red then conflict, no ok between: a new kind fires once with health conflict", code == 16 and data.get("evidence", {}).get("hotel", {}).get("health") == "conflict", (code, data))
+    code, data, _ = quiet()
+    check("conflict stays: no second event", code == 15, (code, data))
+    answer(gh_body(checks=GREEN, mergeable="CONFLICTING", review="CHANGES_REQUESTED"))
+    quiet()
+    answer(gh_body(checks=GREEN, review="CHANGES_REQUESTED"))
+    code, data, _ = loud()
+    check("conflict then changes-requested: fires for the new kind", code == 16 and data.get("evidence", {}).get("hotel", {}).get("health") == "changes-requested", (code, data))
 
     answer(gh_body(checks=GREEN))
     code, data, _ = quiet()

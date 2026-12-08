@@ -28,7 +28,8 @@ state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision` at most once 
 request is OPEN its health is `ok`, `red` (a check failed, was cancelled, timed out
 or needs action), `conflict` (mergeable CONFLICTING or merge state DIRTY) or
 `changes-requested`; pending checks count as ok. A bad health fires when the last
-reading was ok or there was none, and fires again only after an ok in between; the
+reading was ok, another bad kind, or none; the same kind staying bad fires once (the
+first mate's ruling: a rebase is not a test fix, so a new kind is a new wake-up); the
 evidence then carries `state: OPEN`, `health` and `failed_checks` (at most 10 names).
 Without gh, without a login or on any error it skips that row for the sample, never
 fails, never fires and keeps the last health. The hidden option --gh-command, a
@@ -831,7 +832,8 @@ def valid_pr_entry(entry):
 
 def check_prs(rows, state, now, pr_interval, gh_override=None, resets=None, touch=None):
     """Return {slug: evidence} for pull requests that were merged or closed, or that
-    turned bad while open (red, conflict, changes-requested) after an ok or no reading."""
+    turned bad while open (red, conflict, changes-requested) after an ok reading, no
+    reading or a bad reading of another kind."""
     fired = {}
     book = state.get("_pr")
     if not isinstance(book, dict):
@@ -868,7 +870,7 @@ def check_prs(rows, state, now, pr_interval, gh_override=None, resets=None, touc
         before = entry.get("health")
         entry["health"] = reading
         entry["failed_checks"] = failed
-        if reading != "ok" and before in (None, "ok"):
+        if reading != "ok" and reading != before:
             fired[slug] = {"url": url, "state": "OPEN", "health": reading, "failed_checks": failed}
     return fired
 
