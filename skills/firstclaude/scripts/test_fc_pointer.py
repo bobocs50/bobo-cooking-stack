@@ -177,6 +177,32 @@ def main():
         for name in ("two", "three", "four"):
             run(POINTER, "clear", "--name", name)
 
+        sys.path.insert(0, os.path.dirname(POINTER))
+        import fc_pointer  # type: ignore[import-not-found]
+
+        seven = os.path.join(crew_dir, "seven.json")
+        write(seven, json.dumps({"name": "seven", "repo": shop, "slug": "old", "brief": "x"}))
+        before = open(seven, "rb").read()
+        real_replace, real_sleep = fc_pointer.os.replace, fc_pointer.time.sleep
+
+        def failing_replace(src, dst):
+            raise OSError(13, "denied")
+
+        fc_pointer.os.replace = failing_replace
+        fc_pointer.time.sleep = lambda seconds: None
+        try:
+            failed = False
+            try:
+                fc_pointer.write("seven", shop, "new", os.path.join(shop, "brief.md"))
+            except OSError:
+                failed = True
+        finally:
+            fc_pointer.os.replace, fc_pointer.time.sleep = real_replace, real_sleep
+        check("a pointer write whose rename fails: an error, the old pointer byte for byte as it was", failed and open(seven, "rb").read() == before, str(failed))
+        os.remove(seven)
+        for name in [n for n in os.listdir(crew_dir) if n.endswith(".tmp")]:
+            os.remove(os.path.join(crew_dir, name))
+
         print("-- part 2: fc_launch.py spawn, relaunch and stop (stand-in process, no terminal)")
         sys.path.insert(0, HERE)
         import fc_launch as fc
