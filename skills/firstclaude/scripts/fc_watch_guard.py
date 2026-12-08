@@ -6,7 +6,9 @@ on stdin. When all of this holds, it blocks the stop once and tells the first
 mate to start the watcher:
 
   - the session's folder (the input's "cwd"), or a folder above it, holds
-    .firstclaude/crew.md
+    .firstclaude/crew.md; when none does (a first mate that lives in its own
+    folder and works for several projects), every project of the registry
+    <config dir>/firstclaude/projects.md is looked at instead (fc_projects.py)
   - this session is the first mate named on the "First mate:" line of crew.md
   - the Tasks table has a row in state sent or working, or a reported row with a
     pull request URL (the rows fc_watch.py watches)
@@ -187,6 +189,38 @@ def watcher_alive(lock_path):
     return pid_alive(data.get("pid"))
 
 
+def unwatched_slugs(repo, name):
+    """The open tasks of one repo that nobody watches, when name is its first mate; else []."""
+    try:
+        fc_dir = os.path.join(repo, ".firstclaude")
+        first_mate, rows = read_crew(os.path.join(fc_dir, "crew.md"))
+        if not first_mate or first_mate != name or not rows:
+            return []
+        slugs = open_slugs(rows)
+        if not slugs or watcher_alive(os.path.join(fc_dir, "watch.lock")):
+            return []
+        return slugs
+    except (OSError, UnicodeDecodeError):
+        return []
+
+
+def registered_repos():
+    """The folders of the project registry that hold a crew.md (fc_projects.py); [] on any problem."""
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        if here not in sys.path:
+            sys.path.insert(0, here)
+        import fc_projects  # type: ignore[import-not-found]
+
+        found = []
+        for project in fc_projects.read_projects():
+            if os.path.isfile(os.path.join(project["path"], ".firstclaude", "crew.md")):
+                found.append(os.path.normpath(project["path"]))
+        return found
+    except Exception:
+        return []
+
+
 def decide(event, repo_override=None):
     """The reason to block this stop with, or None for silence."""
     if not isinstance(event, dict):
@@ -200,28 +234,28 @@ def decide(event, repo_override=None):
     start = repo_override or event.get("cwd") or os.getcwd()
     if not isinstance(start, str):
         return None
-    repo = find_repo_upward(start)
-    if repo is None:
-        return None
-    fc_dir = os.path.join(repo, ".firstclaude")
-    first_mate, rows = read_crew(os.path.join(fc_dir, "crew.md"))
-    if not first_mate or not rows:
-        return None
-    slugs = open_slugs(rows)
-    if not slugs:
-        return None
     name = session_name(event.get("session_id"))
-    if name is None or name != first_mate:
+    if name is None:
         return None
-    if watcher_alive(os.path.join(fc_dir, "watch.lock")):
+    repo = find_repo_upward(start)
+    repos = [repo] if repo is not None else registered_repos()
+    unwatched = []
+    for candidate in repos:
+        slugs = unwatched_slugs(candidate, name)
+        if slugs:
+            unwatched.append((candidate, slugs))
+    if not unwatched:
         return None
     script = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fc_watch.py")
+    count = sum(len(slugs) for _, slugs in unwatched)
+    listed = "; ".join("%s in %s" % (", ".join(slugs), candidate) for candidate, slugs in unwatched)
+    commands = " ; ".join('python "%s" --repo "%s"' % (script, candidate) for candidate, _ in unwatched)
     return (
-        "firstclaude: %d task(s) open (%s) and no watcher is running, so nothing will wake you when a "
+        "firstclaude: %d task(s) open (%s) and no watcher is running there, so nothing will wake you when a "
         "crewmate reports, stalls or a pull request is merged. Before you end this turn, start the watcher "
-        'in the background (Bash with run_in_background: true): python "%s" --repo "%s" . Then end the turn. '
+        "in the background (Bash with run_in_background: true), one per repo: %s . Then end the turn. "
         "If the watcher must not run now, say why in one line and end the turn; this reminder comes once per turn."
-        % (len(slugs), ", ".join(slugs), script, repo)
+        % (count, listed, commands)
     )
 
 

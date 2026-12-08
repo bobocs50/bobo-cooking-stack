@@ -3,7 +3,9 @@
 
 Run by Claude Code's SessionStart hook (startup, resume, clear, compact). Reads the
 hook's JSON on stdin and looks for .firstclaude/crew.md in the session's cwd or a
-folder above it. If this session is the first mate named on crew.md's "First mate:"
+folder above it. When none is there (a first mate that lives in its own folder), it
+reads the project registry instead and prints one part per registered project whose
+first mate this session is (fc_projects.py). If this session is the first mate named on crew.md's "First mate:"
 line, it prints a short digest; Claude Code adds a SessionStart hook's plain stdout
 to the session's context. The digest holds: open tasks with state and age, the
 Backlog count, open or held decisions, away mode, whether a watcher lives, and the
@@ -197,12 +199,59 @@ def digest(repo, me, lines, now):
     return "\n".join(out)
 
 
+def first_mate_of(lines):
+    for line in lines:
+        match = FIRST_MATE.match(line.strip())
+        if match:
+            return match.group(1)
+    return None
+
+
+def registry_message(event, now=None):
+    """The digest of a first mate that sits outside every repo: one part per project of
+    the registry (fc_projects.py) whose crew.md names this session as its first mate.
+    A session that is no project's first mate gets nothing."""
+    me = session_name(event)
+    if not me:
+        return None
+    try:
+        sys.path.insert(0, HERE)
+        import fc_projects  # type: ignore[import-not-found]
+
+        projects = fc_projects.read_projects()
+    except Exception:
+        return None
+    parts = []
+    idle = []
+    for project in projects:
+        text = read_text(os.path.join(project["path"], ".firstclaude", "crew.md"))
+        if not text:
+            idle.append(project["name"])
+            continue
+        lines = text.splitlines()
+        if first_mate_of(lines) != me:
+            continue
+        parts.append((project["name"], digest(os.path.normpath(project["path"]), me, lines, now or datetime.datetime.now())))
+    if not parts:
+        return None
+    out = ["firstclaude: you are the first mate %s for %d registered project(s): %s. Name the project in every message to the user and pass --repo on every script call."
+           % (me, len(parts), ", ".join(name for name, _ in parts))]
+    for name, text in parts:
+        out.append("")
+        out.append("Project %s" % name)
+        out.append(text)
+    if idle:
+        out.append("")
+        out.append("Registered without a crew yet: %s." % ", ".join(idle))
+    return "\n".join(out)
+
+
 def message(event, now=None):
     if event.get("source") not in SOURCES:
         return None
     repo = find_repo(event.get("cwd"))
     if not repo:
-        return None
+        return registry_message(event, now)
     text = read_text(os.path.join(repo, ".firstclaude", "crew.md"))
     if not text:
         return None
