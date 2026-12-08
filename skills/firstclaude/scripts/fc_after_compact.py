@@ -29,7 +29,7 @@ import re
 import sys
 
 OPEN_STATES = ("sent", "working")
-SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
+SAFE_NAME = re.compile(r"[A-Za-z0-9._-]{1,80}")
 FIRST_MATE = re.compile(r"^First mate:\s*([A-Za-z0-9._-]{1,80})(?:\s|$)", re.IGNORECASE)
 
 
@@ -47,7 +47,7 @@ def read_json(path):
 
 
 def pointer_path(name):
-    if not isinstance(name, str) or not SAFE_NAME.match(name):
+    if not isinstance(name, str) or not SAFE_NAME.fullmatch(name):
         return None
     return os.path.join(config_dir(), "firstclaude", "crew", name + ".json")
 

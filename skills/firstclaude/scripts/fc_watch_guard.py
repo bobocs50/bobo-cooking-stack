@@ -95,8 +95,8 @@ def read_crew(crew_path):
 
     A heading after the table ends it and never erases it.
     """
-    with open(crew_path, "r", encoding="utf-8") as fh:
-        lines = fh.read().splitlines()
+    with open(crew_path, "r", encoding="utf-8-sig") as fh:
+        lines = fh.read().split("\n")
     first_mate = None
     in_tasks = False
     done = False

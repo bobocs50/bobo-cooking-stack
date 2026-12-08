@@ -158,6 +158,16 @@ def main():
         code, out, err = run()
         check("without the option every project is shown, as before", code == 0 and "shop" in out and "tally" in out and "Only the projects" not in out)
 
+        sep = os.path.join(work, "sep")
+        os.makedirs(os.path.join(sep, ".git"))
+        write(os.path.join(sep, ".firstclaude", "crew.md"), "\ufeff" + crew_md([("sep-task", "ship", "one\u2028two", "working", stamp(5), "")], []))
+        subprocess.run([sys.executable, PROJECTS, "add", "--path", sep, "--name", "sep"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=home)
+        code, out, err = run("--json")
+        data = json.loads(out)
+        sep_rows = [r for r in data["rows"] if r.get("project") == "sep"]
+        check("a BOM crew.md whose cell holds U+2028 keeps the row whole: one working task",
+              code == 0 and len(sep_rows) == 1 and "working" in json.dumps(sep_rows[0]), ascii(sep_rows))
+
         write(os.path.join(config, "firstclaude", "projects.md"), b"\xff\xfe not a registry", raw=True)
         code, out, err = run()
         check("a registry that cannot be read: exit 4, a reason, no traceback", code == 4 and "cannot read" in out and "Traceback" not in err, "exit %d %s %s" % (code, out, err))

@@ -316,8 +316,8 @@ def wait_path(fc_dir, slug):
 def wait_cap_minutes(fc_dir):
     """The `wait-cap` row of .firstclaude/config.md in minutes, or the default."""
     try:
-        with open(os.path.join(fc_dir, "config.md"), "r", encoding="utf-8") as fh:
-            lines = fh.read().splitlines()
+        with open(os.path.join(fc_dir, "config.md"), "r", encoding="utf-8-sig") as fh:
+            lines = fh.read().split("\n")
     except (OSError, UnicodeDecodeError):
         return WAIT_CAP_MIN
     for line in lines:

@@ -61,6 +61,15 @@ def read_text(path):
         return None
 
 
+def lines_of(text):
+    """The lines of text, split on \\n only: str.splitlines also splits at U+2028, U+0085
+    or a form feed inside a cell and tears a table row in two (review 2)."""
+    lines = []
+    for line in text.split("\n"):
+        lines.append(line[:-1] if line.endswith("\r") else line)
+    return lines
+
+
 def session_name(event):
     title = event.get("session_title")
     if isinstance(title, str) and title.strip():
@@ -121,7 +130,7 @@ def table(lines, heading):
 def config_values(fc_dir):
     values = dict(CONFIG_DEFAULTS)
     text = read_text(os.path.join(fc_dir, "config.md")) or ""
-    for line in text.splitlines():
+    for line in lines_of(text):
         cells = [c.strip() for c in line.strip().strip("|").split("|")]
         if len(cells) >= 2 and cells[0].lower() in values and cells[1].isdigit():
             values[cells[0].lower()] = int(cells[1])
@@ -229,7 +238,7 @@ def digest(repo, me, lines, now, with_fills=True):
     decisions = []
     text = read_text(os.path.join(fc_dir, "decisions.md"))
     if text:
-        for row in table(text.splitlines(), "decisions"):
+        for row in table(lines_of(text), "decisions"):
             if row.get("state", "").lower() in ("open", "held"):
                 decisions.append("- %s (%s): %s" % (row.get("id", "?"), row.get("state").lower(), row.get("question", "")))
     out.append("Decisions open or held: %s" % ("none." if not decisions else str(len(decisions)) + "."))
@@ -237,7 +246,7 @@ def digest(repo, me, lines, now, with_fills=True):
 
     away = read_text(os.path.join(fc_dir, "away.md"))
     if away is not None:
-        first = next((l.strip() for l in away.splitlines() if l.strip()), "")
+        first = next((l.strip() for l in lines_of(away) if l.strip()), "")
         out.append("Away mode is on (away.md: %s); the user's next real message ends it." % first[:80])
 
     out.append(watcher_state(fc_dir).capitalize() + ".")
@@ -288,7 +297,7 @@ def registry_message(event, now=None):
         if not text:
             idle.append(project["name"])
             continue
-        lines = text.splitlines()
+        lines = lines_of(text)
         if first_mate_of(lines) != me:
             continue
         parts.append((project["name"], digest(os.path.normpath(project["path"]), me, lines, now or datetime.datetime.now(), with_fills=False)))
@@ -330,7 +339,7 @@ def message(event, now=None):
     text = read_text(os.path.join(repo, ".firstclaude", "crew.md"))
     if not text:
         return None
-    lines = text.splitlines()
+    lines = lines_of(text)
     first_mate = None
     for line in lines:
         match = FIRST_MATE.match(line.strip())
@@ -343,7 +352,7 @@ def message(event, now=None):
     if me and me == first_mate:
         text = digest(repo, me, lines, now or datetime.datetime.now())
         if event.get("source") == "fork":
-            parts = text.splitlines()
+            parts = lines_of(text)
             parts.insert(1, FORK_LINE)
             text = "\n".join(parts)
         return text

@@ -85,7 +85,7 @@ def read_project(project, now):
     text = fc_digest.read_text(crew_path)
     if text is None:
         return "broken", [], [], [], entry(name, "project", state="broken", note="cannot read %s" % crew_path), None
-    lines = text.splitlines()
+    lines = fc_digest.lines_of(text)
     mate = fc_digest.first_mate_of(lines)
     if not has_table(lines, "tasks"):
         return "broken", [], [], [], entry(name, "project", state="broken", note="no Tasks table in %s" % crew_path), mate
@@ -104,7 +104,7 @@ def read_project(project, now):
             backlog.append(entry(name, "backlog", row["item"], row.get("kind"), state, note=note))
     decisions = []
     text = fc_digest.read_text(os.path.join(path, ".firstclaude", "decisions.md"))
-    for row in fc_digest.table(text.splitlines(), "decisions") if text else []:
+    for row in fc_digest.table(fc_digest.lines_of(text), "decisions") if text else []:
         state = row.get("state", "").lower()
         if state in ("open", "held"):
             question = row.get("question", "")
