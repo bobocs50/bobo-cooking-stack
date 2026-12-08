@@ -4,7 +4,7 @@ The user gave the order once. Keeping the crew working on it is the first mate's
 
 ## The backlog
 
-`crew.md` has a Backlog table below Tasks ([SKILL.md](SKILL.md) step 1.7):
+`crew.md` has a Backlog table below Tasks ([SKILL.md](SKILL.md) step 1.7), written only by `scripts/fc_task.py`:
 
 ```markdown
 # Backlog
@@ -18,7 +18,7 @@ Everything that is open and not sent goes there:
 - what the order implies when it is split (step 2), beyond the tasks sent now;
 - whenever new work appears: a user remark, a review finding, a follow-up a report names, the check of another crewmate's work, the next unproven "done when".
 
-When an item is dispatched it becomes a row in Tasks with a History line and leaves the Backlog. Waits on is `nothing` only when the item can start now.
+An item goes in with `python <skill>/scripts/fc_task.py backlog-add --repo "<repo root>" --item <what> --kind ship|scout --from <source> [--waits-on <slug or Dn>]` (Waits on defaults to `nothing`). Once what it waits on is done: `backlog-wait --item <item or its number> --waits-on nothing`. When it is dispatched, `backlog-take --item <item or number> --slug <slug> --crewmate <name> [--worktree <abs> --branch fc/<slug>]` makes it a Tasks row in `sent` with its History line and takes it out of the Backlog in the same write; an item that still waits is refused. Waits on is `nothing` only when the item can start now.
 
 ## When you check
 
