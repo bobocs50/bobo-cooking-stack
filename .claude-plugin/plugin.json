@@ -1,6 +1,6 @@
 {
   "name": "bobo-cooking-stack",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "description": "bobocs50's skills: firstclaude (one session runs a crew of other Claude Code terminals, ones you have open or ones it opens, no tmux), glendonize (the only harness you need: drills for every function, a verifying push pipeline, screenshot proof, a decision log; Full or Yolo), grilling (outcome first, research, a grilling on every decision with a recommendation, what good looks like), and whiteboard (a hand-drawn Excalidraw board the agent reads).",
   "author": {
     "name": "bobocs50",
@@ -17,9 +17,14 @@
     "agents-md"
   ],
   "skills": [
+    "./skills/afk",
+    "./skills/ahoy",
+    "./skills/bearings",
     "./skills/firstclaude",
     "./skills/glendonize",
     "./skills/grilling",
+    "./skills/quiet",
+    "./skills/stow",
     "./skills/whiteboard"
   ]
 }

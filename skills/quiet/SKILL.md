@@ -1,0 +1,26 @@
+---
+name: quiet
+description: firstclaude's quiet mode. Use when the user types /quiet or "/quiet off", or asks a firstclaude first mate for fewer routine updates while they stay. In firstclaude, routine waiting is already silent, so it mainly confirms what still reaches the user.
+---
+
+# /quiet
+
+The user stays in the session and wants only what matters. Unlike `/afk`, chatting does not end it, and nothing is held for a return.
+
+## Needs a crew
+
+Read `.firstclaude/crew.md`. If it is missing or its crew table is empty, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
+
+## `/quiet`
+
+1. If `.firstclaude/away.md` exists, the user is back first: run [ahoy.md](../firstclaude/ahoy.md) step 1.2, then continue here.
+2. Write nothing and start nothing. In firstclaude, waiting is already silent ([watch.md](../firstclaude/watch.md) "Waiting is silent", [SKILL.md](../firstclaude/SKILL.md) step 6.1): a watcher timeout, a restart of the watcher, an intermediate commit and a fix that worked never reach the user.
+3. Tell the user in two lines: routine updates stay out of the chat; work ready for review, a failed check or proof, a crewmate gone, a needed login or click, and every decision still reach them at once. Ordinary chat does not change this.
+
+## `/quiet off`
+
+Nothing to switch off. Say in one line that updates already arrive only when something needs the user, and that "ahoy" gives a recap at any time.
+
+## What it never does
+
+Quiet changes what is said, never who decides. Merges, decisions and anything irreversible need the same word from the user as before.

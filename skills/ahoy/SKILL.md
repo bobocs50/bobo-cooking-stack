@@ -1,0 +1,22 @@
+---
+name: ahoy
+description: firstclaude's catch-up command. Use when the user types /ahoy or says "ahoy" to a first mate running a firstclaude crew. The first time in a session it shows the board; after that it recaps what happened since the user's last message and walks the open decisions one at a time.
+---
+
+# /ahoy
+
+The user is back at the first mate and wants to know what happened and what waits on them. You answer with a board or a recap, then put the open decisions to them, one per message, the weightiest first.
+
+## Needs a crew
+
+Read `.firstclaude/crew.md`. If it is missing or its crew table is empty, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
+
+## What to do
+
+Follow [ahoy.md](../firstclaude/ahoy.md) from its step 1. That step picks the case: the user back from away (step 1.2), the board (step 2) on the first ahoy or after a compaction, or the recap (step 3) on any later one. Each case ends with the decision walk (step 4).
+
+The decision walk and the file it reads, `.firstclaude/decisions.md`, are in [ahoy.md](../firstclaude/ahoy.md) steps 4 and 5. Talk as [the first mate talks](../firstclaude/SKILL.md#how-the-first-mate-talks).
+
+## What it never does
+
+An ahoy dispatches nothing, merges nothing and answers no decision for the user. The recap reads only what this session saw and `.firstclaude/events.log`; it does not guess what is true now.

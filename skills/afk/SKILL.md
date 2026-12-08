@@ -1,0 +1,27 @@
+---
+name: afk
+description: firstclaude's away mode. Use when the user types /afk, optionally with words for while they are gone, or tells a firstclaude first mate they are away ("afk", "back in two hours"). The crew keeps working, decisions are held, and the next real message from the user brings the catch-up.
+---
+
+# /afk
+
+The user leaves the first mate alone for a while. Work that needs no one goes on; anything that needs the user is written down and held, and nothing is asked until they are back.
+
+## Needs a crew
+
+Read `.firstclaude/crew.md`. If it is missing or its crew table is empty, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
+
+## What to do
+
+1. The message is the go. Ask nothing back.
+2. Enter away mode as [ahoy.md](../firstclaude/ahoy.md) step 6 says: write `.firstclaude/away.md` with the time and the user's words unchanged, then tell the user in one message what keeps running and that decisions wait for them. A second `/afk` while away replaces the words and keeps the first time.
+3. If a task is `sent` or `working` and no watcher runs, start it as [watch.md](../firstclaude/watch.md) "Start it" says. Without it nothing wakes you while the user is gone.
+4. While away, supervise as [SKILL.md](../firstclaude/SKILL.md) step 6 says, with the holds of [ahoy.md](../firstclaude/ahoy.md) step 6.3 to 6.5.
+
+## Coming back
+
+The user's next real message ends away mode, whatever it says: run [ahoy.md](../firstclaude/ahoy.md) step 1.2, which gives the recap from the time in `away.md` and then the held decisions. Then answer the message itself.
+
+## What it never does
+
+Away mode gives no extra permission. Without `yolo: on` in `.firstclaude/config.md` nothing is merged, and a permission prompt in a crewmate's terminal still waits for the user. Nothing wakes the first mate except a crewmate's message or a background command that ends.

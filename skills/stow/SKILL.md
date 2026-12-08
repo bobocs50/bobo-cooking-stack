@@ -1,0 +1,30 @@
+---
+name: stow
+description: firstclaude's save-before-reset command. Use when the user types /stow, says "stow what you know", or before a /clear, a compaction or the end of a first mate session in a repo with a firstclaude crew. Writes what exists only in the chat into the .firstclaude/ files a restart reads.
+---
+
+# /stow
+
+A restarted first mate knows only what is on disk ([SKILL.md](../firstclaude/SKILL.md) step 8). This command moves everything that still lives only in the conversation into those files, so a reset loses nothing.
+
+## Needs a crew
+
+Read `.firstclaude/crew.md`. If it is missing or its crew table is empty, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
+
+## What to do
+
+Go through the visible session once and compare it with the files. Write only what is missing or wrong; change no project file.
+
+| In the chat | Goes to |
+|---|---|
+| A state change, report, proof, merge, stop or own decision per task with no history line | `crew.md`, the task's history, as [SKILL.md](../firstclaude/SKILL.md) step 1 shows; a wrong State cell is corrected in place |
+| A question put to the user with no row, or an answer not recorded | `decisions.md`, as [ahoy.md](../firstclaude/ahoy.md) step 5 says |
+| A change of the ask the user made for a running task | that task's brief, under "The ask", in the user's words ([SKILL.md](../firstclaude/SKILL.md) step 4) |
+| A landing choice the user made (mode, yolo, base, merge method) | `config.md` ([landing.md](../firstclaude/landing.md) step 2) |
+| A task agreed with the user but not dispatched | a `crew.md` row with an empty Crewmate cell |
+
+Then report in a few lines: what was written where, and anything you found in the chat that has no place in these files. Do not invent a file for it; say it, so the user can decide.
+
+## What it never does
+
+Stow deletes no row, no history line and no decision. It dispatches, merges and decides nothing.

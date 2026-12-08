@@ -1,0 +1,30 @@
+---
+name: bearings
+description: firstclaude's status board on demand. Use when the user types /bearings (optionally "file" and/or "include PRs") or asks a firstclaude first mate for a status report, "where are we" or "what is in the works". Builds a fresh board from disk and git, not from the chat.
+---
+
+# /bearings
+
+A full picture of the crew right now, read from `.firstclaude/`, the worktrees and, when asked, GitHub. Unlike a later ahoy it never recaps the chat; it reads the current state every time.
+
+## Needs a crew
+
+Read `.firstclaude/crew.md`. If it is missing or its crew table is empty, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
+
+## Plain `/bearings`
+
+Build and show the board exactly as [ahoy.md](../firstclaude/ahoy.md) step 2 says: the four sections Needs you, Recently landed, Running, Waiting, every one present. Pull request state is read only for tasks whose PR cell is filled (step 2.4). Do not recap and do not start the decision walk; if a decision is open, say that `/ahoy` walks it.
+
+## `/bearings include PRs`
+
+Also list open pull requests of this repo that belong to the crew: `gh pr list --state open --search "head:fc/" --json number,title,url,headRefName,isDraft`. Use the branch prefix from `.firstclaude/config.md` when it is not `fc/`. For each one, `gh pr checks <url>` as in step 2.4. A pull request with no row in `crew.md` goes under Waiting, marked "not in crew.md". Without `gh` or without a login, say so in one line and show the board without it.
+
+## `/bearings file`
+
+Show the same board in chat, and also write it to `.firstclaude/reports/status-<YYYY-MM-DD-HHMM>.md`, with one more part per open task: its brief path, its last five commits and the evidence behind each line on the board. Give the path in the chat. Combines with `include PRs`.
+
+## What it never does
+
+Building the board changes nothing beyond what [ahoy.md](../firstclaude/ahoy.md) step 2 allows, and in file mode the report file. No dispatch, no merge, no answer to a decision, no cleanup.
+
+Not offered: firstmate's interactive board, where the user clicks answers in a browser page. Nothing in this setup can carry a click from a page back into the session.

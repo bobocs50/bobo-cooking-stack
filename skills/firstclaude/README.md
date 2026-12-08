@@ -35,6 +35,19 @@ You talk to one Claude Code session, the first mate. It hands tasks to other ter
 
 Say "ahoy" at any time: the first time a board of what needs you, what landed, what runs and what waits; later a recap since your last message, then the open decisions one at a time. Say you are away and decisions are held until you are back.
 
+## Commands
+
+The same command names as firstmate, each a small skill that points into firstclaude's files.
+
+| Command | What it does |
+|---|---|
+| `/firstclaude <order>` | Chooses the crew on first use, then splits the order into tasks and sends them |
+| `/ahoy` | The board the first time; later a recap since your last message, then the open decisions one at a time |
+| `/bearings` | A fresh board read from disk and git; `file` also writes it to a report, `include PRs` adds the crew's open pull requests |
+| `/afk` | You are away: the crew keeps working, decisions are held, your next message brings the catch-up |
+| `/quiet`, `/quiet off` | Routine waiting is already silent here; it says what still reaches you |
+| `/stow` | Before a reset: writes what lives only in the chat into `.firstclaude/` |
+
 ## Example
 
 ```
