@@ -38,7 +38,7 @@ def get(path):
         return fh.read().decode("utf-8")
 
 
-NOTE = "\fA note with a line separator and a lone \r carriage return"
+NOTE = "\fA note with a\u2028line separator and a lone \r carriage return"
 
 
 def main():
@@ -68,7 +68,7 @@ def main():
 
         print("-- fc_decisions.py")
         decisions = ("# Decisions\r\n" + NOTE + "\n\n| Id | Asked | Task | Question | State | Answer | Closed |\r\n|---|---|---|---|---|---|---|\r\n"
-                     "| D1 | 2026-12-08 10:00 | - | Old one? | open |  |  |\n\n\n\n## D1\r\nOptions: a b")
+                     "| D1 | 2026-12-08 10:00 | - | Old one? | open |  |  |\n\n\n\n## D1\r\nOptions: a\u2028b")
         path = os.path.join(state, "decisions.md")
         put(path, decisions)
         code, out = run("fc_decisions.py", "add", "--repo", repo, "--question", "New one?", "--time", "2026-12-08 11:00")
@@ -102,7 +102,7 @@ def main():
             check("git is on PATH for the fc_init.py case", False)
 
         print("-- a UTF-8 byte order mark is read as none and kept")
-        BOM = "﻿"
+        BOM = "\ufeff"
         table = "| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |\n|---|---|---|---|---|---|\n| alice |  |  | user |  |  |\n"
         global_crew = os.path.join(tmp, "config", "firstclaude", "crew.md")
         put(global_crew, BOM + "# Crew\n\n" + table + "\nLaunch up to 2\n")
@@ -128,7 +128,7 @@ def main():
         print("-- fc_text.py in process")
         import fc_text  # type: ignore[import-not-found]
 
-        for text in ("", "a", "a\n", "a\r\n", "a\n\n\n", "a\r\nb\nc", "\n", "\r\n\r\n", "x\ry\n", "a b\fc\n"):
+        for text in ("", "a", "a\n", "a\r\n", "a\n\n\n", "a\r\nb\nc", "\n", "\r\n\r\n", "x\ry\n", "a\u2028b\fc\n"):
             doc = fc_text.parse(text)
             check("parse then render unchanged is the same text: %r" % text, doc.render(doc.lines) == text, doc.render(doc.lines))
         doc = fc_text.parse("a\r\nb\r\nc")
