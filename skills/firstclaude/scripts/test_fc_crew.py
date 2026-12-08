@@ -170,6 +170,22 @@ def main():
         check("--repo on a crew.md without a Crew table: exit 2, it uses the one crew, nothing written", code == 2 and "leave out --repo" in data.get("error", "") and open(os.path.join(shared, ".firstclaude", "crew.md"), "rb").read() == before, out)
         code, data, out, _ = run(CREW, "list", "--repo", os.path.join(tmp, "work", "nothing"))
         check("--repo on a folder without crew.md: exit 4", code == 4, out)
+
+        print("-- the Launch line belongs to the Crew section only")
+        odd = os.path.join(tmp, "work", "odd")
+        odd_file = os.path.join(odd, ".firstclaude", "crew.md")
+        history = "# History\n\n## t9\n- 2026-12-01 10:00 the note said: Launch up to 9\nLaunch up to 9\n"
+        write(odd_file, "# Crew\n\nFirst mate: mate\n\n| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |\n|---|---|---|---|---|---|\n| a |  |  | user |  |  |\n\n# Tasks\n\n" + history)
+        sys.path.insert(0, HERE)
+        import fc_fill  # type: ignore[import-not-found]
+
+        check("fc_fill.py reads no cap from a Launch line under History", fc_fill.launch_cap(odd_file) == 0, str(fc_fill.launch_cap(odd_file)))
+        code, data, out, _ = run(CREW, "list", "--repo", odd)
+        check("list --repo: no cap in the Crew section is 0, whatever History says", code == 0 and data["launch_up_to"] == 0, out)
+        code, data, out, _ = run(CREW, "set-cap", "1", "--repo", odd)
+        got = open(odd_file, encoding="utf-8").read()
+        check("set-cap writes its line under the Crew table and leaves History as it was", code == 0 and got.endswith(history) and "| a |  |  | user |  |  |\n\nLaunch up to 1\n\n# Tasks" in got, got)
+        check("fc_fill.py then reads 1", fc_fill.launch_cap(odd_file) == 1)
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 

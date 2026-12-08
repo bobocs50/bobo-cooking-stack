@@ -131,10 +131,21 @@ def global_crew_names():
 
 
 def launch_cap(path=None):
-    """N of the "Launch up to <N>" line of a crew.md (default: the global one); 0 without it."""
-    for line in read_lines(path or global_crew_path()) or []:
-        found = re.match(r"^Launch up to\s+(\d+)\s*$", line.strip(), re.IGNORECASE)
-        if found:
+    """N of the "Launch up to <N>" line of a crew.md (default: the global one); 0 without it.
+
+    Only the Crew part counts: the "# Crew" section, or, in a file without that
+    heading, the lines before the first heading. A look-alike line elsewhere is
+    no cap."""
+    lines = read_lines(path or global_crew_path()) or []
+    headings = [line.strip().lstrip("#").strip().lower() for line in lines if line.strip().startswith("#")]
+    section = None if "crew" in headings else "crew"
+    for line in lines:
+        stripped = line.strip()
+        if stripped.startswith("#"):
+            section = stripped.lstrip("#").strip().lower()
+            continue
+        found = re.match(r"^Launch up to\s+(\d+)\s*$", stripped, re.IGNORECASE)
+        if found and section == "crew":
             return int(found.group(1))
     return 0
 

@@ -77,6 +77,11 @@ class CrewError(Exception):
         self.message = message
 
 
+def is_crew_heading(line):
+    stripped = line.strip()
+    return stripped.startswith("#") and stripped.lstrip("#").strip().lower() == "crew"
+
+
 def is_rule(cells):
     return all(set(c) <= set("-: ") for c in cells)
 
@@ -144,16 +149,18 @@ def load(path):
     cap = 0
     inside = False
     done = False
+    section = "crew" if not any(is_crew_heading(line) for line in lines) else None
     for index, line in enumerate(lines):
         stripped = line.strip()
-        found = LAUNCH_RE.match(stripped)
-        if found and launch is None:
-            launch, cap = index, int(found.group(1))
         if stripped.startswith("#"):
+            section = stripped.lstrip("#").strip().lower()
             if span is not None:
                 done = True
-            inside = not done and stripped.lstrip("#").strip().lower() == "crew"
+            inside = not done and section == "crew"
             continue
+        found = LAUNCH_RE.match(stripped)
+        if found and launch is None and section == "crew":
+            launch, cap = index, int(found.group(1))
         if not inside or done:
             continue
         if not stripped.startswith("|"):
