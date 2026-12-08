@@ -7,16 +7,25 @@ files in <config dir>/sessions, an undocumented location: if it moves, the line 
 printed without the name. The documented field session_name is the fallback.
 context_window.used_percentage is measured against the model's full window.
 
+After printing, it records the fill for firstclaude's first mate in
+<config dir>/firstclaude/fill/<name>.json (name, session_id, used_percentage, time),
+only for a valid name and a numeric percentage, atomically, and not again while the
+value and the minute are unchanged. Any failure there is silent; the line is unchanged.
+
 Cost: free. Standard library only; never raises: a part that cannot be read is left out.
 """
 
+import datetime
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
 
 SOON = 40
 NOW = 60
+SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 
 
 def config_dir():
@@ -73,7 +82,44 @@ def context_text(data):
     return "ctx %d%% %s" % (used, "compact soon" if used < NOW else "COMPACT NOW")
 
 
-def line(data):
+def used_percentage(data):
+    window = data.get("context_window") if isinstance(data, dict) else None
+    value = window.get("used_percentage") if isinstance(window, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return value
+
+
+def record_fill(data, name):
+    """Write <config dir>/firstclaude/fill/<name>.json for the first mate; silent on any failure."""
+    used = used_percentage(data)
+    if used is None or not SAFE_NAME.match(name or ""):
+        return
+    now = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    folder = os.path.join(config_dir(), "firstclaude", "fill")
+    path = os.path.join(folder, name + ".json")
+    try:
+        with open(path, encoding="utf-8") as handle:
+            old = json.load(handle)
+        if old.get("used_percentage") == used and str(old.get("time", ""))[:16] == now[:16]:
+            return
+    except Exception:
+        pass
+    record = {"name": name, "session_id": text(data.get("session_id")), "used_percentage": used, "time": now}
+    os.makedirs(folder, exist_ok=True)
+    handle, temp = tempfile.mkstemp(prefix=".fill-", suffix=".tmp", dir=folder)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            json.dump(record, out)
+        os.replace(temp, path)
+    except Exception:
+        try:
+            os.remove(temp)
+        except Exception:
+            pass
+
+
+def line(data, name=None):
     if not isinstance(data, dict):
         data = {}
     model = data.get("model")
@@ -82,7 +128,7 @@ def line(data):
     cwd = text(workspace.get("current_dir")) if isinstance(workspace, dict) else ""
     cwd = cwd or text(data.get("cwd"))
     folder = os.path.basename(cwd.rstrip("/\\")) if cwd else ""
-    parts = [session_name(data), model or "?", folder or "?"]
+    parts = [session_name(data) if name is None else name, model or "?", folder or "?"]
     if cwd:
         parts.append(branch_of(cwd))
     parts.append(context_text(data))
@@ -94,8 +140,10 @@ def main():
         data = json.load(sys.stdin)
     except Exception:
         data = {}
+    name = ""
     try:
-        out = line(data)
+        name = session_name(data) if isinstance(data, dict) else ""
+        out = line(data, name)
     except Exception:
         out = "?"
     try:
@@ -105,6 +153,15 @@ def main():
             sys.stdout.write(out.encode("ascii", "replace").decode("ascii"))
         except Exception:
             pass
+    try:
+        sys.stdout.flush()
+    except Exception:
+        pass
+    try:
+        if isinstance(data, dict):
+            record_fill(data, name)
+    except Exception:
+        pass
 
 
 if __name__ == "__main__":

@@ -1396,7 +1396,9 @@ does not survive a compaction; `CLAUDE.md` is re-read from disk).
 run it once before offering). It prints the session's name, the model, the folder, the branch and
 the context fill, with `compact soon` from 40% and `COMPACT NOW` from 60%, for example
 `api | Opus | shop | main | ctx 50% compact soon`. With several terminals open in one folder the
-name is the only part that differs, and it is the name `ListAgents` shows. Phase 6 offers it, for
+name is the only part that differs, and it is the name `ListAgents` shows. It also records the fill
+in `~/.claude/firstclaude/fill/<name>.json`, so a firstclaude first mate can ask for a /clear by the
+real percentage ([compaction.md](../firstclaude/compaction.md)). Phase 6 offers it, for
 Claude Code only:
 
 1. Read the user's `~/.claude/settings.json`. If it has a `statusLine`, change nothing, in the

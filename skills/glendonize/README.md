@@ -42,7 +42,7 @@ glendonize asks first which one you want.
 | Drills and lint before each commit | yes | yes |
 | Push pipeline with verifier | yes | plain `git push` |
 | Screenshot proof for UI changes | yes | yes |
-| Status line with the session's name, on your yes ([script](templates/statusline/statusline.py)) | yes | yes |
+| Status line with the session's name, on your yes ([script](templates/statusline/statusline.py)); it also records the context fill for firstclaude | yes | yes |
 | Guards against paid scripts and private folders | yes | no |
 | Good for | long projects, real data | hackathons, prototypes |
 

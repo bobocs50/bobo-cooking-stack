@@ -3,6 +3,7 @@
 Cost: free. Run: python test_statusline.py
 """
 
+import datetime
 import json
 import os
 import shutil
@@ -131,6 +132,58 @@ def main():
 
         res = status(home, session_id="id-api", cwd=os.path.join(tmp, "gone", "away"))
         expect(res.returncode == 0 and res.stdout == "api | Model X | away | ctx 12%", "a folder that does not exist: no branch, no error")
+
+        fill_home = os.path.join(tmp, "fillhome")
+        fill_sessions = os.path.join(fill_home, ".claude", "sessions")
+        os.makedirs(fill_sessions)
+        write(fill_sessions, "1.json", json.dumps({"sessionId": "id-crew", "name": "crew-a"}))
+        write(fill_sessions, "2.json", json.dumps({"sessionId": "id-bad", "name": "bad/name"}))
+        fill_dir = os.path.join(fill_home, ".claude", "firstclaude", "fill")
+        fill_file = os.path.join(fill_dir, "crew-a.json")
+
+        res = status(fill_home, session_id="id-crew", cwd=nogit, context_window={"used_percentage": 73.5})
+        expect(res.returncode == 0 and res.stdout == "crew-a | Model X | shop | ctx 74% COMPACT NOW", "fill: the line is unchanged (got %r)" % res.stdout)
+        record = json.load(open(fill_file, encoding="utf-8")) if os.path.isfile(fill_file) else {}
+        expect(
+            record.get("name") == "crew-a" and record.get("session_id") == "id-crew" and record.get("used_percentage") == 73.5
+            and len(str(record.get("time", ""))) == 19,
+            "fill: <config>/firstclaude/fill/<name>.json holds name, session_id, used_percentage and time (got %r)" % record,
+        )
+        expect(not [n for n in os.listdir(fill_dir) if n.endswith(".tmp")], "fill: no temp file left behind")
+
+        for _ in range(2):
+            minute = datetime.datetime.now().strftime("%Y-%m-%dT%H:%M")
+            write(fill_dir, "crew-a.json", json.dumps(dict(record, time=minute + ":00", marker="first write")))
+            status(fill_home, session_id="id-crew", cwd=nogit, context_window={"used_percentage": 73.5})
+            if datetime.datetime.now().strftime("%Y-%m-%dT%H:%M") == minute:
+                break
+        again = json.load(open(fill_file, encoding="utf-8"))
+        expect(again.get("marker") == "first write", "fill: same value in the same minute is not rewritten")
+        write(fill_dir, "crew-a.json", json.dumps(dict(record, time="2000-01-01T00:00:00", marker="old")))
+        status(fill_home, session_id="id-crew", cwd=nogit, context_window={"used_percentage": 73.5})
+        again = json.load(open(fill_file, encoding="utf-8"))
+        expect("marker" not in again and again.get("time", "")[:4] != "2000", "fill: same value in a later minute is written again, so its age stays true")
+
+        status(fill_home, session_id="id-crew", cwd=nogit, context_window={"used_percentage": 80})
+        again = json.load(open(fill_file, encoding="utf-8"))
+        expect(again.get("used_percentage") == 80 and "marker" not in again, "fill: a new value is written")
+
+        os.remove(fill_file)
+        status(fill_home, session_id="id-unknown", cwd=nogit)
+        expect(not os.listdir(fill_dir), "fill: no name, no file")
+        status(fill_home, session_id="id-bad", cwd=nogit)
+        expect(not os.listdir(fill_dir), "fill: a name that is not [A-Za-z0-9._-] writes nothing")
+        status(fill_home, session_id="id-unknown", session_name="../evil", cwd=nogit)
+        expect(not os.listdir(fill_dir) and not os.path.exists(os.path.join(fill_home, ".claude", "firstclaude", "evil.json")), "fill: a path-like session_name writes nothing")
+        for used in (None, "50", True):
+            status(fill_home, session_id="id-crew", cwd=nogit, context_window={"used_percentage": used})
+        expect(not os.listdir(fill_dir), "fill: no number (None, a string, a bool), no file")
+
+        shutil.rmtree(os.path.join(fill_home, ".claude", "firstclaude"))
+        write(os.path.join(fill_home, ".claude"), "firstclaude", "a file where the folder should be")
+        res = status(fill_home, session_id="id-crew", cwd=nogit)
+        expect(res.returncode == 0 and res.stderr == "" and res.stdout == "crew-a | Model X | shop | ctx 12%", "fill: an unwritable folder leaves the line and exit code unchanged")
+        os.remove(os.path.join(fill_home, ".claude", "firstclaude"))
 
         print("all %d checks passed" % checks)
     finally:
