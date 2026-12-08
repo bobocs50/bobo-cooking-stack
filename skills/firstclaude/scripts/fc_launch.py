@@ -17,7 +17,8 @@ spawn also writes the crewmate's pointer file, <config dir>/firstclaude/crew/<na
 (fc_pointer.py), once the launch is confirmed: name, repo, slug, brief, worktree,
 the first mate from the repo's crew.md, the time. Nobody writes it by hand.
 relaunch keeps it. stop leaves it, because a stop may be followed by a relaunch;
-stop --clear-pointer, passed at the task's end, removes it. The repo is the
+stop --clear-pointer, passed at the task's end, removes it, also when the
+record holds no pid (a launch that never checked in: nothing to stop, exit 0). The repo is the
 folder that holds the state dir, so no pointer is written for a state dir that
 is not named .firstclaude.
 
@@ -855,6 +856,9 @@ def stop(state_dir, slug, clear=False):
     state = state_of(record)
     if state == "gone":
         return with_pointer({"slug": slug, "stopped": False, "state": "gone", "note": "was already gone"})
+    if state == "unknown" and clear and not record.get("pid"):
+        return with_pointer({"slug": slug, "stopped": False, "state": "unknown",
+                             "note": "the record holds no pid: the launch never checked in, so there was nothing to stop"})
     if state == "unknown":
         raise LaunchError(
             EXIT_STOP_FAILED,

@@ -201,6 +201,17 @@ def main():
         check("a young record that already failed (error set) is not counted", fc.alive_launched(state_f, "zz", every_project=True) == ["fc-g (g)"], str(fc.alive_launched(state_f, "zz", every_project=True)))
         fc.stop(state_g, "g", clear=True)
 
+        print("-- stop --clear-pointer on a record with no pid (a launch that never checked in)")
+        fc.pointer_module().write("fc-f", tally, "f", brief_f, wt_f)
+        pointer_file = fc.pointer_module().pointer_path("fc-f")
+        done = subprocess.run([sys.executable, LAUNCH, "stop", "--repo", tally, "--slug", "f", "--clear-pointer"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp)
+        text = done.stdout.decode("utf-8", "replace").strip()
+        line = json.loads(text) if text.startswith("{") else {}
+        check("exit 0: nothing to stop, and it says so", done.returncode == 0 and line.get("stopped") is False and "nothing to stop" in line.get("note", ""), text)
+        check("the pointer is cleared", line.get("pointer_cleared") is True and not os.path.exists(pointer_file), text)
+        done = subprocess.run([sys.executable, LAUNCH, "stop", "--repo", tally, "--slug", "f"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp)
+        check("without --clear-pointer the same record is still exit 6, as before", done.returncode == 6, done.stdout.decode("utf-8", "replace").strip())
+
         print("-- the Crew row cannot be written at a confirmed launch")
         import fc_crew  # type: ignore[import-not-found]
 
