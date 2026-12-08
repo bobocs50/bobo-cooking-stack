@@ -18,7 +18,10 @@ spawn also writes the crewmate's pointer file, <config dir>/firstclaude/crew/<na
 the first mate from the repo's crew.md, the time. Nobody writes it by hand.
 relaunch keeps it. stop leaves it, because a stop may be followed by a relaunch;
 stop --clear-pointer, passed at the task's end, removes it, also when the
-record holds no pid (a launch that never checked in: nothing to stop, exit 0). The repo is the
+record holds no pid (a launch that never checked in: nothing to stop, exit 0).
+A stop of a launch still in flight (see below) writes a stop request, says so
+("stop_requested": true, exit 0), and the wrapper ends at its check-in without
+leaving a live session. The repo is the
 folder that holds the state dir, so no pointer is written for a state dir that
 is not named .firstclaude.
 
@@ -860,6 +863,10 @@ def stop(state_dir, slug, clear=False):
     state = state_of(record)
     if state == "gone":
         return with_pointer({"slug": slug, "stopped": False, "state": "gone", "note": "was already gone"})
+    if state == "unknown" and in_flight(record):
+        update_record(state_dir, slug, {"stop_requested": now()})
+        return with_pointer({"slug": slug, "stopped": False, "stop_requested": True, "state": "launching",
+                             "note": "the launch has not checked in yet; a stop request is written, and at check-in the session ends before it starts"})
     if state == "unknown" and clear and not record.get("pid"):
         return with_pointer({"slug": slug, "stopped": False, "state": "unknown",
                              "note": "the record holds no pid: the launch never checked in, so there was nothing to stop"})
@@ -928,6 +935,10 @@ def run_wrapper(state_dir, slug, pause=15):
     if not record:
         print("fc_launch: no record for " + slug)
         return 1
+    if record.get("stop_requested"):
+        update_record(state_dir, slug, {"ended": now(), "stopped_by": "fc_launch stop before check-in"})
+        print("fc_launch: a stop was asked before this session started; nothing started")
+        return 0
     try:
         argv = wrapper_argv(record)
     except LaunchError as error:
@@ -958,6 +969,12 @@ def run_wrapper(state_dir, slug, pause=15):
             "error": None,
         },
     )
+    if (read_record(state_dir, slug) or {}).get("stop_requested"):
+        # the stop came between the first read and the start: end the session just started
+        kill_tree(child.pid)
+        child.wait()
+        update_record(state_dir, slug, {"ended": now(), "stopped_by": "fc_launch stop at check-in"})
+        return 0
     code = child.wait()
     after = update_record(state_dir, slug, {"ended": now(), "exit_code": code})
     return 0 if after.get("stop_requested") else code

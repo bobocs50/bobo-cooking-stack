@@ -215,6 +215,29 @@ def main():
         done = subprocess.run([sys.executable, LAUNCH, "stop", "--repo", tally, "--slug", "f"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp)
         check("without --clear-pointer the same record is still exit 6, as before", done.returncode == 6, done.stdout.decode("utf-8", "replace").strip())
 
+        print("-- a stop while the launch is still checking in")
+        state_h, wt_h, brief_h = task(tally, "h")
+        fc.write_record(state_h, "h", {"slug": "h", "worktree": wt_h, "brief": brief_h, "name": "fc-h", "command": sleeper, "argv": None,
+                                       "pid": None, "child_pid": None, "requested": clock.strftime("%Y-%m-%d %H:%M:%S")})
+        fc.pointer_module().write("fc-h", tally, "h", brief_h, wt_h)
+        done = subprocess.run([sys.executable, LAUNCH, "stop", "--repo", tally, "--slug", "h", "--clear-pointer"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp)
+        text = done.stdout.decode("utf-8", "replace").strip()
+        line = json.loads(text) if text.startswith("{") else {}
+        check("stop --clear-pointer in flight: exit 0, a stop request written and said so, the pointer cleared", done.returncode == 0 and line.get("stop_requested") is True and "check-in" in line.get("note", "")
+              and line.get("pointer_cleared") is True and fc.read_record(state_h, "h").get("stop_requested"), text)
+        late = subprocess.run(fc.build_inner_argv(sys.executable, LAUNCH, state_h, "h"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp, timeout=60)
+        record_h = fc.read_record(state_h, "h")
+        check("the late check-in honours it: the wrapper exits 0 at once, starts nothing, the record is ended, not alive",
+              late.returncode == 0 and record_h.get("ended") and not record_h.get("child_pid") and fc.status(state_h, "h")["state"] == "gone" and "fc-h (h" not in " ".join(fc.alive_launched(state_h, "zz", every_project=True)),
+              "exit %d %s %s" % (late.returncode, late.stdout.decode("utf-8", "replace")[-200:], record_h))
+        fc.write_record(state_h, "h", {"slug": "h", "worktree": wt_h, "brief": brief_h, "name": "fc-h", "command": sleeper, "argv": None,
+                                       "pid": None, "child_pid": None, "requested": clock.strftime("%Y-%m-%d %H:%M:%S")})
+        done = subprocess.run([sys.executable, LAUNCH, "stop", "--repo", tally, "--slug", "h"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp)
+        text = done.stdout.decode("utf-8", "replace").strip()
+        check("a plain stop in flight writes the same request: exit 0", done.returncode == 0 and '"stop_requested": true' in text, text)
+        late = subprocess.run(fc.build_inner_argv(sys.executable, LAUNCH, state_h, "h"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp, timeout=60)
+        check("and the late check-in exits 0 without a session", late.returncode == 0 and fc.status(state_h, "h")["state"] == "gone", str(fc.read_record(state_h, "h")))
+
         print("-- the Crew row cannot be written at a confirmed launch")
         import fc_crew  # type: ignore[import-not-found]
 
