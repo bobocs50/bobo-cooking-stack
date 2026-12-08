@@ -264,6 +264,9 @@ def pid_alive(pid):
 
 def read_pid_record(fc_dir, slug):
     """The parts of fc_launch's pid record the watcher uses, or None without a record."""
+    if not fc_text.whole(SAFE_SLUG, slug or ""):
+        # A slug from a file is refused before it becomes a path (fixes-review).
+        return None
     path = os.path.join(fc_dir, "pids", slug + ".json")
     try:
         with open(path, "r", encoding="utf-8") as fh:
@@ -341,8 +344,11 @@ def read_wait(fc_dir, slug, now):
     "capped" says that the file asked for more.
     No file: (None, False). A file that is not such a record (not JSON, a time that is
     no finite number, "until" not after "declared", "declared" in the future) is
-    ignored: (None, True). It never raises.
+    ignored: (None, True). A slug outside SAFE_SLUG is refused before any path is built:
+    (None, True). It never raises.
     """
+    if not fc_text.whole(SAFE_SLUG, slug or ""):
+        return None, True
     try:
         with open(wait_path(fc_dir, slug), "r", encoding="utf-8") as fh:
             data = json.load(fh)
@@ -480,12 +486,13 @@ def signs_of_life(repo, fc_dir, row):
     exists = bool(worktree) and os.path.isdir(worktree)
     if exists:
         signs["files"] = dirty_newest(worktree, since)
-    try:
-        when = os.stat(os.path.join(fc_dir, "reports", row["task"] + ".md")).st_mtime
-        if since is None or when >= since:
-            signs["report"] = when
-    except OSError:
-        pass
+    if fc_text.whole(SAFE_SLUG, row.get("task", "")):
+        try:
+            when = os.stat(os.path.join(fc_dir, "reports", row["task"] + ".md")).st_mtime
+            if since is None or when >= since:
+                signs["report"] = when
+        except OSError:
+            pass
     present = [value for value in signs.values() if value is not None]
     return {"signs": signs, "newest": max(present) if present else None, "fill": record,
             "worktree": worktree, "worktree_exists": exists, "scout": scout}

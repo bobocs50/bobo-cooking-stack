@@ -1142,7 +1142,29 @@ def case_crew_turns_bad():
           code == 4 and data.get("refused") == ["fix date"], (code, data))
 
 
-def case_ascii_digits():
+def case_slug_paths():
+    print("\n[slug paths] a slug outside the rule never becomes a path (fixes-review, still open)")
+    sys.path.insert(0, HERE)
+    import fc_watch
+
+    folder = tempfile.mkdtemp(prefix="fcwatch-slug-")
+    ROOTS.append(folder)
+    fc_dir = os.path.join(folder, "proj", ".firstclaude")
+    for sub in ("waits", "pids", "reports"):
+        os.makedirs(os.path.join(fc_dir, sub))
+    now = time.time()
+    with open(os.path.join(folder, "proj", "precious.json"), "w", encoding="utf-8") as fh:
+        json.dump({"declared": now - 60, "until": now + 600, "reason": "planted", "pid": os.getpid()}, fh)
+    with open(os.path.join(folder, "proj", "precious.md"), "w", encoding="utf-8") as fh:
+        fh.write("planted\n")
+    check("read_wait('../../precious') refuses before the path: (None, True), the planted file unread",
+          fc_watch.read_wait(fc_dir, "../../precious", now) == (None, True), fc_watch.read_wait(fc_dir, "../../precious", now))
+    check("read_pid_record('../../precious') refuses: None", fc_watch.read_pid_record(fc_dir, "../../precious") is None)
+    life = fc_watch.signs_of_life(os.path.join(folder, "proj"), fc_dir, {"task": "../../precious", "kind": "scout", "crewmate": "-", "time": "2026-01-01 00:00"})
+    check("signs_of_life for '../../precious' reads no report outside reports/", life["signs"]["report"] is None, life["signs"])
+
+
+
     print("\n[digits] ASCII digits only in a Time cell, the wait-cap and the lock interval (fixes-review #9)")
     sys.path.insert(0, HERE)
     import fc_watch
@@ -1333,6 +1355,7 @@ def main():
         case_review2()
         case_signs_of_life()
         case_ascii_digits()
+        case_slug_paths()
         case_crew_turns_bad()
     finally:
         cleanup()
