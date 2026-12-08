@@ -23,17 +23,17 @@ For every task in state `sent` or `working`: the worktree's HEAD, the tip of the
 
 For every row in state `reported` whose PR cell holds a URL: `gh pr view <url> --json state`, at most once every `--pr-interval` seconds. Without `gh`, without a login or on any error that row is skipped for the sample, silently; the watcher never fails on it.
 
-A task without a worktree (a read-only scout) has nothing to go quiet on. It can fire `report`, `gone` and `never-started`, never `stalled`.
+A scout row (Kind `scout`) is never sampled as a worktree, whatever its Worktree and Branch cells say, so a cell that names the main checkout cannot make it stall on unrelated work. A scout can fire `report`, `gone` and `never-started`, never `stalled`.
 
 ## When it wakes you
 
 The watcher prints one JSON line: `event`, `time`, `slugs`, and `evidence` per slug. If two different events hold in the same sample, the second is under `other`. Handle every slug named, then start the watcher again (step 1).
 
-A wake-up says that something happened, not what is true now. Read the worktree before you act: `git -C <worktree> log --oneline -5` and `git -C <worktree> status --short`.
+A wake-up says that something happened, not what is true now. Read the worktree before you act: `git -C "<worktree>" log --oneline -5` and `git -C "<worktree>" status --short`.
 
 | Event | Meaning | Evidence | What you do next |
 |---|---|---|---|
-| `report` | A report file appeared or was rewritten (its modification time changed), or a new commit is on the task branch. | `old_commit`, `new_commit`, `report_file` | Read the diff `old_commit..new_commit` (a scout: read the report file). Run the brief's proving command yourself. If it holds and the crewmate's report has arrived, set the row to `reported`. If the commit is an intermediate one, leave the row and restart the watcher. If the proof fails, send the failing output to the same crewmate. |
+| `report` | A report file appeared or was rewritten (its modification time changed), or a new commit is on the task branch. | `old_commit`, `new_commit`, `report_file` | Read the diff `old_commit..new_commit` (a scout: read the report file). Run the brief's proving command yourself, inside the task's worktree (`cd "<worktree>" && <command>`; a scout's from where its brief says), never from the main checkout. If it holds and the crewmate's report has arrived, set the row to `reported`. If the commit is an intermediate one, leave the row and restart the watcher. If the proof fails, send the failing output to the same crewmate. |
 | `stalled` | A `working` task changed nothing for `--stall` minutes. | `minutes_quiet`, `repeat`, `head`, `dirty_files` | Read the worktree. `repeat` 1: send one nudge with `SendMessage` ("Any blocker on <slug>? Reply with a question or your report."). `repeat` 2 or more: do not nudge again. Tell the user to look at that terminal; a permission prompt waiting for a click is the usual cause. |
 | `gone` | The recorded pid is dead, there is no report file, and `fc_launch.py stop` did not end it (no `stop_requested` in the record; a failed stop clears it). | `pid`, `minutes_quiet`, `ended`, `exit_code` (both null: the wrapper itself was killed, for example its terminal was closed) | Read the worktree; commits and uncommitted files are still there. Offer the user a relaunch in the same worktree with the same brief (see `launch.md`), or taking the task back, or dropping it. Never create a second worktree for the task. |
 | `never-started` | A `sent` task changed nothing for `--start-grace` minutes. | `minutes_quiet`, `repeat` | `repeat` 1: check `ListAgents`, then resend the dispatch line once. `repeat` 2: do not resend. Tell the user that terminal has not picked the task up. |

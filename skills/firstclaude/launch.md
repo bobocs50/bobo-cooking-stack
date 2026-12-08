@@ -23,7 +23,7 @@ In step 1 the user chooses, per crew or per crewmate:
 - **Opened by the user.** A terminal the user already has open. You reach it with `SendMessage` and never start or stop it. This file does not apply to it.
 - **Launched by you.** A new visible terminal that you open with `spawn`. You may stop and relaunch it. A launched terminal serves one task. A fix for that task goes back to it while it is alive; a new task never goes to it, it gets a fresh spawn. Tasks done is `-` in a launched crewmate's Crew row; the /clear ask of SKILL.md step 5.2 is for user-opened terminals only.
 
-The user's own terminals are the normal way. Ask second, as an option, whether you may also open terminals yourself and how many at once ([SKILL.md](SKILL.md) step 1.5). That cap is the line `Launch up to <N>` under the Crew table. A launched crewmate's row gets `launched` in the Opened column of the Crew table in `crew.md` when its "started" arrives (`user` for one the user opened), so a restart knows which rows you may stop. Never run `stop` on a terminal the user opened; it has no pid record, and the script refuses.
+The user's own terminals are the normal way. Ask second, as an option, whether you may also open terminals yourself and how many at once ([SKILL.md](SKILL.md) step 1.5). That cap is the line `Launch up to <N>` under the Crew table. It counts launched terminals that are alive now (`status` says `alive`), not tasks: one closed after its pull request opened (Stop, step 1) frees its place. A launched crewmate's row gets `launched` in the Opened column of the Crew table in `crew.md` when its "started" arrives (`user` for one the user opened), so a restart knows which rows you may stop. Never run `stop` on a terminal the user opened; it has no pid record, and the script refuses.
 
 ## Start a crewmate
 
@@ -69,7 +69,7 @@ How it holds:
 
 ## Stop
 
-1. Stop only a crewmate you launched. Close it when its task ends: landed, dropped or taken back (a scout: reported), or before a relaunch. Set the row's state first ([SKILL.md](SKILL.md) step 6.8). Delete the pointer when the task ends, before `stop` ([SKILL.md](SKILL.md) step 6.8). A relaunch keeps it, because the name, task and brief stay the same. Tell the user before you stop a session that is mid-task.
+1. Stop only a crewmate you launched. Close it when its task ends: landed, dropped or taken back (a scout: reported), or before a relaunch. In `direct-PR` mode close it earlier, once its pull request is open and you have checked it ([landing.md](landing.md) step 5.7); a fix after that goes to a fresh `spawn`. Set the row's state first ([SKILL.md](SKILL.md) step 6.8). Delete the pointer when the task ends, before `stop` ([SKILL.md](SKILL.md) step 6.8). A relaunch keeps it, because the name, task and brief stay the same. Tell the user before you stop a session that is mid-task.
 2. Run `python <skill>/scripts/fc_launch.py stop --slug <slug>`. It asks nothing. It ends the session's process tree.
 3. `"stopped": true`: the session is gone. `"stopped": false` with `"state": "gone"`: it had already ended.
 4. Exit 5: there is no record; this is not a session you launched. Exit 6: the process is still there or no pid was recorded; ask the user to close that tab. A failed stop clears `stop_requested` and writes `stop_failed`, so if the session dies later the watcher still fires `gone`.
@@ -79,7 +79,7 @@ How it holds:
 
 Relaunch only after the user chose it (the `gone` row of [watch.md](watch.md)); never on your own, and never while `.firstclaude/away.md` exists. It is for a launched crewmate that is gone, stuck, or confused past one nudge.
 
-1. First read the worktree: `git -C <worktree> log --oneline -5` and `git -C <worktree> status --short`. If the task is in fact done, go to the report check instead.
+1. First read the worktree: `git -C "<worktree>" log --oneline -5` and `git -C "<worktree>" status --short`. If the task is in fact done, go to the report check instead.
 2. Run `python <skill>/scripts/fc_launch.py relaunch --slug <slug>`. It stops the old session if it is alive, then starts a new one in the same worktree with the same brief. The first prompt adds: read `git log` and `git status` first, keep every commit and every uncommitted change, continue from there.
 3. The default is a fresh conversation. `--continue` adds `claude --continue`, which resumes the most recent conversation in that directory. Use it only when the old session ended by accident, not when it was confused. `--continue` together with a first prompt is **unverified** on this version.
 4. One task, one worktree. `relaunch` takes the worktree from the record. `spawn` with the same slug and a different worktree is refused with exit 7. Never create a second worktree to get around a stuck session.
@@ -100,3 +100,10 @@ The terminal runs the script's own wrapper, not `claude` directly. The wrapper s
 - **All.** A folder Claude Code has not seen may show a trust question before the first prompt runs (**unverified** here). The user answers it in that tab. You cannot type or click in a launched terminal, and nothing interrupts a running turn; `stop` is the only control besides `SendMessage`.
 - `--command "<command>"` (or the environment variable `FC_LAUNCH_COMMAND`) runs that command in place of the built `claude` command, without a shell. It exists for tests and smoke tests; what it may hold is in Permission mode. A smoke test that opens a real tab: `--command "cmd /c echo hello"` on Windows, or a Python one-liner such as `--command "python -c \"import time; time.sleep(30)\""`.
 - Tests: `python <skill>/scripts/test_fc_launch.py`. Offline; opens no terminal and starts no Claude session.
+
+## To prove in the live test
+
+Two things no test here can show. Check each in the first run with real terminals and write the answer into this section.
+
+1. **The trust question.** Every worktree is a new folder. If Claude Code asks whether to trust it before the first prompt runs, every launch waits for the user's click in that tab, and the watcher fires `never-started` after `--start-grace` minutes. Watch the first launched tab. If the question appears, say so to the user at every `spawn` ("answer the trust question in tab fc-<slug>").
+2. **The hook finds the crewmate's name.** The after-compaction hook ([compaction.md](compaction.md)) finds a session's name from `session_title` or from `~/.claude/sessions/*.json`. Whether either equals the name `ListAgents` shows, for a user-opened and for a launched terminal, is unverified. If neither does, the hook prints nothing after a compaction, and only the brief's re-read rule protects that crewmate. Compact one crewmate of each kind on purpose (`/compact` typed by the user there) and check that its next turn starts with the hook's four lines.

@@ -48,28 +48,30 @@ Firstmate's `no-mistakes` mode is not included. It runs a separate tool that rev
 
 A task may land only when all of this holds:
 1. Its row is `reported`: the crewmate reported, and you read the diff and ran the proving command yourself, and it passed (step 6.4 of SKILL.md). A report you have not checked yet leaves the row at `working`.
-2. `git -C <worktree> status --short` prints nothing. Uncommitted changes are not landed work; send them back to the crewmate.
-3. Note the commit you proved: `git -C <worktree> rev-parse HEAD`. If the branch moves afterwards, prove it again.
+2. `git -C "<worktree>" status --short` prints nothing. Uncommitted changes are not landed work; send them back to the crewmate.
+3. Note the commit you proved: `git -C "<worktree>" rev-parse HEAD`. If the branch moves afterwards, prove it again.
+4. Every proof on this page runs inside the task's worktree: `cd "<worktree>" && <proving command>`, never from the main checkout, which holds the base branch and not the change.
 
 ## Step 4: local-only
 
-1. Report to the user: what now works, how it was checked, what is open, the branch name. Ask whether to merge. No word, no merge. Nothing is pushed in this mode. While `away.md` exists the word cannot come, so the question is held ([ahoy.md](ahoy.md) step 6) and only `yolo: on` merges.
+1. Report to the user: what now works, how it was checked, what is open, the branch name. Ask whether to merge, with its `decisions.md` row first ([SKILL.md](SKILL.md) step 6.6). No word, no merge. Nothing is pushed in this mode. While `away.md` exists the word cannot come, so the question is held ([ahoy.md](ahoy.md) step 6) and only `yolo: on` merges.
    With `yolo: on`, do not ask: merge yourself when your own proof passed on the commit from step 3.3 and the change stays inside what the brief asked for. Step 6.4 still applies. Tell the user afterwards in one line.
-2. On the user's word, or under `yolo: on` as above, in the main checkout: `git status --short` must print nothing and `git branch --show-current` must print the base branch. If not, stop and say what is in the way.
-3. `git rev-parse fc/<slug>` must print the commit from step 3.3; if it differs, prove again first. Then `git merge --ff-only fc/<slug>`, and add the History line "merged locally by <user's word or yolo>, <commit>".
-4. If git refuses because the base moved: do not merge another way. Have the crewmate run `git rebase <base>` in its worktree, run the proving command again, then repeat from 2.
+2. On the user's word, or under `yolo: on` as above, in the main checkout: `git -C "<repo root>" status --short` must print nothing and `git -C "<repo root>" branch --show-current` must print the base branch. If not, stop and say what is in the way.
+3. `git -C "<repo root>" rev-parse fc/<slug>` must print the commit from step 3.3; if it differs, prove again first. Then `git -C "<repo root>" merge --ff-only fc/<slug>`, and add the History line "merged locally by <user's word or yolo>, <commit>".
+4. If git refuses because the base moved: do not merge another way. Have the crewmate run `git -C "<worktree>" rebase <base>`, run the proving command again in the worktree (step 3.4), then repeat from 2.
 
 ## Step 5: direct-PR
 
 1. Check once per session: `gh auth status`. Not logged in: tell the user; logging in is theirs to do.
-2. Push the branch (or the repo's own way, step 1): `git -C <worktree> push -u origin fc/<slug>`.
+2. Push the branch (or the repo's own way, step 1): `git -C "<worktree>" push -u origin fc/<slug>`.
 3. Write the body to `.firstclaude/reports/<slug>-pr.md` (step 7), then:
-   `gh pr create --base <base> --head fc/<slug> --title "<title>" --body-file .firstclaude/reports/<slug>-pr.md`
+   `cd "<repo root>" && gh pr create --base <base> --head fc/<slug> --title "<title>" --body-file .firstclaude/reports/<slug>-pr.md`
 4. The command prints the pull request URL. Write it into the task's PR cell and add the History line "pull request opened, <url>". The row stays `reported`.
 5. Read the checks: `gh pr checks <url>`. Exit 0: every check that reported has passed. Exit 8: still running. Anything else: a check failed or none exist; read the output. What this command prints and returns for a pull request with no checks at all is unverified; whatever it is, "no checks" is never read as passed.
 6. While checks run, start `gh pr checks <url> --watch --fail-fast` as a background command (Bash with `run_in_background: true`) and end the turn. It wakes you when it exits. If it exits at once, read its output: that is the unverified no-checks case of point 5, not a result.
 7. Tell the user: the full `https://` URL, the outcome in one or two sentences, the risk in one word (`low`, `medium` or `high`, your own reading of the diff), and the check state (`passed`, `running`, `failed: <name>` or `no checks`).
-8. A failed check: read it, send the failing output to the same crewmate, and after its fix prove again and push the same branch. The pull request updates itself. Do not open a second one.
+   A launched crewmate is closed now, because its pull request is open and you have checked it: add the History line "closed after pull request opened", delete its pointer file ([compaction.md](compaction.md)), then `python <skill>/scripts/fc_launch.py stop --slug <slug>`. The row stays `reported`, and its terminal no longer counts against `Launch up to <N>` ([launch.md](launch.md)).
+8. A failed check, or a change the user or a reviewer asks for: read it and send it to the crewmate. A user-opened one is the same terminal. A launched one was closed at point 7: add the failing output or the review text under "The ask" in the brief, then `spawn` a fresh one with the same slug, worktree and brief ([launch.md](launch.md)), and write its pointer again. After the fix, prove again in the worktree and push the same branch. The pull request updates itself. Do not open a second one.
 9. With `yolo` off, stop here. The user merges, or tells you to (step 6.3). Keep the watcher running ([watch.md](watch.md)): while a `reported` row has a URL in its PR cell it checks the pull request about every 2 minutes and wakes you with a `pr` event when it is `MERGED` or `CLOSED`. `MERGED` leads to step 8. `CLOSED` (closed without a merge) is a decision for the user: redo it as a new pull request, reopen it, or drop the task. Write its row in `decisions.md` ([ahoy.md](ahoy.md) step 5) and ask; the row stays `reported`, and nothing is cleaned up (no worktree, no branch) before the answer. The fallback, when no watcher runs or `gh` is missing: look yourself with `gh pr view <url> --json state --jq .state` on every wake-up for any other reason while a row has a PR cell and is not `landed`, on every board ([ahoy.md](ahoy.md) step 2.4), and when the user says it is merged.
 10. Never change the title or body of a pull request a person wrote, and never open a draft unless asked.
 
@@ -105,9 +107,9 @@ Put nothing in it that you did not see yourself: a result the crewmate claimed a
 ## Step 8: After landing
 
 1. Landed means, for a ship task: the local merge in step 4.3 succeeded, or `gh pr view <url> --json state --jq .state` prints `MERGED` (a `pr` event from the watcher, or the fallback of step 5.9, tells you of a merge the user did). Set the row to `landed` and add the History line, with who merged.
-2. Worktrees. First free the folder: a launched crewmate still sitting in it is stopped as step 6.8 of SKILL.md says (the row is already `landed`); for a user-opened one, ask it with `SendMessage` to leave the folder or ask the user to close that terminal, because you cannot close it. Then run `git worktree list`, tell the user which ones you will remove, and `git worktree remove <path>` for each. If git refuses for any reason (changes, untracked files, or a folder still in use), stop, say what it printed and leave the worktree. Never `--force` without the user's word to discard that work.
-3. Local branch, after its worktree is gone. `local-only`: `git branch -d fc/<slug>`; a refusal means it is not merged, so stop. Merged pull request: check that `git rev-parse fc/<slug>` equals `gh pr view <url> --json headRefOid --jq .headRefOid`; then `git branch -D fc/<slug>` is allowed, because after a squash `-d` cannot see the merge. If they differ, keep the branch and tell the user.
-4. Remote branch of a merged pull request: `git push origin --delete fc/<slug>`, subject to step 1. A branch that is not merged is never deleted, local or remote, unless the user dropped the task and says so.
+2. Worktrees. First free the folder: a launched crewmate still sitting in it is stopped as step 6.8 of SKILL.md says (the row is already `landed`); a user-opened one needs nothing, because its session runs from its own folder and does not hold the worktree. Then run `git -C "<repo root>" worktree list`, tell the user which ones you will remove, and `git -C "<repo root>" worktree remove "<path>"` for each. If git refuses for any reason (changes, untracked files, or a folder still in use), stop, say what it printed and leave the worktree. Never `--force` without the user's word to discard that work.
+3. Local branch, after its worktree is gone. `local-only`: `git -C "<repo root>" branch -d fc/<slug>`; a refusal means it is not merged, so stop. Merged pull request: check that `git -C "<repo root>" rev-parse fc/<slug>` equals `gh pr view <url> --json headRefOid --jq .headRefOid`; then `git -C "<repo root>" branch -D fc/<slug>` is allowed, because after a squash `-d` cannot see the merge. If they differ, keep the branch and tell the user.
+4. Remote branch of a merged pull request: `git -C "<repo root>" push origin --delete fc/<slug>`, subject to step 1. A branch that is not merged is never deleted, local or remote, unless the user dropped the task and says so.
 5. Look at the Backlog items that waited on this one and dispatch those that are free now ([crew-busy.md](crew-busy.md)).
 
 ## Step 9: A scout ends
