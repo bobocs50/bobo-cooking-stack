@@ -202,6 +202,8 @@ def fill(line, fields):
 
 def new(args):
     repo = slash(args.repo)
+    if not os.path.isdir(repo):
+        raise BriefError(EXIT_BAD_INPUT, "--repo %s is not a folder; name the repo root" % repo)
     slug = check_slug(args.slug)
     kind = args.kind
     if kind not in ("ship", "scout"):

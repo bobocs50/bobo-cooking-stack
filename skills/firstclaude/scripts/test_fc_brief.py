@@ -203,6 +203,11 @@ def main():
         code, data = run("append", "--repo", repo, "--slug", "dates", "--heading", "Fix", "--text", "x", "--time", T1 + "\n")
         check("a --time ending in a line break: exit 2, the brief unchanged", code == 2 and read(brief_file(repo, "dates")) == before, data)
 
+        # --- review 2, #25: a --repo that does not exist
+        ghost = os.path.join(tmp, "ghost").replace("\\", "/")
+        code, data = run("new", "--repo", ghost, "--slug", "s3", "--kind", "scout", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p")
+        check("new with a --repo that does not exist: exit 2, nothing created", code == 2 and not os.path.exists(ghost), data)
+
         leftovers = [n for n in os.listdir(os.path.join(repo, ".firstclaude", "briefs")) if n.endswith(".tmp")]
         check("no temp file is left behind", leftovers == [], leftovers)
 
