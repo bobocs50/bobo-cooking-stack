@@ -126,6 +126,50 @@ def main():
         code, data, out, err = run(CREW, "add", "--name", "x")
         check("a file that cannot be read: exit 4, not overwritten, no traceback", code == 4 and open(crew_file, "rb").read() == b"\xff\xfe\x00 not text" and "Traceback" not in err, out + err)
         check("no temp file is left", [n for n in os.listdir(os.path.dirname(crew_file)) if n.endswith(".tmp")] == [])
+
+        print("-- --repo: the Crew table of a repo of its own")
+        os.remove(crew_file)
+        solo = os.path.join(tmp, "work", "solo")
+        os.makedirs(os.path.join(solo, ".git"))
+        solo_crew = os.path.join(solo, ".firstclaude", "crew.md")
+        stamp = time.strftime("%Y-%m-%d %H:%M")
+        CR = "\r\n"
+        rest = CR.join(["# Tasks", "", "| Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |", "|---|---|---|---|---|---|---|---|",
+                        "| t1 | ship | a | - | - | working | %s | |" % stamp, "", "# Backlog", "", "| Item | Kind | From | Waits on |", "|---|---|---|---|",
+                        "", "# History", "", "## t1", "- %s sent to a" % stamp, ""])
+        head = CR.join(["# Crew", "", "First mate: mate [aa11]", "", "| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |", "|---|---|---|---|---|---|",
+                        "", "Launch up to 0", "", ""])
+        os.makedirs(os.path.dirname(solo_crew), exist_ok=True)
+        with open(solo_crew, "w", encoding="utf-8", newline="") as fh:
+            fh.write(head + rest)
+
+        def solo_text():
+            with open(solo_crew, encoding="utf-8", newline="") as fh:
+                return fh.read()
+
+        code, data, out, _ = run(CREW, "add", "--name", "a", "--ref", "r1", "--repo", solo)
+        got = solo_text()
+        print(got.replace(CR, "\n"))
+        top = CR.join(["# Crew", "", "First mate: mate [aa11]", "", "| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |", "|---|---|---|---|---|---|", "| a | r1 |  | user | "])
+        check("add --repo: the row goes into the repo's Crew table, under the First mate line", code == 0 and data.get("added") is True and got.startswith(top), out)
+        check("Tasks, Backlog and History stay byte for byte, CRLF kept", got.endswith("Launch up to 0" + CR + CR + rest) and "\n" not in got.replace(CR, ""), got[-200:])
+        check("and the global file is not created", not os.path.exists(crew_file))
+        code, data, out, _ = run(CREW, "set-cap", "2", "--repo", solo)
+        got = solo_text()
+        check("set-cap --repo changes only the repo's Launch line", code == 0 and ("Launch up to 2" + CR) in got and got.count("Launch up to") == 1 and got.endswith(rest), got[-200:])
+        code, _, out, _ = run(FILL, "--repo", solo)
+        check("fc_fill.py --repo reads the table the command wrote", code == 0 and "| a |" in out and "Project" not in out, out)
+        code, data, out, _ = run(CREW, "remove", "--name", "a", "--repo", solo)
+        check("remove --repo of a crewmate whose task is open in that repo (not registered): exit 3", code == 3 and "t1 in solo (working)" in data.get("error", ""), out)
+        code, data, out, _ = run(CREW, "list", "--repo", solo)
+        check("list --repo", code == 0 and [r["crewmate"] for r in data["crew"]] == ["a"] and data["launch_up_to"] == 2, out)
+        shared = os.path.join(tmp, "work", "shared")
+        write(os.path.join(shared, ".firstclaude", "crew.md"), "# Crew\n\nFirst mate: mate\n\n" + rest.replace(CR, "\n"))
+        before = open(os.path.join(shared, ".firstclaude", "crew.md"), "rb").read()
+        code, data, out, _ = run(CREW, "add", "--name", "b", "--repo", shared)
+        check("--repo on a crew.md without a Crew table: exit 2, it uses the one crew, nothing written", code == 2 and "leave out --repo" in data.get("error", "") and open(os.path.join(shared, ".firstclaude", "crew.md"), "rb").read() == before, out)
+        code, data, out, _ = run(CREW, "list", "--repo", os.path.join(tmp, "work", "nothing"))
+        check("--repo on a folder without crew.md: exit 4", code == 4, out)
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 

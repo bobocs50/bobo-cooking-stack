@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
-"""fc_crew.py - keep the one Crew table across all projects, so nobody edits it by hand.
+"""fc_crew.py - keep a Crew table and its Launch line, so nobody edits them by hand.
 
-The file is <config dir>/firstclaude/crew.md (config dir: CLAUDE_CONFIG_DIR, else
-~/.claude), beside the project registry. It holds "# Crew", the table
+Two places hold a Crew table, and every command works on either:
+  - the one crew across all projects: <config dir>/firstclaude/crew.md
+    (config dir: CLAUDE_CONFIG_DIR, else ~/.claude), beside the project registry,
+    holding only "# Crew", the table and the Launch line. The default.
+  - with --repo <root>: the Crew table in <root>/.firstclaude/crew.md, for a
+    first mate of that repo alone. That crew.md must exist and hold a Crew table
+    (fc_init.py --crew local writes one); a crew.md without one belongs to the
+    one crew, and --repo refuses rather than split the crew in two. Only the Crew
+    table and the Launch line are rewritten; the First mate line, Tasks, Backlog
+    and History stay byte for byte, line endings included.
+
+The table is
 
   | Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |
 
-and the line "Launch up to <N>". fc_fill.py and fc_digest.py read it.
+and the line is "Launch up to <N>". fc_fill.py, fc_digest.py and fc_launch.py read them.
 
   python fc_crew.py add     --name <crewmate> [--ref <ref>] [--session-id <id>]
                             [--opened user|launched] [--tasks-done <n>]
@@ -19,17 +29,19 @@ and the line "Launch up to <N>". fc_fill.py and fc_digest.py read it.
       writes "Launch up to <N>": how many terminals the first mate may have
       open at once that it launched itself; 0 means none.
   python fc_crew.py list
+  (each with [--repo <root>])
 
 Every subcommand prints one JSON line with the crew and the cap as they now
-stand. A missing file is created by add or set-cap. Lines of the file that are
+stand. A missing global file is created by add or set-cap; a repo's crew.md never is. Lines of the file that are
 not the Crew table or the Launch line are kept as they are. The file is
 replaced in one step.
 
 Exit codes:
   0  done
-  2  bad input: bad name, a cell with | in it, no such crewmate to remove
+  2  bad input: bad name, a cell with | in it, no such crewmate to remove,
+     --repo on a crew.md without a Crew table
   3  remove refused: the crewmate holds an open task, or that cannot be told
-  4  the file cannot be read or written
+  4  the file cannot be read or written; --repo on a repo without .firstclaude/crew.md
 
 Python 3, standard library only.
 """
@@ -55,6 +67,7 @@ EXIT_NO_FILE = 4
 SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 COLUMNS = ("Crewmate", "Ref", "Session ID", "Opened", "Chosen", "Tasks done")
 LAUNCH_RE = re.compile(r"^Launch up to\s+(\d+)\s*$", re.IGNORECASE)
+FIRST_MATE = re.compile(r"^First mate:", re.IGNORECASE)
 
 
 class CrewError(Exception):
@@ -72,19 +85,58 @@ def split(line):
     return [c.strip() for c in line.strip().strip("|").split("|")]
 
 
+def read_lines(path):
+    """The file's lines without their endings; [] for a missing file."""
+    try:
+        with open(path, encoding="utf-8", newline="") as handle:
+            return handle.read().splitlines()
+    except FileNotFoundError:
+        return []
+    except (OSError, UnicodeDecodeError) as error:
+        raise CrewError(EXIT_NO_FILE, "cannot read %s: %s" % (path, error))
+
+
+def ending_of(path):
+    """CRLF when the file has one, else LF."""
+    try:
+        with open(path, "rb") as handle:
+            return "\r\n" if b"\r\n" in handle.read() else "\n"
+    except OSError:
+        return "\n"
+
+
+def crew_file(repo=None):
+    """The crew.md a command works on: the global one, or with repo that repo's, which must hold a Crew table."""
+    if not repo:
+        return fc_fill.global_crew_path()
+    path = os.path.join(os.path.abspath(repo), ".firstclaude", "crew.md")
+    if not os.path.isfile(path):
+        raise CrewError(EXIT_NO_FILE, "no %s: set the repo up first (fc_init.py)" % path)
+    if load(path)[4] is None:
+        raise CrewError(EXIT_BAD_INPUT, "%s holds no Crew table: this repo uses the one crew across all projects, so leave out --repo" % path)
+    return path
+
+
+def applies_to(repo):
+    """The crew.md whose Crew table and Launch line count for a task in repo:
+    the repo's own when its crew.md holds a Crew table, else the global one."""
+    if repo:
+        path = os.path.join(os.path.abspath(repo), ".firstclaude", "crew.md")
+        try:
+            if os.path.isfile(path) and load(path)[4] is not None:
+                return path
+        except CrewError:
+            pass
+    return fc_fill.global_crew_path()
+
+
 def load(path):
     """(lines, columns, rows, cap, table span, launch index) of the file; a missing file is empty.
 
     table span is (first, last) line index of the Crew table, or None; rows are
     dicts by lower-case column name.
     """
-    try:
-        with open(path, encoding="utf-8") as handle:
-            lines = handle.read().splitlines()
-    except FileNotFoundError:
-        lines = []
-    except (OSError, UnicodeDecodeError) as error:
-        raise CrewError(EXIT_NO_FILE, "cannot read %s: %s" % (path, error))
+    lines = read_lines(path)
     columns = list(COLUMNS)
     rows = []
     span = None
@@ -133,14 +185,23 @@ def save(path, lines, columns, rows, cap, span, launch):
     else:
         heading = next((i for i, line in enumerate(lines) if line.strip().startswith("#") and line.strip().lstrip("#").strip().lower() == "crew"), None)
         if heading is None:
+            at = 0
             lines[0:0] = ["# Crew", ""] + table + [""]
             end = 2 + len(table)
             shift = end + 1
         else:
-            lines[heading + 1:heading + 1] = [""] + table
-            end = heading + 2 + len(table)
+            at = heading + 1
+            for index in range(heading + 1, len(lines)):
+                stripped = lines[index].strip()
+                if stripped.startswith("#"):
+                    break
+                if FIRST_MATE.match(stripped):
+                    at = index + 1
+                    break
+            lines[at:at] = [""] + table
+            end = at + 1 + len(table)
             shift = 1 + len(table)
-        if launch is not None:
+        if launch is not None and launch >= at:
             launch += shift
     if launch is not None:
         lines[launch] = "Launch up to %d" % cap
@@ -149,8 +210,9 @@ def save(path, lines, columns, rows, cap, span, launch):
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = "%s.%d.tmp" % (path, os.getpid())
-        with open(tmp, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write("\n".join(lines).rstrip("\n") + "\n")
+        newline = ending_of(path)
+        with open(tmp, "w", encoding="utf-8", newline="") as handle:
+            handle.write(newline.join(lines).rstrip("\r\n") + newline)
         os.replace(tmp, path)
     except OSError as error:
         raise CrewError(EXIT_NO_FILE, "cannot write %s: %s" % (path, error))
@@ -169,14 +231,14 @@ def state(path, rows, cap, **extra):
     return record
 
 
-def add(name, ref=None, session_id=None, opened=None, tasks_done=None):
+def add(name, ref=None, session_id=None, opened=None, tasks_done=None, repo=None, path=None):
     if not SAFE_NAME.match(name or ""):
         raise CrewError(EXIT_BAD_INPUT, "not a crewmate name: %r (letters, digits, . _ - only)" % name)
     if opened is not None and opened not in ("user", "launched"):
         raise CrewError(EXIT_BAD_INPUT, "--opened is user or launched, not %r" % opened)
     if tasks_done is not None and tasks_done < 0:
         raise CrewError(EXIT_BAD_INPUT, "--tasks-done must be 0 or more")
-    path = fc_fill.global_crew_path()
+    path = path or crew_file(repo)
     lines, columns, rows, cap, span, launch = load(path)
     given = {}
     if ref is not None:
@@ -203,14 +265,14 @@ def add(name, ref=None, session_id=None, opened=None, tasks_done=None):
     return state(path, rows, cap, command="add", added=added, updated=(not added and bool(given)), row=row)
 
 
-def remove(name, with_open_task=False):
+def remove(name, with_open_task=False, repo=None):
     if not SAFE_NAME.match(name or ""):
         raise CrewError(EXIT_BAD_INPUT, "not a crewmate name: %r" % name)
-    path = fc_fill.global_crew_path()
+    path = crew_file(repo)
     lines, columns, rows, cap, span, launch = load(path)
     if not any(row.get("crewmate") == name for row in rows):
         raise CrewError(EXIT_BAD_INPUT, "no crewmate named %s in %s" % (name, path))
-    code, line = fc_fill.free_check(name)
+    code, line = fc_fill.free_check(name, [os.path.abspath(repo)] if repo else [])
     if code != 0 and not with_open_task:
         raise CrewError(EXIT_OPEN_TASK, "%s; not removed (hand the task on or end it first, or pass --with-open-task on the user's word)" % line)
     rows = [row for row in rows if row.get("crewmate") != name]
@@ -218,17 +280,17 @@ def remove(name, with_open_task=False):
     return state(path, rows, cap, command="remove", removed=name, free=line)
 
 
-def set_cap(number):
+def set_cap(number, repo=None):
     if number < 0:
         raise CrewError(EXIT_BAD_INPUT, "the cap must be 0 or more")
-    path = fc_fill.global_crew_path()
+    path = crew_file(repo)
     lines, columns, rows, _, span, launch = load(path)
     save(path, lines, columns, rows, number, span, launch)
     return state(path, rows, number, command="set-cap")
 
 
-def list_crew():
-    path = fc_fill.global_crew_path()
+def list_crew(repo=None):
+    path = crew_file(repo)
     _, _, rows, cap, span, _ = load(path)
     return state(path, rows, cap, command="list", exists=os.path.isfile(path), has_table=span is not None)
 
@@ -254,16 +316,18 @@ def main(argv=None):
     part = sub.add_parser("set-cap", help="write the line Launch up to <N>")
     part.add_argument("number", type=int)
     sub.add_parser("list")
+    for part in sub.choices.values():
+        part.add_argument("--repo", help="the Crew table in <repo>/.firstclaude/crew.md instead of the one across all projects")
     args = parser.parse_args(argv)
     try:
         if args.command == "add":
-            emit(add(args.name, args.ref, args.session_id, args.opened, args.tasks_done))
+            emit(add(args.name, args.ref, args.session_id, args.opened, args.tasks_done, repo=args.repo))
         elif args.command == "remove":
-            emit(remove(args.name, args.with_open_task))
+            emit(remove(args.name, args.with_open_task, repo=args.repo))
         elif args.command == "set-cap":
-            emit(set_cap(args.number))
+            emit(set_cap(args.number, repo=args.repo))
         else:
-            emit(list_crew())
+            emit(list_crew(repo=args.repo))
         return EXIT_OK
     except CrewError as error:
         emit({"command": args.command, "error": error.message, "exit": error.code})
