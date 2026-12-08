@@ -10,7 +10,8 @@ Standard library only; Windows, macOS, Linux. Described in ../launch.md.
   python fc_launch.py relaunch --slug <slug> [--continue]
 
 Every subcommand prints one JSON line. State: <state dir>/pids/<slug>.json,
-state dir = --state, default ./.firstclaude (run it from the repo root).
+state dir = --state, default ./.firstclaude (run it from the repo root), or
+<repo>/.firstclaude with --repo <repo root>, which works from any folder.
 
 Exit codes:
   0  done (status: read the "state" field: alive, gone or unknown)
@@ -755,6 +756,7 @@ def build_parser():
     def common(p):
         p.add_argument("--slug", required=True, help="the task's slug")
         p.add_argument("--state", default=".firstclaude", help="state folder (default ./.firstclaude)")
+        p.add_argument("--repo", help="the repo root; the state folder is then <repo>/.firstclaude, from any folder")
 
     p = sub.add_parser("spawn", help="open a new terminal running claude in the worktree")
     common(p)
@@ -793,6 +795,8 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    if getattr(args, "repo", None):
+        args.state = os.path.join(os.path.abspath(args.repo), ".firstclaude")
     if args.action == "_run":
         return run_wrapper(args.state, args.slug)
     try:
