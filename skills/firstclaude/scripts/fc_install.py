@@ -19,7 +19,7 @@ VERSION into each installed skill folder:
   source <the checkout>
 
 so a copy can say where it came from, and a stale copy can be noticed. The
-target may not lie inside the checkout.
+target may not lie inside the checkout nor hold it (both resolved).
 
 A file the owner changed on purpose in the installed copy is kept: list it in
 the file KEEP of its installed skill folder, one path per line relative to that
@@ -156,8 +156,8 @@ def install(source, commit="HEAD", target=None, skills=None, keep=None):
     full = found.stdout.decode("ascii", "replace").strip()
     date = git(source, "show", "-s", "--format=%cI", full).stdout.decode("ascii", "replace").strip()
     target = os.path.abspath(target or os.path.join(config_dir(), "skills"))
-    if inside(target, top):
-        raise InstallError(EXIT_BAD_INPUT, "the target %s lies inside the checkout %s; an install goes into the config dir's skills folder" % (target, top))
+    if inside(target, top) or inside(top, target):
+        raise InstallError(EXIT_BAD_INPUT, "the target %s and the checkout %s hold one another; an install goes into the config dir's skills folder" % (target, top))
     for name in skills or []:
         if not SKILL_NAME.match(name):
             raise InstallError(EXIT_BAD_INPUT, "not a skill name: %r" % name)

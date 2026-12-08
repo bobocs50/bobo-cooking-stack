@@ -170,7 +170,10 @@ def main():
         before = tree(skills)
         for args, label in ((("--from", src, "--commit", "no-such-rev"), "an unknown commit"), (("--from", tmp), "a folder that is no git checkout"), (("--from", os.path.join(tmp, "nope")), "a folder that is not there"),
                             (("--from", src, "--skill", "nosuch"), "a skill the commit does not hold"), (("--from", src, "--skill", "../x"), "a path as skill name"),
-                            (("--from", src, "--to", os.path.join(src, "skills")), "a target inside the checkout")):
+                            (("--from", src, "--to", os.path.join(src, "skills")), "a target inside the checkout"),
+                            (("--from", src, "--to", tmp), "a target that holds the checkout"),
+                            (("--from", src, "--to", os.path.join(src, "skills", "..", "..")), "a target that holds the checkout, spelt with .."),
+                            (("--from", src, "--to", src), "the checkout itself")):
             code, data, out, err = run("install", *args)
             check("install with %s: exit 2, nothing written, no traceback" % label, code == 2 and "error" in data and tree(skills) == before and "Traceback" not in err, "exit %d %s %s" % (code, out[:160], err[-160:]))
 
