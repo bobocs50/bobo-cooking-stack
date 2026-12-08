@@ -29,7 +29,7 @@ It is [firstmate](https://github.com/kunchenguid/firstmate) without tmux: it rea
 | You say | The first mate does |
 |---|---|
 | `/firstclaude fix the flaky date test and find where we parse time zones` | Writes one brief per task, cuts a worktree and branch for the fix, sends each brief to a free terminal, starts a background watcher |
-| nothing | Waits. The watcher wakes it on a report, a stall, a terminal gone, or a pull request merged or closed |
+| nothing | Waits. The watcher wakes it on a report, a stall, a terminal gone, or a pull request merged, closed, or turned red or conflicting |
 | (a crewmate reports) | Reads the diff and runs the brief's proving command itself; with check commands in `config.md` it also runs them on a clean copy of the commit |
 | `/ahoy` | A board of what needs you, what runs and what waits; later a recap since your last message, then open decisions one by one |
 | "merge it" | Lands the branch your way: a local merge, or a pushed branch with a pull request. Nothing merges without your word or `yolo` |
@@ -53,7 +53,7 @@ One first mate can work for several of your projects: started in a folder of its
 
 ## Limits
 
-- **Less than firstmate.** [PARITY.md](PARITY.md) compares row by row: of 132 rows, 23 match as before, 27 were built in this round, 22 are partly there, 47 are not built yet, 7 cannot be built with these tools and 6 do not apply.
+- **Less than firstmate.** [PARITY.md](PARITY.md) compares row by row: of 132 rows, 23 match as before, 28 were built in this round, 22 are partly there, 46 are not built yet, 7 cannot be built with these tools and 6 do not apply.
 - **Seen in a real session so far:** the watcher guard staying silent for a crewmate, and one terminal opened by the first mate. **Not seen yet:** a real compaction bringing a crewmate back, the digest printing for a first mate, a pull request landed by it, and `fc_install.py` run against a real config folder.
 - **One machine.** The crew is the Claude Code sessions on this machine. A message to a busy crewmate waits until its turn ends.
 - **No shared context.** A crewmate knows only its brief and the repo.

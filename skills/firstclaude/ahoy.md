@@ -59,7 +59,7 @@ Crew: <name> (busy), <name> (idle: <why it has no task>), <name> (not reachable)
    1. What is visible in this session after that message.
    2. The History section of `crew.md`: what was sent, proven, landed, merged, failed, stopped, relaunched, and what the first mate decided itself.
    3. `decisions.md`: what was put to the user, answered, held or closed.
-   4. `events.log`, for watcher events only (`report`, `stalled`, `gone`, `never-started`, `pr`). Its times carry seconds (`YYYY-MM-DD HH:MM:SS`). A `pr` line says that GitHub showed a pull request merged or closed; it never says that a task landed or that anything was decided.
+   4. `events.log`, for watcher events only (`report`, `stalled`, `gone`, `never-started`, `pr`). Its times carry seconds (`YYYY-MM-DD HH:MM:SS`). A `pr` line says that GitHub showed a pull request merged or closed, or open and turned bad (`health`); it never says that a task landed or that anything was decided.
 3. Do not call `ListAgents`, `git` or `gh` for the recap. It reports what happened, up to the last thing recorded, and does not guess beyond it. The crew-busy check after it (step 2, first paragraph) calls `ListAgents` on its own account.
 4. The starting point in the files. You cannot see the clock time of a user message, so do not compare times with it. Use instead:
    - after away mode: the time `away off` printed (step 1.2);

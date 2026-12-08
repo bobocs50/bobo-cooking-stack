@@ -11,7 +11,7 @@ Reading the firstclaude column:
 - `not possible`: needs something those tools cannot do.
 - `not applicable`: only exists because of tmux, other harnesses, or firstmate's own repository and install.
 
-Counts over the 132 rows below: 23 `same`, 27 `this round`, 22 `partly`, 47 `not yet`, 7 `not possible`, 6 `not applicable`.
+Counts over the 132 rows below: 23 `same`, 28 `this round`, 22 `partly`, 46 `not yet`, 7 `not possible`, 6 `not applicable`.
 
 Every row marked `same`, `this round` or `partly` was checked on 2026-12-08 against firstmate's files (default branch of that day) and firstclaude's pages. In firstmate most of these behaviours are scripts that refuse; in firstclaude most are instructions the first mate follows. Where that difference matters to the user, the row says so. Nothing was run for the check: firstmate was read, not started. The three rows on several projects (one under Tasks and briefs, two under Scale) were moved to `partly` later the same day from firstclaude's pages and scripts only; firstmate's side of them was not read again.
 
@@ -143,10 +143,10 @@ Most important `not yet` here: the turn-end backstop. The guard now blocks the s
 | Mode `local-only`: a clean branch, then a guarded fast-forward of the local base branch | `bin/fm-merge-local.sh` | this round | `landing.md` steps 3 and 4: clean checkout on the base branch, the proven commit, fast-forward only, a rebase when the base moved. The same guards, as separate commands the first mate runs in order; in firstmate they are one script with a lock |
 | `+yolo`: standing permission to merge green, in-scope work | `.agents/skills/project-management/SKILL.md` | this round | `landing.md` steps 4 and 6, for local merges and pull requests; `.firstclaude/config.md` |
 | Never merge red or with a required check still missing | `bin/fm-pr-merge.sh` | this round | `landing.md` steps 6.2 and 6.3. Red is covered by `gh pr checks`; a required check that never reported is covered by a `mergeStateStatus` test whose behaviour is unverified, and firstmate reads the required set itself |
-| A reported pull request is registered and then watched for merge | `bin/fm-pr-check.sh` | this round | The URL is recorded (`landing.md` step 5.4); `watch.md` and `scripts/fc_watch.py` fire a `pr` event on `MERGED` or `CLOSED`. Limits: it polls about every 2 minutes (`--pr-interval`) and needs `gh` with a login; without them `landing.md` step 5.9 falls back to looking at set moments |
+| A reported pull request is registered and then watched for merge | `bin/fm-pr-check.sh` | this round | The URL is recorded (`landing.md` step 5.4); `watch.md` and `scripts/fc_watch.py` fire a `pr` event on `MERGED` or `CLOSED`, and on an open pull request that turns bad (next row). Limits: it polls about every 2 minutes (`--pr-interval`) and needs `gh` with a login; without them `landing.md` step 5.9 falls back to looking at set moments |
 | Mode `no-mistakes`: a full review, test and CI pipeline before the pull request; firstmate's default | `.agents/skills/validation-supervision/SKILL.md` | partly | `scripts/fc_validate.py` (`validate.md`): the repo's own check commands run on the committed branch tip in a clean copy before a task counts as reported, and a repo's own push pipeline, where one exists, is run by the crewmate and is the landing. Missing: firstmate's tool also reviews the change against the ask, fixes what it finds in rounds, writes documentation and watches CI; here nothing is reviewed or fixed by a tool, and the pipeline rule is instruction text |
 | A mixed policy: internal tooling goes direct, product work goes through the pipeline | `.agents/skills/project-management/SKILL.md` | not yet | Depends on the row above |
-| A ready pull request that later turns red or conflicts wakes the first mate (opt-in in firstmate) | `bin/fm-pr-poll.sh`, `bin/fm-pr-health.sh` | not yet | One more check in the watch script |
+| A ready pull request that later turns red or conflicts wakes the first mate (opt-in in firstmate) | `bin/fm-pr-poll.sh`, `bin/fm-pr-health.sh` | this round | `scripts/fc_watch.py`, `watch.md` event `pr` with `state: OPEN`: red (a failed, cancelled, timed-out or action-required check), conflict (`mergeable` CONFLICTING or merge state DIRTY) or changes requested, once per bad kind, again after an ok; a `gh` error changes nothing. Differs: it is always on, not opt-in; it polls about every 2 minutes (`--pr-interval`) and needs `gh` with a login. Unverified: how a required check that never reported shows in `mergeStateStatus`; today it reads as ok |
 | GitLab, Forgejo, Gerrit and upload-only review tools | `docs/gerrit-forge-integration.md` | not yet | `glab` or `tea` from Bash; GitHub only this round |
 | A lane waiting only on human review is parked without an agent and revived on review activity | `bin/fm-park.sh` | not yet | Stop the crewmate, let the watcher relaunch it |
 | After a merge, the worktree is cleaned and the local clone refreshed and pruned | `bin/fm-fleet-sync.sh` | this round | `scripts/fc_land.py refresh` and `cleanup` (`landing.md` step 8, `SKILL.md` step 3.1): fetch, fast-forward the local base when the main checkout is on it and clean, else say what is in the way; the first mate runs it at every landing and before every new worktree, where firstmate's watcher does it at every merge. No prune of other stale remote branches |
@@ -154,7 +154,7 @@ Most important `not yet` here: the turn-end backstop. The guard now blocks the s
 | No extra review layer outside the chosen delivery path; if more rigour is wanted, the question to the user is whether to use the pipeline | `AGENTS.md` | not yet | firstclaude does the opposite on two points: the first mate proves every report itself (step 6.4), and `crew-busy.md` makes an independent check by a second crewmate when the Backlog is empty. `landing.md` step 2 does say that more rigour means a stricter proving command, not a hand-made review round |
 | "Follow this pull request": any URL, also one no task owns, each state change shown as one line | `docs/configuration.md` (pr-follow) | not yet | A list of extra URLs the watch script polls; today only a task's own pull request is watched |
 
-Most important `not yet` here: a ready pull request that later turns red or conflicts. Nothing wakes the first mate for it today; the user finds out on GitHub.
+A ready pull request that later turns red or conflicts now wakes the first mate (the health row above). The `not yet` rows left here: the mixed policy, other forges, parking a lane, follow-up on contributions and following any pull request.
 
 ## State and restart
 
@@ -214,14 +214,14 @@ Most important gap here: the subagent guard is text only (the rule at the top of
 
 ## Next
 
-The ten `not yet` rows a daily user would feel most, in that order. Size: small is instruction text, medium is one script or one hook, large is new machinery. Items 2, 3, 5, 9 and 10 are built (10 for a terminal the user opened), items 1 and 7 in part and item 8 in its small form; the rest is not.
+The ten `not yet` rows a daily user would feel most, in that order. Size: small is instruction text, medium is one script or one hook, large is new machinery. Items 2, 3, 5, 6, 9 and 10 are built (10 for a terminal the user opened), items 1 and 7 in part and item 8 in its small form; the rest is not.
 
 1. A watcher nobody has to remember: the turn-end hook blocks or starts the watcher itself (the two turn-end rows). Step A built: `scripts/fc_watch_guard.py` blocks the stop once with the command (`launch.md` "The watcher guard"); the self-starting form is still open, medium to large, and needs a live test of the hook.
 2. Built: a start-up digest that a session-start hook runs by itself (the two digest rows), `scripts/fc_digest.py`; worktree git state and unhandled events are not in it yet. Medium.
 3. Built: a word list for plain words, and a last message that stands alone (the internal-words row and the outcomes row), in `talk.md`. Small.
 4. Built in part: a declared wait that is not a stall (`scripts/fc_wait.py`, `watch.md`, the declared-wait row) with its ceiling `wait-cap`. Open: a re-check during the wait. Medium.
 5. Built: after a merge, a scripted landed check, cleanup, and a refresh of the local base (the landed-script row and the refresh row), in `scripts/fc_land.py`. Medium.
-6. A ready pull request that turns red or conflicts wakes the first mate. Medium.
+6. Built: an open pull request that turns red, conflicts or gets changes requested wakes the first mate through the `pr` event (exit 16, `state: OPEN`, `health`, `failed_checks`), once per bad kind (the watch row and the pull-request health row), in `scripts/fc_watch.py` and `watch.md`. Medium.
 7. Built in part: one first mate for all of the user's projects (`projects.md`, `scripts/fc_projects.py`, one crew in `fc_crew.py` and `fc_fill.py`, pointers in `fc_pointer.py`, one board in `fc_board.py`, `--repo` on every script). Open: clones, a single home, and a live test with two projects. Large.
 8. Built in its small form: a validation step before a task counts as reported, the repo's own checks in a clean copy and its own push pipeline as the landing (`validate.md`, `scripts/fc_validate.py`). Firstmate's own tool (review, fix rounds, CI watch) stays out. Small to medium that way, large with firstmate's own tool.
 9. Built: preferences and learned facts read at every start, in `memory.md`. Small.
