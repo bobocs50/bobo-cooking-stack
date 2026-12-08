@@ -101,6 +101,7 @@ def main():
         check("ship-command: push only through it", "Push only by running `python ship.py`" in text and "Do not push" not in text)
         check("ship-command: added as the last step", "3. When the work is committed and the proving command passes, run `python ship.py`" in text)
         check("validate rows: the commit-everything rule names them", "(`python -m pytest`; `ruff check .`)" in text)
+        check("a subagent of the crewmate is told the brief's limits word for word in its own prompt", "word for word into its own prompt" in text, text)
         check("model: the agents line", "Your agents use sonnet." in text)
 
         # --- scout

@@ -27,7 +27,7 @@ Brief: {brief}
 ?no-ship-command - Commit on your branch. Do not push, do not merge, do not remove the worktree.
 ?ship-command - Commit on your branch. Push only by running `{ship_command}` from your worktree, never with a plain `git push`; put its last lines and its exit code in your report. Do not merge, do not remove the worktree.
 ?validate - Commit everything before you report: the first mate runs this repo's checks on your committed branch tip in a clean copy ({validate}), so work that is not committed does not count.
-- You may run your own subagents for this task, several at once where it splits: one writer per file, within this machine's memory, and you check their work and report as one.
+- You may run your own subagents for this task, several at once where it splits: one writer per file, within this machine's memory, and you check their work and report as one. Give each the limits this brief sets you (what you may not change, run, push, merge, remove or open) word for word into its own prompt; it keeps only the limits it was told, and a documented way around one is still not allowed.
 ?model - Your agents use {model}.
 ?ship - Before a step that runs long and changes nothing in your worktree (a build, a full test run, a download), declare it: `python "{skill}/scripts/fc_wait.py" declare --repo "{repo}" --slug {slug} --minutes <n> --reason "<what you wait on>"`. This script may write under {repo}/.firstclaude/waits/; that is allowed, although it is outside your worktree. A question is never a wait: ask the first mate.
 - Blocked or unsure: ask the first mate with SendMessage, never the user. Read this brief again first.
