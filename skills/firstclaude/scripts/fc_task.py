@@ -1,0 +1,674 @@
+#!/usr/bin/env python3
+"""fc_task.py - change the Tasks, Backlog and History of a repo's crew.md in one call.
+
+The first mate used to edit these rows by hand; a chained edit that stopped half
+way left a row in the wrong state. Every call here reads crew.md, checks the
+change, and writes the whole file in one step (a temp file, then a rename), or
+refuses and changes nothing.
+
+  python fc_task.py add     --repo <root> --slug <slug> --kind ship|scout --crewmate <name>
+                            [--worktree <path>] [--branch <branch>] [--from-backlog <item>]
+      a new Tasks row in state sent, and the History line "sent to <crewmate>".
+      Worktree and Branch default to "-" (a scout). --from-backlog <item> (the
+      Item text or its 1-based number) also takes that Backlog row out; it must
+      wait on nothing.
+  python fc_task.py state   --repo <root> --slug <slug> --to <state> [--note <text>]
+                            [--kind ship] [--crewmate <name>] [--worktree <path>]
+                            [--branch <branch>] [--pr <url>]
+      a new State and its time, and the History line "<old> -> <new>" (plus
+      "; <note>"). Only the moves the skill allows (below). At landed, dropped or
+      taken back it says, under "pointers", which pointer files still name the
+      task and the fc_pointer.py call that clears each; it clears nothing itself.
+  python fc_task.py set     --repo <root> --slug <slug> [--crewmate ...] [--worktree ...]
+                            [--branch ...] [--pr <url>] [--note <text>]
+      other cells of the row, the state unchanged; with --note also a History line.
+  python fc_task.py history --repo <root> --slug <slug> --line <text>
+      one History line "- <time> <text>" under "## <slug>".
+  python fc_task.py backlog-add  --repo <root> --item <text> --kind ship|scout --from <text>
+                                 [--waits-on <text>]
+      a Backlog row; Waits on defaults to "nothing".
+  python fc_task.py backlog-wait --repo <root> --item <text or number> --waits-on <text>
+      a new Waits on for that row ("nothing" once it can start).
+  python fc_task.py backlog-take --repo <root> --item <text or number> --slug <slug>
+                                 --crewmate <name> [--kind ...] [--worktree ...] [--branch ...]
+      the same as add --from-backlog.
+  python fc_task.py list    --repo <root>
+      the tasks, the Backlog and the History headings, read only.
+
+Every command takes --time "YYYY-MM-DD HH:MM" (default: now, local) and prints
+one JSON line.
+
+The moves (SKILL.md step 1.7, landing.md step 9):
+  sent        -> working, orphaned, taken back, dropped
+  working     -> reported, orphaned, taken back, dropped
+  reported    -> landed (a ship), working (a ship), dropped,
+                 sent (a scout promoted: --kind ship with --worktree and --branch)
+  orphaned    -> sent, working, dropped
+  taken back  -> sent, working, dropped
+  landed, dropped: none; a scout is never landed.
+
+The file is <repo>/.firstclaude/crew.md and must exist: its "First mate:" line
+and its Crew table (in a repo of its own) are not this script's; it never
+touches them. Missing "# Tasks", "# Backlog" or "# History" sections are added
+in the shape of SKILL.md step 1.7, in that order. Every line it does not change
+is written back byte for byte, with its own line ending; a new line takes the
+file's ending (CRLF when the file has one, else LF). A heading ends a table.
+
+Exit codes:
+  0  done
+  2  bad input: bad slug, kind, state, a cell with | or a line break in it
+  3  refused: a move the list above does not allow, a slug that is already there
+     or is not, a Backlog item that is missing, ambiguous or still waits
+  4  crew.md is missing, cannot be read or written, or a table in it is damaged
+     (wrong columns, a row with another number of cells, a slug twice);
+     nothing was changed
+
+Python 3, standard library only.
+"""
+
+import argparse
+import glob
+import json
+import os
+import re
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+EXIT_OK = 0
+EXIT_BAD_INPUT = 2
+EXIT_REFUSED = 3
+EXIT_FILE = 4
+
+TASK_COLUMNS = ("Task", "Kind", "Crewmate", "Worktree", "Branch", "State", "Time", "PR")
+BACKLOG_COLUMNS = ("Item", "Kind", "From", "Waits on")
+STATES = ("sent", "working", "reported", "landed", "taken back", "orphaned", "dropped")
+MOVES = {
+    "sent": ("working", "orphaned", "taken back", "dropped"),
+    "working": ("reported", "orphaned", "taken back", "dropped"),
+    "reported": ("landed", "working", "dropped", "sent"),
+    "orphaned": ("sent", "working", "dropped"),
+    "taken back": ("sent", "working", "dropped"),
+    "landed": (),
+    "dropped": (),
+}
+POINTER_STATES = ("landed", "dropped", "taken back")
+SAFE_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+SECTIONS = ("tasks", "backlog", "history")
+
+
+class TaskError(Exception):
+    def __init__(self, code, message):
+        Exception.__init__(self, message)
+        self.code = code
+        self.message = message
+
+
+def config_dir():
+    return os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+
+
+def now(given):
+    if given:
+        if not re.match(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$", given):
+            raise TaskError(EXIT_BAD_INPUT, "--time must be YYYY-MM-DD HH:MM, got %r" % given)
+        return given
+    return time.strftime("%Y-%m-%d %H:%M")
+
+
+def cell(label, value):
+    if value is None:
+        return None
+    if "\n" in value or "\r" in value:
+        raise TaskError(EXIT_BAD_INPUT, "%s cannot hold a line break" % label)
+    value = " ".join(value.split())
+    if "|" in value:
+        raise TaskError(EXIT_BAD_INPUT, "%s cannot hold a | : %r" % (label, value))
+    return value
+
+
+def check_slug(slug):
+    if not SAFE_SLUG.match(slug or ""):
+        raise TaskError(EXIT_BAD_INPUT, "not a slug: %r (letters, digits, . _ -, at most 64)" % slug)
+    return slug
+
+
+def check_kind(kind):
+    if kind not in ("ship", "scout"):
+        raise TaskError(EXIT_BAD_INPUT, "kind must be ship or scout, got %r" % kind)
+    return kind
+
+
+# ------------------------------------------------------------------ the file
+
+
+class CrewFile(object):
+    """crew.md as a list of [text, ending] pairs, so unchanged lines are written back as they were."""
+
+    def __init__(self, repo):
+        self.path = os.path.join(repo, ".firstclaude", "crew.md")
+        try:
+            with open(self.path, "rb") as handle:
+                raw = handle.read()
+        except FileNotFoundError:
+            raise TaskError(EXIT_FILE, "no %s: write its First mate line first (SKILL.md step 1.7)" % self.path)
+        except OSError as error:
+            raise TaskError(EXIT_FILE, "cannot read %s: %s" % (self.path, error))
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as error:
+            raise TaskError(EXIT_FILE, "cannot read %s: %s" % (self.path, error))
+        self.lines = []
+        for piece in text.splitlines(True):
+            body = piece.rstrip("\r\n")
+            self.lines.append([body, piece[len(body):]])
+        self.eol = "\r\n" if "\r\n" in text else "\n"
+
+    # -- structure
+
+    def heading(self, index):
+        text = self.lines[index][0].strip()
+        if text.startswith("# ") or text == "#":
+            return text[1:].strip().lower()
+        return None
+
+    def section(self, name):
+        """(heading index, end index) of '# <name>'; end is the next level-1 heading or the end."""
+        start = None
+        for index in range(len(self.lines)):
+            title = self.heading(index)
+            if title is None:
+                continue
+            if start is not None:
+                return start, index
+            if title == name:
+                start = index
+        if start is None:
+            return None
+        return start, len(self.lines)
+
+    def table(self, name, columns):
+        """(header index, last index, rows) of the first table in section <name>, or (None, None, []) for none.
+
+        rows are (line index, cells). Refuses a damaged table."""
+        span = self.section(name)
+        if span is None:
+            return None, None, []
+        header = last = None
+        rows = []
+        for index in range(span[0] + 1, span[1]):
+            text = self.lines[index][0].strip()
+            if text.startswith("#"):
+                break
+            if not text.startswith("|"):
+                if header is not None and text:
+                    break
+                if header is not None and not text:
+                    break
+                continue
+            inner = text[1:]
+            if inner.endswith("|"):
+                inner = inner[:-1]
+            cells = [c.strip() for c in inner.split("|")]
+            if header is None:
+                if [c.lower() for c in cells] != [c.lower() for c in columns]:
+                    raise TaskError(EXIT_FILE, "the %s table has the columns %s, not %s" % (name.title(), cells, list(columns)))
+                header = last = index
+                continue
+            last = index
+            if all(set(c) <= set("-: ") for c in cells) and index == header + 1:
+                continue
+            if len(cells) != len(columns):
+                raise TaskError(EXIT_FILE, "line %d of the %s table has %d cells, not %d" % (index + 1, name.title(), len(cells), len(columns)))
+            rows.append((index, cells))
+        return header, last, rows
+
+    def new(self, text):
+        return [text, self.eol]
+
+    def ensure_section(self, name):
+        """Add '# <name>' (with an empty table for tasks and backlog) when it is missing."""
+        if self.section(name) is not None:
+            return
+        block = ["# " + name.title(), ""]
+        if name == "tasks":
+            block += ["| " + " | ".join(TASK_COLUMNS) + " |", "|" + "---|" * len(TASK_COLUMNS), ""]
+        elif name == "backlog":
+            block += ["| " + " | ".join(BACKLOG_COLUMNS) + " |", "|" + "---|" * len(BACKLOG_COLUMNS), ""]
+        at = None
+        for later in SECTIONS[SECTIONS.index(name) + 1:]:
+            span = self.section(later)
+            if span is not None:
+                at = span[0]
+                break
+        if at is None:
+            if self.lines and not self.lines[-1][1]:
+                self.lines[-1][1] = self.eol
+            if self.lines and self.lines[-1][0].strip():
+                block = [""] + block
+            if block[-1] == "":
+                block = block[:-1]
+            self.lines.extend(self.new(t) for t in block)
+        else:
+            if at > 0 and self.lines[at - 1][0].strip():
+                block = [""] + block
+            self.lines[at:at] = [self.new(t) for t in block]
+
+    def need_section(self, name):
+        span = self.section(name)
+        if span is None:
+            raise TaskError(EXIT_FILE, "no # %s section after adding it in %s" % (name.title(), self.path))
+        return span
+
+    def ensure_table(self, name, columns):
+        """(last line index of the table, rows), adding the section and an empty table when missing."""
+        self.ensure_section(name)
+        header, last, rows = self.table(name, columns)
+        if header is None or last is None:
+            start = self.need_section(name)[0]
+            lines = [self.new("| " + " | ".join(columns) + " |"), self.new("|" + "---|" * len(columns))]
+            self.lines[start + 1:start + 1] = [self.new("")] + lines
+            header, last, rows = self.table(name, columns)
+        if last is None:
+            raise TaskError(EXIT_FILE, "cannot find the %s table after adding it in %s" % (name.title(), self.path))
+        return last, rows
+
+    def row_text(self, cells):
+        return "| " + " | ".join(cells) + " |"
+
+    def save(self):
+        for name in SECTIONS:
+            self.ensure_section(name)
+        data = "".join(text + ending for text, ending in self.lines)
+        tmp = "%s.%d.tmp" % (self.path, os.getpid())
+        try:
+            with open(tmp, "wb") as handle:
+                handle.write(data.encode("utf-8"))
+            os.replace(tmp, self.path)
+        except OSError as error:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise TaskError(EXIT_FILE, "cannot write %s: %s" % (self.path, error))
+
+    # -- tasks
+
+    def tasks(self):
+        header, last, rows = self.table("tasks", TASK_COLUMNS)
+        seen = set()
+        for _, cells in rows:
+            if cells[0] in seen:
+                raise TaskError(EXIT_FILE, "the Tasks table lists %s twice" % cells[0])
+            seen.add(cells[0])
+        return rows
+
+    def find_task(self, slug):
+        for index, cells in self.tasks():
+            if cells[0] == slug:
+                return index, cells
+        raise TaskError(EXIT_REFUSED, "no task %s in %s" % (slug, self.path))
+
+    def add_task(self, cells):
+        self.tasks()
+        last, rows = self.ensure_table("tasks", TASK_COLUMNS)
+        for _, existing in rows:
+            if existing[0] == cells[0]:
+                raise TaskError(EXIT_REFUSED, "task %s is already in the Tasks table (state %s)" % (cells[0], existing[5]))
+        self.lines.insert(last + 1, self.new(self.row_text(cells)))
+
+    def put_task(self, index, cells):
+        self.lines[index][0] = self.row_text(cells)
+
+    # -- backlog
+
+    def backlog(self):
+        return self.table("backlog", BACKLOG_COLUMNS)[2]
+
+    def find_item(self, item):
+        rows = self.backlog()
+        if item and item.isdigit():
+            number = int(item)
+            if 1 <= number <= len(rows):
+                return rows[number - 1]
+            raise TaskError(EXIT_REFUSED, "the Backlog has %d item(s), no number %d" % (len(rows), number))
+        wanted = " ".join((item or "").split())
+        found = [r for r in rows if r[1][0] == wanted]
+        if not found:
+            raise TaskError(EXIT_REFUSED, "no Backlog item %r" % wanted)
+        if len(found) > 1:
+            raise TaskError(EXIT_REFUSED, "the Backlog lists %r %d times; name it by number" % (wanted, len(found)))
+        return found[0]
+
+    # -- history
+
+    def add_history(self, slug, line):
+        self.ensure_section("history")
+        start, end = self.need_section("history")
+        sub = None
+        for index in range(start + 1, end):
+            if self.lines[index][0].strip() == "## " + slug:
+                sub = index
+                break
+        if sub is not None:
+            stop = end
+            for index in range(sub + 1, end):
+                if self.lines[index][0].strip().startswith("#"):
+                    stop = index
+                    break
+            at = sub + 1
+            for index in range(sub + 1, stop):
+                if self.lines[index][0].strip():
+                    at = index + 1
+            self.terminate(at)
+            self.lines.insert(at, self.new(line))
+            return
+        at = start + 1
+        for index in range(start + 1, end):
+            if self.lines[index][0].strip():
+                at = index + 1
+        self.terminate(at)
+        block = ["", "## " + slug, line]
+        if at < len(self.lines):
+            block.append("")
+        self.lines[at:at] = [self.new(t) for t in block]
+
+    def terminate(self, at):
+        """A line inserted at <at> needs the line before it to end in a line break."""
+        if at > 0 and at - 1 < len(self.lines) and not self.lines[at - 1][1]:
+            self.lines[at - 1][1] = self.eol
+
+
+# ------------------------------------------------------------------ commands
+
+
+def task_record(cells):
+    return dict(zip([c.lower() for c in TASK_COLUMNS], cells))
+
+
+def add(repo, slug, kind, crewmate, worktree, branch, from_backlog, stamp, note=None):
+    check_slug(slug)
+    check_kind(kind)
+    crewmate = cell("--crewmate", crewmate)
+    if not crewmate:
+        raise TaskError(EXIT_BAD_INPUT, "--crewmate is required")
+    worktree = cell("--worktree", worktree) or "-"
+    branch = cell("--branch", branch) or "-"
+    crew = CrewFile(repo)
+    taken = None
+    if from_backlog is not None:
+        index, item = crew.find_item(from_backlog)
+        if item[3].strip().lower() not in ("nothing", "-", ""):
+            raise TaskError(EXIT_REFUSED, "Backlog item %r still waits on %s" % (item[0], item[3]))
+        taken = item
+        del crew.lines[index]
+    cells = [slug, kind, crewmate, worktree, branch, "sent", stamp, ""]
+    crew.add_task(cells)
+    line = "- %s sent to %s" % (stamp, crewmate)
+    if taken is not None:
+        line += "; from the Backlog: %s" % taken[0]
+    if note:
+        line += "; " + (cell("--note", note) or "")
+    crew.add_history(slug, line)
+    crew.save()
+    record = {"command": "add", "file": crew.path, "task": task_record(cells), "history": line}
+    if taken is not None:
+        record["from_backlog"] = dict(zip([c.lower() for c in BACKLOG_COLUMNS], taken))
+    return record
+
+
+def pointers_for(repo, slug):
+    """Pointer files that name this task, with the call that clears each."""
+    found = []
+    here = os.path.normcase(os.path.abspath(repo))
+    for path in sorted(glob.glob(os.path.join(config_dir(), "firstclaude", "crew", "*.json"))):
+        try:
+            with open(path, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or data.get("slug") != slug:
+            continue
+        if os.path.normcase(os.path.abspath(str(data.get("repo", "")))) != here:
+            continue
+        name = os.path.splitext(os.path.basename(path))[0]
+        found.append({"name": name, "file": path,
+                      "clear": 'python "%s" clear --name %s --slug %s --repo "%s"' % (os.path.join(HERE, "fc_pointer.py"), name, slug, repo)})
+    return found
+
+
+def change_cells(cells, crewmate, worktree, branch, pr):
+    changed = {}
+    for column, value in (("crewmate", crewmate), ("worktree", worktree), ("branch", branch), ("pr", pr)):
+        value = cell("--" + column, value)
+        if value is None:
+            continue
+        position = [c.lower() for c in TASK_COLUMNS].index(column)
+        if cells[position] != value:
+            cells[position] = value
+            changed[column] = value
+    return changed
+
+
+def state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp):
+    check_slug(slug)
+    if to not in STATES:
+        raise TaskError(EXIT_BAD_INPUT, "state must be one of %s, got %r" % (", ".join(STATES), to))
+    crew = CrewFile(repo)
+    index, cells = crew.find_task(slug)
+    old = cells[5].strip().lower()
+    task_kind = cells[1].strip().lower()
+    if old not in MOVES:
+        raise TaskError(EXIT_FILE, "task %s has an unknown state %r" % (slug, cells[5]))
+    if to not in MOVES[old]:
+        raise TaskError(EXIT_REFUSED, "%s cannot go from %s to %s (allowed: %s)" % (slug, old, to, ", ".join(MOVES[old]) or "none"))
+    if kind is not None:
+        check_kind(kind)
+    if old == "reported" and to == "landed" and task_kind != "ship":
+        raise TaskError(EXIT_REFUSED, "%s is a scout: a scout ends at reported and is never landed" % slug)
+    if old == "reported" and to == "working" and task_kind != "ship":
+        raise TaskError(EXIT_REFUSED, "%s is a scout: it goes back to work only promoted (--to sent --kind ship)" % slug)
+    if old == "reported" and to == "sent":
+        if task_kind != "scout" or kind != "ship" or not worktree or not branch:
+            raise TaskError(EXIT_REFUSED, "reported -> sent is the promotion of a scout: give --kind ship, --worktree and --branch (landing.md step 9.4)")
+    if kind is not None and kind != task_kind and not (old == "reported" and to == "sent"):
+        raise TaskError(EXIT_REFUSED, "the kind changes only when a scout is promoted")
+    changed = change_cells(cells, crewmate, worktree, branch, pr)
+    if kind is not None and kind != task_kind:
+        cells[1] = kind
+        changed["kind"] = kind
+    cells[5] = to
+    cells[6] = stamp
+    crew.put_task(index, cells)
+    line = "- %s %s -> %s" % (stamp, old, to)
+    if old == "reported" and to == "sent":
+        line += "; promoted to ship"
+    if note:
+        line += "; " + (cell("--note", note) or "")
+    crew.add_history(slug, line)
+    crew.save()
+    record = {"command": "state", "file": crew.path, "task": task_record(cells), "from": old, "history": line, "changed": changed}
+    if to in POINTER_STATES:
+        record["pointers"] = pointers_for(repo, slug)
+    return record
+
+
+def set_cells(repo, slug, crewmate, worktree, branch, pr, note, stamp):
+    check_slug(slug)
+    crew = CrewFile(repo)
+    index, cells = crew.find_task(slug)
+    changed = change_cells(cells, crewmate, worktree, branch, pr)
+    if not changed and not note:
+        raise TaskError(EXIT_BAD_INPUT, "nothing to change: give a cell that differs, or --note")
+    crew.put_task(index, cells)
+    line = None
+    if note:
+        line = "- %s %s" % (stamp, cell("--note", note) or "")
+        crew.add_history(slug, line)
+    crew.save()
+    return {"command": "set", "file": crew.path, "task": task_record(cells), "changed": changed, "history": line}
+
+
+def history(repo, slug, text, stamp):
+    check_slug(slug)
+    text = cell("--line", text)
+    if not text:
+        raise TaskError(EXIT_BAD_INPUT, "--line is empty")
+    crew = CrewFile(repo)
+    crew.tasks()
+    line = "- %s %s" % (stamp, text)
+    crew.add_history(slug, line)
+    crew.save()
+    return {"command": "history", "file": crew.path, "slug": slug, "history": line}
+
+
+def backlog_add(repo, item, kind, source, waits_on):
+    item = cell("--item", item)
+    if not item or item.isdigit():
+        raise TaskError(EXIT_BAD_INPUT, "--item must be words, not empty and not only a number")
+    check_kind(kind)
+    source = cell("--from", source) or "-"
+    waits_on = cell("--waits-on", waits_on) or "nothing"
+    crew = CrewFile(repo)
+    crew.tasks()
+    last, rows = crew.ensure_table("backlog", BACKLOG_COLUMNS)
+    if any(r[1][0] == item for r in rows):
+        raise TaskError(EXIT_REFUSED, "the Backlog already lists %r" % item)
+    cells = [item, kind, source, waits_on]
+    crew.lines.insert(last + 1, crew.new(crew.row_text(cells)))
+    crew.save()
+    return {"command": "backlog-add", "file": crew.path, "item": dict(zip([c.lower() for c in BACKLOG_COLUMNS], cells))}
+
+
+def backlog_wait(repo, item, waits_on):
+    waits_on = cell("--waits-on", waits_on)
+    if not waits_on:
+        raise TaskError(EXIT_BAD_INPUT, "--waits-on is empty; nothing means it can start")
+    crew = CrewFile(repo)
+    crew.tasks()
+    index, cells = crew.find_item(item)
+    cells[3] = waits_on
+    crew.lines[index][0] = crew.row_text(cells)
+    crew.save()
+    return {"command": "backlog-wait", "file": crew.path, "item": dict(zip([c.lower() for c in BACKLOG_COLUMNS], cells))}
+
+
+def list_all(repo):
+    crew = CrewFile(repo)
+    tasks = [task_record(cells) for _, cells in crew.tasks()]
+    backlog = [dict(zip([c.lower() for c in BACKLOG_COLUMNS], cells)) for _, cells in crew.backlog()]
+    slugs = []
+    span = crew.section("history")
+    if span is not None:
+        for index in range(span[0] + 1, span[1]):
+            text = crew.lines[index][0].strip()
+            if text.startswith("## "):
+                slugs.append(text[3:].strip())
+    return {"command": "list", "file": crew.path, "tasks": tasks, "backlog": backlog, "history": slugs}
+
+
+def emit(record):
+    sys.stdout.write(json.dumps(record, sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="firstclaude: change the Tasks, Backlog and History of a repo's crew.md in one call.",
+                                     epilog="The moves, the file's shape and the exit codes: see the top of this file.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    def common(part):
+        part.add_argument("--repo", required=True, help="the repo root that holds .firstclaude/crew.md")
+        part.add_argument("--time", help='"YYYY-MM-DD HH:MM" (default: now, local)')
+
+    def cells(part):
+        part.add_argument("--crewmate")
+        part.add_argument("--worktree")
+        part.add_argument("--branch")
+
+    part = sub.add_parser("add", help="a new task in state sent")
+    common(part)
+    part.add_argument("--slug", required=True)
+    part.add_argument("--kind", required=True, help="ship or scout")
+    cells(part)
+    part.add_argument("--from-backlog", metavar="ITEM", help="take this Backlog item (its text or number)")
+    part.add_argument("--note", help="added to the History line")
+
+    part = sub.add_parser("state", help="a new state, its time and its History line")
+    common(part)
+    part.add_argument("--slug", required=True)
+    part.add_argument("--to", required=True, help=", ".join(STATES))
+    part.add_argument("--note", help="added to the History line")
+    part.add_argument("--kind", help="ship, only to promote a scout")
+    cells(part)
+    part.add_argument("--pr", help="the pull request URL")
+
+    part = sub.add_parser("set", help="other cells of a task, the state unchanged")
+    common(part)
+    part.add_argument("--slug", required=True)
+    cells(part)
+    part.add_argument("--pr", help="the pull request URL")
+    part.add_argument("--note", help="also a History line")
+
+    part = sub.add_parser("history", help="one History line")
+    common(part)
+    part.add_argument("--slug", required=True)
+    part.add_argument("--line", required=True)
+
+    part = sub.add_parser("backlog-add", help="a Backlog row")
+    common(part)
+    part.add_argument("--item", required=True)
+    part.add_argument("--kind", required=True, help="ship or scout")
+    part.add_argument("--from", dest="source", required=True, help="the order, a remark, a report, a finding")
+    part.add_argument("--waits-on", help='default "nothing"')
+
+    part = sub.add_parser("backlog-wait", help="a new Waits on for a Backlog row")
+    common(part)
+    part.add_argument("--item", required=True, help="its text or number")
+    part.add_argument("--waits-on", required=True)
+
+    part = sub.add_parser("backlog-take", help="a Backlog row becomes a task in state sent")
+    common(part)
+    part.add_argument("--item", required=True, help="its text or number")
+    part.add_argument("--slug", required=True)
+    part.add_argument("--kind", help="default: the item's kind")
+    cells(part)
+    part.add_argument("--note", help="added to the History line")
+
+    part = sub.add_parser("list", help="the tasks, the Backlog and the History headings")
+    part.add_argument("--repo", required=True)
+
+    args = parser.parse_args(argv)
+    try:
+        repo = os.path.abspath(args.repo)
+        if not os.path.isdir(repo):
+            raise TaskError(EXIT_BAD_INPUT, "no such repo folder: %s" % args.repo)
+        stamp = now(getattr(args, "time", None))
+        if args.command == "add":
+            emit(add(repo, args.slug, args.kind, args.crewmate, args.worktree, args.branch, args.from_backlog, stamp, args.note))
+        elif args.command == "state":
+            emit(state(repo, args.slug, args.to, args.note, args.kind, args.crewmate, args.worktree, args.branch, args.pr, stamp))
+        elif args.command == "set":
+            emit(set_cells(repo, args.slug, args.crewmate, args.worktree, args.branch, args.pr, args.note, stamp))
+        elif args.command == "history":
+            emit(history(repo, args.slug, args.line, stamp))
+        elif args.command == "backlog-add":
+            emit(backlog_add(repo, args.item, args.kind, args.source, args.waits_on))
+        elif args.command == "backlog-wait":
+            emit(backlog_wait(repo, args.item, args.waits_on))
+        elif args.command == "backlog-take":
+            kind = args.kind
+            if kind is None:
+                kind = CrewFile(repo).find_item(args.item)[1][1]
+            emit(add(repo, args.slug, kind, args.crewmate, args.worktree, args.branch, args.item, stamp, args.note))
+        else:
+            emit(list_all(repo))
+        return EXIT_OK
+    except TaskError as error:
+        emit({"command": args.command, "error": error.message, "exit": error.code})
+        return error.code
+
+
+if __name__ == "__main__":
+    sys.exit(main())
