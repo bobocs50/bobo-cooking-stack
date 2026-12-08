@@ -18,6 +18,12 @@ Exit codes:
   13  never-started  a sent task changed nothing for --start-grace minutes
   14  no-tasks       no task is in state sent or working
   15  timeout        --max-minutes passed with nothing to report
+  16  pr             the pull request in a `reported` row's PR cell was merged or closed
+
+The `pr` check runs `gh pr view <url> --json state` at most once every
+--pr-interval seconds per row. Without gh, without a login or on any error it
+skips that row for the sample and never fails. FC_WATCH_GH, a JSON list, replaces
+the `gh` command (tests use it to inject a fake).
 
 Files it writes under <repo>/.firstclaude/ (it never writes anywhere else):
   events.log        one JSON line per event, appended
@@ -31,6 +37,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -42,12 +49,18 @@ EXIT = {
     "never-started": 13,
     "no-tasks": 14,
     "timeout": 15,
+    "pr": 16,
 }
 EXIT_LOCKED = 3
 EXIT_ERROR = 4
 EXIT_SUPERSEDED = 5
-PRIORITY = ["report", "gone", "never-started", "stalled"]
+PRIORITY = ["report", "gone", "pr", "never-started", "stalled"]
 WATCHED_STATES = ("sent", "working")
+PR_STATE = "reported"
+PR_DONE = ("MERGED", "CLOSED")
+# A report file counts once it has not changed for this long: a file still being
+# written would otherwise fire once half-written and again when finished.
+REPORT_SETTLE_S = 2.0
 SKIP_DIRS = {
     ".git",
     ".firstclaude",
@@ -343,7 +356,8 @@ def evaluate(repo, sample, st, now, stall_s, grace_s):
     if sample["report"]:
         if st.get("report_fired") and st.get("report_mtime") is None:
             st["report_mtime"] = sample["report_mtime"]
-        if sample["report_mtime"] != st.get("report_mtime"):
+        settled = now - sample["report_mtime"] >= REPORT_SETTLE_S
+        if settled and sample["report_mtime"] != st.get("report_mtime"):
             evidence["report_file"] = ".firstclaude/reports/%s.md" % sample["slug"]
             st["report_fired"] = True
             st["report_mtime"] = sample["report_mtime"]
@@ -536,6 +550,80 @@ def read_watched(repo, fc_dir):
     return rows, watched
 
 
+def pr_rows(rows):
+    """Rows in state `reported` whose PR cell holds a URL."""
+    found = []
+    for r in rows or []:
+        url = r.get("pr", "").strip()
+        if r.get("state", "").lower() == PR_STATE and url.startswith(("https://", "http://")):
+            found.append(r)
+    return found
+
+
+def gh_command():
+    """The gh argv prefix: FC_WATCH_GH (a JSON list) if set, else gh from PATH, else None."""
+    override = os.environ.get("FC_WATCH_GH")
+    if override:
+        try:
+            argv = json.loads(override)
+        except ValueError:
+            return None
+        if isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv):
+            return argv
+        return None
+    found = shutil.which("gh")
+    return [found] if found else None
+
+
+def pr_state(url):
+    """MERGED, CLOSED, OPEN, ... from gh, or None on any problem (no gh, no login, offline)."""
+    prefix = gh_command()
+    if prefix is None:
+        return None
+    flags = 0
+    if os.name == "nt":
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        out = subprocess.run(
+            prefix + ["pr", "view", url, "--json", "state", "--jq", ".state"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            timeout=30,
+            creationflags=flags,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return None
+    if out.returncode != 0:
+        return None
+    text = out.stdout.decode("utf-8", "replace").strip().upper()
+    return text or None
+
+
+def check_prs(rows, state, now, pr_interval):
+    """Return {slug: evidence} for pull requests that were merged or closed."""
+    fired = {}
+    book = state.get("_pr")
+    if not isinstance(book, dict):
+        book = {}
+        state["_pr"] = book
+    for row in rows:
+        slug = row["task"]
+        url = row["pr"].strip()
+        entry = book.get(slug)
+        if not isinstance(entry, dict) or entry.get("url") != url:
+            entry = {"url": url, "checked": None, "fired": None}
+            book[slug] = entry
+        if entry["checked"] is not None and now - entry["checked"] < pr_interval:
+            continue
+        entry["checked"] = now
+        current = pr_state(url)
+        if current in PR_DONE and entry.get("fired") != current:
+            entry["fired"] = current
+            fired[slug] = {"url": url, "state": current}
+    return fired
+
+
 def emit(record):
     sys.stdout.write(json.dumps(record, sort_keys=True) + "\n")
     sys.stdout.flush()
@@ -565,6 +653,7 @@ def run_once(repo, fc_dir, lock_path):
             "repo": repo,
             "watcher_pid": holder.get("pid") if holder else None,
             "tasks": tasks,
+            "prs": [{"slug": r["task"], "url": r["pr"].strip()} for r in pr_rows(rows)],
         }
     )
     return 0
@@ -639,18 +728,22 @@ def run_watch(args, repo, fc_dir, lock_path):
                 return EXIT_SUPERSEDED
             now = time.time()
             rows, watched = read_watched(repo, fc_dir)
-            if rows is not None and not watched:
+            open_prs = pr_rows(rows)
+            if rows is not None and not watched and not open_prs:
                 rec = {"event": "no-tasks", "time": stamp(now), "slugs": [], "evidence": {}}
                 rec["watcher_pid"] = os.getpid()
                 append_event(fc_dir, rec)
                 return finish(now, "no-tasks", [], {}, [])
 
             fired = {}
-            if watched:
+            if watched or open_prs:
                 state = load_json(state_path, {})
                 if not isinstance(state, dict):
                     state = {}
-                for row in watched:
+                done = check_prs(open_prs, state, now, args.pr_interval)
+                if done:
+                    fired["pr"] = done
+                for row in watched or []:
                     sample = sample_task(repo, fc_dir, row)
                     st = state.get(sample["slug"])
                     if not isinstance(st, dict) or "last_change" not in st:
@@ -681,7 +774,7 @@ def run_watch(args, repo, fc_dir, lock_path):
                 return finish(now, order[0], sorted(fired[order[0]]), fired[order[0]], other)
 
             if now - started >= max_s:
-                slugs = sorted(r["task"] for r in (watched or []))
+                slugs = sorted(r["task"] for r in (watched or []) + open_prs)
                 evidence = {"minutes_watched": minutes(now - started)}
                 rec = {"event": "timeout", "time": stamp(now), "slugs": slugs, "evidence": evidence}
                 rec["watcher_pid"] = os.getpid()
@@ -704,13 +797,19 @@ def main(argv=None):
         description="Watch the firstclaude crew without a model call. Exits with one JSON "
         "line and a distinct exit code when a task needs the first mate.",
         epilog="Exit codes: 0 once/guard, 3 locked, 4 no crew.md, 5 superseded, 10 report, "
-        "11 stalled, 12 gone, 13 never-started, 14 no-tasks, 15 timeout.",
+        "11 stalled, 12 gone, 13 never-started, 14 no-tasks, 15 timeout, 16 pr.",
     )
     parser.add_argument("--repo", default=os.getcwd(), help="repo that holds .firstclaude/ (default: cwd)")
     parser.add_argument("--interval", type=float, default=30.0, help="seconds between samples (default 30)")
     parser.add_argument("--stall", type=float, default=15.0, help="minutes without change on a working task (default 15)")
     parser.add_argument("--start-grace", type=float, default=5.0, help="minutes without change on a sent task (default 5)")
     parser.add_argument("--max-minutes", type=float, default=120.0, help="exit with timeout after this long (default 120)")
+    parser.add_argument(
+        "--pr-interval",
+        type=float,
+        default=120.0,
+        help="seconds between gh checks of a reported row's pull request (default 120)",
+    )
     parser.add_argument("--once", action="store_true", help="print the current sample and exit; writes nothing")
     parser.add_argument("--takeover", action="store_true", help="replace a running watcher; the old one exits with 5")
     parser.add_argument("--guard", action="store_true", help="Stop-hook mode: warn if tasks are open and no watcher runs")

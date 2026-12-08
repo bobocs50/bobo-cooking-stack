@@ -23,11 +23,11 @@ In step 1 the user chooses, per crew or per crewmate:
 - **Opened by the user.** A terminal the user already has open. You reach it with `SendMessage` and never start or stop it. This file does not apply to it.
 - **Launched by you.** A new visible terminal that you open with `spawn`. You may stop and relaunch it.
 
-Ask once: "Shall I open the crewmate terminals myself, or do you want to use terminals you have open?" Both can be mixed in one crew. Write the answer into the crew table as `launched` or `user` so a restart knows which rows you may stop. Never run `stop` on a terminal the user opened; it has no pid record, and the script refuses.
+Ask once: "Shall I open the crewmate terminals myself, or do you want to use terminals you have open?" Both can be mixed in one crew. Write the answer into the Opened column of the Crew table in `crew.md` (`user` or `launched`) so a restart knows which rows you may stop. Never run `stop` on a terminal the user opened; it has no pid record, and the script refuses.
 
 ## Start a crewmate
 
-1. The worktree exists (step 3) and the brief is written (step 4). `spawn` does not create either.
+1. The worktree exists (step 3) and the brief is written (step 4). `spawn` does not create either. A launched scout needs a worktree too (SKILL.md step 3.2): `spawn` opens the terminal in it.
 2. Run:
    ```
    python <skill>/scripts/fc_launch.py spawn --worktree <abs worktree> --slug <slug> --brief <abs brief path>
@@ -35,7 +35,7 @@ Ask once: "Shall I open the crewmate terminals myself, or do you want to use ter
    Optional: `--name <session name>` (default `fc-<slug>`).
 3. Read the JSON line. `"launched": true` with a `pid`: a terminal is open in the worktree and `claude` was started in it with a first prompt that says to read and follow the brief and to send "started".
 4. Set the task's row to `sent`. Set it to `working` when "started" arrives, as for any crewmate.
-5. No "started" after a few minutes: run `status`. `alive` means the session waits on something you cannot see, usually a prompt on its screen. Ask the user to look at the tab named `fc-<slug>`.
+5. No "started": the `never-started` row of the event table in [watch.md](watch.md) is the one answer (resend once, then tell the user). For a launched crewmate, run `status` first, as the check before the resend: `alive` usually means a prompt waits on its screen, in the tab named `fc-<slug>`.
 6. Exit 3 or 4: tell the user, and offer the other way: the user opens a terminal in the worktree, and you send the brief with `SendMessage`.
 
 What `spawn` runs is `claude --name <name> "<prompt>"`. These flags were read from `claude --help`, version 2.1.339.
@@ -67,7 +67,7 @@ The permission mode is the user's choice. `spawn` passes no permission flag by d
 
 ## Relaunch
 
-Use it when a launched crewmate is gone, stuck, or confused past one nudge.
+Relaunch only after the user chose it (the `gone` row of [watch.md](watch.md)); never on your own, and never while `.firstclaude/away.md` exists. It is for a launched crewmate that is gone, stuck, or confused past one nudge.
 
 1. First read the worktree: `git -C <worktree> log --oneline -5` and `git -C <worktree> status --short`. If the task is in fact done, go to the report check instead.
 2. Run `python <skill>/scripts/fc_launch.py relaunch --slug <slug>`. It stops the old session if it is alive, then starts a new one in the same worktree with the same brief. The first prompt adds: read `git log` and `git status` first, keep every commit and every uncommitted change, continue from there.

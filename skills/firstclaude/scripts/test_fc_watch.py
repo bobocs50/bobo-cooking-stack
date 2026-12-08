@@ -93,9 +93,9 @@ def commit_in(repo, slug, text):
     return git(path, "rev-parse", "HEAD")
 
 
-def start(repo, *extra):
+def start(repo, *extra, env=None):
     cmd = [sys.executable, WATCH, "--repo", repo, "--interval", "0.2"] + list(extra)
-    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
 
 
 def finish(proc, timeout=40):
@@ -318,9 +318,89 @@ def case_report_refire():
         fh.write("# second, after a fix\n")
     later = time.time() + 5
     os.utime(path, (later, later))
+    code, data, _ = run(repo, "--max-minutes", "0.02")
+    check("a report file changed under 2 s ago is still being written: not fired yet (timeout)", code == 15, (code, data))
     code, data, _ = run(repo, "--max-minutes", "0.5")
     ev = data.get("evidence", {}).get("gamma", {})
     check("rewritten report (new mtime) fires report again", code == 10 and ev.get("report_file") == ".firstclaude/reports/gamma.md", (code, data))
+
+
+FAKE_GH = """import sys
+state_file, count_file = sys.argv[1], sys.argv[2]
+with open(count_file, "a") as fh:
+    fh.write(" ".join(sys.argv[3:]) + "\\n")
+text = open(state_file).read().strip()
+if text == "FAIL":
+    sys.exit(1)
+print(text)
+"""
+
+
+def write_pr_crew(repo, rows):
+    """rows: list of (slug, state, pr cell). Writes a Tasks table with the PR column."""
+    lines = [
+        "# Tasks",
+        "",
+        "| Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for slug, state, pr in rows:
+        lines.append("| %s | ship | one |  |  | %s | 2026-01-01 10:00 | %s |" % (slug, state, pr))
+    with open(fc(repo, "crew.md"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def case_pr():
+    print("\n[pr] a reported row's pull request merged or closed, with gh injected (no network)")
+    repo = make_repo([])
+    url = "https://github.com/example/repo/pull/7"
+    write_pr_crew(repo, [("delta", "reported", url), ("old", "landed", "https://github.com/example/repo/pull/1")])
+    state_file = fc(repo, "fake-gh-state.txt")
+    count_file = fc(repo, "fake-gh-calls.txt")
+    fake = fc(repo, "fake_gh.py")
+    with open(fake, "w") as fh:
+        fh.write(FAKE_GH)
+    env = dict(os.environ, FC_WATCH_GH=json.dumps([sys.executable, fake, state_file, count_file]))
+
+    def calls():
+        if not os.path.isfile(count_file):
+            return []
+        with open(count_file) as fh:
+            return [ln.strip() for ln in fh if ln.strip()]
+
+    with open(state_file, "w") as fh:
+        fh.write("OPEN")
+    code, data, _ = finish(start(repo, "--max-minutes", "0.03", env=env))
+    check("open PR on a reported row: no no-tasks, ends in timeout", code == 15 and data.get("slugs") == ["delta"], (code, data))
+    check("gh asked once per --pr-interval (default 120 s) over ~9 samples, only for the reported row", calls() == ["pr view %s --json state --jq .state" % url], calls())
+
+    with open(state_file, "w") as fh:
+        fh.write("MERGED")
+    code, data, _ = finish(start(repo, "--max-minutes", "0.5", "--pr-interval", "0", env=env))
+    ev = data.get("evidence", {}).get("delta", {})
+    check("merged: exit 16, event pr, url and state in the evidence", code == 16 and data.get("event") == "pr" and ev == {"url": url, "state": "MERGED"}, (code, data))
+    check("pr is in events.log", [e["event"] for e in log_events(repo)][-1:] == ["pr"])
+    code, data, _ = finish(start(repo, "--max-minutes", "0.02", "--pr-interval", "0", env=env))
+    check("restart: the same merged PR is not re-fired (timeout)", code == 15, (code, data))
+
+    write_pr_crew(repo, [("echo", "reported", url + "0")])
+    with open(state_file, "w") as fh:
+        fh.write("CLOSED")
+    code, data, _ = finish(start(repo, "--max-minutes", "0.5", "--pr-interval", "0", env=env))
+    check("closed: exit 16 with state CLOSED", code == 16 and data.get("evidence", {}).get("echo", {}).get("state") == "CLOSED", (code, data))
+
+    write_pr_crew(repo, [("fox", "reported", url + "1")])
+    with open(state_file, "w") as fh:
+        fh.write("FAIL")
+    code, data, _ = finish(start(repo, "--max-minutes", "0.02", "--pr-interval", "0", env=env))
+    check("gh fails (no login, offline): skipped silently, timeout", code == 15, (code, data))
+    missing = dict(os.environ, FC_WATCH_GH=json.dumps([os.path.join(repo, "no-such-gh-exe")]))
+    code, data, _ = finish(start(repo, "--max-minutes", "0.02", "--pr-interval", "0", env=missing))
+    check("no gh at all: skipped silently, timeout", code == 15, (code, data))
+
+    write_pr_crew(repo, [("fox", "reported", "#12"), ("gulf", "landed", url)])
+    code, data, _ = finish(start(repo, env=env))
+    check("a PR cell without a URL and a landed row are not watched: no-tasks (14)", code == 14, (code, data))
 
 
 def case_two_events():
@@ -439,6 +519,7 @@ def main():
         case_gone()
         case_pid_record()
         case_report_refire()
+        case_pr()
         case_two_events()
         case_lock()
         case_create_lock()

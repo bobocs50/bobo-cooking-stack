@@ -2,11 +2,11 @@
 
 `scripts/fc_watch.py` watches the open tasks without a model call. It runs as a background command and exits only when a task needs you. A background command that exits re-invokes your session, so its exit is your wake-up. While it sleeps, you spend no tokens.
 
-Exit codes: `0` `--once` or `--guard` finished. `2` bad arguments. `3` refused, another watcher holds the lock. `4` no `.firstclaude/crew.md` or no Tasks table. `5` superseded by `--takeover`. `10` report. `11` stalled. `12` gone. `13` never-started. `14` no-tasks. `15` timeout.
+Exit codes: `0` `--once` or `--guard` finished. `2` bad arguments. `3` refused, another watcher holds the lock. `4` no `.firstclaude/crew.md` or no Tasks table. `5` superseded by `--takeover`. `10` report. `11` stalled. `12` gone. `13` never-started. `14` no-tasks. `15` timeout. `16` pr.
 
 ## Start it
 
-1. Start it after every dispatch, and again after every wake-up while any task is `sent` or `working`. Use the Bash tool with `run_in_background: true` and this command, with absolute paths:
+1. Start it after every dispatch, and again after every wake-up while any task is `sent` or `working`, or a `reported` row has a pull request URL in its PR cell. Use the Bash tool with `run_in_background: true` and this command, with absolute paths:
 
    ```
    python "<this skill's folder>/scripts/fc_watch.py" --repo "<repo root>"
@@ -14,12 +14,14 @@ Exit codes: `0` `--once` or `--guard` finished. `2` bad arguments. `3` refused, 
 
 2. Start one watcher per repo. A second start prints `{"event": "locked", "pid": ...}` and exits `3`. That means a watcher is already running; do nothing.
 3. Do not wrap it in a loop, do not add `&`, do not poll its output. End your turn. The exit brings you back.
-4. Defaults: a sample every 30 seconds (`--interval`), `stalled` after 15 quiet minutes (`--stall`), `never-started` after 5 (`--start-grace`), `timeout` after 120 (`--max-minutes`). Change them only when the user asks.
-5. To look without waiting: `python ".../fc_watch.py" --repo "<repo root>" --once`. It prints the current sample of every open task (HEAD, branch tip, dirty files, newest file time, report file, pid, minutes quiet, the running watcher's pid) and writes nothing.
+4. Defaults: a sample every 30 seconds (`--interval`), `stalled` after 15 quiet minutes (`--stall`), `never-started` after 5 (`--start-grace`), `timeout` after 120 (`--max-minutes`), a pull request checked at most every 120 seconds (`--pr-interval`). Change them only when the user asks.
+5. To look without waiting: `python ".../fc_watch.py" --repo "<repo root>" --once`. It prints the current sample of every open task (HEAD, branch tip, dirty files, newest file time, report file, pid, minutes quiet, the running watcher's pid), the reported rows with a pull request URL under `prs`, and writes nothing. It does not call `gh`.
 
 ## What it samples
 
 For every task in state `sent` or `working`: the worktree's HEAD, the tip of the task branch, a digest of `git status --porcelain`, the newest file time in the worktree (it skips `.git`, `node_modules`, virtual environments, build folders), whether `.firstclaude/reports/<slug>.md` exists, and whether the pid in `.firstclaude/pids/<slug>.json` is alive, if that file exists. A pid whose start time differs from the recorded `pid_token` belongs to another process and counts as dead. The row's State cell counts as a signal too: setting `sent` to `working` resets the quiet clock.
+
+For every row in state `reported` whose PR cell holds a URL: `gh pr view <url> --json state`, at most once every `--pr-interval` seconds. Without `gh`, without a login or on any error that row is skipped for the sample, silently; the watcher never fails on it.
 
 A task without a worktree (a read-only scout) has nothing to go quiet on. It can fire `report`, `gone` and `never-started`, never `stalled`.
 
@@ -35,10 +37,11 @@ A wake-up says that something happened, not what is true now. Read the worktree 
 | `stalled` | A `working` task changed nothing for `--stall` minutes. | `minutes_quiet`, `repeat`, `head`, `dirty_files` | Read the worktree. `repeat` 1: send one nudge with `SendMessage` ("Any blocker on <slug>? Reply with a question or your report."). `repeat` 2 or more: do not nudge again. Tell the user to look at that terminal; a permission prompt waiting for a click is the usual cause. |
 | `gone` | The recorded pid is dead, there is no report file, and `fc_launch.py stop` did not end it (no `stop_requested` in the record). | `pid`, `minutes_quiet`, `ended`, `exit_code` (both null: the wrapper itself was killed, for example its terminal was closed) | Read the worktree; commits and uncommitted files are still there. Offer the user a relaunch in the same worktree with the same brief (see `launch.md`), or taking the task back, or dropping it. Never create a second worktree for the task. |
 | `never-started` | A `sent` task changed nothing for `--start-grace` minutes. | `minutes_quiet`, `repeat` | `repeat` 1: check `ListAgents`, then resend the dispatch line once. `repeat` 2: do not resend. Tell the user that terminal has not picked the task up. |
-| `no-tasks` | No task is `sent` or `working`. | none | Do not restart the watcher. Go on to landing or report to the user. |
+| `pr` | The pull request of a `reported` row was merged or closed. | `url`, `state` (`MERGED` or `CLOSED`) | `MERGED`: follow [landing.md](landing.md) step 8, "After landing". `CLOSED`: tell the user it was closed without a merge and ask what happens to the task. Each URL fires once per state. |
+| `no-tasks` | No task is `sent` or `working`, and no `reported` row has a pull request URL. | none | Do not restart the watcher. Go on to landing or report to the user. |
 | `timeout` | `--max-minutes` passed with nothing to report. | `minutes_watched` | Restart the watcher. Say nothing to the user. |
 
-A report fires again only when a new commit lands on the task branch or the report file is rewritten, so a task sent back for a fix can report again.
+A report fires again only when a new commit lands on the task branch or the report file is rewritten, so a task sent back for a fix can report again. A report file counts once it has been unchanged for 2 seconds, so a file still being written does not fire twice.
 
 `stalled` and `never-started` fire once per quiet stretch and then again only after another full limit without change, with `repeat` one higher. Any change in the task resets the count.
 
@@ -54,9 +57,11 @@ A message from a crewmate also wakes you while the watcher is still running. Han
 
 All under `.firstclaude/` in the repo:
 
-- `events.log`: every event as one JSON line with its time, appended. Never truncated by the watcher.
+- `events.log`: every event as one JSON line, appended, with `time` in local time as `YYYY-MM-DD HH:MM:SS`. Never truncated by the watcher.
 - `watch-state.json`: the last sample per task, when it last changed, and what was already reported. Because of it a restarted watcher does not fire the same commit, report file or dead pid twice, and quiet minutes keep counting across restarts. Do not edit it. Deleting it is safe: the next watcher reports commits that are ahead of the branch point once more.
 - `watch.lock`: the running watcher's pid. Removed on exit. A lock whose pid is dead, or that was not touched for five sample intervals (at least 2 minutes), is stale and the next watcher replaces it. The lock is created whole in one step. If two watchers start at the same moment over a stale lock, both can run for up to one interval; the one that lost the lock then exits `5` and fires nothing.
+
+The watcher reads the Tasks table of `crew.md` (the table under the heading `# Tasks`) by its header, case ignored: `Task` (the slug), `Kind`, `Crewmate`, `Worktree`, `Branch`, `State` and `PR`. A column it does not know, such as `Time`, is ignored; the order of the columns does not matter.
 
 ## When your own session ends
 
