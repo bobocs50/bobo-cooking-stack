@@ -350,6 +350,29 @@ def test_wrapper(tmp):
     wrappers[-1].wait(timeout=30)
 
 
+def test_slug_paths(tmp):
+    print("\n[slug] status, stop and relaunch check --slug as spawn does: nothing outside pids/")
+    state = os.path.join(tmp, "slugs", "st", ".firstclaude")
+    os.makedirs(os.path.join(state, "pids"))
+    outside = os.path.join(tmp, "slugs", "st", "evil.json")
+    sleeper = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    try:
+        text = json.dumps({"slug": "evil", "pid": sleeper.pid, "worktree": tmp, "brief": outside})
+        with open(outside, "w", encoding="utf-8") as fh:
+            fh.write(text)
+        for bad in ("../../evil", "../evil", "t\n", "a/b", ""):
+            for action, call in (("status", lambda b=bad: fc.status(state, b)), ("stop", lambda b=bad: fc.stop(state, b)), ("relaunch", lambda b=bad: fc.relaunch(state, b)),
+                                 ("stop --clear-pointer", lambda b=bad: fc.stop(state, b, clear=True))):
+                refused("%s with slug %r: exit 2" % (action, bad), fc.EXIT_BAD_INPUT, call)
+        for action in ("status", "stop", "relaunch"):
+            done = subprocess.run([sys.executable, SCRIPT, action, "--state", state, "--slug", "../../evil"], capture_output=True, text=True)
+            check("cli %s --slug ../../evil: exit 2, one JSON line" % action, done.returncode == 2 and json.loads(done.stdout)["exit"] == 2, done.stdout.strip())
+        check("the file outside pids/ was neither changed nor its pid killed", open(outside, encoding="utf-8").read() == text and sleeper.poll() is None)
+    finally:
+        sleeper.kill()
+        sleeper.wait()
+
+
 def wait_file(path, seconds=15):
     end = time.time() + seconds
     while time.time() < end:
@@ -374,6 +397,7 @@ def main():
         test_records(tmp)
         test_refusals(tmp)
         test_wrapper(tmp)
+        test_slug_paths(tmp)
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 

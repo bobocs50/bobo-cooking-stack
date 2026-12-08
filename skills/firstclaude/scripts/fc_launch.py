@@ -77,7 +77,7 @@ EXIT_CONFLICT = 7
 EXIT_POINTER = 8
 EXIT_CAP = 9
 
-SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # bypassPermissions and dontAsk are never passed. auto is allowed because it is only
 # ever the user's explicit choice for a launch, never the default.
 ALLOWED_PERMISSION_MODES = ("manual", "plan", "acceptEdits", "auto")
@@ -117,8 +117,16 @@ def now():
 # ---------------------------------------------------------------- pid record
 
 
+def check_slug(slug):
+    """Refuse a slug that is not one plain name: no path part, no line break (exit 2)."""
+    if not isinstance(slug, str) or not SLUG_RE.fullmatch(slug):
+        raise LaunchError(EXIT_BAD_INPUT, "bad slug %r: letters, digits, . _ - only" % slug)
+    return slug
+
+
 def record_path(state_dir, slug):
-    return os.path.join(state_dir, "pids", slug + ".json")
+    """The pid record of a slug; every path into pids/ is built here, after the slug check."""
+    return os.path.join(state_dir, "pids", check_slug(slug) + ".json")
 
 
 def read_record(state_dir, slug):
@@ -366,6 +374,8 @@ def alive_launched(state_dir, slug, every_project):
             if not file_name.endswith(".json"):
                 continue
             other = file_name[:-5]
+            if not SLUG_RE.fullmatch(other):
+                continue
             if other == slug and fill.same_path(folder, state_dir):
                 continue
             record = read_record(folder, other)
@@ -459,7 +469,7 @@ def refuse(message):
 
 def validate_name(name):
     """A session name is a slug: letters, digits, . _ -, never starting with a dash."""
-    if not isinstance(name, str) or not SLUG_RE.match(name):
+    if not isinstance(name, str) or not SLUG_RE.fullmatch(name):
         refuse("bad session name %r: letters, digits, . _ - only, not starting with -" % (name,))
 
 
@@ -649,8 +659,7 @@ def spawn(
 ):
     platform = platform or sys.platform
     env = os.environ if env is None else env
-    if not SLUG_RE.match(slug or ""):
-        raise LaunchError(EXIT_BAD_INPUT, "bad slug %r: letters, digits, . _ - only" % slug)
+    check_slug(slug)
     state_dir = os.path.abspath(state_dir)
     worktree = os.path.abspath(worktree)
     brief = os.path.abspath(brief)
@@ -990,8 +999,12 @@ def main(argv=None):
     if getattr(args, "repo", None):
         args.state = os.path.join(os.path.abspath(args.repo), ".firstclaude")
     if args.action == "_run":
+        if not SLUG_RE.fullmatch(args.slug):
+            print("fc_launch: bad slug %r; nothing started" % args.slug)
+            return EXIT_BAD_INPUT
         return run_wrapper(args.state, args.slug)
     try:
+        check_slug(args.slug)
         if args.action == "spawn":
             result = spawn(
                 args.state,
