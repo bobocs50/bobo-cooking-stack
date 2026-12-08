@@ -24,8 +24,8 @@ You talk to one Claude Code session, the first mate. It hands tasks to other ter
 
 | Step | What happens |
 |---|---|
-| 1. Choose the crew | Always first. It lists every reachable terminal and asks which ones: click them, or paste names or session IDs, 3 crewmates means 3 entries. A pasted ID is matched by asking each terminal for its name and ID; no match is asked once more, never guessed. It also asks whether it may open terminals itself |
-| 2. Hello round | Every crewmate gets a hello and must answer before any work is sent. One that stays silent is reported to you |
+| 1. Choose the crew | Always first. It lists every reachable terminal and asks which ones: click them, or paste names or session IDs, 3 crewmates means 3 entries. A pasted ID is matched by asking each terminal for its name and ID; no match is asked once more, never guessed. It also asks whether it may open terminals itself, and how many |
+| 2. Hello round | Every terminal you have open that joins gets a hello and must answer before any work is sent. One that stays silent is reported to you. A terminal the first mate opens joins later, when it starts on its task |
 | 3. Landing mode | First start only: `local-only`, `direct-PR`, either with `+yolo` (it merges itself once its own check passed) |
 | 4. Take the order | Your request is split into independent tasks. A `ship` task changes code and ends in a commit on its own branch and worktree. A `scout` task reads only and ends in a report file. A task with an open decision is not sent |
 | 5. Brief and dispatch | The brief is a file: your ask in your words, steps, out of scope, "done when" and the command that proves it. An open terminal gets it by message; a terminal the first mate opens starts with it |

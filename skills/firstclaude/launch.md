@@ -23,7 +23,7 @@ In step 1 the user chooses, per crew or per crewmate:
 - **Opened by the user.** A terminal the user already has open. You reach it with `SendMessage` and never start or stop it. This file does not apply to it.
 - **Launched by you.** A new visible terminal that you open with `spawn`. You may stop and relaunch it.
 
-Ask once: "Shall I open the crewmate terminals myself, or do you want to use terminals you have open?" Both can be mixed in one crew. Write the answer into the Opened column of the Crew table in `crew.md` (`user` or `launched`) so a restart knows which rows you may stop. Never run `stop` on a terminal the user opened; it has no pid record, and the script refuses.
+Ask once: "Shall I open the crewmate terminals myself, or do you want to use terminals you have open?" Both can be mixed in one crew. Ask also how many you may open; that cap is the line `Launch up to <N>` under the Crew table ([SKILL.md](SKILL.md) step 1.5). A launched crewmate's row gets `launched` in the Opened column of the Crew table in `crew.md` when its "started" arrives (`user` for one the user opened), so a restart knows which rows you may stop. Never run `stop` on a terminal the user opened; it has no pid record, and the script refuses.
 
 ## Start a crewmate
 
@@ -74,7 +74,7 @@ Relaunch only after the user chose it (the `gone` row of [watch.md](watch.md)); 
 3. The default is a fresh conversation. `--continue` adds `claude --continue`, which resumes the most recent conversation in that directory. Use it only when the old session ended by accident, not when it was confused. `--continue` together with a first prompt is **unverified** on this version.
 4. One task, one worktree. `relaunch` takes the worktree from the record. `spawn` with the same slug and a different worktree is refused with exit 7. Never create a second worktree to get around a stuck session.
 5. Uncommitted work in the worktree is kept. It belongs to the task, and the new session is told to continue from it.
-6. Keep the row's state; add the time. Three relaunches of one task without progress: stop, and take the question to the user.
+6. Set the row back to `working` and add the History line "relaunched", so the watcher sees the task again (it watches only `sent` and `working`). Three relaunches of one task without progress: stop, and take the question to the user.
 
 ## State added to `.firstclaude/`
 

@@ -9,7 +9,7 @@ A full picture of the crew right now, read from `.firstclaude/`, the worktrees a
 
 ## Needs a crew
 
-Read `.firstclaude/crew.md`. If it is missing or its crew table is empty, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
+Read `.firstclaude/crew.md`. If it is missing, or its crew table is empty and its `Launch up to` line is missing or `0`, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
 
 ## Plain `/bearings`
 
@@ -17,7 +17,7 @@ Build and show the board exactly as [ahoy.md](../firstclaude/ahoy.md) step 2 say
 
 ## `/bearings include PRs`
 
-Also list open pull requests of this repo that belong to the crew: `gh pr list --state open --search "head:fc/" --json number,title,url,headRefName,isDraft`. Use the branch prefix from `.firstclaude/config.md` when it is not `fc/`. For each one, `gh pr checks <url>` as in step 2.4. A pull request with no row in `crew.md` goes under Waiting, marked "not in crew.md". Without `gh` or without a login, say so in one line and show the board without it.
+Also list open pull requests of this repo that belong to the crew: `gh pr list --state open --json number,title,url,headRefName,isDraft`, keeping only those whose `headRefName` starts with the branch prefix from `.firstclaude/config.md` (`fc/` by default). For each one, `gh pr checks <url>` as in step 2.4. A pull request with no row in `crew.md` goes under Waiting, marked "not in crew.md". Without `gh` or without a login, say so in one line and show the board without it.
 
 ## `/bearings file`
 

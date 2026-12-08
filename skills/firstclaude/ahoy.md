@@ -10,7 +10,7 @@ A real user message is one the user typed. A crewmate's message, a background co
 
 1. Check that `ListAgents` and `SendMessage` are available, as SKILL.md says before its step 1. If not, say so and stop.
 2. If `.firstclaude/away.md` exists, the user is back. Do step 3 (recap) with the time in that file as the starting point, then step 4, then delete `away.md`.
-3. If `.firstclaude/crew.md` does not exist, or its Crew table is empty: say in one line that there is no crew yet and continue with step 1 of SKILL.md (choose the crew). No board, no recap.
+3. If `.firstclaude/crew.md` does not exist, or its Crew table is empty and its `Launch up to` line is missing or `0`: say in one line that there is no crew yet and continue with step 1 of SKILL.md (choose the crew). No board, no recap.
 4. If you can see the whole session and it holds no earlier real user message, do step 2 (board), then step 4.
 5. If the session was compacted, you cannot know whether an earlier message existed. Do not guess: do step 2 (board), say in one line that the earlier part of the session is no longer visible, then step 4. The board is right in both cases because it is read from disk.
 6. Otherwise do step 3 (recap), then step 4. Do not show the board on a later ahoy unless the user asks for it ("board", "status", "where are we").
@@ -22,7 +22,7 @@ The board is a full picture of now, never a list of changes since some earlier b
 1. Read `.firstclaude/crew.md`, `.firstclaude/config.md` and `.firstclaude/decisions.md`. A missing file is an empty one.
 2. Call `ListAgents`, then judge each crewmate by how it was opened (the Opened column), as in step 8.4 of SKILL.md:
    - Opened is `user`: not listed means gone. Set its open tasks to `orphaned`.
-   - Opened is `launched`: run `python <skill>/scripts/fc_launch.py status --slug <slug>` for each of its open tasks. Only `gone` sets the task to `orphaned`. `alive` leaves it as it is, listed or not. `unknown` leaves it as it is and is shown on the board as "state unknown".
+   - Opened is `launched`: run `python <skill>/scripts/fc_launch.py status --slug <slug>` for each of its open tasks. Only `gone` sets the task to `orphaned`. `alive` leaves it as it is, listed or not. `unknown` leaves it as it is and is shown on the board as "state unknown"; if `.firstclaude/pids/<slug>.json` holds an `error` and no `pid`, the launch failed: show "launch failed: <error>" instead.
 3. For each task that is not `landed` or `dropped` and has a worktree: `git -C <worktree> log --oneline -5` and `git -C <worktree> status --short`.
 4. For each task with a URL in its PR cell: `gh pr view <url> --json state,mergedAt,mergeStateStatus,url` and `gh pr checks <url>`. Exit 0: every reported check passed. Exit 8: still running. Anything else: a check failed or there are none; read the output. A pull request is "ready to merge" on the board only by the rule in [landing.md](landing.md) step 6.2. If `state` is `MERGED` and the row is not `landed` yet, say so on the board; landing.md step 8 is done after the board, not during it.
 5. Read the last 50 lines of `.firstclaude/events.log` if it exists (`tail -n 50`). It holds watcher events only, and it shows what happened, not what is true now. Points 2 to 4 do.
@@ -55,7 +55,7 @@ Crew: <name> (idle), <name> (busy), <name> (not reachable)
    1. What is visible in this session after that message.
    2. The History section of `crew.md`: what was sent, proven, landed, merged, failed, stopped, relaunched, and what the first mate decided itself.
    3. `decisions.md`: what was put to the user, answered, held or closed.
-   4. `events.log`, for watcher events only (`report`, `stalled`, `gone`, `never-started`). It never says that something landed or was decided.
+   4. `events.log`, for watcher events only (`report`, `stalled`, `gone`, `never-started`, `pr`). Its times carry seconds (`YYYY-MM-DD HH:MM:SS`). A `pr` line says that GitHub showed a pull request merged or closed; it never says that a task landed or that anything was decided.
 3. Do not call `ListAgents`, `git` or `gh` for the recap. It reports what happened, up to the last thing recorded, and does not guess beyond it.
 4. The starting point in the files. You cannot see the clock time of a user message, so do not compare times with it. Use instead:
    - after away mode: the time written in `away.md`;

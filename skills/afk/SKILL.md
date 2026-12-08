@@ -9,13 +9,13 @@ The user leaves the first mate alone for a while. Work that needs no one goes on
 
 ## Needs a crew
 
-Read `.firstclaude/crew.md`. If it is missing or its crew table is empty, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
+Read `.firstclaude/crew.md`. If it is missing, or its crew table is empty and its `Launch up to` line is missing or `0`, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
 
 ## What to do
 
 1. The message is the go. Ask nothing back.
 2. Enter away mode as [ahoy.md](../firstclaude/ahoy.md) step 6 says: write `.firstclaude/away.md` with the time and the user's words unchanged, then tell the user in one message what keeps running and that decisions wait for them. A second `/afk` while away replaces the words and keeps the first time.
-3. If a task is `sent` or `working` and no watcher runs, start it as [watch.md](../firstclaude/watch.md) "Start it" says. Without it nothing wakes you while the user is gone.
+3. If a task is `sent` or `working`, or a `reported` row has a URL in its PR cell, and no watcher runs, start it as [watch.md](../firstclaude/watch.md) "Start it" says. A watcher runs when `python <skill>/scripts/fc_watch.py --repo <repo root> --once` prints a `watcher_pid` that is not null. Without it nothing wakes you while the user is gone.
 4. While away, supervise as [SKILL.md](../firstclaude/SKILL.md) step 6 says, with the holds of [ahoy.md](../firstclaude/ahoy.md) step 6.3 to 6.5.
 
 ## Coming back

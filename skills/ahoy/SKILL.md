@@ -9,7 +9,7 @@ The user is back at the first mate and wants to know what happened and what wait
 
 ## Needs a crew
 
-Read `.firstclaude/crew.md`. If it is missing or its crew table is empty, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
+Read `.firstclaude/crew.md`. If it is missing, or its crew table is empty and its `Launch up to` line is missing or `0`, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
 
 ## What to do
 

@@ -40,7 +40,7 @@ Most important `not yet` here: the note inbox. Without it the user can reach the
 
 | firstmate capability | source | firstclaude | how |
 |---|---|---|---|
-| The first mate starts its own workers; the user opens nothing | `bin/fm-spawn.sh` | this round | `launch.md`, `scripts/fc_launch.py`; narrower: the user chooses it per crew, and the worktree and brief are made first (`SKILL.md` steps 3 and 4) |
+| The first mate starts its own workers; the user opens nothing | `bin/fm-spawn.sh` | this round | `launch.md`, `scripts/fc_launch.py`; narrower: the user chooses it per crew and caps it (`Launch up to <N>`, `SKILL.md` step 1.5), and the worktree and brief are made first (`SKILL.md` steps 3 and 4). A launch with a real `claude` session is untested; the scripts are tested with a stand-in process |
 | Each worker runs somewhere the user can watch and type into | `README.md` | same | Crewmates are ordinary Claude Code terminals |
 | Interrupt a running worker | `docs/agent-control.md` | not possible | No listed tool reaches into a running turn: a message waits until the turn ends, and `fc_launch.py stop` ends the whole session (`launch.md` Limits) |
 | Stop a worker and start a replacement in the same worktree with the brief and a progress note | `bin/fm-control.sh` | this round | `launch.md` "Stop" and "Relaunch"; the replacement is told to read `git log` and `git status`, there is no note written by the first mate |
@@ -204,7 +204,7 @@ Ordered by how much a daily user would notice. Items of this round are left out.
 6. Scout promotion. Sketch: one short rule in `SKILL.md` step 2; no script.
 7. Memory: preferences and learnings, and `/stow` with tiers and decay. Sketch: two files under `.firstclaude/` read at start; today `/stow` only moves chat-only facts into the existing files.
 8. Secondmates. Sketch: a peer session that runs firstclaude in its own repo and reports to the parent by SendMessage; remote hosts cannot be reached with ListAgents and SendMessage.
-9. Other forges, parked review lanes, a wake when a pull request is merged or turns red, acknowledged wakes, contribution follow-up. Sketch: more checks in the watch script, each a `gh`, `glab` or `tea` call.
+9. Other forges, parked review lanes, a wake when a pull request turns red, acknowledged wakes, contribution follow-up. Sketch: more checks in the watch script, each a `gh`, `glab` or `tea` call.
 10. Relay, mail, voice, quota arrays, self-update. Sketch: each is a separate poller or instruction file; none is started.
 11. Calm mode, the clickable board and page capture. Cannot be built with the listed tools.
 12. Other terminal backends and other agent harnesses. Not applicable: they are the part of firstmate that firstclaude replaces.
