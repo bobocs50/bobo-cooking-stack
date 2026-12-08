@@ -168,6 +168,29 @@ def main():
         check("a BOM crew.md whose cell holds U+2028 keeps the row whole: one working task",
               code == 0 and len(sep_rows) == 1 and "working" in json.dumps(sep_rows[0]), ascii(sep_rows))
 
+        look = os.path.join(work, "look")
+        os.makedirs(os.path.join(look, ".git"))
+        write(os.path.join(look, ".firstclaude", "crew.md"),
+              crew_md([("look-task", "ship", "one", "working", stamp(5), "")], []).replace("First mate: mate [aa11]\n", "") + "First mate: mate-9\n")
+        write(os.path.join(look, ".firstclaude", "decisions.md"), decisions_md([("D7", stamp(5), "look-task", "Pick a \\| b or\u2028c?", "open")]))
+        write(os.path.join(look, ".firstclaude", "away.md"), "")
+        subprocess.run([sys.executable, PROJECTS, "add", "--path", look, "--name", "look"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=home)
+        code, out, err = run("--first-mate", "mate-9", "--json")
+        data = json.loads(out)
+        check("a First mate look-alike under History does not make mate-9 the project's first mate",
+              code == 0 and "look" not in [p["name"] for p in data["projects"] if p["status"] == "ok"], out[:300])
+        code, out, err = run()
+        table_lines = [line for line in out.split("\n") if line.startswith("|")]
+        d7 = [line for line in table_lines if "| D7 |" in line]
+        check("the board's table keeps 9 separators on every row; an escaped pipe and a U+2028 stay inside their cell",
+              all(line.count("|") == 9 for line in table_lines) and "\u2028" not in out and len(d7) == 1 and "| open |" in d7[0] and "Pick a / b or c?" in d7[0], ascii(d7))
+        write(os.path.join(look, ".firstclaude", "crew.md"),
+              crew_md([("look-task", "ship", "one", "`landed`", stamp(5), "")], []))
+        code, out, err = run("--json")
+        data = json.loads(out)
+        check("a State cell in backticks counts as that state: `landed` is not an open task",
+              code == 0 and not [r for r in data["rows"] if r.get("item") == "look-task"], out[:300])
+
         write(os.path.join(config, "firstclaude", "projects.md"), b"\xff\xfe not a registry", raw=True)
         code, out, err = run()
         check("a registry that cannot be read: exit 4, a reason, no traceback", code == 4 and "cannot read" in out and "Traceback" not in err, "exit %d %s %s" % (code, out, err))

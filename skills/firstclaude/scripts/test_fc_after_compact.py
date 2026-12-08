@@ -207,6 +207,34 @@ def main():
         out = proc.stdout.decode("utf-8", "replace")
         check("BOM: a crew.md opening with a BOM still gives the reminder with its first mate",
               proc.returncode == 0 and "mate-1" in out, ascii(out[:160]))
+
+        # round 3: the Crewmate cell, the First mate head, a backtick in a path, the session name
+        r3 = os.path.join(root, "r3")
+        os.makedirs(r3)
+        home3, repo3, worktree3, brief3 = setup(r3)
+        crew3 = os.path.join(repo3, ".firstclaude", "crew.md")
+        write(crew3, (CREW % "working").replace("| fix-date | ship | crew-a |", "| fix-date | ship | crew-b |"))
+        code, out, _ = run(home3, event())
+        check("a task reassigned to another crewmate: nothing, never the other crewmate's brief", code == 0 and out == "", out)
+        write(crew3, (CREW % "working").replace("| fix-date | ship | crew-a |", "| fix-date | ship | `crew-a` |"))
+        code, out, _ = run(home3, event())
+        check("a Crewmate cell in backticks still names this crewmate", code == 0 and "fix-date" in out, out)
+        write(crew3, (CREW % "working").replace("First mate: mate-1 [abc123]\n", "") + "\nFirst mate: mate-9\n")
+        code, out, _ = run(home3, event())
+        check("a First mate look-alike under History is never named as the first mate", code == 0 and "fix-date" in out and "mate-9" not in out, out)
+        write(crew3, CREW % "working")
+        write(os.path.join(home3, ".claude", "firstclaude", "crew", "crew-b.json"), json.dumps(
+            {"repo": repo3, "slug": "fix-date", "brief": brief3, "worktree": worktree3, "first_mate": "mate-1", "time": "2026-12-08 10:05"}))
+        code, out, _ = run(home3, event(session_title="crew-b"))
+        check("the name from sessions/*.json wins over session_title, as in the status line and the guard",
+              code == 0 and "crewmate crew-a of" in out, out)
+        tick = os.path.join(r3, "wt`x")
+        os.makedirs(tick)
+        pointer = json.loads(open(os.path.join(home3, ".claude", "firstclaude", "crew", "crew-a.json"), encoding="utf-8").read())
+        pointer["worktree"] = tick
+        write(os.path.join(home3, ".claude", "firstclaude", "crew", "crew-a.json"), json.dumps(pointer))
+        code, out, _ = run(home3, event())
+        check("a backtick in the worktree path: the git command sits in a longer code span", code == 0 and ('``git -C "%s" status --short``' % tick) in out, out)
     finally:
         shutil.rmtree(root, ignore_errors=True)
 

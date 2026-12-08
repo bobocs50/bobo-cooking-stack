@@ -45,9 +45,11 @@ import re
 import sys
 import time
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fc_digest  # noqa: E402
+
 WATCHED_STATES = ("sent", "working")
 PR_STATE = "reported"
-FIRST_MATE = re.compile(r"^First mate:\s*([A-Za-z0-9._-]{1,80})(?:\s|$)", re.IGNORECASE)
 
 
 def read_json(path):
@@ -97,17 +99,13 @@ def read_crew(crew_path):
     """
     with open(crew_path, "r", encoding="utf-8-sig") as fh:
         lines = fh.read().split("\n")
-    first_mate = None
+    first_mate = fc_digest.first_mate_of(lines)
     in_tasks = False
     done = False
     header = None
     rows = []
     for line in lines:
         stripped = line.strip()
-        if first_mate is None:
-            found = FIRST_MATE.match(stripped)
-            if found:
-                first_mate = found.group(1)
         if done:
             continue
         if stripped.startswith("#"):

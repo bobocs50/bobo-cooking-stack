@@ -257,6 +257,34 @@ def main():
         check("#27: an unreadable crew.md is named as unreadable, never as a project without a crew",
               code == 0 and "without a crew yet: beta" not in out and "beta" in out and "cannot read" in out.lower(), ascii(out[-300:]))
 
+        # round 3: the session name, the First mate head, cells with a separator, backticks or an escaped pipe
+        def run_id(cfg, cwd, **extra):
+            data = dict({"hook_event_name": "SessionStart", "source": "startup", "cwd": cwd, "session_id": "sid-mate"}, **extra)
+            env = dict(plain_env, CLAUDE_CONFIG_DIR=cfg)
+            proc = subprocess.run([sys.executable, DIGEST], input=json.dumps(data, ensure_ascii=False).encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+            return proc.returncode, proc.stdout.decode("utf-8", "replace")
+
+        cfg4 = os.path.join(root, "cfg-r3")
+        write(os.path.join(cfg4, "sessions", "1.json"), json.dumps({"sessionId": "sid-mate", "name": "mate-1"}))
+        named = cp_repo("named", "Merge?")
+        code, out = run_id(cfg4, named, session_title="Fix the date parsing bug")
+        check("an automatic session_title does not hide the name in sessions/*.json: the digest", code == 0 and out.startswith("firstclaude digest"), ascii(out[:120]))
+        head = cp_repo("head", "Merge?")
+        head_crew = os.path.join(head, ".firstclaude", "crew.md")
+        write(head_crew, full_crew(first_mate="mate-1 [abc123]").replace("First mate: mate-1 [abc123]\n", "") + "\nFirst mate: mate-1\n")
+        code, out = run_id(cfg4, head)
+        check("a First mate look-alike under History makes no first mate: nothing", code == 0 and out == "", ascii(out[:120]))
+        cells = cp_repo("cells", "Merge?")
+        rows = [("fix-date", "ship", "crew-a", "-", "-", "`landed`", "2026-12-08 10:05", ""), ("env-reads", "scout", "crew-b", "-", "-", "working", "2026-12-08 10:06", "")]
+        write(os.path.join(cells, ".firstclaude", "crew.md"), full_crew(first_mate="mate-1 [abc123]", task_rows=rows))
+        write(os.path.join(cells, ".firstclaude", "decisions.md"),
+              "# Decisions\n\n| Id | Asked | Task | Question | State | Answer | Closed |\n|---|---|---|---|---|---|---|\n"
+              "| D1 | 2026-12-08 10:00 | fix-date | Use a \\| b or\u2028c? | open | - | - |\n")
+        code, out = run_id(cfg4, cells)
+        check("a State cell in backticks counts as that state: `landed` is not open", code == 0 and "- fix-date" not in out and "- env-reads" in out, ascii(out[:400]))
+        check("an escaped pipe stays in its cell and a U+2028 prints as a space: the decision is one whole line",
+              "- D1 (open): Use a | b or c?" in out and "\u2028" not in out, ascii(out[-300:]))
+
         for stdin, label in (("", "empty stdin"), ("{oops", "damaged stdin"), ("[1, 2]", "stdin not an object")):
             code, out, err = run(config, home, stdin)
             check(label + ": nothing, exit 0", code == 0 and out == "" and "Traceback" not in err, out + err)

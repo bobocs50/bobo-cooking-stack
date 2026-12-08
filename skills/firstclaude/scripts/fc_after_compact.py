@@ -5,15 +5,17 @@ Run by Claude Code's SessionStart hook with the matcher "compact". Reads the
 hook's JSON on stdin. Finds this session's name, looks for the first mate's
 pointer file ~/.claude/firstclaude/crew/<name>.json, checks that the brief
 still exists and that the task's row in <repo>/.firstclaude/crew.md is still
-sent or working, and prints a short reminder. The first mate's name comes from
-the "First mate:" line of crew.md at that moment, never from the pointer, so a
-restarted first mate under a new name is the one named. Claude Code adds a SessionStart
-hook's plain stdout to the session's context.
+sent or working and still names this session in its Crewmate cell, and prints a
+short reminder. The first mate's name comes from the "First mate:" line in the
+Crew part of crew.md at that moment, never from the pointer, so a restarted first
+mate under a new name is the one named. Claude Code adds a SessionStart hook's
+plain stdout to the session's context.
 
-The session's name comes from the hook input's "session_title" when it has a
-pointer file, else from ~/.claude/sessions/*.json: the file whose "sessionId"
-equals the input's "session_id", field "name". That folder is not documented
-by Claude Code; only those two fields are read.
+The session's name is tried in the order the status line and fc_watch_guard use:
+the "name" of the ~/.claude/sessions/*.json file whose "sessionId" equals the
+input's "session_id" (a folder Claude Code does not document), then the input's
+"session_name", then its "session_title"; the first one with a pointer file wins.
+Tables are read with fc_digest.py's reader (escaped pipes, backticks).
 
 No pointer, no match, a closed task, any error: prints nothing, exits 0. It
 never blocks a session. "~/.claude" above is CLAUDE_CONFIG_DIR when that is
@@ -22,15 +24,16 @@ terminal sits in one project gets the brief of the project its task is in, also
 when the first mate sits outside every repo. Python 3, standard library only.
 """
 
-import glob
 import json
 import os
 import re
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fc_digest  # noqa: E402
+
 OPEN_STATES = ("sent", "working")
 SAFE_NAME = re.compile(r"[A-Za-z0-9._-]{1,80}")
-FIRST_MATE = re.compile(r"^First mate:\s*([A-Za-z0-9._-]{1,80})(?:\s|$)", re.IGNORECASE)
 
 
 def config_dir():
@@ -52,57 +55,34 @@ def pointer_path(name):
     return os.path.join(config_dir(), "firstclaude", "crew", name + ".json")
 
 
-def name_from_sessions(session_id):
-    if not isinstance(session_id, str) or not session_id:
-        return None
-    folder = os.path.join(config_dir(), "sessions")
-    for path in glob.glob(os.path.join(folder, "*.json")):
-        data = read_json(path)
-        if data and data.get("sessionId") == session_id and isinstance(data.get("name"), str):
-            return data["name"]
-    return None
-
-
 def read_crew(repo, slug):
-    """(state, first mate) from <repo>/.firstclaude/crew.md: the slug's State cell and the
-    name on the "First mate:" line, read now, because a restarted first mate has a new name."""
-    try:
-        with open(os.path.join(repo, ".firstclaude", "crew.md"), "r", encoding="utf-8-sig") as fh:
-            lines = fh.read().split("\n")
-    except (OSError, UnicodeDecodeError):
+    """(row, first mate) from <repo>/.firstclaude/crew.md: the slug's row in the Tasks table
+    and the name on the "First mate:" line, read now, because a restarted first mate has a new name."""
+    text = fc_digest.read_text(os.path.join(repo, ".firstclaude", "crew.md"))
+    if text is None:
         return None, None
-    first_mate = None
-    for line in lines:
-        match = FIRST_MATE.match(line.strip())
-        if match:
-            first_mate = match.group(1)
-            break
-    return task_state(lines, slug), first_mate
+    lines = fc_digest.lines_of(text)
+    return task_row(lines, slug), fc_digest.first_mate_of(lines)
 
 
-def task_state(lines, slug):
-    """The State cell of the slug's row in the Tasks table, or None."""
-    in_tasks = False
-    header = None
-    for line in lines:
-        stripped = line.strip()
-        if stripped.startswith("#"):
-            if header is not None:
-                break
-            in_tasks = stripped.lstrip("#").strip().lower() == "tasks"
-            continue
-        if not in_tasks or not stripped.startswith("|"):
-            continue
-        cells = [c.strip() for c in stripped.strip("|").split("|")]
-        if header is None:
-            header = [c.lower() for c in cells]
-            continue
-        if all(set(c) <= set("-: ") for c in cells):
-            continue
-        row = dict(zip(header, cells))
+def task_row(lines, slug):
+    """The slug's row of the Tasks table (fc_digest.table), or None."""
+    for row in fc_digest.table(lines, "tasks"):
         if row.get("task") == slug:
-            return row.get("state", "").lower()
+            return row
     return None
+
+
+def code(text):
+    """text as a Markdown code span whose fence is longer than any backtick run inside it."""
+    longest = 0
+    run = 0
+    for char in text:
+        run = run + 1 if char == "`" else 0
+        longest = max(longest, run)
+    fence = "`" * (longest + 1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return fence + pad + text + pad + fence
 
 
 def reminder(event):
@@ -110,7 +90,7 @@ def reminder(event):
         return None
     pointer = None
     name = None
-    for candidate in (event.get("session_title"), name_from_sessions(event.get("session_id"))):
+    for candidate in fc_digest.name_candidates(event):
         path = pointer_path(candidate)
         if path and os.path.isfile(path):
             pointer = read_json(path)
@@ -124,9 +104,14 @@ def reminder(event):
         return None
     if not os.path.isfile(brief):
         return None
-    state, first_mate = read_crew(repo, slug)
+    row, first_mate = read_crew(repo, slug)
+    state = (row or {}).get("state", "").lower()
     if state not in OPEN_STATES:
         return None
+    if (row or {}).get("crewmate") != name:
+        return None
+    worktree = fc_digest.flat(worktree) if isinstance(worktree, str) else worktree
+    brief = fc_digest.flat(brief)
     where = worktree if isinstance(worktree, str) and worktree else repo
     boss = first_mate if isinstance(first_mate, str) and first_mate else "the first mate"
     return "\n".join(
@@ -134,8 +119,8 @@ def reminder(event):
             "firstclaude: this session was just compacted. You are crewmate %s of %s, working on task %s (state %s)."
             % (name, boss, slug, state),
             "Read this brief again from the top: %s" % brief,
-            'Check `git -C "%s" status --short` and `git -C "%s" log --oneline -5` before you '
-            "continue; start any other command with `cd \"%s\" &&`." % (where, where, where),
+            "Check %s and %s before you continue; start any other command with %s."
+            % (code('git -C "%s" status --short' % where), code('git -C "%s" log --oneline -5' % where), code('cd "%s" &&' % where)),
             "Questions and the final report go to %s with SendMessage." % boss,
         ]
     )

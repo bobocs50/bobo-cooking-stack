@@ -28,9 +28,16 @@ When this copy of the skill was installed by fc_install.py, the digest's first l
 ends with "Skill version <hash> of <date>."; a working copy has no version and says
 nothing.
 
-The session's name comes from the input's "session_title", else from
-<config dir>/sessions/*.json (sessionId == session_id, field "name"), an
-undocumented location. Python 3, standard library only.
+The session's name is the one the status line and fc_watch_guard use: the "name"
+of the <config dir>/sessions/*.json file whose "sessionId" equals the input's
+"session_id" (an undocumented location), else the input's "session_name", else its
+"session_title". An automatic title never hides the recorded name.
+
+The "First mate:" line counts only in the Crew part of crew.md: under "# Crew", or,
+without that heading, above the first heading or table (as fc_init.py writes it). A
+cell is split at unescaped pipes ("\\|" is a pipe inside it), loses the backticks
+around it, and prints a line separator (U+2028, a form feed, a carriage return) as a
+space. Python 3, standard library only.
 """
 
 import datetime
@@ -45,6 +52,8 @@ SOURCES = (None, "startup", "resume", "clear", "compact", "fork")
 FORK_LINE = "This session is a fork of another one: if that one is still open, only one of the two can be the first mate."
 FIRST_MATE = re.compile(r"^First mate:\s*([A-Za-z0-9._-]{1,80})(?:\s|$)", re.IGNORECASE)
 CLOSED = ("landed", "dropped")
+# Characters some viewers break a line at: printed as a space so a cell stays one line.
+SEPARATORS = "\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
 CONFIG_DEFAULTS = {"fresh-at": 60, "fresh-hard": 85}
 
 
@@ -70,22 +79,89 @@ def lines_of(text):
     return lines
 
 
-def session_name(event):
-    title = event.get("session_title")
-    if isinstance(title, str) and title.strip():
-        return title.strip()
-    session_id = event.get("session_id")
+def recorded_name(session_id):
+    """The name in <config dir>/sessions/*.json for this session id, or None."""
     if not isinstance(session_id, str) or not session_id:
         return None
     for path in sorted(glob.glob(os.path.join(config_dir(), "sessions", "*.json"))):
         try:
-            with open(path, encoding="utf-8") as handle:
+            with open(path, encoding="utf-8-sig") as handle:
                 record = json.load(handle)
         except (OSError, ValueError):
             continue
         if isinstance(record, dict) and record.get("sessionId") == session_id and isinstance(record.get("name"), str):
             return record["name"].strip() or None
     return None
+
+
+def name_candidates(event):
+    """The session's possible names, best first: the recorded name, session_name, session_title."""
+    found = []
+    for value in (recorded_name(event.get("session_id")), event.get("session_name"), event.get("session_title")):
+        if isinstance(value, str) and value.strip() and value.strip() not in found:
+            found.append(value.strip())
+    return found
+
+
+def session_name(event):
+    names = name_candidates(event)
+    return names[0] if names else None
+
+
+def flat(text):
+    """text on one line: every line separator becomes a space."""
+    out = []
+    for char in str(text):
+        out.append(" " if char in SEPARATORS or char == "\n" else char)
+    return "".join(out)
+
+
+def split_cells(line):
+    """The cells of a table row: split at pipes that are not escaped, "\\|" kept as a
+    pipe, each cell stripped of spaces and of the backticks around it, on one line."""
+    body = line.strip()
+    if body.startswith("|"):
+        body = body[1:]
+    if body.endswith("|") and not body.endswith("\\|"):
+        body = body[:-1]
+    cells = []
+    current = []
+    index = 0
+    while index < len(body):
+        char = body[index]
+        if char == "\\" and index + 1 < len(body) and body[index + 1] == "|":
+            current.append("|")
+            index += 2
+            continue
+        if char == "|":
+            cells.append("".join(current))
+            current = []
+        else:
+            current.append(char)
+        index += 1
+    cells.append("".join(current))
+    clean = []
+    for cell in cells:
+        clean.append(flat(cell).strip().strip("`").strip())
+    return clean
+
+
+def crew_part(lines):
+    """The lines of the Crew part: under a "# Crew" heading up to the next heading, or,
+    without one, the lines above the first heading or table (fc_init.py's rule)."""
+    heading = None
+    for index, line in enumerate(lines):
+        stripped = line.strip()
+        if stripped.startswith("#") and stripped.lstrip("#").strip().lower() == "crew":
+            heading = index
+            break
+    part = []
+    for line in lines[(heading + 1) if heading is not None else 0:]:
+        stripped = line.strip()
+        if stripped.startswith("#") or (heading is None and stripped.startswith("|")):
+            break
+        part.append(line)
+    return part
 
 
 def find_repo(start):
@@ -117,7 +193,7 @@ def table(lines, heading):
             continue
         if not inside or not stripped.startswith("|"):
             continue
-        cells = [c.strip() for c in stripped.strip("|").split("|")]
+        cells = split_cells(stripped)
         if header is None:
             header = [c.lower() for c in cells]
             continue
@@ -257,7 +333,8 @@ def digest(repo, me, lines, now, with_fills=True):
 
 
 def first_mate_of(lines):
-    for line in lines:
+    """The name on the "First mate:" line of the Crew part, or None."""
+    for line in crew_part(lines):
         match = FIRST_MATE.match(line.strip())
         if match:
             return match.group(1)
@@ -340,12 +417,7 @@ def message(event, now=None):
     if not text:
         return None
     lines = lines_of(text)
-    first_mate = None
-    for line in lines:
-        match = FIRST_MATE.match(line.strip())
-        if match:
-            first_mate = match.group(1)
-            break
+    first_mate = first_mate_of(lines)
     if not first_mate:
         return None
     me = session_name(event)

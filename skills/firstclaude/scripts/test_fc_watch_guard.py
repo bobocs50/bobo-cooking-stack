@@ -151,6 +151,10 @@ def main():
         nomate = os.path.join(tmp, "nomate")
         write(os.path.join(nomate, ".firstclaude", "crew.md"), crew_text([("alpha", "working", "")]).replace("First mate: mate [aa11]", ""))
         silent("crew.md without a First mate line: silent", run(config, event_for(nomate)))
+        lookalike = os.path.join(tmp, "lookalike")
+        write(os.path.join(lookalike, ".firstclaude", "crew.md"),
+              crew_text([("alpha", "working", "")]).replace("First mate: mate [aa11]", "") + "\nFirst mate: mate\n")
+        silent("a First mate look-alike under History blocks nobody", run(config, event_for(lookalike)))
         silent("stdin that is not JSON: silent", run(config, None, raw=b"not json at all"))
         silent("empty stdin: silent", run(config, None, raw=b""))
         silent("stdin that is a JSON list: silent", run(config, None, raw=b"[1, 2]"))
