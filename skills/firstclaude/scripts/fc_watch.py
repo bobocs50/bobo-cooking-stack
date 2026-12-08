@@ -26,8 +26,11 @@ The `pr` check runs `gh pr view <url> --json state` at most once every
 skips that row for the sample and never fails. The hidden option --gh-command, a
 JSON list, replaces the `gh` command; only the tests use it, to inject a fake.
 
-A report (a commit or a report file) made after a wait was declared with fc_wait.py
-ends the wait: the watcher removes the wait file.
+A wait a crewmate declared with fc_wait.py shows in three places: `--once` prints it
+in the task's sample under `wait`, events.log gets one `wait` line when the watcher
+first sees the declaration, and a `stalled` after a wait carries `wait_ended`. The
+watcher never exits for a wait. A report (a commit or a report file) made after the
+declaration ends the wait: the watcher removes the wait file.
 
 Files it writes under <repo>/.firstclaude/ (it never writes anywhere else):
   events.log        one JSON line per event, appended
@@ -823,6 +826,8 @@ def run_once(repo, fc_dir, lock_path):
             sample["minutes_quiet"] = minutes(now - st["last_change"])
         else:
             sample["minutes_quiet"] = 0.0
+        if sample["wait"]:
+            sample["wait"] = describe_wait(sample["wait"], now)
         tasks.append(sample)
     holder = lock_holder(lock_path)
     emit(
@@ -955,6 +960,19 @@ def run_watch(args, repo, fc_dir, lock_path):
                             resets.append(sample["slug"])
                         st = new_entry(now)
                         state[sample["slug"]] = st
+                    wait = sample["wait"]
+                    if wait and st.get("wait_declared") != wait["declared"]:
+                        # Not a wake-up: the declaration is only written down.
+                        append_event(
+                            fc_dir,
+                            {
+                                "event": "wait",
+                                "time": stamp(now),
+                                "slugs": [sample["slug"]],
+                                "evidence": describe_wait(wait, now),
+                                "watcher_pid": os.getpid(),
+                            },
+                        )
                     for name, evidence in evaluate(repo, sample, st, now, stall_s, grace_s, settle_s):
                         if name == "report" and report_ends_wait(repo, sample, evidence):
                             try:

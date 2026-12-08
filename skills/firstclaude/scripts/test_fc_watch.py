@@ -463,6 +463,36 @@ def case_wait_report():
     check("alpha stalls a stall limit after its report although 40 minutes were declared; beta does not", code == 11 and data.get("slugs") == ["alpha"], (code, data))
 
 
+def case_wait_seen():
+    print("")
+    print("[wait] the first mate sees a declared wait: --once, and one line in events.log")
+    stamp = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+    t0 = time.time()
+    repo = make_repo([("alpha", "ship", "working", True), ("beta", "ship", "working", True)])
+    code, data, _ = run(repo, "--once")
+    check("--once without a wait: wait is null, wait_broken false", [(t.get("wait"), t.get("wait_broken")) for t in data.get("tasks", [])] == [(None, False), (None, False)], data)
+    wait_cmd("declare", "--repo", repo, "--slug", "alpha", "--minutes", "300", "--reason", "full build", "--now", repr(t0))
+    with open(fc(repo, "waits", "beta.json"), "w") as fh:
+        fh.write("[]")
+    code, data, _ = run(repo, "--once")
+    tasks = dict((t.get("slug"), t) for t in data.get("tasks", []))
+    wait = tasks.get("alpha", {}).get("wait") or {}
+    check("--once shows alpha's wait: reason, end, capped, running, minutes left", code == 0 and wait.get("reason") == "full build" and wait.get("until") == stamp(t0 + 3600) and wait.get("capped") is True and wait.get("running") is True and 58 <= wait.get("minutes_left", 0) <= 60, (code, wait))
+    check("--once marks beta's broken wait file and shows no wait for it", tasks.get("beta", {}).get("wait") is None and tasks.get("beta", {}).get("wait_broken") is True, tasks.get("beta"))
+    check("--once still writes nothing", not os.path.exists(fc(repo, "events.log")) and not os.path.exists(fc(repo, "watch-state.json")))
+    code, data, _ = run(repo, "--max-minutes", "0.02", clock=t0 + 60)
+    check("the watcher does not exit for a wait (timeout)", code == 15, (code, data))
+    lines = [e for e in log_events(repo) if e["event"] == "wait"]
+    ev = (lines or [{}])[0].get("evidence", {})
+    check("events.log has one wait line for alpha with reason and end, none for the broken file", len(lines) == 1 and lines[0].get("slugs") == ["alpha"] and ev.get("reason") == "full build" and ev.get("until") == stamp(t0 + 3600) and ev.get("capped") is True, lines)
+    run(repo, "--max-minutes", "0.02", clock=t0 + 120)
+    check("a restarted watcher does not log the same declaration again", len([e for e in log_events(repo) if e["event"] == "wait"]) == 1, log_events(repo))
+    wait_cmd("declare", "--repo", repo, "--slug", "alpha", "--minutes", "10", "--reason", "second build", "--now", repr(t0 + 150))
+    run(repo, "--max-minutes", "0.02", clock=t0 + 180)
+    lines = [e for e in log_events(repo) if e["event"] == "wait"]
+    check("a new declaration is logged once more", len(lines) == 2 and lines[1].get("evidence", {}).get("reason") == "second build", lines)
+
+
 def case_wait_broken():
     print("")
     print("[wait] a broken wait file is ignored, never a crash")
@@ -903,6 +933,7 @@ def main():
         case_wait_cap()
         case_wait_script()
         case_wait_report()
+        case_wait_seen()
         case_wait_broken()
         case_old_report()
         case_never_started()
