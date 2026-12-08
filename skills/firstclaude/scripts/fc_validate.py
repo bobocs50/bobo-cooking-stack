@@ -11,7 +11,11 @@ and prints one JSON line: what ran, each exit code, and a verdict.
 
 What it checks first, without running anything:
   - the task's worktree has no changed or untracked file (else the branch tip is
-    not what the crewmate has in front of it): verdict "dirty"
+    not what the crewmate has in front of it): verdict "dirty". Python byte code
+    is left out of this: an untracked __pycache__ folder or *.pyc file, such as
+    running the proof in the worktree leaves behind, does not make it dirty and
+    is named under "ignored". Nothing else untracked is let through, also not a
+    new folder that so far holds only byte code, and never a tracked file.
   - the branch has at least one commit that is not on the base: else "no commits"
 
 Then it writes the files of the branch tip (git archive: committed files only, no
@@ -153,6 +157,30 @@ def safe_members(archive, target):
         yield member
 
 
+def is_byte_code(path):
+    """Is this untracked path Python byte code: a __pycache__ folder, something in one, or a *.pyc file?"""
+    path = path.strip().strip('"').replace("\\", "/")
+    parts = [part for part in path.split("/") if part]
+    return bool(parts) and ("__pycache__" in parts or (not path.endswith("/") and parts[-1].endswith(".pyc")))
+
+
+def worktree_changes(worktree):
+    """(files that make the worktree dirty, untracked byte code left out), or (None, None) when git failed."""
+    code, out, _ = fc_land.git(worktree, "status", "--porcelain")
+    if code != 0:
+        return None, None
+    files = []
+    ignored = []
+    for line in out.splitlines():
+        if len(line) <= 3:
+            continue
+        if line[:2] == "??" and is_byte_code(line[3:]):
+            ignored.append(line[3:])
+        else:
+            files.append(line[3:])
+    return files, ignored
+
+
 def clean_copy(repo, tip, target):
     """Write the committed files of tip into target. Raises LandError when git fails."""
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
@@ -164,7 +192,12 @@ def clean_copy(repo, tip, target):
     if out.returncode != 0:
         raise fc_land.LandError(EXIT_ERROR, "git archive failed: %s" % fc_land.last_line(out.stderr.decode("utf-8", "replace")))
     with tarfile.open(fileobj=io.BytesIO(out.stdout), mode="r:") as archive:
-        archive.extractall(target, members=list(safe_members(archive, target)))
+        members = list(safe_members(archive, target))
+        if hasattr(tarfile, "data_filter"):
+            # the same files; named so that Python does not warn about its changing default
+            archive.extractall(target, members=members, filter="data")
+        else:
+            archive.extractall(target, members=members)
 
 
 def remove_tree(path):
@@ -255,9 +288,11 @@ def validate(repo, slug, timeout=DEFAULT_TIMEOUT_S, keep=False):
 
     worktree = task["worktree"]
     if worktree is not None and os.path.isdir(worktree):
-        files = fc_land.changed_files(worktree)
+        files, ignored = worktree_changes(worktree)
         if files is None:
             raise fc_land.LandError(EXIT_NO_STATE, "git status failed in the worktree %s" % worktree)
+        if ignored:
+            record["ignored"] = ignored[:20]
         head = fc_land.rev(worktree, "HEAD")
         if files:
             record["verdict"] = "dirty"

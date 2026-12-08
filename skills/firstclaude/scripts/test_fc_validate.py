@@ -8,6 +8,7 @@ no remote, no Claude session, no terminal.
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -206,6 +207,37 @@ def main():
         proc = subprocess.run([sys.executable, SCRIPT, "--repo", repo, "--slug", "green"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         lines = proc.stdout.decode("utf-8").strip().splitlines()
         check("the script prints one JSON line and exits 0 for passed", proc.returncode == 0 and len(lines) == 1 and json.loads(lines[0])["verdict"] == "passed", str(proc.returncode))
+        check("nothing on stderr: no warning from the archive copy", proc.stderr == b"", proc.stderr.decode("utf-8", "replace")[:200])
+        proc = subprocess.run([sys.executable, "-W", "error", SCRIPT, "--repo", repo, "--slug", "green"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        check("with every Python warning turned into an error it still passes", proc.returncode == 0 and proc.stderr == b"", proc.stderr.decode("utf-8", "replace")[-200:])
+
+        print("-- byte code left by running the proof in the worktree")
+        write(os.path.join(work["green"], "__pycache__", "check.cpython-313.pyc"), "byte code")
+        write(os.path.join(work["green"], "stray.pyc"), "byte code")
+        before = tree_state(work["green"])
+        rec, code = fv.validate(repo, "green")
+        check("an untracked __pycache__ folder and a *.pyc file: not dirty, the checks run and pass", code == 0 and rec["verdict"] == "passed", "%s %s" % (rec["verdict"], rec.get("why")))
+        check("the JSON line names them as ignored", sorted(rec.get("ignored", [])) == ["__pycache__/", "stray.pyc"], str(rec.get("ignored")))
+        check("they are still there, untouched, and not in the copy that was checked", tree_state(work["green"]) == before and "__pycache__" not in rec["commands"][0]["output_tail"] and "stray.pyc" not in rec["commands"][0]["output_tail"], rec["commands"][0]["output_tail"])
+        write(os.path.join(work["green"], "notes.txt"), "not committed\n")
+        rec, code = fv.validate(repo, "green")
+        check("any other untracked file beside them still refuses: dirty, exit 3, only it is listed", code == 3 and rec["verdict"] == "dirty" and rec["files"] == ["notes.txt"] and len(rec.get("ignored", [])) == 2, str(rec))
+        os.remove(os.path.join(work["green"], "notes.txt"))
+        write(os.path.join(work["green"], "newpkg", "__pycache__", "m.cpython-313.pyc"), "byte code")
+        rec, code = fv.validate(repo, "green")
+        check("a new untracked folder is dirty even when it so far holds only byte code", code == 3 and rec["files"] == ["newpkg/"], str(rec.get("files")))
+        shutil.rmtree(os.path.join(work["green"], "newpkg"))
+        write(os.path.join(work["green"], "check.pyc.txt"), "x")
+        rec, code = fv.validate(repo, "green")
+        check("a name that only looks like byte code is dirty", code == 3 and rec["files"] == ["check.pyc.txt"], str(rec.get("files")))
+        os.remove(os.path.join(work["green"], "check.pyc.txt"))
+        commit(work["green"], "tracked.pyc", "one", "a tracked pyc")
+        write(os.path.join(work["green"], "tracked.pyc"), "two")
+        rec, code = fv.validate(repo, "green")
+        check("a changed tracked *.pyc is dirty: only untracked byte code is let through", code == 3 and rec["files"] == ["tracked.pyc"], str(rec.get("files")))
+        g(work["green"], "checkout", "-q", "--", "tracked.pyc")
+        check("the rule itself", [fv.is_byte_code(p) for p in ("__pycache__/", "a/b/__pycache__/", "a/__pycache__/x.pyc", "x.pyc", '"sp ace/__pycache__/"', "pyc", "a.pyc/", "__pycache__x/", "a.py")] == [True, True, True, True, True, False, False, False, False])
+
         proc = subprocess.run([sys.executable, SCRIPT, "--repo", repo, "--slug", "red"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         check("and exits 1 for failed", proc.returncode == 1 and json.loads(proc.stdout.decode("utf-8"))["verdict"] == "failed")
         proc = subprocess.run([sys.executable, SCRIPT, "--help"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
