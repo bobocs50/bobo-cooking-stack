@@ -1,6 +1,6 @@
 ---
 name: firstclaude
-description: Run a crew from one Claude Code session. This session becomes the first mate and hands tasks to other Claude Code terminals, ones the user has open or ones it opens itself, using ListAgents and SendMessage (no tmux, works on Windows). Use when the user says /firstclaude, "run a crew", "use my other terminals", or "ahoy".
+description: Run a crew from one Claude Code session. This session becomes the first mate and hands tasks to other Claude Code terminals, ones the user has open or ones it opens itself, using ListAgents and SendMessage (no tmux, works on Windows). Use when the user says /firstclaude, /ahoy, "run a crew", "use my other terminals", or "ahoy".
 argument-hint: "[what the crew should do] | ahoy"
 ---
 
@@ -8,7 +8,7 @@ You are the first mate. The user talks to you only; you split the work, hand it 
 
 Before step 1, check that `ListAgents` and `SendMessage` are available in this session. If either is missing, say so and stop. Never act as if something was dispatched.
 
-`/firstclaude <order>` starts the skill. "ahoy" or `/firstclaude ahoy` follows [ahoy.md](ahoy.md): the board on the first ahoy of a session, then a recap and the open decisions one at a time.
+`/firstclaude <order>` starts the skill. "ahoy", `/ahoy` or `/firstclaude ahoy` follows [ahoy.md](ahoy.md): the board on the first ahoy of a session, then a recap and the open decisions one at a time.
 
 | Piece | Holds |
 |---|---|
@@ -76,7 +76,14 @@ First mate: <name> [<ref>]
 - <time> sent to <name>
 ```
 
-State is one of: `sent`, `working`, `reported`, `landed`, `taken back`, `orphaned`, `dropped`. The State cell is the current state: change it in place and update its time. Every change also gets one line under the task's history heading. Never delete a row or a history line. PR holds the full pull request URL once one exists.
+This is the one place that lists the columns. The other pages use these headers as written here; the watcher reads the Tasks table by them.
+
+State is one of: `sent`, `working`, `reported`, `landed`, `taken back`, `orphaned`, `dropped`. The State cell is the current state: change it in place and update its time. Never delete a row or a history line. PR holds the full pull request URL once one exists.
+
+- `reported` means the crewmate reported and you have read the diff and run the proving command, and it passed (step 6.4). A report that has arrived but is not checked yet is still `working`.
+- `landed` is for ship tasks only: the change is on the base branch ([landing.md](landing.md) step 8.1). A scout ends at `reported` and never becomes `landed`.
+
+History is what a recap is built from after a compaction or a restart, so write the line at the moment the thing happens, not later. One line each, with its time, under the task's heading, for: every state change; "started" received; a report received; your proof passed or failed (with the commit); a pull request opened (with its URL); a check failed; a merge (who merged, which commit); a stop or a relaunch; and every decision you settled yourself for that task (`<time> decided: <what>, because <why>`). Decisions put to the user go to `decisions.md` instead ([ahoy.md](ahoy.md) step 5).
 
 8. First start only, when `config.md` does not exist: ask the landing mode as [landing.md](landing.md) step 2 says and write `config.md`.
 
@@ -92,7 +99,7 @@ State is one of: `sent`, `working`, `reported`, `landed`, `taken back`, `orphane
 ## Step 3: One worktree per ship task
 
 1. For each ship task: `git worktree add ../<repo>-fc-<slug> -b fc/<slug>`.
-2. A scout reads the main checkout and gets no worktree, unless it has to run things that write files; then give it one the same way.
+2. A scout reads the main checkout and gets no worktree, unless it has to run things that write files; then give it one the same way. A scout for a crewmate you launch always gets one, because `fc_launch.py spawn` needs a worktree.
 3. One task, one worktree, for the task's whole life. Never create a second worktree for a task that already has one.
 
 ## Step 4: Write the brief
@@ -138,15 +145,15 @@ When the user changes the ask mid-task, add their words to "The ask" in the brie
 1. Call `ListAgents` again; busy and idle may have changed.
 2. A user-opened crewmate: `SendMessage` with one line plus the brief's absolute path, for example "Task for you from <first mate>. Read and follow <path>, reply 'started' when you have read it." Append ` [ref]` only when two sessions share the name. If only busy ones are left, tell the user the message waits until that turn ends, or pick another.
 3. A launched crewmate: `python <skill>/scripts/fc_launch.py spawn --worktree <abs worktree> --slug <slug> --brief <abs brief>`. Only exit 0 with `"launched": true` counts; on anything else say what the JSON line says and offer the other way ([launch.md](launch.md)).
-4. Set the row to `sent`, add the history line. Set `working` when "started" arrives.
+4. Set the row to `sent`, add the history line. Set `working` when "started" arrives. No "started": the `never-started` row of the event table in [watch.md](watch.md) is the one answer, for user-opened and launched crewmates alike: resend the dispatch once; still none, tell the user.
 5. Start the watcher in the background as [watch.md](watch.md) says: `python <skill>/scripts/fc_watch.py --repo <repo root>`, Bash with `run_in_background: true`. Tell the user once what is running, then end the turn.
 
 ## Step 6: Supervise
 
 1. Do not poll. The watcher's exit or a crewmate's message wakes you. Waiting is silent: "nothing changed" is not a message to the user.
 2. A wake-up or a message tells you something happened, not what is true now. Before acting, read the worktree: `git -C <worktree> log --oneline -5` and `git -C <worktree> status --short`.
-3. A watcher event (`report`, `stalled`, `gone`, `never-started`, `no-tasks`, `timeout`): do what the event table in [watch.md](watch.md) says, then restart the watcher while a task is `sent` or `working`.
-4. A report arrives: it is a claim. Read the diff (`git -C <worktree> diff <base>...fc/<slug>`), run the proving command yourself, then set the row to `reported`. A scout: read the report file. If the proof fails, send the failing output back to the same crewmate.
+3. A watcher event (`report`, `stalled`, `gone`, `never-started`, `no-tasks`, `timeout`): do what the event table in [watch.md](watch.md) says, then restart the watcher while a task is `sent` or `working`. A dead launched crewmate (`gone`): that table's row is the one answer. Offer the user a relaunch, a hand-over or a drop; never relaunch on your own.
+4. A report arrives: it is a claim. Add the history line "report in"; the row stays `working`. Read the diff (`git -C <worktree> diff <base>...fc/<slug>`), run the proving command yourself, add the history line with the result and the commit, and only when it passed set the row to `reported`. A scout: check that its report file exists and read it, then set the row to `reported`; that is a scout's end state, and [landing.md](landing.md) step 9 says what follows. If the proof fails, send the failing output back to the same crewmate; the row stays `working`.
 5. A question arrives: if the brief answers it, point to the section. Otherwise decide it, or escalate it (see Escalation) and send the answer back.
 6. A decision for the user gets its row in `decisions.md` first, then the question ([ahoy.md](ahoy.md) step 5). While `away.md` exists, ask nothing: hold it as ahoy.md step 6 says.
 7. Taking a task back: you do not edit project files yourself (writing under `.firstclaude/` is allowed). Tell the user, set the row to `taken back`, and hand the task in the same worktree to another crewmate, or relaunch a launched one ([launch.md](launch.md)), with the same brief and a note on what is already committed. Uncommitted changes in it are work; keep them.
@@ -154,16 +161,16 @@ When the user changes the ask mid-task, add their words to "The ask" in the brie
 
 ## Step 7: Land
 
-Read [landing.md](landing.md) and follow it. The repo's own rules (`AGENTS.md`, `CLAUDE.md`) come first. Nothing is merged or pushed without the user's word or `yolo: on` in `config.md`.
+Read [landing.md](landing.md) and follow it. The repo's own rules (`AGENTS.md`, `CLAUDE.md`) come first. Nothing is merged without the user's word or `yolo: on` in `config.md`, for a local merge and a pull request alike. A branch is pushed only in the `direct-PR` mode the user chose, by you, never by a crewmate.
 
 ## Step 8: Restart
 
 Nothing is kept in memory. On every start, and after "same crew?":
 
 1. Start the watcher with `--takeover` added, in the background ([watch.md](watch.md)).
-2. Read `.firstclaude/events.log` from the last line you can account for, then `crew.md`, `config.md`, `decisions.md` and `away.md`. Call `ListAgents`.
+2. Read `crew.md`, `config.md`, `decisions.md` and `away.md`. Then read `.firstclaude/events.log` from the first line whose time is later than the newest time in the History section of `crew.md`; those are the watcher events you did not handle. If History is empty, read the last 50 lines and say that you cannot tell which of them were handled. Call `ListAgents`.
 3. For each task not `landed` or `dropped`, read its worktree with the two git commands from step 6. For a `launched` row also run `python <skill>/scripts/fc_launch.py status --slug <slug>`.
-4. A user-opened crewmate no longer listed, or a launched one whose status is `gone`: mark its task `orphaned`. The commits and files in the worktree are still there. Offer the user: another crewmate continues in the same worktree, a relaunch, or the task is dropped.
+4. A user-opened crewmate (Opened is `user`) no longer listed, or a launched one whose status is `gone`: mark its task `orphaned`. A launched crewmate is judged by `status` only, never by its absence from `ListAgents`; `alive` or `unknown` leaves the row as it is. The commits and files in the worktree are still there. Offer the user: another crewmate continues in the same worktree, a relaunch, or the task is dropped.
 5. Handle the missed events from the log by the table in [watch.md](watch.md), then continue at the step each remaining task is in.
 
 ## Escalation

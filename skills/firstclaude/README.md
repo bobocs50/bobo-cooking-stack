@@ -77,7 +77,7 @@ Everything lives in `.firstclaude/` in your repo root, so a restarted first mate
 
 ## Compared with firstmate
 
-firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 115 rows, 52 are done here (30 as before, 22 built in this round), 54 are not built yet, 4 cannot be built with these tools and 5 do not apply without tmux.
+firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 115 rows, 53 are done here (31 as before, 22 built in this round), 50 are not built yet, 7 cannot be built with these tools and 5 do not apply without tmux.
 
 ## Limits
 
