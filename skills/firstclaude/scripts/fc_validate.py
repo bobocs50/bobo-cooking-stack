@@ -39,6 +39,14 @@ it does not have. The lines come from config.md in the main checkout, which only
 the first mate and the user write; a branch cannot change what is run, only what
 the commands look at.
 
+A batch file is the exception Windows makes: a program ending in .bat or .cmd,
+also one found through PATHEXT (npm is npm.cmd), is started through cmd.exe,
+which acts on & | < > ^ % ! " ( ) , ; = and spaces in its words. Such a program
+runs only when every argument holds nothing but letters, digits, a backslash
+and . _ - / : @ + ~, and its path the same plus spaces, with brackets only in a path that has a
+space (Python quotes it then). Anything else is "error", "needs a shell", and the
+program is not started.
+
 `ship-command` (one row) names the repo's own push pipeline. This script never
 runs it, because it pushes; it prints it under "ship_command" so the first mate
 sees that landing goes through it (../validate.md).
@@ -59,6 +67,7 @@ It never pushes, merges, commits or deletes anything outside its own temp folder
 import argparse
 import io
 import os
+import re
 import shlex
 import shutil
 import signal
@@ -87,6 +96,9 @@ TAIL_CHARS = 2000
 # A word that only a shell would act on. Run without a shell it would reach the
 # program as a plain argument and the line would mean something else.
 SHELL_WORDS = ("|", "||", "&", "&&", ";", ">", ">>", "<", "<<", "2>", "2>&1", "&>")
+BATCH_EXTENSIONS = (".bat", ".cmd")
+PLAIN_WORD = re.compile(r"[A-Za-z0-9._/\\:@+~-]+\Z")
+PLAIN_PATH = re.compile(r"[A-Za-z0-9._/\\:@+~ ()-]+\Z")
 
 
 # ---------------------------------------------------------------- config
@@ -136,6 +148,18 @@ def split_command(line):
         if word in SHELL_WORDS:
             return None, "needs a shell: %r is not run as shell syntax here" % word
     return argv, None
+
+
+def cmd_problem(program, argv):
+    """Why a batch file with these words would mean something else through cmd.exe, or None."""
+    if os.path.splitext(program)[1].lower() not in BATCH_EXTENSIONS:
+        return None
+    if not PLAIN_PATH.match(program) or (("(" in program or ")" in program) and " " not in program):
+        return "needs a shell: %s is a batch file, which cmd.exe runs, and its path holds a character cmd.exe acts on" % program
+    for word in argv[1:]:
+        if not PLAIN_WORD.match(word):
+            return "needs a shell: %s is a batch file, which cmd.exe runs, and cmd.exe would act on the word %r" % (program, word)
+    return None
 
 
 # ---------------------------------------------------------------- clean copy
@@ -241,6 +265,10 @@ def run_command(argv, cwd, timeout):
     program = shutil.which(argv[0])
     if program is None:
         record["error"] = "not found: %s" % argv[0]
+        return record
+    problem = cmd_problem(program, argv)
+    if problem:
+        record["error"] = problem
         return record
     kwargs = {}
     if os.name == "nt":

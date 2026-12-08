@@ -31,7 +31,7 @@ After your own proof passed and before the row is set to `reported`:
 | 1 | `failed` | Not `reported`. Send the command and its output lines to the same crewmate; the row stays `working`. After the fix, prove and validate again |
 | 3 | `dirty` or `no commits` | Not `reported`. Ask the crewmate to commit or remove what `files` lists, or to say why nothing is committed |
 | 5 | `nothing to run` | No `validate` row exists. Say so in your report to the user in these words; never "validated", never "checks passed". Your own proof from step 6.4 is then all there is |
-| 6 | `error` | A command could not start. That is a fault in `config.md`, not in the task: fix the row or ask the user, then run it again |
+| 6 | `error` | A command could not start. That is a fault in `config.md`, not in the task: fix the row or ask the user, then run it again. A batch file (`.bat`, `.cmd`, also `npm` found as `npm.cmd`) runs through cmd.exe, so it is started only with plain words: letters, digits and `. _ - / \ : @ + ~`; any other character in its words is `needs a shell` |
 | 2, 4 | an `error` line | Bad slug, a scout row, or a missing file or row; read the line |
 
 A red validation is never waved through by you. Only the user can say that a failing check does not count, and their words go into the History line.

@@ -190,6 +190,25 @@ def main():
         check("a line with a pipe: verdict error, exit 6, nothing ran", code == 6 and rec["verdict"] == "error" and rec["commands"] == [] and "needs a shell" in rec["why"], str(rec.get("why")))
         check("no temp folder was left by the refused runs", temp_leftovers() == before_temp, str(temp_leftovers()))
 
+        print("-- a batch file never goes through cmd.exe with words cmd.exe would act on")
+        bat = os.path.join(tmp, "bin", "v.bat").replace("\\", "/")
+        os.makedirs(os.path.dirname(bat), exist_ok=True)
+        with open(bat, "wb") as fh:
+            fh.write(b"@echo branch copy v.bat, failing\r\n@exit /b 1\r\n")
+        set_config(repo, validate=[bat + " x&echo INJECTED"])
+        rec, code = fv.validate(repo, "green")
+        check("a .bat with & inside a word: verdict error, exit 6, nothing of it ran", code == 6 and rec["verdict"] == "error" and "cmd.exe" in rec.get("why", "") and rec["commands"][0]["exit"] is None and rec["commands"][0]["output_tail"] == "", str(rec.get("why")) + " " + json.dumps(rec["commands"])[:300])
+        for word in ("a&b", "a|b", "a<b", "a>b", "a^b", "%PATH%", "a!b", 'a"b', "(a)", "a b", "a,b", "a;b", "a=b"):
+            check("a batch argument %r is refused" % word, fv.cmd_problem("C:/tools/v.cmd", ["v.cmd", word]) is not None)
+        check("a batch argument of plain characters is let through", fv.cmd_problem("C:/tools/v.cmd", ["v.cmd", "run", "lint", "--fix", "a/b.c:d@e+f~g\\h_i"]) is None)
+        check("a quoted batch path with spaces and brackets is let through", fv.cmd_problem("C:/Program Files (x86)/nodejs/npm.cmd", ["npm", "run", "lint"]) is None)
+        check("a batch path with a bracket but no space is refused", fv.cmd_problem("C:/a(b)/v.bat", ["v.bat"]) is not None)
+        check("upper-case .CMD and .BAT count too, a .exe is never checked", fv.cmd_problem("C:/x/V.CMD", ["V", "a&b"]) is not None and fv.cmd_problem("C:/x/V.BAT", ["V", "a&b"]) is not None and fv.cmd_problem("C:/x/p.exe", ["p", "a&b"]) is None)
+        if os.name == "nt":
+            set_config(repo, validate=[bat + " plain"])
+            rec, code = fv.validate(repo, "green")
+            check("the same .bat with plain words runs, and its exit 1 is a failure", code == 1 and rec["verdict"] == "failed" and rec["commands"][0]["exit"] == 1, str(rec.get("why")))
+
         print("-- a command that hangs")
         set_config(repo, validate=[PY + " check.py", PY + " second.py"])
         started = time.time()
