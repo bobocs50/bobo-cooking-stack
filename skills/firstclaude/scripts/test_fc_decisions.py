@@ -71,6 +71,17 @@ def main():
             code, data, out, _ = run("fc_decisions.py", "add", "--repo", repo, *args)
             check("add with %s: exit 2, nothing written" % label, code == 2 and text() == before, out)
 
+        print("-- a line break in a cell, and --time on every command")
+        before = text()
+        for args, label in ((("add", "--question", "Ship it?\nyes"), "a line break in the question"), (("add", "--question", "Ship it?\ryes"), "a carriage return in the question"),
+                            (("add", "--question", "q", "--task", "a\nb"), "a line break in the task"), (("add", "--question", "Ship it? yes"), "a line separator in the question"),
+                            (("state", "--id", "D1", "--to", "open", "--answer", "later\n(2026-12-09)"), "a line break in the answer")):
+            code, data, out, _ = run("fc_decisions.py", args[0], "--repo", repo, *args[1:])
+            check("%s: exit 2, nothing written" % label, code == 2 and "line break" in data.get("error", "") and text() == before, out)
+        for args in (("list",), ("away", "off"), ("away", "show"), ("state", "--id", "D1", "--to", "open", "--answer", "x")):
+            code, data, out, _ = run("fc_decisions.py", *(args + ("--repo", repo, "--time", "garbage")))
+            check("%s --time garbage: exit 2" % " ".join(args[:2]), code == 2 and text() == before, out)
+
         print("-- list, and what the digest and the board read")
         code, data, out, _ = run("fc_decisions.py", "list", "--repo", repo)
         check("list: the open and the held one", code == 0 and [d["id"] for d in data["decisions"]] == ["D1", "D2"] and data["open"] == 1 and data["held"] == 1, out)

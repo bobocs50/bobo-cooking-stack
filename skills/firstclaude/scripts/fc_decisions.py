@@ -39,7 +39,8 @@ replaced in one step.
 
 Exit codes:
   0  done
-  2  bad input: a | or a line break in a cell, a bad id, state or time, no --answer
+  2  bad input: a | or a line break in a cell, a bad id or state, a --time that
+     is not YYYY-MM-DD HH:MM on any command, no --answer
   3  refused: a move the list above does not allow, an id that is not there, the
      same question already open or held
   4  decisions.md is missing, cannot be read or written, or has no Decisions
@@ -70,6 +71,7 @@ COLUMNS = ("id", "asked", "task", "question", "state", "answer", "closed")
 STATES = ("open", "held", "answered", "declined", "moot")
 CLOSED = ("answered", "declined", "moot")
 ID_RE = re.compile(r"^D([1-9][0-9]{0,5})$")
+LINE_BREAKS = ("\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", "\u2028", "\u2029")
 TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
 
 
@@ -85,7 +87,10 @@ def path_of(repo):
 
 
 def cell(label, value):
-    value = " ".join(str(value or "").split())
+    value = str(value or "")
+    if any(mark in value for mark in LINE_BREAKS):
+        raise DecisionError(EXIT_BAD_INPUT, "%s holds a line break; a table cell is one line: %r" % (label, value))
+    value = " ".join(value.split())
     if "|" in value:
         raise DecisionError(EXIT_BAD_INPUT, "%s cannot hold a |, which would end the table cell" % label)
     return value
@@ -329,6 +334,8 @@ def main(argv=None):
         part.add_argument("--time", help="YYYY-MM-DD HH:MM (default: now)")
     args = parser.parse_args(argv)
     try:
+        if args.time is not None:
+            now_or(args.time)
         if args.command == "add":
             emit(add(args.repo, args.question, args.task, args.state, args.options, args.recommendation, args.evidence, args.time))
         elif args.command == "state":
