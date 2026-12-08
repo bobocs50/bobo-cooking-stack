@@ -85,6 +85,9 @@ SKIP_DIRS = {
 NO_WORKTREE = {"", "-", "none", "n/a"}
 # A wait file whose "declared" time lies further ahead of the clock than this is broken.
 WAIT_FUTURE_S = 300.0
+# The longest a declared wait holds off `stalled`, in minutes, unless config.md has
+# a `wait-cap` row. A longer wait is cut to it.
+WAIT_CAP_MIN = 60.0
 
 
 # ---------------------------------------------------------------- crew.md
@@ -258,10 +261,33 @@ def wait_path(fc_dir, slug):
     return os.path.join(fc_dir, "waits", slug + ".json")
 
 
+def wait_cap_minutes(fc_dir):
+    """The `wait-cap` row of .firstclaude/config.md in minutes, or the default."""
+    try:
+        with open(os.path.join(fc_dir, "config.md"), "r", encoding="utf-8") as fh:
+            lines = fh.read().splitlines()
+    except (OSError, UnicodeDecodeError):
+        return WAIT_CAP_MIN
+    for line in lines:
+        if not line.strip().startswith("|"):
+            continue
+        cells = split_row(line)
+        if len(cells) < 2 or cells[0].lower() != "wait-cap":
+            continue
+        try:
+            value = float(cells[1])
+        except ValueError:
+            return WAIT_CAP_MIN
+        return value if math.isfinite(value) and value > 0 else WAIT_CAP_MIN
+    return WAIT_CAP_MIN
+
+
 def read_wait(fc_dir, slug, now):
     """Return (wait, broken) for the task's declared wait, as fc_wait.py writes it.
 
-    wait is {"reason", "declared", "until"} with both times in epoch seconds, or None.
+    wait is {"reason", "declared", "until", "capped"} with both times in epoch seconds,
+    or None. "until" is never later than "declared" plus the cap (wait_cap_minutes);
+    "capped" says that the file asked for more.
     No file: (None, False). A file that is not such a record (not JSON, a time that is
     no finite number, "until" not after "declared", "declared" in the future) is
     ignored: (None, True). It never raises.
@@ -284,7 +310,9 @@ def read_wait(fc_dir, slug, now):
     reason = data.get("reason")
     if not isinstance(reason, str):
         reason = ""
-    return {"reason": reason, "declared": float(declared), "until": float(until)}, False
+    declared, until = float(declared), float(until)
+    limit = declared + wait_cap_minutes(fc_dir) * 60.0
+    return {"reason": reason, "declared": declared, "until": min(until, limit), "capped": until > limit}, False
 
 
 def row_since(row):

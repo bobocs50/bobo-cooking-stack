@@ -311,6 +311,52 @@ def case_wait():
     check("report for alpha and gone for beta fire inside their waits", code == 10 and data.get("slugs") == ["alpha"] and other == ["gone"], (code, data))
 
 
+def write_config(repo, *rows):
+    lines = ["# Config", "", "| Key | Value |", "|---|---|", "| mode | local-only |"]
+    lines += ["| %s | %s |" % row for row in rows]
+    with open(fc(repo, "config.md"), "w", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+
+def case_wait_cap():
+    print("")
+    print("[wait] a wait longer than the cap is cut to the cap (60 minutes, or wait-cap in config.md)")
+    stamp = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
+    t0 = time.time()
+    repo = make_repo([("alpha", "ship", "working", True)])
+    run(repo, "--max-minutes", "0.02", clock=t0)
+    write_wait(repo, "alpha", t0, t0 + 300 * 60)
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "20", clock=t0 + 50 * 60)
+    check("no config.md: inside the first 60 minutes and up to a stall limit after them, no stalled", code == 15, (code, data))
+    code, data, _ = run(repo, "--interval", "300", clock=t0 + 75 * 60)
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("a 300 minute wait ended at 60: stalled at minute 75, wait_ended is minute 60", code == 11 and ev.get("wait_ended") == stamp(t0 + 60 * 60), (code, data))
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    write_config(repo, ("wait-cap", "10"))
+    run(repo, "--max-minutes", "0.02", clock=t0)
+    write_wait(repo, "alpha", t0, t0 + 300 * 60)
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "5", clock=t0 + 16 * 60)
+    check("wait-cap 10: 16 to 21 quiet minutes, 6 to 11 after the cut end: no stalled", code == 15, (code, data))
+    code, data, _ = run(repo, "--interval", "300", clock=t0 + 25 * 60)
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("wait-cap 10: stalled at minute 25, wait_ended is minute 10", code == 11 and ev.get("wait_ended") == stamp(t0 + 10 * 60), (code, data))
+
+    sys.path.insert(0, HERE)
+    import fc_watch
+
+    wait, _ = fc_watch.read_wait(fc(repo), "alpha", t0)
+    check("the wait reads as capped, with the cut end", wait and wait["capped"] is True and wait["until"] == t0 + 600, wait)
+    write_wait(repo, "alpha", t0, t0 + 300)
+    wait, _ = fc_watch.read_wait(fc(repo), "alpha", t0)
+    check("a wait under the cap is left as declared", wait and wait["capped"] is False and wait["until"] == t0 + 300, wait)
+    for value in ("soon", "0", "-5", "nan", ""):
+        write_config(repo, ("wait-cap", value))
+        check("wait-cap %r in config.md: the default 60 applies" % value, fc_watch.wait_cap_minutes(fc(repo)) == 60.0)
+    write_config(repo, ("Wait-Cap", "`90`"))
+    check("the key is read case ignored, backticks stripped", fc_watch.wait_cap_minutes(fc(repo)) == 90.0)
+
+
 def case_wait_broken():
     print("")
     print("[wait] a broken wait file is ignored, never a crash")
@@ -343,7 +389,7 @@ def case_wait_broken():
         check("ignored and marked broken: " + label, fc_watch.read_wait(fc_dir, "alpha", t0) == (None, True))
     write_wait(repo, "alpha", t0, t0 + 600)
     wait, broken = fc_watch.read_wait(fc_dir, "alpha", t0)
-    check("a good file reads as reason, declared and until", broken is False and wait == {"reason": "full test run", "declared": t0, "until": t0 + 600}, wait)
+    check("a good file reads as reason, declared and until", broken is False and wait == {"reason": "full test run", "declared": t0, "until": t0 + 600, "capped": False}, wait)
     check("no file: no wait, not broken", fc_watch.read_wait(fc_dir, "nobody", t0) == (None, False))
 
 
@@ -748,6 +794,7 @@ def main():
         case_report_file()
         case_stalled()
         case_wait()
+        case_wait_cap()
         case_wait_broken()
         case_old_report()
         case_never_started()
