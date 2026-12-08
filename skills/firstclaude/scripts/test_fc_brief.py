@@ -203,6 +203,14 @@ def main():
         code, data = run("append", "--repo", repo, "--slug", "dates", "--heading", "Fix", "--text", "x", "--time", T1 + "\n")
         check("a --time ending in a line break: exit 2, the brief unchanged", code == 2 and read(brief_file(repo, "dates")) == before, data)
 
+        # --- review 2, #17: a --text with a line break, or a character Python reads as one
+        before = read(brief_file(crlf, "c"))
+        for value, what in (("first\nsecond", "a line break"), ("first second", "U+2028"), ("first\x0csecond", "a form feed"), ("first\x85second", "U+0085")):
+            code, data = run("append", "--repo", crlf, "--slug", "c", "--heading", "Fix", "--text", value, "--time", T1)
+            check("append --text with %s: exit 2, the CRLF brief unchanged" % what, code == 2 and read(brief_file(crlf, "c")) == before, data)
+        code, data = run("retarget", "--repo", crlf, "--slug", "c", "--report-to", "mate 3")
+        check("retarget --report-to with U+2028: exit 2", code == 2 and read(brief_file(crlf, "c")) == before, data)
+
         # --- review 2, #25: a --repo that does not exist
         ghost = os.path.join(tmp, "ghost").replace("\\", "/")
         code, data = run("new", "--repo", ghost, "--slug", "s3", "--kind", "scout", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p")

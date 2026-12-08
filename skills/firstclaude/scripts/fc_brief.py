@@ -94,8 +94,8 @@ class BriefError(Exception):
 def one_line(label, value):
     if value is None:
         return None
-    if "\n" in value or "\r" in value:
-        raise BriefError(EXIT_BAD_INPUT, "%s must be one line" % label)
+    if len(("x" + value + "x").splitlines()) > 1:
+        raise BriefError(EXIT_BAD_INPUT, "%s must be one line: it holds a line break or a character read as one" % label)
     value = value.strip()
     if not value:
         raise BriefError(EXIT_BAD_INPUT, "%s is empty" % label)
@@ -376,7 +376,7 @@ def append(args):
     if args.text_file:
         body = read_text(args.text_file, "text file").strip().replace("\r\n", "\n").split("\n")
     else:
-        body = [t.strip() for t in (args.text or []) if t.strip()]
+        body = [one_line("--text", t) or "" for t in (args.text or []) if t.strip()]
     if not body:
         raise BriefError(EXIT_BAD_INPUT, "give the text with --text or --text-file")
     block = ["", "## %s (%s)" % (heading, when)] + body
