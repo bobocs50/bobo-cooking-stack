@@ -293,7 +293,26 @@ def main():
         check("and the refusal names it as unreadable", "junk" in message and "unreadable" in message, message)
         fc.stop(state_i, "i")
         os.remove(junk)
-        run("fc_crew.py", "set-cap", "1")
+        print("-- --dry-run: every check and write, no terminal")
+        code, _, out = run("fc_launch.py", "spawn", "--help")
+        check("spawn --help names --dry-run and says --command still opens a real terminal", "--dry-run" in out and "real terminal" in " ".join(out.split()), out[-600:])
+        run("fc_crew.py", "set-cap", "2")
+        state_m, wt_m, brief_m = task(shop, "m")
+        before = len(wrappers)
+        code, data, out = run("fc_launch.py", "spawn", "--repo", shop, "--slug", "m", "--worktree", wt_m, "--brief", brief_m, "--command", sleeper, "--dry-run")
+        check("spawn --dry-run: exit 0, launched false, dry_run true, the exact command and terminal command it would have started",
+              code == 0 and data.get("launched") is False and data.get("dry_run") is True and data.get("command") == sleeper and data.get("terminal") and isinstance(data.get("terminal_command"), list) and data.get("cap", {}).get("cap") == 2, out[:400])
+        check("no pid record, no wrapper started", fc.read_record(state_m, "m") is None and len(wrappers) == before, out[:200])
+        check("the pointer and the Crew row are written as at a launch", data.get("pointer") and os.path.isfile(data["pointer"]) and crew_rows(global_crew).get("fc-m", {}).get("opened") == "launched", out[:400])
+        run("fc_crew.py", "set-cap", "0")
+        state_n, wt_n, brief_n = task(shop, "n")
+        code, data, out = run("fc_launch.py", "spawn", "--repo", shop, "--slug", "n", "--worktree", wt_n, "--brief", brief_n, "--command", sleeper, "--dry-run")
+        check("spawn --dry-run with Launch up to 0: exit 9 as a launch would, nothing written", code == 9 and fc.read_record(state_n, "n") is None and "fc-n" not in crew_rows(global_crew), out[:300])
+        live = fc.status(state_s, "c")
+        code, data, out = run("fc_launch.py", "relaunch", "--repo", solo, "--slug", "c", "--dry-run")
+        after = fc.status(state_s, "c")
+        check("relaunch --dry-run of a live session: exit 0, dry_run, the session is not stopped (same pid, alive)",
+              code == 0 and data.get("dry_run") is True and data.get("would_stop") is True and after["state"] == "alive" and after["pid"] == live["pid"] and len(wrappers) == before, out[:400])
         for state_dir, slug in ((odd, "loose"), (state_s, "c")):
             fc.stop(state_dir, slug)
         for wrapper in wrappers:

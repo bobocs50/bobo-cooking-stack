@@ -681,6 +681,23 @@ def open_terminal(terminal, argv, inner, worktree):
 # ------------------------------------------------------------------- actions
 
 
+def written_after_launch(result, state_dir, repo, name, slug, brief, worktree):
+    """Write the crewmate's pointer and Crew row and say so in result; a failure is a note, never a refusal."""
+    result["pointer"] = None
+    if repo is None:
+        result["pointer_note"] = "no pointer written: the state dir is not a .firstclaude folder"
+    else:
+        try:
+            pointer_module().write(name, repo, slug, brief, worktree)
+            result["pointer"] = pointer_module().pointer_path(name)
+        except OSError as error:
+            result["pointer_note"] = "the pointer could not be written: %s" % error
+    result["crew_row"], crew_note = write_crew_row(state_dir, name)
+    if crew_note:
+        result["crew_note"] = crew_note
+    return result
+
+
 def spawn(
     state_dir,
     slug,
@@ -700,9 +717,13 @@ def spawn(
     allow_once=False,
     preflight=False,
     replaces=False,
+    dry_run=False,
 ):
     """Open a terminal running the crewmate. preflight=True runs every check that can
     refuse, opens nothing and writes nothing; relaunch calls it before it stops anything.
+    dry_run=True runs every check, writes the pointer and the Crew row as a launch does,
+    and returns the exact command and terminal command it would have started; it opens
+    no terminal, starts no session and writes no pid record.
     replaces=True (relaunch, when the slug's own session was alive or in flight before
     it stopped anything) takes the place of that session, so the cap is not asked again."""
     platform = platform or sys.platform
@@ -728,7 +749,7 @@ def spawn(
                 "slug %s is recorded with worktree %s; one task has one worktree"
                 % (slug, old.get("worktree")),
             )
-        if state_of(old) == "alive" and not preflight:
+        if state_of(old) == "alive" and not preflight and not (dry_run and replaces):
             raise LaunchError(
                 EXIT_CONFLICT, "slug %s already has a live session (pid %s)" % (slug, old["pid"])
             )
@@ -763,6 +784,22 @@ def spawn(
         return {"preflight": True, "slug": slug, "cap": counted}
 
     inner = build_inner_argv(sys.executable, os.path.abspath(__file__), state_dir, slug)
+    if dry_run:
+        terminal, exe = terminals[0]
+        result = {
+            "launched": False,
+            "dry_run": True,
+            "slug": slug,
+            "terminal": terminal,
+            "terminal_command": build_terminal_argv(terminal, exe, inner, worktree, name),
+            "name": name,
+            "worktree": worktree,
+            "command": shown,
+            "record": None,
+            "cap": counted,
+            "note": "a dry run: nothing was started and no pid record was written; the pointer and the Crew row are written as at a launch",
+        }
+        return written_after_launch(result, state_dir, repo, name, slug, brief, worktree)
     record = {
         "slug": slug,
         "worktree": worktree,
@@ -818,20 +855,8 @@ def spawn(
                     "record": record_path(state_dir, slug),
                     "pointer": None,
                     "cap": counted,
-                    "crew_row": None,
                 }
-                if repo is None:
-                    result["pointer_note"] = "no pointer written: the state dir is not a .firstclaude folder"
-                else:
-                    try:
-                        pointer_module().write(name, repo, slug, brief, worktree)
-                        result["pointer"] = pointer_module().pointer_path(name)
-                    except OSError as error:
-                        result["pointer_note"] = "the pointer could not be written: %s" % error
-                result["crew_row"], crew_note = write_crew_row(state_dir, name)
-                if crew_note:
-                    result["crew_note"] = crew_note
-                return result
+                return written_after_launch(result, state_dir, repo, name, slug, brief, worktree)
             time.sleep(0.25)
         update_record(state_dir, slug, {"error": "no check-in within %gs" % check_in_seconds})
         raise LaunchError(
@@ -924,6 +949,10 @@ def relaunch(state_dir, slug, continue_session=False, **spawn_options):
     replay["replaces"] = live or in_flight(record)
     # every refusal comes before the stop, so a refused relaunch leaves the session running
     spawn(state_dir, slug, record.get("worktree", ""), record.get("brief", ""), preflight=True, **dict(spawn_options, **replay))
+    if spawn_options.get("dry_run"):
+        result = spawn(state_dir, slug, record["worktree"], record["brief"], **dict(spawn_options, **replay))
+        result["would_stop"] = live
+        return result
     stopped = None
     if live:
         stopped = stop(state_dir, slug)
@@ -1026,8 +1055,8 @@ def build_parser():
     p.add_argument(
         "--command",
         default=os.environ.get("FC_LAUNCH_COMMAND"),
-        help="run this command instead of the built claude command; for tests and other "
-        "harnesses (also FC_LAUNCH_COMMAND). It runs without a shell and is refused with "
+        help="run this command instead of the built claude command, in a real terminal "
+        "window all the same; use --dry-run for a launch that opens none (also FC_LAUNCH_COMMAND). It runs without a shell and is refused with "
         "exit 2 unless its program is claude (only --name, --permission-mode, --continue and "
         "the prompt), python, or cmd /c echo, and no token holds | & < > ^ %% $ or `",
     )
@@ -1036,6 +1065,12 @@ def build_parser():
         "--allow-once",
         action="store_true",
         help="no launch cap is set: launch this one anyway; only on the user's word",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="every check, the cap, and the pointer and Crew row writes, then report the exact "
+        "command it would start; opens no terminal and writes no pid record",
     )
 
     p = sub.add_parser("status", help="alive, gone or unknown from the recorded pid")
@@ -1059,6 +1094,11 @@ def build_parser():
         "--allow-once",
         action="store_true",
         help="no launch cap is set: relaunch anyway; only on the user's word",
+    )
+    p.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="every check and the writes of a relaunch, without stopping the session or opening a terminal",
     )
     p = sub.add_parser("_run")
     common(p)
@@ -1086,13 +1126,14 @@ def main(argv=None):
                 permission_mode=args.permission_mode,
                 command=args.command,
                 allow_once=args.allow_once,
+                dry_run=args.dry_run,
             )
         elif args.action == "status":
             result = status(args.state, args.slug)
         elif args.action == "stop":
             result = stop(args.state, args.slug, clear=args.clear_pointer)
         else:
-            result = relaunch(args.state, args.slug, continue_session=args.continue_session, allow_once=args.allow_once)
+            result = relaunch(args.state, args.slug, continue_session=args.continue_session, allow_once=args.allow_once, dry_run=args.dry_run)
     except LaunchError as error:
         failed = {"launched": False} if args.action in ("spawn", "relaunch") else {}
         failed.update({"slug": args.slug, "error": error.message, "exit": error.code})
