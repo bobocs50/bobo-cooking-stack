@@ -108,7 +108,7 @@ History is what a recap is built from after a compaction or a restart, so write 
 
 ## Step 3: One worktree per ship task
 
-1. For each ship task: `git -C "<repo root>" worktree add ../<repo>-fc-<slug> -b fc/<slug>`.
+1. For each ship task, cut the worktree from the current base. First `python <skill>/scripts/fc_land.py refresh --repo "<repo root>"`: with a remote it fetches the base and fast-forwards the local one; if it refuses, tell the user what is in the way ([landing.md](landing.md) step 8.1). Then `git -C "<repo root>" worktree add ../<repo>-fc-<slug> -b fc/<slug> <base>`, with `<base>` from `config.md`, so the worktree never starts from whatever the main checkout has checked out.
 2. A scout reads the main checkout and gets no worktree, unless it has to run things that write files; then give it one the same way. A scout for a crewmate you launch always gets one, because `fc_launch.py spawn` needs a worktree.
 3. One task, one worktree, for the task's whole life. Never create a second worktree for a task that already has one.
 

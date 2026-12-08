@@ -11,7 +11,7 @@ Reading the firstclaude column:
 - `not possible`: needs something those tools cannot do.
 - `not applicable`: only exists because of tmux, other harnesses, or firstmate's own repository and install.
 
-Counts over the 132 rows below: 23 `same`, 24 `this round`, 11 `partly`, 61 `not yet`, 7 `not possible`, 6 `not applicable`.
+Counts over the 132 rows below: 23 `same`, 26 `this round`, 11 `partly`, 59 `not yet`, 7 `not possible`, 6 `not applicable`.
 
 Every row marked `same`, `this round` or `partly` was checked on 2026-12-08 against firstmate's files (default branch of that day) and firstclaude's pages. In firstmate most of these behaviours are scripts that refuse; in firstclaude most are instructions the first mate follows. Where that difference matters to the user, the row says so. Nothing was run for the check: firstmate was read, not started.
 
@@ -99,16 +99,16 @@ Most important `not yet` here: promoting a scout in place. Today a scout's findi
 | One isolated worktree per task, never the user's checkout | `docs/architecture.md` | same | Step 3, for ship tasks; a read-only scout reads the main checkout and writes only its report under `.firstclaude/`. In firstmate the spawn script checks the isolation; here the brief's first rule does |
 | The worker checks it is in its own worktree before the first edit and stops otherwise | `bin/fm-brief.sh` | same | Brief rule for ship: `git -C "<worktree>" rev-parse --show-toplevel`, and every command names the worktree, because a user-opened terminal sits in another folder |
 | The same worktree for the task's whole life, also across a relaunch | `.agents/skills/stuck-crewmate-recovery/SKILL.md` | same | Steps 3.3 and 6.7 |
-| A worktree with uncommitted or unlanded work is never removed, never forced | `bin/fm-teardown.sh` | same | `landing.md` step 8.2 and 8.3, by instruction and git's own refusals; in firstmate one script holds the whole test |
+| A worktree with uncommitted or unlanded work is never removed, never forced | `bin/fm-teardown.sh` | same | `landing.md` step 8.2: `scripts/fc_land.py cleanup` refuses when the task is not landed or the worktree holds changed or untracked files, never uses `--force` or `-D`, and git refuses again below it |
 | A scout worktree is scratch and goes once the report exists | `AGENTS.md` | same | Step 3.2; `landing.md` step 9.5. firstmate also waits for the question inventory (see that row under Tasks) |
-| A script decides "has this landed", not the agent's impression | `bin/fm-teardown.sh`, `bin/fm-pr-merge.sh` | not yet | A small check script (ancestor of the base, or pull request merged with the same head commit). Today `landing.md` step 8.1 has the first mate read git and `gh` output |
+| A script decides "has this landed", not the agent's impression | `bin/fm-teardown.sh`, `bin/fm-pr-merge.sh` | this round | `scripts/fc_land.py check` (`landing.md` step 8.1): the branch is an ancestor of the base, or the base holds the same patch (rebase or squash merge), or the pull request is merged at the same head commit; `cleanup` refuses without it. Weaker: the squash rule needs the same patch, so a squash onto a base that changed the same lines is seen only through `gh` |
 | Warns when the user's own checkout was left on a task branch | `bin/fm-tangle-lib.sh` | not yet | A check at restart |
 | The first mate does not write to the project at all, except a few guarded paths | `AGENTS.md` | partly | What holds: the first mate does not edit project files; a task taken back goes to another crewmate (step 6.7). What differs: the first mate itself hides `.firstclaude/` in `.git/info/exclude` (no tracked file), makes the worktrees (step 3.1), pushes, opens and merges pull requests, fast-forwards the base and deletes branches (`landing.md` steps 4, 5, 6 and 8). In firstmate the worker pushes, and the first mate changes a project only through a few scripts |
 | Configurable branch prefix and a base branch other than the default | `bin/fm-project-mode.sh` | this round | `landing.md` step 2, keys `branch-prefix` and `base` in `.firstclaude/config.md`: one base for the repo. firstmate can also name a base per task |
 | Worktrees come from a reusable pool | `docs/architecture.md` | not applicable | Belongs to the separate treehouse tool; plain `git worktree add` is used |
 | Tool-authorship trailers are stripped from commit messages by a hook | `bin/fm-git-strip-ai-trailers.sh` | not yet | A `commit-msg` hook installed in each worktree |
 
-Most important `not yet` here: the scripted landed check. Today removal safety rests on the first mate reading git output correctly.
+Most important `not yet` here: the warning when the user's own checkout was left on a task branch. `fc_land.py refresh` says so only when it is run.
 
 ## Supervision and recovery
 
@@ -149,7 +149,7 @@ Most important `not yet` here: the turn-end backstop. The watcher works only whi
 | A ready pull request that later turns red or conflicts wakes the first mate (opt-in in firstmate) | `bin/fm-pr-poll.sh`, `bin/fm-pr-health.sh` | not yet | One more check in the watch script |
 | GitLab, Forgejo, Gerrit and upload-only review tools | `docs/gerrit-forge-integration.md` | not yet | `glab` or `tea` from Bash; GitHub only this round |
 | A lane waiting only on human review is parked without an agent and revived on review activity | `bin/fm-park.sh` | not yet | Stop the crewmate, let the watcher relaunch it |
-| After a merge, the worktree is cleaned and the local clone refreshed and pruned | `bin/fm-fleet-sync.sh` | not yet | `git fetch --prune` plus the landed check |
+| After a merge, the worktree is cleaned and the local clone refreshed and pruned | `bin/fm-fleet-sync.sh` | this round | `scripts/fc_land.py refresh` and `cleanup` (`landing.md` step 8, `SKILL.md` step 3.1): fetch, fast-forward the local base when the main checkout is on it and clean, else say what is in the way; the first mate runs it at every landing and before every new worktree, where firstmate's watcher does it at every merge. No prune of other stale remote branches |
 | Follow-up on the user's own open contributions: maintainer comments, unanswered reviews | `bin/fm-contributions.sh` | not yet | `gh` polling in the watch script |
 | No extra review layer outside the chosen delivery path; if more rigour is wanted, the question to the user is whether to use the pipeline | `AGENTS.md` | not yet | firstclaude does the opposite on two points: the first mate proves every report itself (step 6.4), and `crew-busy.md` makes an independent check by a second crewmate when the Backlog is empty. `landing.md` step 2 does say that more rigour means a stricter proving command, not a hand-made review round |
 | "Follow this pull request": any URL, also one no task owns, each state change shown as one line | `docs/configuration.md` (pr-follow) | not yet | A list of extra URLs the watch script polls; today only a task's own pull request is watched |
@@ -214,13 +214,13 @@ Most important `not yet` here: the subagent guard. It is the one extra that prot
 
 ## Next
 
-The ten `not yet` rows a daily user would feel most, in that order. Size: small is instruction text, medium is one script or one hook, large is new machinery. Items 3 and 9 are built; the rest is not.
+The ten `not yet` rows a daily user would feel most, in that order. Size: small is instruction text, medium is one script or one hook, large is new machinery. Items 3, 5 and 9 are built; the rest is not.
 
 1. A watcher nobody has to remember: the turn-end hook blocks or starts the watcher itself (the two turn-end rows). Medium; the self-starting form is medium to large and needs a live test of the hook.
 2. A start-up digest that a session-start hook runs by itself (the two digest rows). Medium.
 3. Built: a word list for plain words, and a last message that stands alone (the internal-words row and the outcomes row), in `talk.md`. Small.
 4. A declared wait that is not a stall (the declared-wait row). Medium.
-5. After a merge: a scripted landed check, cleanup, and a refresh of the local base (the landed-script row and the refresh row). Medium.
+5. Built: after a merge, a scripted landed check, cleanup, and a refresh of the local base (the landed-script row and the refresh row), in `scripts/fc_land.py`. Medium.
 6. A ready pull request that turns red or conflicts wakes the first mate. Medium.
 7. One first mate for all of the user's projects. Large.
 8. A validation pipeline before the pull request; the nearest form is "the repo's own push pipeline is the mode". Small to medium that way, large with firstmate's own tool.
