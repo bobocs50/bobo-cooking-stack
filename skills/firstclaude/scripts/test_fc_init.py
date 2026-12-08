@@ -261,6 +261,21 @@ def main():
             fc_init.os.replace = real_replace
         check("exclude with a rename that fails: InitError, info/exclude unchanged, no temp file left", failed is not None and real_open(exclude_file, "rb").read() == before and os.listdir(os.path.dirname(exclude_file)) == ["exclude"], str(os.listdir(os.path.dirname(exclude_file))))
         check("exclude adds the line after a last line without a newline, every old byte kept", fc_init.exclude(bare) == "added" and real_open(exclude_file, "rb").read() == before + b"\n.firstclaude/\n", repr(real_open(exclude_file, "rb").read()))
+        mate_file = os.path.join(tmp, "atomic", "crew.md")
+        with real_open(mate_file, "wb") as fh:
+            fh.write(b"# Crew\r\n\r\nFirst mate: old\r\n\r\n| Crewmate | Ref |\r\n|---|---|\r\n")
+        before = real_open(mate_file, "rb").read()
+        fc_init.os.replace = failing_replace
+        try:
+            failed = None
+            try:
+                fc_init.replace_first_mate(mate_file, "First mate: new")
+            except fc_init.InitError as error:
+                failed = error.code
+        finally:
+            fc_init.os.replace = real_replace
+        left = [n for n in os.listdir(os.path.dirname(mate_file)) if n.endswith(".tmp")]
+        check("--first-mate with a rename that fails: exit 4, crew.md byte for byte as it was, no temp file left", failed == 4 and real_open(mate_file, "rb").read() == before and left == [], str((failed, left)))
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 
