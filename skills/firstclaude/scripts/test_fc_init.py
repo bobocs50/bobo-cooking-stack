@@ -1,0 +1,198 @@
+#!/usr/bin/env python3
+"""test_fc_init.py - a fresh repo is set up for a crew in one call. Run: python test_fc_init.py
+
+Made-up git repos under a temp folder and a temp CLAUDE_CONFIG_DIR; fc_init.py
+runs as its own process. Then the other scripts (fc_task.py, fc_crew.py,
+fc_config.py, fc_land.py, fc_digest.py, fc_fill.py) work on what it wrote,
+with no file written by hand. Needs git; no Claude session; the real ~/.claude
+is never read or written.
+"""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+INIT = os.path.join(HERE, "fc_init.py")
+FAILED = []
+
+
+def check(label, condition, detail=""):
+    print("%s  %s%s" % ("ok  " if condition else "FAIL", label, ("  [%s]" % detail) if detail and not condition else ""))
+    if not condition:
+        FAILED.append(label)
+
+
+def g(cwd, *args):
+    out = subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"] + list(args),
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, stdin=subprocess.DEVNULL)
+    if out.returncode != 0:
+        raise RuntimeError("git %s failed: %s" % (" ".join(args), out.stderr.decode("utf-8", "replace")))
+    return out.stdout.decode("utf-8", "replace").strip()
+
+
+def new_repo(path, branch="main"):
+    os.makedirs(path)
+    g(path, "init", "-q", "-b", branch)
+    g(path, "config", "core.autocrlf", "false")
+    with open(os.path.join(path, "a.txt"), "w") as fh:
+        fh.write("a\n")
+    g(path, "add", "a.txt")
+    g(path, "commit", "-q", "-m", "first")
+    return path
+
+
+def tree(folder):
+    found = {}
+    for base, _, names in os.walk(folder):
+        for name in names:
+            with open(os.path.join(base, name), "rb") as fh:
+                found[os.path.relpath(os.path.join(base, name), folder).replace(os.sep, "/")] = fh.read()
+    return found
+
+
+def main():
+    if not shutil.which("git"):
+        print("git is not on PATH; this test needs it")
+        return 1
+    with tempfile.TemporaryDirectory() as tmp:
+        config = os.path.join(tmp, "config")
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=config)
+        env["HOME"] = env["USERPROFILE"] = os.path.join(tmp, "empty home")
+        env.pop("HOMEDRIVE", None)
+        env.pop("HOMEPATH", None)
+
+        def run(script, *args, stdin=None, cwd=None):
+            proc = subprocess.run([sys.executable, os.path.join(HERE, script)] + list(args), input=(stdin or "").encode("utf-8"),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd or tmp)
+            out = proc.stdout.decode("utf-8", "replace").strip()
+            try:
+                data = json.loads(out)
+            except ValueError:
+                data = {}
+            return proc.returncode, data, out, proc.stderr.decode("utf-8", "replace").strip()
+
+        print("-- a fresh repo without a remote, a first mate of this repo alone")
+        repo = new_repo(os.path.join(tmp, "tally"))
+        code, data, out, err = run("fc_init.py", "--repo", repo, "--first-mate", "mate", "--first-mate-ref", "aa11", "--validate", "python -m pytest -q", "--validate", "python lint.py")
+        print(out)
+        state = os.path.join(repo, ".firstclaude")
+        check("one call: exit 0, every file and folder created, changed true", code == 0 and err == "" and data.get("changed") is True and data.get("files") == {"crew.md": "created", "config.md": "created", "decisions.md": "created", "briefs/": "created", "reports/": "created"}, out)
+        check("no registry and no global crew: a crew of its own (local)", data.get("crew") == "local", out)
+        with open(os.path.join(state, "crew.md"), encoding="utf-8") as fh:
+            crew = fh.read()
+        print(crew)
+        check("crew.md is the step 1.7 shape: First mate line, Crew table, Launch up to 0, Tasks, Backlog, History", crew == "\n".join([
+            "# Crew", "", "First mate: mate [aa11]", "", "| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |", "|---|---|---|---|---|---|", "", "Launch up to 0", "",
+            "# Tasks", "", "| Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |", "|---|---|---|---|---|---|---|---|", "",
+            "# Backlog", "", "| Item | Kind | From | Waits on |", "|---|---|---|---|", "", "# History"]) + "\n", crew)
+        with open(os.path.join(state, "config.md"), encoding="utf-8") as fh:
+            cfg = fh.read()
+        print(cfg)
+        check("config.md: every key of landing.md step 2 with its default, mode local-only (no remote), base the current branch, the validate rows",
+              cfg == "\n".join(["# Config", "", "| Key | Value |", "|---|---|", "| mode | local-only |", "| yolo | off |", "| branch-prefix | fc/ |", "| base | main |",
+                                "| merge-method | squash |", "| launch-mode | default |", "| fresh-at | 60 |", "| fresh-hard | 85 |", "| wait-cap | 60 |",
+                                "| validate | python -m pytest -q |", "| validate | python lint.py |"]) + "\n", cfg)
+        with open(os.path.join(state, "decisions.md"), encoding="utf-8") as fh:
+            check("decisions.md: the empty table of ahoy.md step 5", fh.read() == "# Decisions\n\n| Id | Asked | Task | Question | State | Answer | Closed |\n|---|---|---|---|---|---|---|\n")
+        check(".firstclaude/ is hidden through info/exclude: git status shows nothing", data.get("exclude") == "added" and g(repo, "status", "--porcelain") == "" and ".firstclaude/" in open(os.path.join(repo, ".git", "info", "exclude")).read().splitlines(), g(repo, "status", "--porcelain"))
+        check(".gitignore was not made", not os.path.exists(os.path.join(repo, ".gitignore")))
+
+        print("-- the other scripts work on it, nothing written by hand")
+        code, data, out, _ = run("fc_crew.py", "add", "--name", "one", "--repo", repo)
+        check("fc_crew.py add --repo", code == 0 and data.get("added") is True, out)
+        code, data, out, _ = run("fc_task.py", "add", "--repo", repo, "--slug", "flag", "--kind", "ship", "--crewmate", "one", "--worktree", "../tally-fc-flag", "--branch", "fc/flag")
+        check("fc_task.py add", code == 0, out)
+        code, data, out, _ = run("fc_config.py", "set", "yolo", "on", "--repo", repo)
+        check("fc_config.py set", code == 0 and data["config"]["yolo"] == "on", out)
+        sys.path.insert(0, HERE)
+        import fc_land  # type: ignore[import-not-found]
+        check("fc_land.py reads the config and the task", fc_land.load_task(repo, "flag")["config"] == {"base": "main", "mode": "local-only", "prefix": "fc/"})
+        code, _, out, _ = run("fc_fill.py", "--repo", repo)
+        check("fc_fill.py --repo lists the crew", code == 0 and "| one |" in out, out)
+        os.makedirs(os.path.join(config, "sessions"))
+        with open(os.path.join(config, "sessions", "1.json"), "w") as fh:
+            json.dump({"sessionId": "s-mate", "name": "mate"}, fh)
+        code, _, out, _ = run("fc_digest.py", stdin=json.dumps({"session_id": "s-mate", "hook_event_name": "SessionStart", "source": "startup", "cwd": repo}), cwd=repo)
+        check("fc_digest.py gives the first mate its digest", code == 0 and out.startswith("firstclaude digest: you are the first mate mate") and "- flag (ship, one): sent" in out, out[:300])
+
+        print("-- run again: nothing changes")
+        before = tree(state)
+        exclude_before = open(os.path.join(repo, ".git", "info", "exclude"), "rb").read()
+        code, data, out, _ = run("fc_init.py", "--repo", repo, "--first-mate", "mate", "--first-mate-ref", "aa11", "--mode", "direct-PR")
+        check("a second run: exit 0, changed false, says so, every file kept", code == 0 and data.get("changed") is False and data.get("note") == "already set up; nothing changed" and set(data["files"].values()) == {"kept"}, out)
+        check("the config option is not applied and the reply names it and fc_config.py", data.get("not_applied") == ["mode"] and "fc_config.py" in data.get("note_config", ""), out)
+        check("no file changed, info/exclude not added to twice", tree(state) == before and open(os.path.join(repo, ".git", "info", "exclude"), "rb").read() == exclude_before)
+
+        print("-- a new first mate session (SKILL.md step 8)")
+        crew_path = os.path.join(state, "crew.md")
+        with open(crew_path, "rb") as fh:
+            raw = fh.read()
+        with open(crew_path, "wb") as fh:
+            fh.write(raw.replace(b"\n", b"\r\n"))
+        code, data, out, _ = run("fc_init.py", "--repo", repo, "--first-mate", "mate-2")
+        with open(crew_path, "rb") as fh:
+            after = fh.read()
+        check("--first-mate on a set-up repo rewrites only that line", code == 0 and data["files"]["crew.md"] == "first mate updated" and data.get("changed") is True and after == raw.replace(b"\n", b"\r\n").replace(b"First mate: mate [aa11]", b"First mate: mate-2"), str(after[:120]))
+        check("and the rest of .firstclaude/ is as it was", {k: v for k, v in tree(state).items() if k != "crew.md"} == {k: v for k, v in before.items() if k != "crew.md"})
+        code, data, out, _ = run("fc_init.py", "--repo", repo)
+        check("without --first-mate on a set-up repo: nothing changes", code == 0 and data.get("changed") is False, out)
+
+        print("-- a repo with a remote, one in the registry, one that ignores .firstclaude/ already")
+        shop = new_repo(os.path.join(tmp, "shop"), branch="trunk")
+        g(shop, "remote", "add", "origin", "https://example.invalid/shop.git")
+        code, data, out, _ = run("fc_init.py", "--repo", shop, "--first-mate", "mate")
+        check("a remote and no --mode: exit 2, it says to ask the user, nothing written", code == 2 and "landing.md step 2" in data.get("error", "") and not os.path.exists(os.path.join(shop, ".firstclaude")), out)
+        run("fc_projects.py", "add", "--path", shop, "--name", "shop")
+        with open(os.path.join(shop, ".gitignore"), "w") as fh:
+            fh.write(".firstclaude/\n")
+        g(shop, "add", ".gitignore")
+        g(shop, "commit", "-q", "-m", "ignore")
+        exclude_path = os.path.join(shop, ".git", "info", "exclude")
+        exclude_before = open(exclude_path, "rb").read() if os.path.exists(exclude_path) else None
+        code, data, out, _ = run("fc_init.py", "--repo", shop, "--first-mate", "mate", "--mode", "direct-PR", "--merge-method", "rebase", "--fresh-at", "50")
+        check("with --mode: exit 0; a registered repo gets the one crew (global): no Crew table", code == 0 and data.get("crew") == "global" and "| Crewmate | Ref |" not in open(os.path.join(shop, ".firstclaude", "crew.md")).read() and "Launch up to" not in open(os.path.join(shop, ".firstclaude", "crew.md")).read(), out)
+        cfg = open(os.path.join(shop, ".firstclaude", "config.md")).read()
+        check("the options and the current branch are in config.md", "| mode | direct-PR |" in cfg and "| merge-method | rebase |" in cfg and "| fresh-at | 50 |" in cfg and "| base | trunk |" in cfg, cfg)
+        check("git already ignores .firstclaude/: info/exclude untouched", data.get("exclude") == "already ignored" and (open(exclude_path, "rb").read() if os.path.exists(exclude_path) else None) == exclude_before, out)
+        code, data, out, _ = run("fc_crew.py", "add", "--name", "two", "--repo", shop)
+        check("fc_crew.py --repo on it refuses: the crew is the one across all projects", code == 2 and "leave out --repo" in data.get("error", ""), out)
+
+        other = new_repo(os.path.join(tmp, "other"))
+        code, data, out, _ = run("fc_init.py", "--repo", other, "--first-mate", "mate")
+        check("with a global crew file present, an unregistered repo is global too, with a note to register it", code == 0 and data.get("crew") == "global" and "fc_projects.py add" in data.get("note_crew", "") if os.path.isfile(os.path.join(config, "firstclaude", "crew.md")) else data.get("crew") == "local", out)
+        code, data, out, _ = run("fc_init.py", "--repo", new_repo(os.path.join(tmp, "forced")), "--first-mate", "mate", "--crew", "local", "--launch-up-to", "2")
+        check("--crew local --launch-up-to 2 writes the Crew table and that cap", code == 0 and "Launch up to 2" in open(os.path.join(tmp, "forced", ".firstclaude", "crew.md")).read() and "| Crewmate |" in open(os.path.join(tmp, "forced", ".firstclaude", "crew.md")).read(), out)
+
+        print("-- refusals: nothing written")
+        plain = os.path.join(tmp, "plain")
+        os.makedirs(plain)
+        sub = os.path.join(repo, "sub")
+        os.makedirs(sub)
+        g(repo, "worktree", "add", "-q", "-b", "fc/w", os.path.join(tmp, "tally-fc-w"))
+        fresh = new_repo(os.path.join(tmp, "fresh"))
+        g(fresh, "checkout", "-q", "--detach")
+        cases = ((("--repo", plain, "--first-mate", "mate"), "a folder that is no git checkout", plain),
+                 (("--repo", sub, "--first-mate", "mate"), "a folder below the root", sub),
+                 (("--repo", os.path.join(tmp, "tally-fc-w"), "--first-mate", "mate"), "a linked worktree", os.path.join(tmp, "tally-fc-w")),
+                 (("--repo", fresh, "--first-mate", "mate"), "a detached HEAD without --base", fresh),
+                 (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--yolo", "yes"), "a value fc_config.py refuses", fresh),
+                 (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--fresh-at", "90"), "fresh-at above fresh-hard", fresh),
+                 (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--validate", "pytest | tee x"), "a validate line that needs a shell", fresh),
+                 (("--repo", fresh, "--first-mate", "../x", "--base", "main"), "a bad first mate name", fresh),
+                 (("--repo", fresh, "--base", "main"), "no --first-mate on a repo without crew.md", fresh))
+        for args, label, where in cases:
+            code, data, out, err = run("fc_init.py", *args)
+            check("%s: exit 2, no .firstclaude/ made, no traceback" % label, code == 2 and not os.path.exists(os.path.join(where, ".firstclaude")) and "Traceback" not in err, "exit %d %s %s" % (code, out[:160], err[-160:]))
+        code, data, out, _ = run("fc_init.py", "--repo", fresh, "--first-mate", "mate", "--base", "main")
+        check("the detached HEAD with --base: exit 0", code == 0 and "| base | main |" in open(os.path.join(fresh, ".firstclaude", "config.md")).read(), out)
+        check("nothing was written into the home folder the test pointed away from", not os.path.exists(os.path.join(tmp, "empty home")))
+    print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
+    return 1 if FAILED else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
