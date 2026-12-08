@@ -6,7 +6,8 @@
       exits 3 with a one-line reason when there is no record, it cannot be read,
       or it is older than --max-age minutes, so a stale number is never used.
   python fc_fill.py [--repo <repo root>] [--all] [--max-age 30]
-      prints a table of every crewmate; exits 0, or 4 when no Crew table is found.
+      prints a table of every crewmate; exits 0, or 4 with one line when no Crew
+      table is found or the repo's crew.md cannot be read (not UTF-8, e.g. UTF-16).
       Which Crew table:
         --repo given, or ./.firstclaude/crew.md exists: that repo's own table,
             | Crewmate | Fill | Age |, as before. Only when that crew.md holds no
@@ -20,7 +21,8 @@
       is this crewmate free anywhere? Run before a dispatch. One line, and
         exit 0  free: no open task in any project
         exit 1  it holds a task; the line names project, task and state
-        exit 5  cannot tell: its pointer names a repo or a task that cannot be read
+        exit 5  cannot tell: its pointer names a repo or a task that cannot be read,
+                or the project registry or a project's crew.md cannot be read
 
 What a crewmate holds comes from two places: its pointer file
 <config dir>/firstclaude/crew/<name>.json (written at dispatch, it names the repo)
