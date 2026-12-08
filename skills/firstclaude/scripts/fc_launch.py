@@ -6,12 +6,20 @@ Standard library only; Windows, macOS, Linux. Described in ../launch.md.
 
   python fc_launch.py spawn    --worktree <path> --slug <slug> --brief <path> [--name <n>]
   python fc_launch.py status   --slug <slug>
-  python fc_launch.py stop     --slug <slug>
+  python fc_launch.py stop     --slug <slug> [--clear-pointer]
   python fc_launch.py relaunch --slug <slug> [--continue]
 
 Every subcommand prints one JSON line. State: <state dir>/pids/<slug>.json,
 state dir = --state, default ./.firstclaude (run it from the repo root), or
 <repo>/.firstclaude with --repo <repo root>, which works from any folder.
+
+spawn also writes the crewmate's pointer file, <config dir>/firstclaude/crew/<name>.json
+(fc_pointer.py), once the launch is confirmed: name, repo, slug, brief, worktree,
+the first mate from the repo's crew.md, the time. Nobody writes it by hand.
+relaunch keeps it. stop leaves it, because a stop may be followed by a relaunch;
+stop --clear-pointer, passed at the task's end, removes it. The repo is the
+folder that holds the state dir, so no pointer is written for a state dir that
+is not named .firstclaude.
 
 Exit codes:
   0  done (status: read the "state" field: alive, gone or unknown)
@@ -21,6 +29,8 @@ Exit codes:
   5  no pid record for this slug
   6  stop failed, or the record holds no pid to stop
   7  the slug already has a live session, or is recorded with another worktree
+  8  a crewmate of that name already holds another open task (the line names it),
+     or its present pointer cannot be checked; nothing was launched
 
 How the pid is obtained: the terminal does not run `claude` directly. It runs
 this file's hidden `_run` subcommand, which reads the record, starts the
@@ -46,6 +56,7 @@ EXIT_UNCONFIRMED = 4
 EXIT_NO_RECORD = 5
 EXIT_STOP_FAILED = 6
 EXIT_CONFLICT = 7
+EXIT_POINTER = 8
 
 SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # bypassPermissions and dontAsk are never passed. auto is allowed because it is only
@@ -271,6 +282,39 @@ def wait_gone(record, seconds):
             return True
         time.sleep(0.2)
     return state_of(record) == "gone"
+
+
+# ------------------------------------------------------------------ pointer
+
+
+def pointer_module():
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import fc_pointer  # type: ignore[import-not-found]
+
+    return fc_pointer
+
+
+def pointer_repo(state_dir):
+    """The repo a pointer names: the folder holding the state dir, when that is named .firstclaude."""
+    state_dir = os.path.abspath(state_dir)
+    if os.path.basename(state_dir) != ".firstclaude" or not os.path.isdir(os.path.dirname(state_dir)):
+        return None
+    return os.path.dirname(state_dir)
+
+
+def clear_pointer(state_dir, slug, record):
+    """Remove the pointer of the record's crewmate if it names this task. Returns (cleared, note)."""
+    repo = pointer_repo(state_dir)
+    name = record.get("name") or "fc-" + slug
+    if repo is None:
+        return False, "the state dir is not a .firstclaude folder; no pointer belongs to it"
+    try:
+        done = pointer_module().clear(name, slug, repo)
+    except Exception as error:
+        return False, getattr(error, "message", str(error))
+    return bool(done.get("cleared")), done.get("note")
 
 
 # ------------------------------------------------------- command construction
@@ -534,6 +578,13 @@ def spawn(
             )
 
     name = name or "fc-" + slug
+    repo = pointer_repo(state_dir)
+    if repo is not None:
+        pointers = pointer_module()
+        try:
+            pointers.check(name, repo, slug)
+        except pointers.PointerError as error:
+            raise LaunchError(EXIT_POINTER, error.message + "; nothing was launched")
     if command:
         argv, shown = None, command
     else:
@@ -593,7 +644,7 @@ def spawn(
                         "%s opened, but the session ended at once (exit code %s); nothing runs"
                         % (terminal, ended.get("exit_code")),
                     )
-                return {
+                result = {
                     "launched": True,
                     "slug": slug,
                     "terminal": terminal,
@@ -603,7 +654,17 @@ def spawn(
                     "worktree": worktree,
                     "command": shown,
                     "record": record_path(state_dir, slug),
+                    "pointer": None,
                 }
+                if repo is None:
+                    result["pointer_note"] = "no pointer written: the state dir is not a .firstclaude folder"
+                else:
+                    try:
+                        pointer_module().write(name, repo, slug, brief, worktree)
+                        result["pointer"] = pointer_module().pointer_path(name)
+                    except OSError as error:
+                        result["pointer_note"] = "the pointer could not be written: %s" % error
+                return result
             time.sleep(0.25)
         update_record(state_dir, slug, {"error": "no check-in within %gs" % check_in_seconds})
         raise LaunchError(
@@ -633,13 +694,22 @@ def status(state_dir, slug):
     }
 
 
-def stop(state_dir, slug):
+def stop(state_dir, slug, clear=False):
+    """End the session. clear=True (the task is over) also removes the crewmate's pointer."""
     record = read_record(state_dir, slug)
     if not record:
         raise LaunchError(EXIT_NO_RECORD, "no pid record for slug %s; nothing to stop" % slug)
+
+    def with_pointer(result):
+        if clear:
+            result["pointer_cleared"], note = clear_pointer(state_dir, slug, record)
+            if note:
+                result["pointer_note"] = note
+        return result
+
     state = state_of(record)
     if state == "gone":
-        return {"slug": slug, "stopped": False, "state": "gone", "note": "was already gone"}
+        return with_pointer({"slug": slug, "stopped": False, "state": "gone", "note": "was already gone"})
     if state == "unknown":
         raise LaunchError(
             EXIT_STOP_FAILED,
@@ -661,7 +731,7 @@ def stop(state_dir, slug):
             EXIT_STOP_FAILED, "pid %s is still %s after %s" % (record["pid"], final, steps)
         )
     update_record(state_dir, slug, {"ended": now(), "stopped_by": "fc_launch stop"})
-    return {"slug": slug, "stopped": True, "state": "gone", "pid": record["pid"], "steps": steps}
+    return with_pointer({"slug": slug, "stopped": True, "state": "gone", "pid": record["pid"], "steps": steps})
 
 
 def relaunch(state_dir, slug, continue_session=False, **spawn_options):
@@ -747,7 +817,7 @@ def build_parser():
         prog="fc_launch.py",
         description="Start, check, stop and relaunch a firstclaude crewmate terminal.",
         epilog="Exit codes: 0 done, 2 bad input, 3 no terminal, 4 launch unconfirmed, "
-        "5 no pid record, 6 stop failed, 7 slug conflict.",
+        "5 no pid record, 6 stop failed, 7 slug conflict, 8 the crewmate holds another open task.",
     )
     sub = parser.add_subparsers(
         dest="action", required=True, metavar="{spawn,status,stop,relaunch}"
@@ -780,6 +850,11 @@ def build_parser():
     common(p)
     p = sub.add_parser("stop", help="end the recorded process tree")
     common(p)
+    p.add_argument(
+        "--clear-pointer",
+        action="store_true",
+        help="the task is over: also remove the crewmate's pointer file (never for a stop before a relaunch)",
+    )
     p = sub.add_parser("relaunch", help="stop if alive, then spawn again in the same worktree")
     common(p)
     p.add_argument(
@@ -813,7 +888,7 @@ def main(argv=None):
         elif args.action == "status":
             result = status(args.state, args.slug)
         elif args.action == "stop":
-            result = stop(args.state, args.slug)
+            result = stop(args.state, args.slug, clear=args.clear_pointer)
         else:
             result = relaunch(args.state, args.slug, continue_session=args.continue_session)
     except LaunchError as error:

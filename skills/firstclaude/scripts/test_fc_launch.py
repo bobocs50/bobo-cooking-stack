@@ -361,6 +361,8 @@ def wait_file(path, seconds=15):
 
 def main():
     with tempfile.TemporaryDirectory() as tmp:
+        # spawn writes a pointer file: keep it out of the real ~/.claude
+        os.environ["CLAUDE_CONFIG_DIR"] = os.path.join(tmp, "config")
         test_commands()
         test_refusal_routes()
         test_run_checks(tmp)
