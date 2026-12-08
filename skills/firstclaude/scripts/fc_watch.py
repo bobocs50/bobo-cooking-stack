@@ -94,7 +94,8 @@ def split_row(line):
 def parse_tasks(crew_path):
     """Return the rows of the Tasks table as dicts keyed by lower-case header.
 
-    Returns None when the file has no Tasks table.
+    Returns None when the file has no Tasks table. A heading after the table (# Backlog,
+    # History, ## <slug>) ends it; the first Tasks table wins, a later one is ignored.
     """
     with open(crew_path, "r", encoding="utf-8") as fh:
         lines = fh.read().splitlines()
@@ -104,8 +105,9 @@ def parse_tasks(crew_path):
     for line in lines:
         stripped = line.strip()
         if stripped.startswith("#"):
+            if header is not None:
+                break
             in_tasks = stripped.lstrip("#").strip().lower() == "tasks"
-            header = None
             continue
         if not in_tasks or not stripped.startswith("|"):
             continue

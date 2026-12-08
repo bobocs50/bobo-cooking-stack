@@ -263,6 +263,28 @@ def case_scout_by_kind():
     check("a working scout whose Worktree cell names the main checkout never fires stalled (timeout)", code == 15, (code, data))
 
 
+def case_full_shape():
+    print("")
+    print("[crew.md] the full step 1.7 shape: Tasks is read although Backlog and History follow it")
+    sys.path.insert(0, HERE)
+    from fc_crew_fixture import full_crew
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    rows = [
+        ("alpha", "ship", "one", "../proj-fc-alpha", "fc/alpha", "working", "2026-12-08 10:05", ""),
+        ("gamma", "scout", "one", "-", "-", "sent", "2026-12-08 10:06", ""),
+        ("done", "ship", "one", "-", "-", "landed", "2026-12-08 09:00", ""),
+    ]
+    text = full_crew(task_rows=rows)
+    text += "\n# Tasks\n\n| Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |\n|---|---|---|---|---|---|---|---|\n| ghost | ship | one | - | - | working | 2026-12-08 11:00 | |\n"
+    with open(fc(repo, "crew.md"), "w", encoding="utf-8") as fh:
+        fh.write(text)
+    code, data, _ = run(repo, "--once")
+    slugs = sorted(t.get("slug") for t in data.get("tasks") or [])
+    check("--once reads the open tasks of a full-shape crew.md (exit 0, alpha and gamma)", code == 0 and slugs == ["alpha", "gamma"], (code, data.get("event"), slugs))
+    check("a second Tasks table later in the file is ignored: the first one wins", "ghost" not in slugs, slugs)
+
+
 def case_never_started():
     print("\n[never-started] sent task, nothing changes")
     repo = make_repo([("alpha", "ship", "sent", True)])
@@ -595,6 +617,7 @@ def main():
         case_pid_record()
         case_report_refire()
         case_pr()
+        case_full_shape()
         case_scout_by_kind()
         case_report_window()
         case_damaged_state()
