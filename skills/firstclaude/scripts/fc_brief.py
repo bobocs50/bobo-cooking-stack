@@ -40,8 +40,9 @@ and the briefs cannot drift apart.
   python fc_brief.py retarget --repo <root> --slug <slug> --report-to <name>
       changes only the Report to line (SKILL.md step 8.2).
 
-Every command prints one JSON line. Writes go to a temp file and are renamed
-into place; append and retarget keep the file's line endings (CRLF or LF).
+Every command prints one JSON line. Writes go to a temp file first: new links it
+into place, which fails if the brief appeared meanwhile (exit 5); append and
+retarget rename it over the brief and keep its line endings (CRLF or LF).
 
 Exit codes:
   0  done (check: every part found)
@@ -210,6 +211,25 @@ def fill(line, fields):
 # ------------------------------------------------------------------ new
 
 
+def write_new(path, text):
+    """Write a new file whole, never over one that is there, also one made a moment ago."""
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(tmp, "wb") as handle:
+            handle.write(text.encode("utf-8"))
+        os.link(tmp, path)
+    except FileExistsError:
+        raise BriefError(EXIT_EXISTS, "the brief %s is already there; change it with append or retarget" % path)
+    except OSError as error:
+        raise BriefError(EXIT_FILE, "cannot write %s: %s" % (path, error))
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
 def new(args):
     repo = slash(args.repo)
     if not os.path.isdir(repo):
@@ -287,7 +307,7 @@ def new(args):
     if not result["ok"]:
         raise BriefError(EXIT_BAD_INPUT, "the brief would fail its own check, missing %s; a line starting with '## ' in --ask "
                          "or --step ends a section: reword it" % ", ".join(result["missing"]))
-    write_atomic(path, text)
+    write_new(path, text)
     record = {"command": "new", "file": slash(path), "kind": kind, "branch": branch,
               "ship_command": bool(ship_command), "validate": len(validate) if kind == "ship" else 0}
     if config_note:

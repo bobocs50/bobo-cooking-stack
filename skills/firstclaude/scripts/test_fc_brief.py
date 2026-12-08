@@ -211,6 +211,21 @@ def main():
         code, data = run("retarget", "--repo", crlf, "--slug", "c", "--report-to", "mate 3")
         check("retarget --report-to with U+2028: exit 2", code == 2 and read(brief_file(crlf, "c")) == before, data)
 
+        # --- review 2, open question: a brief that appears after new looked for it
+        sys.path.insert(0, HERE)
+        import fc_brief
+        before = read(brief_file(repo, "dates"))
+        real_exists = fc_brief.os.path.exists
+        fc_brief.os.path.exists = lambda p: False if p.endswith("dates.md") else real_exists(p)
+        try:
+            code = fc_brief.main(["new", "--repo", repo, "--slug", "dates", "--kind", "scout", "--report-to", "m", "--ask", "a",
+                                  "--step", "s", "--done-when", "d", "--proof", "p"])
+        finally:
+            fc_brief.os.path.exists = real_exists
+        check("a brief that appears between the look and the write is not overwritten: exit 5", code == 5 and read(brief_file(repo, "dates")) == before, code)
+        leftovers = [n for n in os.listdir(os.path.join(repo, ".firstclaude", "briefs")) if n.endswith(".tmp")]
+        check("and no temp file is left", leftovers == [], leftovers)
+
         # --- review 2, #16: an ask whose line starts a new section
         code, data = run("new", "--repo", repo, "--slug", "hd", "--kind", "scout", "--report-to", "m", "--ask", "## Context\nfix the date parser",
                          "--step", "s", "--done-when", "d", "--proof", "p")
