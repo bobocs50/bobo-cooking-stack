@@ -1,7 +1,10 @@
 """ui-compare: before/after screenshots of a UI change, side by side in one HTML page.
 
 Usage: python ui_compare.py --repo <path> --base <commit> --head <commit|WORKTREE> [--open] [--prune-dry-run]
+       python ui_compare.py --repo <path> --after-only [--head <commit|WORKTREE>]
 Last stdout line: "UI_COMPARE <path of compare.html>" or "UI_COMPARE FAILED <reason>".
+--after-only shoots the head alone (default WORKTREE) for the agent's own look: one line
+"UI_SHOT <absolute png path>" per screenshot, then "UI_COMPARE <path of the after folder>".
 Exit codes: 0 success, 1 failure, 2 usage error. Python 3 stdlib only.
 Env UI_COMPARE_ROOT overrides the output root (default ~/ui-compare), used by the self-test.
 """
@@ -276,7 +279,9 @@ def run(args):
     repo_dir = os.path.join(root, repo_name)
     os.makedirs(repo_dir, exist_ok=True)
     prune(repo_dir, False)
-    base_sha = git(top, "rev-parse", "--short=8", "--verify", args.base + "^{commit}").strip()
+    base_sha = None
+    if not args.after_only:
+        base_sha = git(top, "rev-parse", "--short=8", "--verify", args.base + "^{commit}").strip()
     if args.head == "WORKTREE":
         head_sha = git(top, "rev-parse", "--short=8", "HEAD").strip()
         head_label = "WORKTREE (on " + head_sha + ")"
@@ -285,6 +290,8 @@ def run(args):
         head_sha = git(top, "rev-parse", "--short=8", "--verify", args.head + "^{commit}").strip()
         head_label = head_sha
         sha_part = head_sha
+    if args.after_only:
+        sha_part += "-self"
     stamp = datetime.datetime.now().strftime("%Y-%m-%d-%H%M")
     run_dir = os.path.join(repo_dir, stamp + "-" + sha_part)
     suffix = 1
@@ -299,16 +306,20 @@ def run(args):
     try:
         base_dir = os.path.join(tmp, "b")
         head_dir = os.path.join(tmp, "h")
-        add_checkout(top, args.base, base_dir, created)
+        if not args.after_only:
+            add_checkout(top, args.base, base_dir, created)
         add_checkout(top, args.head, head_dir, created)
         cfg = read_config(head_dir)
         sub = cfg.get("cwd", ".")
-        for name in cfg.get("copy_into_base", []):
-            src = os.path.join(head_dir, sub, name)
-            dst = os.path.join(base_dir, sub, name)
-            os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copy2(src, dst)
-        for side, checkout in (("before", base_dir), ("after", head_dir)):
+        sides = (("after", head_dir),)
+        if not args.after_only:
+            sides = (("before", base_dir), ("after", head_dir))
+            for name in cfg.get("copy_into_base", []):
+                src = os.path.join(head_dir, sub, name)
+                dst = os.path.join(base_dir, sub, name)
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                shutil.copy2(src, dst)
+        for side, checkout in sides:
             cwd = os.path.join(checkout, sub)
             env = make_env(cfg, os.path.join(run_dir, side))
             for step in cfg.get("setup", []):
@@ -316,6 +327,9 @@ def run(args):
             run_cmd(cfg["shots"], cwd, env, side + " shots", SHOTS_TIMEOUT)
         with open(os.path.join(run_dir, MARKER), "w") as handle:
             handle.write("ui-compare run\n")
+        if args.after_only:
+            ok = True
+            return os.path.join(run_dir, "after")
         path = build_html(repo_name, base_sha, head_label, run_dir)
         ok = True
         return path
@@ -333,8 +347,13 @@ def main():
     parser.add_argument("--head")
     parser.add_argument("--open", action="store_true")
     parser.add_argument("--prune-dry-run", action="store_true")
+    parser.add_argument("--after-only", action="store_true")
     args = parser.parse_args()
-    if not args.prune_dry_run and (not args.base or not args.head):
+    if args.after_only:
+        if args.base or args.open:
+            parser.error("--after-only takes no --base and no --open")
+        args.head = args.head or "WORKTREE"
+    elif not args.prune_dry_run and (not args.base or not args.head):
         parser.error("--base and --head are required")
     try:
         if args.prune_dry_run:
@@ -345,6 +364,9 @@ def main():
     except Fail as err:
         print("UI_COMPARE FAILED " + str(err).replace("\n", " "))
         return 1
+    if args.after_only:
+        for name in shots_in(path):
+            print("UI_SHOT " + os.path.join(path, name))
     if args.open and hasattr(os, "startfile"):
         os.startfile(path)
     print("UI_COMPARE " + path)

@@ -1114,7 +1114,7 @@ other people or cloud sessions must get them too.
 | Protected folders denied to the file tools, repo-bounded (L.26) (Full only) | `hooks/guard_private_paths.py`, `tests/drill_guard_private_paths.py` | repo | private content must stay out of the session (reports, customer data, caches) |
 | Worktree setup: link gitignored caches, copy `.env` (L.27) | `hooks/worktree_setup.py`, `tests/drill_worktree_setup.py` | repo | agents run in worktrees and a run needs gitignored caches or `.env` |
 | Per-commit test rule over a pushed range (L.28) | `tests/commit_range.py`, `tests/drill_commit_range.py` | repo | CI and the boundary checks share it; the spine-needs-a-test rule |
-| Before/after screenshots of a UI change (L.8) | `ui-compare/{SKILL.md,ui_compare.py,test_ui_compare.py}` copied to `~/.claude/skills/ui-compare` when missing; a `.ui-compare.json` and a screenshot spec on invented data in the repo | user + repo | the repo has a UI |
+| Before/after screenshots of a UI change, and the agent checking its own screenshots before it reports (L.8) | `ui-compare/{SKILL.md,ui_compare.py,test_ui_compare.py}` copied to `~/.claude/skills/ui-compare` when missing; a `.ui-compare.json` and a screenshot spec on invented data in the repo | user + repo | the repo has a UI |
 | Push pipeline: reviewer, verifier, fixer, document pass, trunk report (L.8) (Full only) | `hooks/ship.py`, `hooks/ship_briefs/{review,verify,fix,document}.md`, `tests/drill_ship.py`, `THIRD_PARTY_NOTICES.md` | repo | code pushed by agents |
 | Revert-and-rerun check (L.13) (Full only) | `hooks/mutation_check.py`, `tests/drill_mutation_check.py` | repo | the pipeline is carried and its tests run in a second worktree |
 | Issue proof template (L.14) | `github/ISSUE_TEMPLATE/task.yml`, `config.yml` | repo | GitHub remote and the repo tracks issues |
@@ -1218,6 +1218,17 @@ change by what they see instead of by reading the code. Only for a UI change tha
 screen, layout or flow) or when the person asks; a small tweak gets none, since a picture nobody
 needs costs their attention. The push pipeline calls it on such a change; it is a look for the
 human, not a gate, and a repo without a UI skips it.
+
+Separate from that page, and for every UI change, small ones too since it costs the person
+nothing: the agent looks before it comes back (ui-compare's "Look before you come back"). It
+writes the target down first (the person's reference image if given, else a short checklist from
+the ask that always covers overflow, overlap, unreadable text and anything hidden behind a fixed
+element), takes its own screenshots with `ui_compare.py --after-only` at a desktop and a phone
+width, light and dark where both exist, opens every PNG itself, marks each item met or not met
+and fixes and shoots again until all are met or 5 rounds pass. The report names the files, the
+verdicts, the rounds and what a still image cannot show. A visual check is claimed only for PNGs
+the agent opened in that session; the data rule above is unchanged, so the loop runs on the
+invented fixture.
 
 **Trunk report: removed 2026-10-21.** The annotated-diff report after the push, and a verifier on
 every fixer edit of a test in the test and CI steps, were both chosen and then dropped the same

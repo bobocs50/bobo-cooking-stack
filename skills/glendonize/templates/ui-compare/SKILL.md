@@ -1,12 +1,51 @@
 ---
 name: ui-compare
-description: Show the user before/after screenshots of a UI change in the browser. Use after a UI change that matters (a new screen, layout or flow), not for small tweaks, and when the user types /ui-compare or asks "show me what changed" on screen. Needs a .ui-compare.json in the repo.
+description: Screenshots of a UI change. Before reporting ANY UI change, take your own screenshots, open them, judge them against the target and keep fixing until they match ("Look before you come back"). Show the user a before/after page only after a UI change that matters (a new screen, layout or flow), or when the user types /ui-compare or asks "show me what changed" on screen. Needs a .ui-compare.json in the repo.
 ---
 
 # ui-compare
 
-The user does not read code. After a UI change they look at the before and after
-side by side and say whether it is good. This skill produces that page.
+The user does not read code. Two things follow. You look at every UI change yourself
+before you report it, and loop until it matches the target (next section). After a UI
+change that matters, the user also gets the before and after side by side, to say
+whether it is good (Run it).
+
+## Look before you come back
+
+For every UI change, small ones too: it costs the user nothing. Follow it literally.
+
+1. Before the first screenshot, write the target down:
+   - the user's reference image, when they gave one; and
+   - a checklist of 3 to 10 lines from the words of the ask: what must be visible,
+     where, and what must not happen. Always include: no sideways overflow, nothing
+     overlapping, all text readable against what is behind it, nothing hidden behind
+     a fixed element (header, dock, banner).
+2. Take the screenshots of the changed screens at the widths and modes that matter: at
+   least one desktop and one phone width, light and dark where the UI has both. Use
+   the repo's own shots command:
+
+       python "%USERPROFILE%\.claude\skills\ui-compare\ui_compare.py" --repo <repo> --after-only
+
+   It shoots the working tree (or `--head <commit>`) and prints one
+   `UI_SHOT <absolute path>` line per PNG, then `UI_COMPARE <folder>`. If the spec does
+   not cover a screen, width or mode you need, add it to the spec first. Without a
+   `.ui-compare.json`, use the repo's own screenshot spec and its output folder.
+3. Open every PNG yourself with the Read tool. One you did not open was not looked at.
+4. Judge each checklist item, and the reference if there is one: `met` or `not met`,
+   with what the screenshot shows ("the third card wraps below the others at 390 px").
+5. Any `not met`: fix it, take the screenshots again, open them again, judge every item
+   again. One pass of steps 2 to 5 is a round.
+6. Come back to the user only when every item is `met`, or after 5 rounds (or the cap
+   the user named). At the cap, say plainly which items are still `not met` and show
+   the last screenshots.
+7. The report names: the screenshot files of the last round, the checklist with each
+   verdict, the number of rounds, and what a still image cannot show (motion, hover,
+   focus order, real devices, real data). Never call those checked.
+
+A visual check is claimed only for PNGs you opened in this session, in the round you
+report. If you could not look (the data rule forbids it, the shots failed, no image
+tool), say so and do not claim the loop ran; "the page is open for you" is then the
+honest report.
 
 ## Run it
 
@@ -21,8 +60,8 @@ side by side and say whether it is good. This skill produces that page.
    `UI_COMPARE FAILED <reason>`. Exit 0 ok, 1 failure, 2 usage error.
 4. Tell the user the full path of compare.html. `--open` has already opened it in the
    default browser; if the run was started without it, run `start "" "<path>"`.
-5. Report what the page shows only if you looked at the PNGs (see data rule).
-   Never claim a visual check you did not take; "the page is open for you" is
+5. Report what the page shows only if you opened the PNGs in this session (see data
+   rule). Never claim a visual check you did not take; "the page is open for you" is
    the honest default.
 
 On `FAILED`, quote the reason verbatim and stop; do not retry blindly.
@@ -44,6 +83,10 @@ On `FAILED`, quote the reason verbatim and stop; do not retry blindly.
 Screenshots show test or invented data only (R4, D-226). Read the PNGs yourself only when
 the config's `"data"` says the data is invented. Real or unknown data: do not open the
 images, give the user the path and let them look.
+
+The self-review loop runs on the invented fixture only. Where the repo's rules forbid you
+to look at real content, loop on the fixture and say in the report that real content was
+not looked at.
 
 ## Add it to a new repo
 

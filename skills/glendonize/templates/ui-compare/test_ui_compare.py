@@ -41,6 +41,12 @@ def sh(*cmd, cwd=None, env=None):
     return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True)
 
 
+def shots_of(folder):
+    if not os.path.isdir(folder):
+        return []
+    return [n for n in os.listdir(folder) if n.endswith(".png")]
+
+
 def commit(repo, names, msg):
     with open(os.path.join(repo, "names.txt"), "w") as handle:
         handle.write(" ".join(names))
@@ -115,6 +121,32 @@ def main():
             res.returncode == 0 and "d.png" in os.listdir(os.path.join(os.path.dirname(wt_page), "after")),
             "WORKTREE mode shots the uncommitted tree",
         )
+
+        res = sh(sys.executable, SCRIPT, "--repo", repo, "--after-only", env=env)
+        lines = res.stdout.strip().splitlines()
+        shots = [line[len("UI_SHOT ") :] for line in lines if line.startswith("UI_SHOT ")]
+        expect(res.returncode == 0, "--after-only exits 0")
+        expect(
+            sorted(os.path.basename(p) for p in shots) == ["a.png", "d.png"],
+            "--after-only prints one UI_SHOT line per screenshot of the uncommitted tree",
+        )
+        expect(all(os.path.isabs(p) and os.path.isfile(p) for p in shots), "every UI_SHOT path is absolute and exists")
+        self_dir = lines[-1][len("UI_COMPARE ") :]
+        expect(
+            lines[-1].startswith("UI_COMPARE ") and os.path.basename(self_dir) == "after"
+            and all(os.path.dirname(p) == self_dir for p in shots),
+            "--after-only last line names the after folder that holds the shots",
+        )
+        self_run = os.path.dirname(self_dir)
+        expect(
+            os.path.basename(self_run).endswith("-wt-self")
+            and not os.path.exists(os.path.join(self_run, "compare.html"))
+            and not shots_of(os.path.join(self_run, "before")),
+            "--after-only takes no before shots and builds no compare page",
+        )
+        expect(worktrees_clean(), "--after-only leaves no worktree or temp folder")
+        res = sh(sys.executable, SCRIPT, "--repo", repo, "--after-only", "--base", base, env=env)
+        expect(res.returncode == 2, "--after-only with --base is a usage error")
         sh("git", "checkout", "--", "names.txt", cwd=repo)
 
         other = os.path.join(tmp, "other-wt")
