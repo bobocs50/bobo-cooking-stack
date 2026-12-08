@@ -11,7 +11,7 @@ Reading the firstclaude column:
 - `not possible`: needs something those tools cannot do.
 - `not applicable`: only exists because of tmux, other harnesses, or firstmate's own repository and install.
 
-Counts over the 132 rows below: 23 `same`, 26 `this round`, 11 `partly`, 59 `not yet`, 7 `not possible`, 6 `not applicable`.
+Counts over the 132 rows below: 23 `same`, 26 `this round`, 12 `partly`, 58 `not yet`, 7 `not possible`, 6 `not applicable`.
 
 Every row marked `same`, `this round` or `partly` was checked on 2026-12-08 against firstmate's files (default branch of that day) and firstclaude's pages. In firstmate most of these behaviours are scripts that refuse; in firstclaude most are instructions the first mate follows. Where that difference matters to the user, the row says so. Nothing was run for the check: firstmate was read, not started.
 
@@ -83,14 +83,14 @@ Most important `not yet` here: the durable message record. A SendMessage that ar
 | A durable queue of work items that outlives the session | `AGENTS.md` section 10, `bin/fm-tasks-axi.sh` | this round | Tasks and Backlog tables in `.firstclaude/crew.md` (`crew-busy.md`). Weaker: an item has no id and no date gate, and nothing refuses a dispatch that has no item; in firstmate the spawn script does |
 | Queued work is looked at again after every landing and dispatched when its blocker clears | `AGENTS.md` | this round | `crew-busy.md` and `SKILL.md` step 6.9: at every report, landing, user message and watcher wake-up, each idle crewmate gets the top ready Backlog item without asking; `landing.md` step 8.5 |
 | Independent tasks start at once with no cap; touching the same file is a risk signal, not a reason to wait | `AGENTS.md` | partly | The overlap half: step 2.5, both are dispatched and the overlap is named in both briefs. The "no cap" half is missing: a task starts only when a crew terminal is idle or the launch cap allows one more, and the rest wait in the Backlog (step 2.6). Five independent tasks and three terminals: firstmate starts five, firstclaude three |
-| A scout is promoted in place to a ship once building is authorised | `bin/fm-promote.sh` | not yet | Change the row's kind, give it a worktree, send a new brief |
+| A scout is promoted in place to a ship once building is authorised | `bin/fm-promote.sh` | partly | `landing.md` step 9.4, for a scout in a terminal the user opened: the same crewmate continues, the row's Kind becomes `ship` with a worktree and branch, the build steps and a new "Done when" are appended to the same brief, the report stays. Missing: a scout the first mate launched is closed at its report, so its change goes to a new task and a fresh terminal. By instruction, where firstmate has a script; not yet run with a real crew |
 | An investigation is complete only after its open questions for the user are inventoried | `.agents/skills/captain-hold-lifecycle/SKILL.md` (`scout-completion` points there) | partly | `landing.md` step 9.3: every question for the user becomes a row in `decisions.md` and is not closed by the scout ending. Missing: the gate. Steps 6.4 and 6.8 of `SKILL.md` set the scout to its end state, and close a launched one, before step 9 is done, and nothing records "no questions" or blocks when the inventory is missing; in firstmate a script step records it and cleanup refuses without it |
 | A diagnosis or recommendation is evidence, never permission to change code | `AGENTS.md` | same | Scout rule in the brief |
 | Requests are matched to one of many registered projects | `.agents/skills/project-management/SKILL.md` | not yet | firstclaude runs inside one repo |
 | An escalation from a review gate is decided by the first mate when it is inside the accepted ask, and goes to the user only when it widens it | `.agents/skills/ask-user-authority/SKILL.md` | not yet | A paragraph in the Escalation section; today the line is drawn more loosely |
 | A standing text the user writes once, appended to every worker brief | `docs/configuration.md` (home brief include) | not yet | A file under `.firstclaude/` whose lines step 4 copies into each brief |
 
-Most important `not yet` here: promoting a scout in place. Today a scout's finding becomes a new ship task with a new brief.
+Most important `not yet` here: the standing text for every brief. Today the first mate copies the binding lines of `preferences.md` into each brief by its own reading.
 
 ## Worktrees
 
@@ -214,7 +214,7 @@ Most important `not yet` here: the subagent guard. It is the one extra that prot
 
 ## Next
 
-The ten `not yet` rows a daily user would feel most, in that order. Size: small is instruction text, medium is one script or one hook, large is new machinery. Items 3, 5 and 9 are built; the rest is not.
+The ten `not yet` rows a daily user would feel most, in that order. Size: small is instruction text, medium is one script or one hook, large is new machinery. Items 3, 5, 9 and 10 are built (10 for a terminal the user opened); the rest is not.
 
 1. A watcher nobody has to remember: the turn-end hook blocks or starts the watcher itself (the two turn-end rows). Medium; the self-starting form is medium to large and needs a live test of the hook.
 2. A start-up digest that a session-start hook runs by itself (the two digest rows). Medium.
@@ -225,6 +225,6 @@ The ten `not yet` rows a daily user would feel most, in that order. Size: small 
 7. One first mate for all of the user's projects. Large.
 8. A validation pipeline before the pull request; the nearest form is "the repo's own push pipeline is the mode". Small to medium that way, large with firstmate's own tool.
 9. Built: preferences and learned facts read at every start, in `memory.md`. Small.
-10. A scout promoted in place to a ship. Small for a user-opened terminal, medium for a launched one.
+10. Built for a user-opened terminal: a scout promoted in place to a ship, in `landing.md` step 9.4. Small. Open: a launched one, medium.
 
 Cannot be built with these tools: seeing a crewmate's screen, answering its prompts, interrupting a turn, the clickable board, calm mode, page capture, a home on another machine. Not applicable: other terminal backends, other agents, firstmate's own repository and install.
