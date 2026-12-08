@@ -1165,6 +1165,7 @@ def case_slug_paths():
 
 
 
+def case_ascii_digits():
     print("\n[digits] ASCII digits only in a Time cell, the wait-cap and the lock interval (fixes-review #9)")
     sys.path.insert(0, HERE)
     import fc_watch
