@@ -29,5 +29,5 @@
 <rect x="754" y="65" width="136" height="70" rx="12" fill="#7C3AED"/>
 <text x="822" y="98" text-anchor="middle" font-size="16" font-weight="700" fill="#FFFFFF">You</text>
 <text x="822" y="116" text-anchor="middle" font-size="12" fill="#FFFFFF" opacity="0.92">outcome, your merge</text>
-<text x="450" y="222" text-anchor="middle" font-size="14" fill="#6B7280">the crew is the Claude Code terminals you already have open, no tmux</text>
+<text x="450" y="222" text-anchor="middle" font-size="14" fill="#6B7280">the crew is Claude Code terminals you have open or it opens, no tmux</text>
 </svg>

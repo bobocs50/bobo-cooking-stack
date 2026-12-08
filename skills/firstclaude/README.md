@@ -18,7 +18,7 @@ You talk to one Claude Code session, the first mate. It hands tasks to other ter
 
 <p align="center"><sub>With several terminals open you become the dispatcher: you switch tabs, retype context and forget which one waits on you.</sub></p>
 
-[firstmate](https://github.com/kunchenguid/firstmate) solves this by running each crewmate in a tmux window, and Windows has no tmux. firstclaude needs no extra tool: it reaches the crew with `ListAgents` and `SendMessage`. Run it with `/firstclaude <what the crew should do>`; say "ahoy" for where things stand.
+[firstmate](https://github.com/kunchenguid/firstmate) solves this by running each crewmate in a tmux window, and Windows has no tmux. firstclaude needs no extra tool: it reaches the crew with `ListAgents` and `SendMessage`. Run it with `/firstclaude <what the crew should do>`; type `/ahoy` for where things stand.
 
 ## How it works
 
@@ -29,11 +29,11 @@ You talk to one Claude Code session, the first mate. It hands tasks to other ter
 | 3. Landing mode | First start only: `local-only`, `direct-PR`, either with `+yolo` (it merges itself once its own check passed) |
 | 4. Take the order | Your request is split into independent tasks. A `ship` task changes code and ends in a commit on its own branch and worktree. A `scout` task reads only and ends in a report file. A task with an open decision is not sent |
 | 5. Brief and dispatch | The brief is a file: your ask in your words, steps, out of scope, "done when" and the command that proves it. An open terminal gets it by message; a terminal the first mate opens starts with it |
-| 6. Watcher | A background script watches every worktree at no token cost and wakes the first mate only on a report, a stall, a crewmate gone or one that never started |
+| 6. Watcher | A background script watches every worktree at no token cost and wakes the first mate only on a report, a stall, a crewmate gone, one that never started, or a pull request merged or closed (checked about every 2 minutes, needs `gh`) |
 | 7. Supervise | A report is a claim: the first mate reads the diff and runs the proving command itself. Decisions for you are written down before they are asked |
-| 8. Land | By the mode: a local merge, or a pull request with its checks. Nothing is merged or pushed without your word or `+yolo`, and the repo's own rules come first |
+| 8. Land | By the mode: a local merge, or a pull request with its checks. Nothing is merged without your word or `+yolo`. A branch is pushed only in `direct-PR`, by the first mate, never by a crewmate. The repo's own rules come first |
 
-Say "ahoy" at any time: the first time a board of what needs you, what landed, what runs and what waits; later a recap since your last message, then the open decisions one at a time. Say you are away and decisions are held until you are back.
+Type `/ahoy` (or say "ahoy") at any time: the first time a board of what needs you, what landed, what runs and what waits; later a recap since your last message, then the open decisions one at a time. Say you are away and decisions are held until you are back.
 
 ## Commands
 
@@ -77,7 +77,7 @@ Everything lives in `.firstclaude/` in your repo root, so a restarted first mate
 
 ## Compared with firstmate
 
-firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 115 rows, 53 are done here (31 as before, 22 built in this round), 50 are not built yet, 7 cannot be built with these tools and 5 do not apply without tmux.
+firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 115 rows, 54 are done here (31 as before, 23 built in this round), 49 are not built yet, 7 cannot be built with these tools and 5 do not apply without tmux.
 
 ## Limits
 
@@ -96,7 +96,7 @@ firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) go
 npx skills@latest add bobocs50/bobo-cooking-stack --skill firstclaude
 ```
 
-Plugin install: see the [root README](../../README.md#install).
+The commands are separate skills in the same repo: add each the same way (`--skill ahoy`, `--skill bearings`, ...), or install the plugin, which brings them all: see the [root README](../../README.md#install).
 
 ## Credit
 

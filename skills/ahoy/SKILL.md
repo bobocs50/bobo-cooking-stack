@@ -19,4 +19,4 @@ The decision walk and the file it reads, `.firstclaude/decisions.md`, are in [ah
 
 ## What it never does
 
-An ahoy dispatches nothing, merges nothing and answers no decision for the user. The recap reads only what this session saw and `.firstclaude/events.log`; it does not guess what is true now.
+An ahoy dispatches nothing, merges nothing and answers no decision for the user. The recap reads only what this session saw, then the History section of `.firstclaude/crew.md`, `.firstclaude/decisions.md` and `.firstclaude/events.log`, in that order ([ahoy.md](../firstclaude/ahoy.md) step 3.2); it does not guess what is true now.

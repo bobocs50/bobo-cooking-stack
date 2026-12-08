@@ -10,7 +10,7 @@ Reading the firstclaude column:
 - `not possible`: needs something those tools cannot do.
 - `not applicable`: only exists because of tmux, other harnesses, or firstmate's own repository.
 
-Counts over the 115 rows below: 31 `same`, 22 `this round`, 50 `not yet`, 7 `not possible`, 5 `not applicable`.
+Counts over the 115 rows below: 31 `same`, 23 `this round`, 49 `not yet`, 7 `not possible`, 5 `not applicable`.
 
 Source paths are paths inside the firstmate repository.
 
@@ -128,7 +128,7 @@ Most important `not yet` here: the turn-end backstop. The watcher works only whi
 | Mode `local-only`: a clean branch, then a guarded fast-forward of the local main | `bin/fm-merge-local.sh` | this round | `landing.md` step 4: clean checkout on the base branch, the proven commit, fast-forward only |
 | `+yolo`: standing permission to merge green, in-scope work | `.agents/skills/project-management/SKILL.md` | this round | `landing.md` steps 4 and 6, for local merges and pull requests; `.firstclaude/config.md` |
 | Never merge red or with a required check still missing | `bin/fm-pr-merge.sh` | this round | `landing.md` steps 6.2 and 6.3. Red is covered by `gh pr checks`; a required check that never reported is covered by a `mergeStateStatus` test whose behaviour is unverified, and firstmate reads the required set itself |
-| A reported pull request is registered and then watched for merge | `bin/fm-pr-check.sh` | not yet | The URL is recorded (`landing.md` step 5.4), but nothing wakes the first mate at a merge: it looks at set moments (step 5.9). Needs a pull request event in the watch script |
+| A reported pull request is registered and then watched for merge | `bin/fm-pr-check.sh` | this round | The URL is recorded (`landing.md` step 5.4); `watch.md` and `scripts/fc_watch.py` fire a `pr` event on `MERGED` or `CLOSED`. Limits: it polls about every 2 minutes (`--pr-interval`) and needs `gh` with a login; without them `landing.md` step 5.9 falls back to looking at set moments |
 | Mode `no-mistakes`: a full review, test and CI pipeline before the pull request; firstmate's default | `.agents/skills/validation-supervision/SKILL.md` | not yet | Needs the separate no-mistakes tool; unverified on Windows |
 | A mixed policy: internal tooling goes direct, product work goes through the pipeline | `.agents/skills/project-management/SKILL.md` | not yet | Depends on the row above |
 | A ready pull request that later turns red or conflicts wakes the first mate | `bin/fm-pr-poll.sh` | not yet | One more check in the watch script |
