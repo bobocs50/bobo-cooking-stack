@@ -16,9 +16,10 @@ launches; for a crewmate in a terminal the user opened, the first mate runs:
                              [--brief <path>] [--worktree <path>] [--force]
       at dispatch. --brief defaults to <repo>/.firstclaude/briefs/<slug>.md.
       first_mate is read from the "First mate:" line of <repo>/.firstclaude/crew.md.
-  python fc_pointer.py clear --name <crewmate> [--slug <slug>] [--repo <repo root>]
+  python fc_pointer.py clear --name <crewmate> [--slug <slug>] [--repo <repo root>] [--force]
       when the task ends. With --slug (and --repo) it clears only a pointer that
       names that task, so a pointer already written for the next one survives.
+      A pointer that cannot be read is removed only with --force.
   python fc_pointer.py show  --name <crewmate>
 
 A crewmate holds one open task across all projects. set refuses a second one: it
@@ -36,6 +37,7 @@ Exit codes:
   2  bad input: bad name or slug, no such repo, brief or worktree
   5  set: the present pointer cannot be checked (unreadable, or its repo or task
      is gone); look, then clear it or pass --force
+     clear: the pointer cannot be read; look, then pass --force
   7  set: the crewmate holds another open task, the line names it and its project;
      clear: the pointer names another task than --slug, nothing was removed
 
@@ -132,7 +134,7 @@ def check(name, repo, slug, force=False):
     present, exists = read_pointer(name)
     hint = '; clear it with `python fc_pointer.py clear --name %s` once you know it is over' % name
     if exists and present is None and not force:
-        raise PointerError(EXIT_CANNOT_TELL, "the pointer of %s cannot be read: %s%s" % (name, path, hint))
+        raise PointerError(EXIT_CANNOT_TELL, "the pointer of %s cannot be read: %s; look at it, then clear it with `python fc_pointer.py clear --name %s --force`, or pass --force here" % (name, path, name))
     if present is not None and not same_task(present, repo, slug):
         status = task_status(present["repo"], present["slug"])
         if status == "held":
@@ -189,14 +191,19 @@ def set_pointer(name, repo, slug, brief=None, worktree=None, force=False):
     return record
 
 
-def clear(name, slug=None, repo=None):
-    """Remove the pointer. With a slug (and a repo) only when it names that task."""
+def clear(name, slug=None, repo=None, force=False):
+    """Remove the pointer. With a slug (and a repo) only when it names that task.
+
+    A pointer that cannot be read may name another task, so it is removed only with force.
+    """
     if not SAFE_NAME.match(name or ""):
         raise PointerError(EXIT_BAD_INPUT, "not a crewmate name: %r" % name)
     path = pointer_path(name)
     present, exists = read_pointer(name)
     if not exists:
         return {"command": "clear", "cleared": False, "path": path, "note": "no pointer for %s" % name}
+    if present is None and not force:
+        raise PointerError(EXIT_CANNOT_TELL, "the pointer of %s cannot be read, so it may name another task: %s; look at it, then pass --force; nothing was removed" % (name, path))
     if present is not None and slug:
         other_repo = repo and not fc_fill.same_path(present["repo"], repo)
         if present["slug"] != slug or other_repo:
@@ -242,6 +249,7 @@ def main(argv=None):
     part.add_argument("--name", required=True)
     part.add_argument("--slug", help="clear only a pointer that names this task")
     part.add_argument("--repo", help="with --slug: the task's repo")
+    part.add_argument("--force", action="store_true", help="remove a pointer that cannot be read")
     part = sub.add_parser("show")
     part.add_argument("--name", required=True)
     args = parser.parse_args(argv)
@@ -250,7 +258,7 @@ def main(argv=None):
             emit(set_pointer(args.name, args.repo, args.slug, args.brief, args.worktree, args.force))
             return EXIT_OK
         if args.command == "clear":
-            emit(clear(args.name, args.slug, args.repo))
+            emit(clear(args.name, args.slug, args.repo, args.force))
             return EXIT_OK
         record, code = show(args.name)
         emit(record)

@@ -165,6 +165,15 @@ def main():
         check("a present pointer into a repo that is gone: exit 5, with the clear command in the line", code == 5 and "fc_pointer.py clear --name five" in data.get("error", ""), out)
         code, data, out, _ = run(POINTER, "clear", "--name", "five")
         check("clear without --slug removes it", code == 0 and data.get("cleared") is True and on_disk("five") is None, out)
+        six = os.path.join(crew_dir, "six.json")
+        write(six, "{not json")
+        code, data, out, _ = run(POINTER, "set", "--name", "six", "--repo", shop, "--slug", "prices")
+        check("set on an unreadable pointer names the clear command with --force", code == 5 and "fc_pointer.py clear --name six --force" in data.get("error", ""), out)
+        for args, label in ((("clear", "--name", "six"), "clear"), (("clear", "--name", "six", "--slug", "prices", "--repo", shop), "clear --slug")):
+            code, data, out, _ = run(POINTER, *args)
+            check("%s on a pointer that cannot be read: exit 5, the file left as it is, --force named" % label, code == 5 and open(six).read() == "{not json" and "--force" in data.get("error", ""), out)
+        code, data, out, _ = run(POINTER, "clear", "--name", "six", "--force")
+        check("clear --force removes the unreadable pointer and says so", code == 0 and data.get("cleared") is True and not os.path.exists(six) and "could not be read" in data.get("note", ""), out)
         for name in ("two", "three", "four"):
             run(POINTER, "clear", "--name", name)
 
