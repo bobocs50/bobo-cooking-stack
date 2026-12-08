@@ -262,7 +262,19 @@ def main():
         rec, code = fv.validate(repo, "green")
         check("a changed tracked *.pyc is dirty: only untracked byte code is let through", code == 3 and rec["files"] == ["tracked.pyc"], str(rec.get("files")))
         g(work["green"], "checkout", "-q", "--", "tracked.pyc")
-        check("the rule itself", [fv.is_byte_code(p) for p in ("__pycache__/", "a/b/__pycache__/", "a/__pycache__/x.pyc", "x.pyc", '"sp ace/__pycache__/"', "pyc", "a.pyc/", "__pycache__x/", "a.py")] == [True, True, True, True, True, False, False, False, False])
+        write(os.path.join(work["green"], "__pycache__", "notbytecode.py"), "x = 1\n")
+        rec, code = fv.validate(repo, "green")
+        check("a __pycache__ folder holding a file that is not *.pyc is dirty, and that file is named", code == 3 and rec["files"] == ["__pycache__/notbytecode.py"], str(rec.get("files")))
+        os.remove(os.path.join(work["green"], "__pycache__", "notbytecode.py"))
+        g(work["green"], "config", "status.showUntrackedFiles", "no")
+        write(os.path.join(work["green"], "untracked_src.py"), "x = 1\n")
+        try:
+            rec, code = fv.validate(repo, "green")
+        finally:
+            g(work["green"], "config", "--unset", "status.showUntrackedFiles")
+        check("status.showUntrackedFiles=no does not hide an untracked file: dirty", code == 3 and rec["files"] == ["untracked_src.py"], str(rec.get("files")))
+        os.remove(os.path.join(work["green"], "untracked_src.py"))
+        check("the rule itself", [fv.is_byte_code(p) for p in ("__pycache__/", "a/b/__pycache__/", "a/__pycache__/x.pyc", "x.pyc", '"sp ace/__pycache__/"', "pyc", "a.pyc/", "__pycache__x/", "a.py", "a/__pycache__/x.py")] == [True, True, True, True, True, False, False, False, False, False])
 
         proc = subprocess.run([sys.executable, SCRIPT, "--repo", repo, "--slug", "red"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         check("and exits 1 for failed", proc.returncode == 1 and json.loads(proc.stdout.decode("utf-8"))["verdict"] == "failed")

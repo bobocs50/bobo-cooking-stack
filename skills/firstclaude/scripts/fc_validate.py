@@ -12,10 +12,14 @@ and prints one JSON line: what ran, each exit code, and a verdict.
 What it checks first, without running anything:
   - the task's worktree has no changed or untracked file (else the branch tip is
     not what the crewmate has in front of it): verdict "dirty". Python byte code
-    is left out of this: an untracked __pycache__ folder or *.pyc file, such as
-    running the proof in the worktree leaves behind, does not make it dirty and
-    is named under "ignored". Nothing else untracked is let through, also not a
-    new folder that so far holds only byte code, and never a tracked file.
+    is left out of this: an untracked *.pyc file, or an untracked __pycache__
+    folder that holds nothing but *.pyc files, such as running the proof in the
+    worktree leaves behind, does not make it dirty and is named under "ignored".
+    A __pycache__ folder with any other file in it is dirty, and that file is
+    named. Nothing else untracked is let through, also not a new folder that so
+    far holds only byte code, and never a tracked file. Untracked files are asked
+    for with --untracked-files=normal, so the repo's status.showUntrackedFiles
+    setting cannot hide them.
   - the branch has at least one commit that is not on the base: else "no commits"
 
 Then it writes the files of the branch tip (git read-tree into a temp index, then
@@ -166,15 +170,33 @@ def cmd_problem(program, argv):
 
 
 def is_byte_code(path):
-    """Is this untracked path Python byte code: a __pycache__ folder, something in one, or a *.pyc file?"""
+    """Is this untracked path named like Python byte code: a __pycache__ folder or a *.pyc file?"""
     path = path.strip().strip('"').replace("\\", "/")
     parts = [part for part in path.split("/") if part]
-    return bool(parts) and ("__pycache__" in parts or (not path.endswith("/") and parts[-1].endswith(".pyc")))
+    if not parts:
+        return False
+    if path.endswith("/"):
+        return parts[-1] == "__pycache__"
+    return parts[-1].endswith(".pyc")
+
+
+def not_byte_code_in(worktree, folder):
+    """The files in an untracked __pycache__ folder that are not *.pyc; the folder itself when it cannot be read."""
+    name = folder.strip().strip('"').replace("\\", "/")
+    path = os.path.join(worktree, name)
+    if not os.path.isdir(path):
+        return [folder]
+    found = []
+    for root, _dirs, names in os.walk(path):
+        for item in names:
+            if not item.endswith(".pyc"):
+                found.append(os.path.relpath(os.path.join(root, item), worktree).replace("\\", "/"))
+    return sorted(found)
 
 
 def worktree_changes(worktree):
     """(files that make the worktree dirty, untracked byte code left out), or (None, None) when git failed."""
-    code, out, _ = fc_land.git(worktree, "status", "--porcelain")
+    code, out, _ = fc_land.git(worktree, "status", "--porcelain", "--untracked-files=normal")
     if code != 0:
         return None, None
     files = []
@@ -182,10 +204,15 @@ def worktree_changes(worktree):
     for line in out.splitlines():
         if len(line) <= 3:
             continue
-        if line[:2] == "??" and is_byte_code(line[3:]):
-            ignored.append(line[3:])
+        path = line[3:]
+        if line[:2] != "??" or not is_byte_code(path):
+            files.append(path)
+            continue
+        others = not_byte_code_in(worktree, path) if path.rstrip('"').endswith("/") else []
+        if others:
+            files.extend(others)
         else:
-            files.append(line[3:])
+            ignored.append(path)
     return files, ignored
 
 
