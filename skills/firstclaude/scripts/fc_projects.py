@@ -54,6 +54,11 @@ import os
 import re
 import sys
 
+HERE_TEXT = os.path.dirname(os.path.abspath(__file__))
+if HERE_TEXT not in sys.path:
+    sys.path.insert(0, HERE_TEXT)
+import fc_text  # type: ignore[import-not-found]  # noqa: E402
+
 EXIT_OK = 0
 EXIT_ASK = 1
 EXIT_BAD_INPUT = 2
@@ -96,7 +101,7 @@ def same_path(a, b):
 
 def parse_line(line):
     found = LINE_RE.match(line.strip())
-    if not found or not NAME_RE.fullmatch(found.group(1)):
+    if not found or not fc_text.whole(NAME_RE, found.group(1)):
         return None
     return {"name": found.group(1), "path": found.group(2).strip(), "desc": (found.group(3) or "").strip(), "added": found.group(4) or ""}
 
@@ -120,22 +125,11 @@ def load_lines(path):
         raise
     except OSError as error:
         raise Unreadable("cannot read %s: %s" % (path, error))
-    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        raise Unreadable("cannot read %s: it is UTF-16, not UTF-8; save it as UTF-8" % path)
     try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError as error:
-        raise Unreadable("cannot read %s: it is not UTF-8 (byte %d); save it as UTF-8" % (path, error.start))
-    bom = text.startswith("\ufeff")
-    if bom:
-        text = text[1:]
-    lines = text.split("\n")
-    if lines and lines[-1] == "":
-        lines.pop()
-    clean = []
-    for line in lines:
-        clean.append(line[:-1] if line.endswith("\r") else line)
-    return clean, bom
+        text = fc_text.decode(raw, path)
+    except fc_text.NotUtf8 as error:
+        raise Unreadable(str(error))
+    return list(fc_text.parse(text).lines), raw.startswith(b"\xef\xbb\xbf")
 
 
 def read_projects(path=None):
@@ -251,7 +245,7 @@ def add(path, name=None, desc="", today=None):
     if not os.path.exists(os.path.join(path, ".git")):
         raise ProjectsError(EXIT_BAD_INPUT, "%s holds no .git: register the root of a checkout" % path)
     name = name or default_name(path)
-    if not NAME_RE.fullmatch(name or ""):
+    if not fc_text.whole(NAME_RE, name or ""):
         raise ProjectsError(EXIT_BAD_INPUT, "bad name %r: letters, digits, dot, dash and underscore, at most 64" % name)
     desc = " ".join((desc or "").split())
     if "\n" in path or "\r" in path:

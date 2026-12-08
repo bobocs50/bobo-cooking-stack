@@ -47,6 +47,11 @@ import os
 import re
 import sys
 
+HERE_TEXT = os.path.dirname(os.path.abspath(__file__))
+if HERE_TEXT not in sys.path:
+    sys.path.insert(0, HERE_TEXT)
+import fc_text  # type: ignore[import-not-found]  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES = (None, "startup", "resume", "clear", "compact", "fork")
 FORK_LINE = "This session is a fork of another one: if that one is still open, only one of the two can be the first mate."
@@ -66,19 +71,16 @@ def config_dir():
 def read_text(path):
     """The file's text (a UTF-8 BOM taken off), or None when it is missing or unreadable."""
     try:
-        with open(path, encoding="utf-8-sig") as handle:
-            return handle.read()
-    except (OSError, UnicodeDecodeError):
+        with open(path, "rb") as handle:
+            return fc_text.decode(handle.read(), path)
+    except (OSError, fc_text.NotUtf8):
         return None
 
 
 def lines_of(text):
     """The lines of text, split on \\n only: str.splitlines also splits at U+2028, U+0085
     or a form feed inside a cell and tears a table row in two (review 2)."""
-    lines = []
-    for line in text.split("\n"):
-        lines.append(line[:-1] if line.endswith("\r") else line)
-    return lines
+    return list(fc_text.parse(text).lines)
 
 
 def recorded_name(session_id):

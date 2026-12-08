@@ -29,6 +29,11 @@ import os
 import re
 import sys
 
+HERE_TEXT = os.path.dirname(os.path.abspath(__file__))
+if HERE_TEXT not in sys.path:
+    sys.path.insert(0, HERE_TEXT)
+import fc_text  # type: ignore[import-not-found]  # noqa: E402
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fc_digest  # noqa: E402
 
@@ -52,7 +57,7 @@ def read_json(path):
 
 
 def pointer_path(name):
-    if not isinstance(name, str) or not SAFE_NAME.fullmatch(name):
+    if not isinstance(name, str) or not fc_text.whole(SAFE_NAME, name):
         return None
     return os.path.join(config_dir(), "firstclaude", "crew", name + ".json")
 

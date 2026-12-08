@@ -45,6 +45,11 @@ import re
 import sys
 import time
 
+HERE_TEXT = os.path.dirname(os.path.abspath(__file__))
+if HERE_TEXT not in sys.path:
+    sys.path.insert(0, HERE_TEXT)
+import fc_text  # type: ignore[import-not-found]  # noqa: E402
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fc_digest  # noqa: E402
 
@@ -99,8 +104,7 @@ def read_crew(crew_path):
 
     A heading after the table ends it and never erases it.
     """
-    with open(crew_path, "r", encoding="utf-8-sig") as fh:
-        lines = fh.read().split("\n")
+    lines = fc_text.read(crew_path).lines
     first_mate = fc_digest.first_mate_of(lines)
     in_tasks = False
     done = False

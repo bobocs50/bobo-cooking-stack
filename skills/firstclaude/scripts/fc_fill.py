@@ -42,6 +42,11 @@ import os
 import re
 import sys
 
+HERE_TEXT = os.path.dirname(os.path.abspath(__file__))
+if HERE_TEXT not in sys.path:
+    sys.path.insert(0, HERE_TEXT)
+import fc_text  # type: ignore[import-not-found]  # noqa: E402
+
 # Checked with fullmatch: a trailing line break no longer passes (review 2).
 SAFE_NAME = re.compile(r"[A-Za-z0-9._-]{1,80}")
 # A record this far ahead of the clock is not trusted (review 2, finding 23).
@@ -59,7 +64,7 @@ def config_dir():
 
 def read_fill(name, max_age):
     """Return (percent, age_minutes, None) for a fresh record, else (None, None, reason)."""
-    if not SAFE_NAME.fullmatch(name or ""):
+    if not fc_text.whole(SAFE_NAME, name or ""):
         return None, None, "not a crewmate name: %r" % name
     path = os.path.join(config_dir(), "firstclaude", "fill", name + ".json")
     if not os.path.isfile(path):
@@ -93,16 +98,11 @@ def read_lines(path):
     """The lines of a UTF-8 file (a BOM taken off), split on \\n only, or None when it is
     missing or unreadable; unreadable() tells the two apart."""
     try:
-        with open(path, encoding="utf-8-sig", newline="") as handle:
-            text = handle.read()
-    except (OSError, UnicodeDecodeError):
+        with open(path, "rb") as handle:
+            text = fc_text.decode(handle.read(), path)
+    except (OSError, fc_text.NotUtf8):
         return None
-    lines = []
-    for line in text.split("\n"):
-        lines.append(line[:-1] if line.endswith("\r") else line)
-    if lines and lines[-1] == "":
-        lines.pop()
-    return lines
+    return list(fc_text.parse(text).lines)
 
 
 def unreadable(path):
@@ -276,7 +276,7 @@ def holdings(name, extra_repos=()):
 
 def free_check(name, extra_repos=()):
     """(exit code, one line): 0 free, 1 holds a task, 5 cannot tell."""
-    if not SAFE_NAME.fullmatch(name or ""):
+    if not fc_text.whole(SAFE_NAME, name or ""):
         return 2, "not a crewmate name: %r" % name
     held, unknown = holdings(name, extra_repos)
     if held:
@@ -347,7 +347,7 @@ def main():
     print("| Crewmate | Fill | Age | Project | Task |")
     print("|---|---|---|---|---|")
     for name in names:
-        held, unknown = holdings(name, [repo] if repo else []) if SAFE_NAME.fullmatch(name) else ([], [])
+        held, unknown = holdings(name, [repo] if repo else []) if fc_text.whole(SAFE_NAME, name) else ([], [])
         project = ", ".join(h["project"] for h in held) or ("?" if unknown else "-")
         task = ", ".join("%s (%s)" % (h["task"], h["state"]) for h in held) or ("?" if unknown else "-")
         print("| %s | %s | %s | %s | %s |" % ((name,) + fill_cells(name, args.max_age) + (project, task)))

@@ -77,6 +77,11 @@ import re
 import sys
 import time
 
+HERE_TEXT = os.path.dirname(os.path.abspath(__file__))
+if HERE_TEXT not in sys.path:
+    sys.path.insert(0, HERE_TEXT)
+import fc_text  # type: ignore[import-not-found]  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 EXIT_OK = 0
@@ -119,7 +124,7 @@ def config_dir():
 
 def now(given):
     if given:
-        if not TIME.fullmatch(given):
+        if not fc_text.whole(TIME, given):
             raise TaskError(EXIT_BAD_INPUT, "--time must be YYYY-MM-DD HH:MM, got %r" % given)
         return given
     return time.strftime("%Y-%m-%d %H:%M")
@@ -137,7 +142,7 @@ def cell(label, value):
 
 
 def check_slug(slug):
-    if not SAFE_SLUG.fullmatch(slug or ""):
+    if not fc_text.whole(SAFE_SLUG, slug or ""):
         raise TaskError(EXIT_BAD_INPUT, "not a slug: %r (letters, digits, . _ -, at most 64)" % slug)
     return slug
 
@@ -163,29 +168,17 @@ class CrewFile(object):
             raise TaskError(EXIT_FILE, "no %s: write its First mate line first (SKILL.md step 1.7)" % self.path)
         except OSError as error:
             raise TaskError(EXIT_FILE, "cannot read %s: %s" % (self.path, error))
-        if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-            raise TaskError(EXIT_FILE, "cannot read %s: it is UTF-16, not UTF-8; save it as UTF-8" % self.path)
+        # fc_text refuses UTF-16 and non-UTF-8; a UTF-8 BOM is no part of the first line
+        # and is put back on write; lines end at \n only (review 2, findings 12, 15).
         try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError as error:
-            raise TaskError(EXIT_FILE, "cannot read %s: it is not UTF-8 (byte %d); save it as UTF-8" % (self.path, error.start))
-        # A UTF-8 BOM is no part of the first line; it is put back on write.
-        self.bom = text.startswith("\ufeff")
-        if self.bom:
-            text = text[1:]
-        # Lines end at \n only: str.splitlines would also break at a form feed,
-        # U+2028 and other separators inside a cell (review 2, finding 12).
+            text = fc_text.decode(raw, self.path)
+        except fc_text.NotUtf8 as error:
+            raise TaskError(EXIT_FILE, str(error))
+        self.bom = raw.startswith(b"\xef\xbb\xbf")
+        doc = fc_text.parse(text)
         self.lines = []
-        pieces = text.split("\n")
-        for number, piece in enumerate(pieces):
-            if number == len(pieces) - 1:
-                if piece:
-                    self.lines.append([piece, ""])
-                break
-            if piece.endswith("\r"):
-                self.lines.append([piece[:-1], "\r\n"])
-            else:
-                self.lines.append([piece, "\n"])
+        for line, end in zip(doc.lines, doc.ends):
+            self.lines.append([line, end])
         self.eol = "\r\n" if "\r\n" in text else "\n"
 
     # -- structure
@@ -351,7 +344,7 @@ class CrewFile(object):
 
     def find_item(self, item):
         rows = self.backlog()
-        if item and re.fullmatch(r"[0-9]+", item):
+        if item and fc_text.whole(r"[0-9]+", item):
             number = int(item)
             if 1 <= number <= len(rows):
                 return rows[number - 1]

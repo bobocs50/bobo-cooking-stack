@@ -62,6 +62,11 @@ import subprocess
 import sys
 import time
 
+HERE_TEXT = os.path.dirname(os.path.abspath(__file__))
+if HERE_TEXT not in sys.path:
+    sys.path.insert(0, HERE_TEXT)
+import fc_text  # type: ignore[import-not-found]  # noqa: E402
+
 EXIT = {
     "report": 10,
     "stalled": 11,
@@ -132,18 +137,10 @@ def read_crew_lines(crew_path):
     """
     with open(crew_path, "rb") as fh:
         raw = fh.read()
-    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        raise CrewUnreadable(".firstclaude/crew.md is UTF-16, not UTF-8; save it as UTF-8")
     try:
-        text = raw.decode("utf-8")
-    except UnicodeDecodeError as error:
-        raise CrewUnreadable(".firstclaude/crew.md is not UTF-8 (byte %d); save it as UTF-8" % error.start)
-    if text.startswith("\ufeff"):
-        text = text[1:]
-    lines = []
-    for line in text.split("\n"):
-        lines.append(line[:-1] if line.endswith("\r") else line)
-    return lines
+        return list(fc_text.parse(fc_text.decode(raw, ".firstclaude/crew.md")).lines)
+    except fc_text.NotUtf8 as error:
+        raise CrewUnreadable(str(error))
 
 
 def split_row(line):
@@ -796,7 +793,7 @@ def read_watched(repo, fc_dir, errors=None):
         return None, None
     if rows is None:
         return None, None
-    watched = [r for r in rows if r.get("state", "").lower() in WATCHED_STATES and SAFE_SLUG.fullmatch(r.get("task", ""))]
+    watched = [r for r in rows if r.get("state", "").lower() in WATCHED_STATES and fc_text.whole(SAFE_SLUG, r.get("task", ""))]
     return rows, watched
 
 
@@ -804,7 +801,7 @@ def refused_slugs(rows):
     """Slugs of watched-state rows that break SAFE_SLUG: never sampled, never a path."""
     found = []
     for r in rows or []:
-        if r.get("state", "").lower() in WATCHED_STATES and not SAFE_SLUG.fullmatch(r.get("task", "")):
+        if r.get("state", "").lower() in WATCHED_STATES and not fc_text.whole(SAFE_SLUG, r.get("task", "")):
             found.append(r.get("task", ""))
     return found
 
