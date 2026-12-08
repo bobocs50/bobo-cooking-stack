@@ -35,7 +35,8 @@ and the briefs cannot drift apart.
       the promotion of a scout to a ship (landing.md step 9.4): the header lines
       Kind, Worktree and Branch change in place, and the appended section holds
       the text (the user's words, the build steps), the new Done when, and the
-      Ship rule and commit rule of the template, with the line that they replace
+      Ship rule, commit rule, wait rule and, with validate rows, the
+      commit-everything rule of the template, with the line that they replace
       the Scout rule above.
   python fc_brief.py retarget --repo <root> --slug <slug> --report-to <name>
       changes only the Report to line (SKILL.md step 8.2).
@@ -428,10 +429,14 @@ def append(args):
             raise BriefError(EXIT_BAD_INPUT, "--promote needs --done-when and --proof")
         ship_command = found.get("ship-command")
         conditions = {"ship", "ship-command" if ship_command else "no-ship-command"}
-        fields = {"worktree_path": worktree, "ship_command": ship_command or "", "repo": repo, "slug": slug, "skill": slash(SKILL_DIR)}
+        validate = found.get("validate") or []
+        if validate:
+            conditions.add("validate")
+        fields = {"worktree_path": worktree, "ship_command": ship_command or "", "repo": repo, "slug": slug, "skill": slash(SKILL_DIR),
+                  "validate": "; ".join("`%s`" % v for v in validate)}
         rules = []
         for line in template_lines():
-            if line.startswith("?ship ") or line.startswith("?ship-command - ") or line.startswith("?no-ship-command - "):
+            if line.startswith(("?ship ", "?ship-command - ", "?no-ship-command - ", "?validate - ")):
                 tag = line[1:].partition(" ")[0]
                 if tag in conditions:
                     rules.append(fill(line[1:].partition(" ")[2], fields))

@@ -211,6 +211,13 @@ def main():
         code, data = run("retarget", "--repo", crlf, "--slug", "c", "--report-to", "mate 3")
         check("retarget --report-to with U+2028: exit 2", code == 2 and read(brief_file(crlf, "c")) == before, data)
 
+        # --- review 2, open question: a promotion in a repo with validate rows
+        run("new", "--repo", conf, "--slug", "pv", "--kind", "scout", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p")
+        code, data = run("append", "--repo", conf, "--slug", "pv", "--heading", "Promoted to ship", "--promote", "--worktree", conf + "-fc-pv",
+                         "--done-when", "ok", "--proof", "python t.py", "--text", "go", "--time", T1)
+        tail = read(brief_file(conf, "pv")).split("## Promoted to ship", 1)[-1]
+        check("promote in a repo with validate rows brings the commit-everything rule that new gives a ship", code == 0 and "(`python -m pytest`; `ruff check .`)" in tail and "Push only by running `python ship.py`" in tail, tail)
+
         # --- review 2, open question: a brief that appears after new looked for it
         sys.path.insert(0, HERE)
         import fc_brief
