@@ -11,7 +11,7 @@ Reading the firstclaude column:
 - `not possible`: needs something those tools cannot do.
 - `not applicable`: only exists because of tmux, other harnesses, or firstmate's own repository and install.
 
-Counts over the 132 rows below: 23 `same`, 20 `this round`, 13 `partly`, 63 `not yet`, 7 `not possible`, 6 `not applicable`.
+Counts over the 132 rows below: 23 `same`, 24 `this round`, 11 `partly`, 61 `not yet`, 7 `not possible`, 6 `not applicable`.
 
 Every row marked `same`, `this round` or `partly` was checked on 2026-12-08 against firstmate's files (default branch of that day) and firstclaude's pages. In firstmate most of these behaviours are scripts that refuse; in firstclaude most are instructions the first mate follows. Where that difference matters to the user, the row says so. Nothing was run for the check: firstmate was read, not started.
 
@@ -22,12 +22,12 @@ Source paths are paths inside the firstmate repository.
 | firstmate capability | source | firstclaude | how |
 |---|---|---|---|
 | The user talks to one agent only; workers never address the user | `AGENTS.md` | same | Intro and brief rules: a crewmate asks the first mate, never the user. The user still acts in a crewmate's terminal for a permission prompt and a /clear (`SKILL.md` Limits) |
-| Reports are outcomes, not mechanics, and the last message of a turn stands alone | `AGENTS.md` | partly | Outcomes: "How the first mate talks"; `landing.md` "What reaches the user". Missing: the rule that the last message of every turn repeats the outcome, the decision and the full URL. Only a decision message must stand alone (`ahoy.md` step 4.6) |
+| Reports are outcomes, not mechanics, and the last message of a turn stands alone | `AGENTS.md` | this round | `talk.md` "The last message of a turn": every turn ends with a message that stands alone (what is done, how it was checked, what is open, what is asked, with the full URL or command); `SKILL.md` "How the first mate talks" points to it. Text only, as in firstmate |
 | Only real decisions reach the user, each with evidence, options and a recommendation | `AGENTS.md` | same | Escalation section |
 | Waiting is silent; "nothing changed" is never a message | `AGENTS.md` | same | Step 6.1; `watch.md` "Waiting is silent". No message is sent, but each watcher exit is still a turn of the first mate (see the watcher row) |
-| Internal words (worktree, brief, watcher, task id) are rewritten into plain words before the user sees them | `AGENTS.md` | not yet | A word list in `SKILL.md`; today only "plain outcomes" is asked for |
+| Internal words (worktree, brief, watcher, task id) are rewritten into plain words before the user sees them | `AGENTS.md` | this round | `talk.md` "Words that stay inside": a replacement for each inside word (worktree, branch, brief, slug, the watcher's events, row states, state files), the house words that stay, and the exception for a path, branch, command or URL the user needs to act. Text only, as in firstmate. The fixed lines of `ahoy.md` and `landing.md` keep their content and are worded by it when shown; they are not yet rewritten themselves |
 | Every pull request mention carries the full URL, copied from the record | `AGENTS.md` | this round | `landing.md` steps 5.4 and 5.7: the URL is kept in the PR cell of `crew.md` |
-| The user is addressed as "captain" in every chat message, with a fixed one-line reply for a true no-op | `AGENTS.md` | partly | `SKILL.md` "How the first mate talks" has the address and the line. Missing: once per message and not in every sentence, never in a commit, pull request text or brief, and the no-op line is never the answer to a finished deliverable |
+| The user is addressed as "captain" in every chat message, with a fixed one-line reply for a true no-op | `AGENTS.md` | this round | `talk.md` "Captain": once per message, only in chat (never in a commit, pull request text, brief, report or state file), and "Nothing new, captain." only for a user who asked when nothing changed, never for a finished task, a failed check or a question |
 | A current, concrete user instruction overrides a standing rule, within its exact scope and never by analogy | `AGENTS.md` | not yet | A short precedence section in `SKILL.md` |
 | `/ahoy`: recap of what happened since the user's last message, from the visible session only | `.agents/skills/ahoy/SKILL.md` | this round | `ahoy.md` step 3; differs: the recap also reads the History section of `crew.md`, `decisions.md` and `events.log`, so it survives a compaction |
 | `/ahoy`: open decisions are walked through one at a time, most important first | `.agents/skills/ahoy/SKILL.md` | this round | `ahoy.md` step 4, with AskUserQuestion; the list comes from `decisions.md` |
@@ -103,7 +103,7 @@ Most important `not yet` here: promoting a scout in place. Today a scout's findi
 | A scout worktree is scratch and goes once the report exists | `AGENTS.md` | same | Step 3.2; `landing.md` step 9.5. firstmate also waits for the question inventory (see that row under Tasks) |
 | A script decides "has this landed", not the agent's impression | `bin/fm-teardown.sh`, `bin/fm-pr-merge.sh` | not yet | A small check script (ancestor of the base, or pull request merged with the same head commit). Today `landing.md` step 8.1 has the first mate read git and `gh` output |
 | Warns when the user's own checkout was left on a task branch | `bin/fm-tangle-lib.sh` | not yet | A check at restart |
-| The first mate does not write to the project at all, except a few guarded paths | `AGENTS.md` | partly | What holds: the first mate does not edit project files; a task taken back goes to another crewmate (step 6.7). What differs: the first mate itself adds `.firstclaude/` to `.gitignore`, makes the worktrees (step 3.1), pushes, opens and merges pull requests, fast-forwards the base and deletes branches (`landing.md` steps 4, 5, 6 and 8). In firstmate the worker pushes, and the first mate changes a project only through a few scripts |
+| The first mate does not write to the project at all, except a few guarded paths | `AGENTS.md` | partly | What holds: the first mate does not edit project files; a task taken back goes to another crewmate (step 6.7). What differs: the first mate itself hides `.firstclaude/` in `.git/info/exclude` (no tracked file), makes the worktrees (step 3.1), pushes, opens and merges pull requests, fast-forwards the base and deletes branches (`landing.md` steps 4, 5, 6 and 8). In firstmate the worker pushes, and the first mate changes a project only through a few scripts |
 | Configurable branch prefix and a base branch other than the default | `bin/fm-project-mode.sh` | this round | `landing.md` step 2, keys `branch-prefix` and `base` in `.firstclaude/config.md`: one base for the repo. firstmate can also name a base per task |
 | Worktrees come from a reusable pool | `docs/architecture.md` | not applicable | Belongs to the separate treehouse tool; plain `git worktree add` is used |
 | Tool-authorship trailers are stripped from commit messages by a hook | `bin/fm-git-strip-ai-trailers.sh` | not yet | A `commit-msg` hook installed in each worktree |
@@ -167,8 +167,8 @@ Most important `not yet` here: the validation pipeline mode. It is firstmate's d
 | The digest runs by itself when the session opens | `docs/sessionstart-nudge.md` | not yet | A SessionStart hook; unverified |
 | A lock so two first mates cannot run the same home; the loser stays read-only | `bin/fm-lock.sh` | not yet | A lock file with pid under `.firstclaude/pids/` |
 | Toolchain check with consent before installing anything; a tool that is too old is reported with its upgrade command | `bin/fm-bootstrap.sh`, `.agents/skills/bootstrap-diagnostics/SKILL.md` | not yet | Check `git`, `gh`, `python`, `claude` at start; today only the two tools are checked |
-| User preferences and learned facts kept in files that are read at every start | `docs/configuration.md` | not yet | `.firstclaude/preferences.md`, read in step 8 |
-| `/stow`: before a reset, save what exists only in the chat and keep the memory files within a size budget | `.agents/skills/stow/SKILL.md` | this round | The `stow` command skill (`skills/stow`), in a simple form: it writes what is only in the chat into `crew.md`, `decisions.md`, the brief and `config.md`. It lacks memory tiers, a size budget and decay |
+| User preferences and learned facts kept in files that are read at every start | `docs/configuration.md` | this round | `memory.md`: `.firstclaude/preferences.md` (the user's wishes, in their words, dated) and `.firstclaude/learned.md` (repo facts with the task they came from), read in step 8 at every start, the lines that bind a task copied into its brief (step 4), written by `/stow` too, each kept under 40 lines by hand. Differs: they live in the repo's `.firstclaude/`, not in a private home, so they hold per repo |
+| `/stow`: before a reset, save what exists only in the chat and keep the memory files within a size budget | `.agents/skills/stow/SKILL.md` | this round | The `stow` command skill (`skills/stow`), in a simple form: it writes what is only in the chat into `crew.md`, `decisions.md`, the brief, `config.md`, `preferences.md` and `learned.md`. The two memory files have a 40-line cap kept by hand (`memory.md`); it lacks memory tiers and decay |
 | An append-only activity file with a documented format that other tools can follow | `docs/fleet-ledger.md` | not yet | `.firstclaude/events.log` could serve once its line format is written down as a contract |
 | Every optional behaviour is one small file under `config/`, off when absent (about 60) | `.agents/skills/operational-home-layout/SKILL.md` | not yet | firstclaude has one `config.md` with seven keys; most of its behaviours cannot be switched |
 | Stow guard: when the first mate's own session is nearly full or the last `/stow` is a day old, a hook asks for `/stow` before the turn ends (opt-in) | `bin/fm-stow-guard.sh` | not yet | A Stop hook that reads the status line's fill file for the first mate's own session; today the fill is read only for crewmates (`SKILL.md` step 5.2) |
@@ -214,17 +214,17 @@ Most important `not yet` here: the subagent guard. It is the one extra that prot
 
 ## Next
 
-The ten `not yet` rows a daily user would feel most, in that order. Size: small is instruction text, medium is one script or one hook, large is new machinery. Nothing of this is built.
+The ten `not yet` rows a daily user would feel most, in that order. Size: small is instruction text, medium is one script or one hook, large is new machinery. Items 3 and 9 are built; the rest is not.
 
 1. A watcher nobody has to remember: the turn-end hook blocks or starts the watcher itself (the two turn-end rows). Medium; the self-starting form is medium to large and needs a live test of the hook.
 2. A start-up digest that a session-start hook runs by itself (the two digest rows). Medium.
-3. A word list for plain words, and a last message that stands alone (the internal-words row and the outcomes row). Small.
+3. Built: a word list for plain words, and a last message that stands alone (the internal-words row and the outcomes row), in `talk.md`. Small.
 4. A declared wait that is not a stall (the declared-wait row). Medium.
 5. After a merge: a scripted landed check, cleanup, and a refresh of the local base (the landed-script row and the refresh row). Medium.
 6. A ready pull request that turns red or conflicts wakes the first mate. Medium.
 7. One first mate for all of the user's projects. Large.
 8. A validation pipeline before the pull request; the nearest form is "the repo's own push pipeline is the mode". Small to medium that way, large with firstmate's own tool.
-9. Preferences and learned facts read at every start. Small.
+9. Built: preferences and learned facts read at every start, in `memory.md`. Small.
 10. A scout promoted in place to a ship. Small for a user-opened terminal, medium for a launched one.
 
 Cannot be built with these tools: seeing a crewmate's screen, answering its prompts, interrupting a turn, the clickable board, calm mode, page capture, a home on another machine. Not applicable: other terminal backends, other agents, firstmate's own repository and install.

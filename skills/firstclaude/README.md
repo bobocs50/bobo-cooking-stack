@@ -70,6 +70,7 @@ Everything lives in `.firstclaude/` in your repo root, so a restarted first mate
 | `config.md` | Landing mode, yolo, branch prefix, base branch, merge method |
 | `decisions.md` | Every decision put to you, open until you answer it |
 | `away.md` | Exists only while you are away |
+| `preferences.md`, `learned.md` | Your wishes about how to work, in your words, and facts about the repo the crew found; read at every start ([memory.md](memory.md)) |
 | `briefs/<slug>.md` | One brief per task; a crewmate knows nothing else |
 | `reports/<slug>.md` | What a scout found; it recommends, it starts nothing |
 | `pids/<slug>.json` | The process record of a terminal the first mate opened |
@@ -77,7 +78,7 @@ Everything lives in `.firstclaude/` in your repo root, so a restarted first mate
 
 ## Compared with firstmate
 
-firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 132 rows, 43 match firstmate here (23 as before, 20 built in this round), 13 are partly there, 63 are not built yet, 7 cannot be built with these tools and 6 do not apply here. Its last section lists what to build next.
+firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) goes through firstmate row by row: of 132 rows, 47 match firstmate here (23 as before, 24 built in this round), 11 are partly there, 61 are not built yet, 7 cannot be built with these tools and 6 do not apply here. Its last section lists what to build next.
 
 ## Limits
 

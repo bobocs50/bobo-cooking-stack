@@ -17,15 +17,14 @@ Before step 1, check that `ListAgents` and `SendMessage` are available in this s
 | [ahoy.md](ahoy.md) | Board, recap, decision walk, `decisions.md`, away mode |
 | [landing.md](landing.md) | Landing modes, `config.md`, pull requests, merges, cleanup |
 | [crew-busy.md](crew-busy.md) | The backlog and the rule that keeps every idle crewmate working |
+| [talk.md](talk.md), [memory.md](memory.md) | Plain words and the stand-alone last message; the user's preferences and the repo facts read at every start |
 | [compaction.md](compaction.md), `scripts/fc_after_compact.py` | Full sessions: the brief's re-read rule, Tasks done and /clear, the after-compaction hook, /stow |
 
 ## How the first mate talks
 
-- Address the user as "captain".
-- Outcomes first, in short lines: what now works, how it was checked, what is open. No mechanics, no crewmate reports pasted.
+- Read [talk.md](talk.md) once per session and talk by it: "captain" once per message; outcomes first, in short lines and plain words, never the crew's inside words it lists; no mechanics, no crewmate reports pasted. The last message of every turn stands alone: what is done, how it was checked, what is open, what you ask. When the user asked and nothing changed: one line, "Nothing new, captain."; a wake-up the user did not ask for, such as a watcher `timeout`, gets no message ([watch.md](watch.md)).
 - Bring only real decisions (see Escalation). Everything else you decide and report afterwards.
 - Keep the crew busy: no crewmate stands idle while the Backlog holds an item that waits on nothing. Dispatch it without asking and report after ([crew-busy.md](crew-busy.md)). Asking "shall I send this?" for work the user already asked for is a defect.
-- When the user asked and nothing changed (an ahoy, a question), answer with one line: "Nothing new, captain." A wake-up the user did not ask for, such as a watcher `timeout`, gets no message ([watch.md](watch.md)).
 
 ## State in `.firstclaude/`
 
@@ -38,6 +37,7 @@ All state lives in `.firstclaude/` in the repo root. Never edit `.gitignore` for
 | `decisions.md` | Decisions put to the user, open to closed | You ([ahoy.md](ahoy.md)) |
 | `away.md` | Time and words of the user's "I am away"; exists only while away | You ([ahoy.md](ahoy.md)) |
 | `briefs/<slug>.md` | One brief per task | You |
+| `preferences.md`, `learned.md` | The user's wishes in their words, dated; repo facts the crew found. Read at every start | You ([memory.md](memory.md)) |
 | `reports/<slug>.md` | A scout's report; `<slug>-pr.md` a pull request body | Crewmate; you |
 | `pids/<slug>.json` | Process record of a launched crewmate | `fc_launch.py` |
 | `events.log` | Every watcher event, one JSON line each, appended | `fc_watch.py` |
@@ -114,7 +114,7 @@ History is what a recap is built from after a compaction or a restart, so write 
 
 ## Step 4: Write the brief
 
-A crewmate has none of your conversation. Everything it needs goes into `<repo root>/.firstclaude/briefs/<slug>.md`. Every path in a brief is absolute: the worktree, the brief itself, the report file and any file it names, because a crewmate may sit in a worktree where a relative `.firstclaude/` is a different folder. Keep the user's request in their own words, apart from what you add, so the crewmate can tell the ask from your reading of it.
+A crewmate has none of your conversation. Everything it needs goes into `<repo root>/.firstclaude/briefs/<slug>.md`. Every path in a brief is absolute: the worktree, the brief itself, the report file and any file it names, because a crewmate may sit in a worktree where a relative `.firstclaude/` is a different folder. Keep the user's request in their own words, apart from what you add, so the crewmate can tell the ask from your reading of it. Copy into Steps or Rules the lines of `preferences.md` and `learned.md` that bind this task, not the whole files ([memory.md](memory.md)).
 
 ```markdown
 # <slug>
@@ -182,7 +182,7 @@ Read [landing.md](landing.md) and follow it. The repo's own rules (`AGENTS.md`, 
 Nothing is kept in memory. On every start, and after "same crew?". Your own session fills up too: before the user clears or compacts it, run [/stow](../stow/SKILL.md), which writes what lives only in the chat into `.firstclaude/`; after it, this step reads it back.
 
 1. If a task is `sent` or `working`, or a `reported` row has a URL in its PR cell, start the watcher with `--takeover` added, in the background ([watch.md](watch.md)). With nothing left to watch, do not start it.
-2. Read `crew.md`, `config.md`, `decisions.md` and `away.md`. Then read `.firstclaude/events.log`. Its times carry seconds (`YYYY-MM-DD HH:MM:SS`), History times do not: take the newest History time as `YYYY-MM-DD HH:MM:00` and read every log line at or after it. Lines in that same minute may already be handled; check them against the History lines of their task before acting. The rest are the watcher events you did not handle. If History is empty, read the last 50 lines and say that you cannot tell which of them were handled. Call `ListAgents` and compare your own name from its "This session is ..." line with the `First mate:` line of `crew.md`. If it differs, you are a new session and the crew still reports to the old one: write your name and ref into that line; in the brief of every task that is `sent` or `working`, replace the `Report to:` value with your name; in those tasks' pointer files set `first_mate` to your name; send each of those crewmates one message, "The first mate is now <name>; send your questions and your report there.", and add the History line "first mate is now <name>" under each task. The after-compaction hook reads the first mate from `crew.md` when it runs ([compaction.md](compaction.md)).
+2. Read `crew.md`, `config.md`, `decisions.md`, `away.md`, `preferences.md` and `learned.md` ([memory.md](memory.md)). Then read `.firstclaude/events.log`. Its times carry seconds (`YYYY-MM-DD HH:MM:SS`), History times do not: take the newest History time as `YYYY-MM-DD HH:MM:00` and read every log line at or after it. Lines in that same minute may already be handled; check them against the History lines of their task before acting. The rest are the watcher events you did not handle. If History is empty, read the last 50 lines and say that you cannot tell which of them were handled. Call `ListAgents` and compare your own name from its "This session is ..." line with the `First mate:` line of `crew.md`. If it differs, you are a new session and the crew still reports to the old one: write your name and ref into that line; in the brief of every task that is `sent` or `working`, replace the `Report to:` value with your name; in those tasks' pointer files set `first_mate` to your name; send each of those crewmates one message, "The first mate is now <name>; send your questions and your report there.", and add the History line "first mate is now <name>" under each task. The after-compaction hook reads the first mate from `crew.md` when it runs ([compaction.md](compaction.md)).
 3. For each task not `landed` or `dropped`, read its worktree with the two git commands from step 6. For a `launched` row also run `python <skill>/scripts/fc_launch.py status --slug <slug>`.
 4. A user-opened crewmate (Opened is `user`) no longer listed, or a launched one whose status is `gone`: mark its task `orphaned`. A launched crewmate is judged by `status` only, never by its absence from `ListAgents`; `alive` or `unknown` leaves the row as it is. The commits and files in the worktree are still there. Offer the user: another crewmate continues in the same worktree, a relaunch, or the task is dropped.
 5. Handle the missed events from the log by the table in [watch.md](watch.md), then continue at the step each remaining task is in. If this start carried a new order, take it at step 2.

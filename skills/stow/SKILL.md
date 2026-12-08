@@ -22,6 +22,8 @@ Go through the visible session once and compare it with the files. Write only wh
 | A change of the ask the user made for a running task | that task's brief, under "The ask", in the user's words ([SKILL.md](../firstclaude/SKILL.md) step 4) |
 | A landing choice the user made (mode, yolo, base, merge method) | `config.md` ([landing.md](../firstclaude/landing.md) step 2) |
 | Work agreed with the user, or that appeared since (a remark, a finding, a follow-up), but not dispatched | a row in the Backlog table of `crew.md` ([crew-busy.md](../firstclaude/crew-busy.md)) |
+| A wish of the user about how to work, in their words | `preferences.md`, dated ([memory.md](../firstclaude/memory.md)) |
+| A fact about the repo the crew found (a command that works, a trap) | `learned.md`, dated, with the task it came from ([memory.md](../firstclaude/memory.md)) |
 
 Then report in a few lines: what was written where, and anything you found in the chat that has no place in these files. Do not invent a file for it; say it, so the user can decide.
 
