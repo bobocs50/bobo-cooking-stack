@@ -22,8 +22,8 @@ Exit codes:
 
 The `pr` check runs `gh pr view <url> --json state` at most once every
 --pr-interval seconds per row. Without gh, without a login or on any error it
-skips that row for the sample and never fails. FC_WATCH_GH, a JSON list, replaces
-the `gh` command (tests use it to inject a fake).
+skips that row for the sample and never fails. The hidden option --gh-command, a
+JSON list, replaces the `gh` command; only the tests use it, to inject a fake.
 
 Files it writes under <repo>/.firstclaude/ (it never writes anywhere else):
   events.log        one JSON line per event, appended
@@ -61,6 +61,8 @@ PR_DONE = ("MERGED", "CLOSED")
 # A report file counts once it has not changed for this long: a file still being
 # written would otherwise fire once half-written and again when finished.
 REPORT_SETTLE_S = 2.0
+GH_TIMEOUT_S = 10
+NUMBER = (int, float)
 SKIP_DIRS = {
     ".git",
     ".firstclaude",
@@ -310,6 +312,7 @@ def signature(sample):
         "pid",
         "pid_alive",
         "pid_stopped",
+        "crewmate",
     )
     return [sample[k] for k in keys]
 
@@ -331,7 +334,7 @@ def minutes(seconds):
     return round(seconds / 60.0, 2)
 
 
-def evaluate(repo, sample, st, now, stall_s, grace_s):
+def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
     """Update the task's state entry and return the events that hold now."""
     events = []
     sig = signature(sample)
@@ -356,15 +359,22 @@ def evaluate(repo, sample, st, now, stall_s, grace_s):
     if sample["report"]:
         if st.get("report_fired") and st.get("report_mtime") is None:
             st["report_mtime"] = sample["report_mtime"]
-        settled = now - sample["report_mtime"] >= REPORT_SETTLE_S
-        if settled and sample["report_mtime"] != st.get("report_mtime"):
+        settled = now - sample["report_mtime"] >= settle_s
+        rested = now - (st.get("report_fired_at") or 0) >= settle_s
+        if settled and rested and sample["report_mtime"] != st.get("report_mtime"):
             evidence["report_file"] = ".firstclaude/reports/%s.md" % sample["slug"]
             st["report_fired"] = True
+            st["report_fired_at"] = now
             st["report_mtime"] = sample["report_mtime"]
     if evidence:
         events.append(("report", evidence))
 
     dead = sample["pid"] is not None and sample["pid_alive"] is False
+    if dead and (not st.get("dead_key") or st["dead_key"][0] != sample["pid"]):
+        st["dead_key"] = [sample["pid"], sample["crewmate"]]
+    # A dead pid silences stall checks only for the crewmate that had it: a task handed
+    # to another crewmate, or relaunched under a new pid, is watched again.
+    dead_here = dead and st.get("dead_key") == [sample["pid"], sample["crewmate"]]
     deliberate = dead and sample["pid_stopped"]
     if dead and not deliberate and not sample["report"] and st.get("gone_pid") != sample["pid"]:
         st["gone_pid"] = sample["pid"]
@@ -380,7 +390,7 @@ def evaluate(repo, sample, st, now, stall_s, grace_s):
             )
         )
 
-    if events or dead or sample["report"]:
+    if events or dead_here or sample["report"]:
         return events
 
     if sample["state"] == "sent":
@@ -404,6 +414,22 @@ def evaluate(repo, sample, st, now, stall_s, grace_s):
                 ev["worktree_missing"] = True
             events.append(("stalled", ev))
     return events
+
+
+def valid_entry(st):
+    """A task entry the watcher can use; a damaged one is started afresh."""
+    if not isinstance(st, dict) or not isinstance(st.get("last_change"), NUMBER):
+        return False
+    for key in ("stalled_at", "never_at", "report_fired_at", "report_mtime"):
+        if st.get(key) is not None and not isinstance(st.get(key), NUMBER):
+            return False
+    for key in ("stalled_n", "never_n"):
+        if st.get(key) is not None and not isinstance(st.get(key), int):
+            return False
+    dead_key = st.get("dead_key")
+    if dead_key is not None and not (isinstance(dead_key, list) and len(dead_key) == 2):
+        return False
+    return True
 
 
 def new_entry(now):
@@ -560,24 +586,19 @@ def pr_rows(rows):
     return found
 
 
-def gh_command():
-    """The gh argv prefix: FC_WATCH_GH (a JSON list) if set, else gh from PATH, else None."""
-    override = os.environ.get("FC_WATCH_GH")
-    if override:
-        try:
-            argv = json.loads(override)
-        except ValueError:
-            return None
-        if isinstance(argv, list) and argv and all(isinstance(a, str) for a in argv):
-            return argv
+def gh_command(override=None):
+    """The gh argv prefix: the --gh-command JSON list if given, else gh from PATH, else None."""
+    if override is not None:
+        if isinstance(override, list) and override and all(isinstance(a, str) for a in override):
+            return override
         return None
     found = shutil.which("gh")
     return [found] if found else None
 
 
-def pr_state(url):
+def pr_state(url, gh_override=None):
     """MERGED, CLOSED, OPEN, ... from gh, or None on any problem (no gh, no login, offline)."""
-    prefix = gh_command()
+    prefix = gh_command(gh_override)
     if prefix is None:
         return None
     flags = 0
@@ -589,7 +610,7 @@ def pr_state(url):
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             stdin=subprocess.DEVNULL,
-            timeout=30,
+            timeout=GH_TIMEOUT_S,
             creationflags=flags,
         )
     except (OSError, ValueError, subprocess.SubprocessError):
@@ -600,24 +621,39 @@ def pr_state(url):
     return text or None
 
 
-def check_prs(rows, state, now, pr_interval):
+def valid_pr_entry(entry):
+    return (
+        isinstance(entry, dict)
+        and isinstance(entry.get("url"), str)
+        and (entry.get("checked") is None or isinstance(entry.get("checked"), NUMBER))
+        and (entry.get("fired") is None or isinstance(entry.get("fired"), str))
+    )
+
+
+def check_prs(rows, state, now, pr_interval, gh_override=None, resets=None, touch=None):
     """Return {slug: evidence} for pull requests that were merged or closed."""
     fired = {}
     book = state.get("_pr")
     if not isinstance(book, dict):
+        if book is not None and resets is not None:
+            resets.append("_pr")
         book = {}
         state["_pr"] = book
     for row in rows:
         slug = row["task"]
         url = row["pr"].strip()
         entry = book.get(slug)
-        if not isinstance(entry, dict) or entry.get("url") != url:
+        if entry is not None and not valid_pr_entry(entry) and resets is not None:
+            resets.append(slug)
+        if not valid_pr_entry(entry) or entry.get("url") != url:
             entry = {"url": url, "checked": None, "fired": None}
             book[slug] = entry
         if entry["checked"] is not None and now - entry["checked"] < pr_interval:
             continue
         entry["checked"] = now
-        current = pr_state(url)
+        current = pr_state(url, gh_override)
+        if touch is not None:
+            touch()
         if current in PR_DONE and entry.get("fired") != current:
             entry["fired"] = current
             fired[slug] = {"url": url, "state": current}
@@ -640,7 +676,7 @@ def run_once(repo, fc_dir, lock_path):
     for row in watched:
         sample = sample_task(repo, fc_dir, row)
         st = state.get(sample["slug"])
-        if isinstance(st, dict) and st.get("sig") == signature(sample):
+        if valid_entry(st) and st.get("sig") == signature(sample):
             sample["minutes_quiet"] = minutes(now - st["last_change"])
         else:
             sample["minutes_quiet"] = 0.0
@@ -677,14 +713,17 @@ def run_guard(start):
         return 0
     fc_dir = os.path.join(repo, ".firstclaude")
     rows, watched = read_watched(repo, fc_dir)
-    if not watched:
+    open_rows = (watched or []) + pr_rows(rows)
+    if not open_rows:
         return 0
     if lock_holder(os.path.join(fc_dir, "watch.lock")) is not None:
         return 0
+    watched = open_rows
     slugs = ", ".join(r["task"] for r in watched)
     emit(
         {
-            "systemMessage": "firstclaude: %d task(s) open (%s) and no watcher is running. "
+            "systemMessage": "firstclaude: %d task(s) open or waiting on a pull request (%s) "
+            "and no watcher is running. "
             "Nothing will wake the first mate. Start fc_watch.py in the background "
             "(see skills/firstclaude/watch.md)." % (len(watched), slugs)
         }
@@ -707,6 +746,13 @@ def run_watch(args, repo, fc_dir, lock_path):
     stall_s = args.stall * 60.0
     grace_s = args.start_grace * 60.0
     max_s = args.max_minutes * 60.0
+    settle_s = max(REPORT_SETTLE_S, args.interval)
+
+    def touch_lock():
+        try:
+            os.utime(lock_path, None)
+        except OSError:
+            pass
 
     def finish(now, primary, slugs, evidence, other):
         record = {
@@ -740,17 +786,34 @@ def run_watch(args, repo, fc_dir, lock_path):
                 state = load_json(state_path, {})
                 if not isinstance(state, dict):
                     state = {}
-                done = check_prs(open_prs, state, now, args.pr_interval)
+                resets = []
+                done = check_prs(
+                    open_prs, state, now, args.pr_interval, args.gh_command, resets, touch_lock
+                )
                 if done:
                     fired["pr"] = done
                 for row in watched or []:
                     sample = sample_task(repo, fc_dir, row)
                     st = state.get(sample["slug"])
-                    if not isinstance(st, dict) or "last_change" not in st:
+                    if not valid_entry(st):
+                        if st is not None:
+                            resets.append(sample["slug"])
                         st = new_entry(now)
                         state[sample["slug"]] = st
-                    for name, evidence in evaluate(repo, sample, st, now, stall_s, grace_s):
+                    for name, evidence in evaluate(repo, sample, st, now, stall_s, grace_s, settle_s):
                         fired.setdefault(name, {})[sample["slug"]] = evidence
+                    touch_lock()
+                for slug in resets:
+                    append_event(
+                        fc_dir,
+                        {
+                            "event": "state-reset",
+                            "time": stamp(now),
+                            "slugs": [slug],
+                            "evidence": {"reason": "damaged entry in watch-state.json, started afresh"},
+                            "watcher_pid": os.getpid(),
+                        },
+                    )
                 if fired and not lock_is_mine(lock_path):
                     emit({"event": "superseded", "time": stamp(time.time())})
                     return EXIT_SUPERSEDED
@@ -781,10 +844,7 @@ def run_watch(args, repo, fc_dir, lock_path):
                 append_event(fc_dir, rec)
                 return finish(now, "timeout", slugs, evidence, [])
 
-            try:
-                os.utime(lock_path, None)
-            except OSError:
-                pass
+            touch_lock()
             time.sleep(args.interval)
     except KeyboardInterrupt:
         return 130
@@ -810,6 +870,7 @@ def main(argv=None):
         default=120.0,
         help="seconds between gh checks of a reported row's pull request (default 120)",
     )
+    parser.add_argument("--gh-command", type=json.loads, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--once", action="store_true", help="print the current sample and exit; writes nothing")
     parser.add_argument("--takeover", action="store_true", help="replace a running watcher; the old one exits with 5")
     parser.add_argument("--guard", action="store_true", help="Stop-hook mode: warn if tasks are open and no watcher runs")

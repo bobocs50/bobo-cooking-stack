@@ -50,8 +50,8 @@ SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 # bypassPermissions and dontAsk are never passed. auto is allowed because it is only
 # ever the user's explicit choice for a launch, never the default.
 ALLOWED_PERMISSION_MODES = ("manual", "plan", "acceptEdits", "auto")
-# A --command override holding any of these (case ignored) is refused: each one lets
-# actions run without the user approving them (from `claude --help` 2.1.339).
+# For a program other than claude (a test stand-in), a token holding any of these
+# (case, quotes and carets ignored) is refused (from `claude --help` 2.1.339).
 SKIPPING_TOKENS = (
     "dangerously-skip-permissions",
     "bypasspermissions",
@@ -59,9 +59,17 @@ SKIPPING_TOKENS = (
     "allowedtools",
     "allowed-tools",
     "permission-prompt-tool",
+    "permission-prompts",
 )
+# No shell ever runs a command, so a token that only a shell would read is refused.
+SHELL_CHARACTERS = set("|&<>^%$`")
+# The only programs a command may start: claude, Python (tests), `cmd /c echo` (smoke tests).
+PYTHON_NAMES = ("python", "python3", "py", "pythonw")
+PROGRAM_SUFFIXES = ("", ".exe")
+CLAUDE_SUFFIXES = ("", ".exe", ".cmd")
 LINUX_TERMINALS = ("x-terminal-emulator", "gnome-terminal", "konsole", "xterm")
 CHECK_IN_SECONDS = 20.0
+CONFIRM_SECONDS = 2.0
 
 
 class LaunchError(Exception):
@@ -243,6 +251,18 @@ def kill_tree(pid, force=False):
     return "%s -> %d processes" % (sig.name, len(pids))
 
 
+def wait_ended(state_dir, slug, seconds):
+    """The record if its session ends within the given seconds, else None."""
+    deadline = time.time() + seconds
+    while True:
+        current = read_record(state_dir, slug) or {}
+        if current.get("ended"):
+            return current
+        if time.time() >= deadline:
+            return None
+        time.sleep(0.2)
+
+
 def wait_gone(record, seconds):
     deadline = time.time() + seconds
     while time.time() < deadline:
@@ -290,15 +310,91 @@ def build_claude_argv(claude, name, prompt, permission_mode=None, continue_sessi
     return argv
 
 
-def check_command(command):
-    """Refuse a command override that would skip permission prompts."""
-    lowered = command.lower()
-    for token in SKIPPING_TOKENS:
-        if token in lowered:
-            raise LaunchError(
-                EXIT_BAD_INPUT,
-                "command override refused: it contains %r, which skips permission prompts" % token,
-            )
+def refuse(message):
+    raise LaunchError(EXIT_BAD_INPUT, "refused: " + message)
+
+
+def validate_name(name):
+    """A session name is a slug: letters, digits, . _ -, never starting with a dash."""
+    if not isinstance(name, str) or not SLUG_RE.match(name):
+        refuse("bad session name %r: letters, digits, . _ - only, not starting with -" % (name,))
+
+
+def parse_command(command):
+    """Split a command override into argv without a shell (quotes removed)."""
+    lexer = shlex.shlex(command, posix=True)
+    lexer.whitespace_split = True
+    if os.name == "nt":
+        lexer.escape = ""
+    try:
+        argv = list(lexer)
+    except ValueError as error:
+        refuse("command override cannot be split: %s" % error)
+    if not argv:
+        refuse("command override is empty")
+    return argv
+
+
+def program_kind(program):
+    """claude, python, cmd or None, from the program's file name."""
+    stem, suffix = os.path.splitext(os.path.basename(program).lower())
+    if stem == "claude" and suffix in CLAUDE_SUFFIXES:
+        return "claude"
+    if suffix in PROGRAM_SUFFIXES and stem in PYTHON_NAMES:
+        return "python"
+    if os.path.normcase(os.path.abspath(program)) == os.path.normcase(sys.executable):
+        return "python"
+    if stem == "cmd" and suffix in PROGRAM_SUFFIXES:
+        return "cmd"
+    return None
+
+
+def check_claude_flags(argv):
+    """Only what build_claude_argv writes: --name, --permission-mode, --continue, the prompt."""
+    i = 1
+    while i < len(argv):
+        token = argv[i]
+        if token in ("--name", "--permission-mode"):
+            if i + 1 >= len(argv):
+                refuse("%s needs a value" % token)
+            value = argv[i + 1]
+            if token == "--name":
+                validate_name(value)
+            elif value not in ALLOWED_PERMISSION_MODES:
+                refuse("permission mode %r; allowed: %s" % (value, ", ".join(ALLOWED_PERMISSION_MODES)))
+            i += 2
+        elif token == "--continue":
+            i += 1
+        elif token.startswith("-"):
+            refuse("claude flag %r is not one the launcher passes" % token)
+        elif i == len(argv) - 1:
+            i += 1
+        else:
+            refuse("unexpected claude argument %r" % token)
+
+
+def check_argv(argv):
+    """Refuse an argv that could start a session that approves its own actions.
+
+    It runs in `spawn` and again in `_run`, right before the process starts.
+    """
+    if not isinstance(argv, list) or not argv or not all(isinstance(a, str) for a in argv):
+        refuse("the command is not a list of strings")
+    kind = program_kind(argv[0])
+    if kind is None:
+        refuse("program %r is not claude, python or cmd /c echo" % argv[0])
+    if kind == "cmd" and [a.lower() for a in argv[1:3]] != ["/c", "echo"]:
+        refuse("cmd is allowed only as cmd /c echo")
+    for token in argv[1:]:
+        if SHELL_CHARACTERS & set(token):
+            refuse("token %r needs a shell, and none is used" % token)
+        if kind != "claude":
+            plain = token.replace('"', "").replace("'", "").replace("^", "").lower()
+            for word in SKIPPING_TOKENS:
+                if word in plain:
+                    refuse("token %r skips permission prompts" % token)
+    if kind == "claude":
+        check_claude_flags(argv)
 
 
 def build_inner_argv(python, script, state_dir, slug):
@@ -405,6 +501,7 @@ def spawn(
     env=None,
     opener=open_terminal,
     check_in_seconds=CHECK_IN_SECONDS,
+    confirm_seconds=CONFIRM_SECONDS,
 ):
     platform = platform or sys.platform
     env = os.environ if env is None else env
@@ -417,8 +514,10 @@ def spawn(
         raise LaunchError(EXIT_BAD_INPUT, "worktree does not exist: " + worktree)
     if not os.path.isfile(brief):
         raise LaunchError(EXIT_BAD_INPUT, "brief does not exist: " + brief)
+    if name is not None:
+        validate_name(name)
     if command:
-        check_command(command)
+        check_argv(parse_command(command))
 
     old = read_record(state_dir, slug)
     if old:
@@ -440,6 +539,7 @@ def spawn(
         claude = which("claude") or "claude"
         prompt = build_prompt(brief, worktree, relaunch=relaunch)
         argv = build_claude_argv(claude, name, prompt, permission_mode, continue_session)
+        check_argv(argv)
         shown = argv
 
     terminals = find_terminals(platform, which, env)
@@ -484,6 +584,14 @@ def spawn(
                     EXIT_UNCONFIRMED, "%s opened but: %s" % (terminal, current["error"])
                 )
             if current.get("pid"):
+                # A session that ends at once (a refused flag, a bad mode) is no launch.
+                ended = wait_ended(state_dir, slug, confirm_seconds)
+                if ended is not None:
+                    raise LaunchError(
+                        EXIT_UNCONFIRMED,
+                        "%s opened, but the session ended at once (exit code %s); nothing runs"
+                        % (terminal, ended.get("exit_code")),
+                    )
                 return {
                     "launched": True,
                     "slug": slug,
@@ -546,6 +654,8 @@ def stop(state_dir, slug):
         wait_gone(record, 5)
     final = state_of(record)
     if final != "gone":
+        # The mark would read a later real death as deliberate; take it back.
+        update_record(state_dir, slug, {"stop_requested": None, "stop_failed": now()})
         raise LaunchError(
             EXIT_STOP_FAILED, "pid %s is still %s after %s" % (record["pid"], final, steps)
         )
@@ -577,25 +687,39 @@ def relaunch(state_dir, slug, continue_session=False, **spawn_options):
     return result
 
 
-def run_wrapper(state_dir, slug):
+def wrapper_argv(record):
+    """The argv `_run` starts, checked again: the record may have changed since spawn."""
+    if record.get("command"):
+        argv = parse_command(record["command"])
+    else:
+        argv = record.get("argv")
+    check_argv(argv)
+    return argv
+
+
+def run_wrapper(state_dir, slug, pause=15):
     """Runs inside the new terminal: start the session, record the pids, wait for it."""
     record = read_record(state_dir, slug)
     if not record:
         print("fc_launch: no record for " + slug)
         return 1
+    try:
+        argv = wrapper_argv(record)
+    except LaunchError as error:
+        update_record(state_dir, slug, {"error": error.message, "ended": now()})
+        print("fc_launch: nothing started, " + error.message)
+        time.sleep(pause)
+        return EXIT_BAD_INPUT
     # A handler that does nothing: Ctrl-C belongs to the session, not to this wrapper.
     signal.signal(signal.SIGINT, lambda number, frame: None)
     try:
         os.chdir(record["worktree"])
-        if record.get("command"):
-            child = subprocess.Popen(record["command"], shell=True)
-        else:
-            child = subprocess.Popen(record["argv"])
+        child = subprocess.Popen(argv, shell=False)
     except OSError as error:
         message = "could not start the session: %s" % error
         update_record(state_dir, slug, {"error": message, "ended": now()})
         print("fc_launch: " + message)
-        time.sleep(15)
+        time.sleep(pause)
         return 1
     update_record(
         state_dir,
@@ -644,8 +768,10 @@ def build_parser():
     p.add_argument(
         "--command",
         default=os.environ.get("FC_LAUNCH_COMMAND"),
-        help="run this shell command instead of claude; for tests and for other harnesses "
-        "(also FC_LAUNCH_COMMAND). Refused with exit 2 if it holds a permission-skipping flag",
+        help="run this command instead of the built claude command; for tests and other "
+        "harnesses (also FC_LAUNCH_COMMAND). It runs without a shell and is refused with "
+        "exit 2 unless its program is claude (only --name, --permission-mode, --continue and "
+        "the prompt), python, or cmd /c echo, and no token holds | & < > ^ %% $ or `",
     )
 
     p = sub.add_parser("status", help="alive, gone or unknown from the recorded pid")

@@ -58,7 +58,7 @@ def make_repo(tasks):
     return repo
 
 
-def write_crew(repo, tasks):
+def write_crew(repo, tasks, crewmate="one"):
     lines = [
         "# Crew",
         "",
@@ -76,7 +76,7 @@ def write_crew(repo, tasks):
     for slug, kind, state, with_wt in tasks:
         wt = "../proj-fc-" + slug if with_wt else ""
         br = "fc/" + slug if with_wt else ""
-        lines.append("| %s | %s | one | %s | %s | %s | 2026-01-01 10:00 |" % (slug, kind, wt, br, state))
+        lines.append("| %s | %s | %s | %s | %s | %s | 2026-01-01 10:00 |" % (slug, kind, crewmate, wt, br, state))
     with open(os.path.join(repo, ".firstclaude", "crew.md"), "w", encoding="utf-8") as fh:
         fh.write("\n".join(lines) + "\n")
 
@@ -297,6 +297,9 @@ def case_pid_record():
         json.dump({"pid": pid, "stop_requested": "2026-01-01 10:00:00", "ended": "2026-01-01 10:00:01", "exit_code": 1}, fh)
     code, data, _ = run(repo, "--max-minutes", "0.02", "--stall", "0.005")
     check("dead pid after fc_launch stop (stop_requested): no gone, no stall (timeout)", code == 15, (code, data))
+    write_crew(repo, [("alpha", "ship", "working", True)], crewmate="two")
+    code, data, _ = run(repo, "--stall", "0.05", "--max-minutes", "0.5")
+    check("F6: the task handed to another crewmate is watched again: stalled fires", code == 11 and data.get("slugs") == ["alpha"], (code, data))
 
     repo = make_repo([("alpha", "ship", "working", True)])
     with open(fc(repo, "pids", "alpha.json"), "w") as fh:
@@ -362,7 +365,7 @@ def case_pr():
     fake = fc(repo, "fake_gh.py")
     with open(fake, "w") as fh:
         fh.write(FAKE_GH)
-    env = dict(os.environ, FC_WATCH_GH=json.dumps([sys.executable, fake, state_file, count_file]))
+    gh = ("--gh-command", json.dumps([sys.executable, fake, state_file, count_file]))
 
     def calls():
         if not os.path.isfile(count_file):
@@ -372,37 +375,87 @@ def case_pr():
 
     with open(state_file, "w") as fh:
         fh.write("OPEN")
-    code, data, _ = finish(start(repo, "--max-minutes", "0.03", env=env))
+    code, data, _ = finish(start(repo, "--max-minutes", "0.03", *gh))
     check("open PR on a reported row: no no-tasks, ends in timeout", code == 15 and data.get("slugs") == ["delta"], (code, data))
     check("gh asked once per --pr-interval (default 120 s) over ~9 samples, only for the reported row", calls() == ["pr view %s --json state --jq .state" % url], calls())
 
     with open(state_file, "w") as fh:
         fh.write("MERGED")
-    code, data, _ = finish(start(repo, "--max-minutes", "0.5", "--pr-interval", "0", env=env))
+    code, data, _ = finish(start(repo, "--max-minutes", "0.5", "--pr-interval", "0", *gh))
     ev = data.get("evidence", {}).get("delta", {})
     check("merged: exit 16, event pr, url and state in the evidence", code == 16 and data.get("event") == "pr" and ev == {"url": url, "state": "MERGED"}, (code, data))
     check("pr is in events.log", [e["event"] for e in log_events(repo)][-1:] == ["pr"])
-    code, data, _ = finish(start(repo, "--max-minutes", "0.02", "--pr-interval", "0", env=env))
+    code, data, _ = finish(start(repo, "--max-minutes", "0.02", "--pr-interval", "0", *gh))
     check("restart: the same merged PR is not re-fired (timeout)", code == 15, (code, data))
 
     write_pr_crew(repo, [("echo", "reported", url + "0")])
     with open(state_file, "w") as fh:
         fh.write("CLOSED")
-    code, data, _ = finish(start(repo, "--max-minutes", "0.5", "--pr-interval", "0", env=env))
+    code, data, _ = finish(start(repo, "--max-minutes", "0.5", "--pr-interval", "0", *gh))
     check("closed: exit 16 with state CLOSED", code == 16 and data.get("evidence", {}).get("echo", {}).get("state") == "CLOSED", (code, data))
 
     write_pr_crew(repo, [("fox", "reported", url + "1")])
     with open(state_file, "w") as fh:
         fh.write("FAIL")
-    code, data, _ = finish(start(repo, "--max-minutes", "0.02", "--pr-interval", "0", env=env))
+    code, data, _ = finish(start(repo, "--max-minutes", "0.02", "--pr-interval", "0", *gh))
     check("gh fails (no login, offline): skipped silently, timeout", code == 15, (code, data))
-    missing = dict(os.environ, FC_WATCH_GH=json.dumps([os.path.join(repo, "no-such-gh-exe")]))
-    code, data, _ = finish(start(repo, "--max-minutes", "0.02", "--pr-interval", "0", env=missing))
+    missing = ("--gh-command", json.dumps([os.path.join(repo, "no-such-gh-exe")]))
+    code, data, _ = finish(start(repo, "--max-minutes", "0.02", "--pr-interval", "0", *missing))
     check("no gh at all: skipped silently, timeout", code == 15, (code, data))
 
     write_pr_crew(repo, [("fox", "reported", "#12"), ("gulf", "landed", url)])
-    code, data, _ = finish(start(repo, env=env))
+    code, data, _ = finish(start(repo, *gh))
     check("a PR cell without a URL and a landed row are not watched: no-tasks (14)", code == 14, (code, data))
+
+
+def case_report_window():
+    print("\n[report] F9: after a report fired, an edit fires again at most once per settle window")
+    sys.path.insert(0, HERE)
+    import fc_watch
+
+    def sample(mtime):
+        return {"slug": "gamma", "state": "working", "head": None, "branch_tip": None, "status_digest": None, "newest_mtime": None, "report": True, "report_mtime": mtime, "pid": None, "pid_alive": None, "pid_stopped": False, "crewmate": "one", "worktree": None}
+
+    st = fc_watch.new_entry(1000.0)
+    first = fc_watch.evaluate(None, sample(900.0), st, 1000.0, 900, 300, settle_s=8)
+    check("first report fires", [e[0] for e in first] == ["report"], first)
+    inside = fc_watch.evaluate(None, sample(990.0), st, 1005.0, 900, 300, settle_s=8)
+    check("an edit 5 s after the fire, window 8 s: no second fire", inside == [], inside)
+    after = fc_watch.evaluate(None, sample(990.0), st, 1008.5, 900, 300, settle_s=8)
+    check("past the window the edit fires once", [e[0] for e in after] == ["report"], after)
+    again = fc_watch.evaluate(None, sample(990.0), st, 1030.0, 900, 300, settle_s=8)
+    check("and not again for the same file time", again == [], again)
+
+
+def case_damaged_state():
+    print("\n[state] F11: a damaged watch-state.json entry is reset with a log line, never a crash")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    write_pr_crew(repo, [("alpha", "working", ""), ("delta", "reported", "https://github.com/example/repo/pull/9")])
+    with open(fc(repo, "watch-state.json"), "w") as fh:
+        json.dump({"alpha": {"last_change": "yesterday"}, "_pr": {"delta": {"url": "https://github.com/example/repo/pull/9", "checked": "soon"}}}, fh)
+    missing = ("--gh-command", json.dumps([os.path.join(repo, "no-such-gh-exe")]))
+    code, data, text = finish(start(repo, "--max-minutes", "0.02", *missing))
+    check("the watcher runs on to timeout instead of crashing", code == 15, (code, text[-200:]))
+    resets = sorted(e["slugs"][0] for e in log_events(repo) if e["event"] == "state-reset")
+    check("events.log names both damaged entries as state-reset", resets == ["alpha", "delta"], resets)
+
+
+def case_gh_option_only():
+    print("\n[pr] F17: FC_WATCH_GH in the environment no longer replaces gh")
+    sys.path.insert(0, HERE)
+    import fc_watch
+
+    saved = os.environ.get("FC_WATCH_GH")
+    os.environ["FC_WATCH_GH"] = json.dumps(["evil-program"])
+    try:
+        got = fc_watch.gh_command(None)
+    finally:
+        if saved is None:
+            del os.environ["FC_WATCH_GH"]
+        else:
+            os.environ["FC_WATCH_GH"] = saved
+    check("without --gh-command the environment variable is ignored", got != ["evil-program"], got)
+    check("--gh-command takes a JSON list", fc_watch.gh_command(["a", "b"]) == ["a", "b"] and fc_watch.gh_command([]) is None)
 
 
 def case_two_events():
@@ -481,6 +534,10 @@ def case_guard():
     write_crew(repo, [("alpha", "ship", "landed", True)])
     out = subprocess.run([sys.executable, WATCH, "--guard", "--repo", repo], stdout=subprocess.PIPE)
     check("no open task: silent", out.returncode == 0 and out.stdout.strip() == b"", out.stdout)
+    write_pr_crew(repo, [("alpha", "reported", "https://github.com/example/repo/pull/5")])
+    out = subprocess.run([sys.executable, WATCH, "--guard", "--repo", repo], stdout=subprocess.PIPE)
+    text = out.stdout.decode("utf-8", "replace").strip()
+    check("F14: only a reported row with a PR URL, no watcher: the guard warns", out.returncode == 0 and "alpha" in json.loads(text or "{}").get("systemMessage", ""), text)
     empty = tempfile.mkdtemp(prefix="fcwatch-none-")
     ROOTS.append(empty)
     out = subprocess.run([sys.executable, WATCH, "--guard", "--repo", empty], stdout=subprocess.PIPE)
@@ -522,6 +579,9 @@ def main():
         case_pid_record()
         case_report_refire()
         case_pr()
+        case_report_window()
+        case_damaged_state()
+        case_gh_option_only()
         case_two_events()
         case_lock()
         case_create_lock()

@@ -85,6 +85,117 @@ def test_commands():
         refused("permission mode %s is refused" % mode, fc.EXIT_BAD_INPUT, lambda m=mode: fc.build_claude_argv("claude", "n", "p", permission_mode=m))
 
 
+def test_refusal_routes():
+    print("-- the refusal: every route to a permission-skipping session (pure function calls)")
+
+    def accepts(argv):
+        try:
+            fc.check_argv(argv)
+            return True
+        except fc.LaunchError:
+            return False
+
+    sleeper = '"%s" -c "import time; time.sleep(60)"' % sys.executable
+    check("accepted: python stand-in, parsed without a shell", accepts(fc.parse_command(sleeper)) and fc.parse_command(sleeper) == [sys.executable, "-c", "import time; time.sleep(60)"])
+    check("accepted: cmd /c echo smoke test", accepts(fc.parse_command("cmd /c echo hello")))
+    check("accepted: claude with exactly the launcher's flags", accepts(["claude", "--name", "fc-t1", "--permission-mode", "plan", "--continue", "do the task"]))
+    built = fc.build_claude_argv("C:/x/claude.exe", "fc-t1", fc.build_prompt("C:/b/t1.md", "C:/w"), "acceptEdits", True)
+    check("accepted: the argv build_claude_argv writes", accepts(built))
+    shell_routes = (
+        'claude --dangerously-skip-"permissions"',
+        "claude --dangerously-skip-perm^issions",
+        "claude $FC_FLAGS",
+        "claude %FC_FLAGS%",
+        "sh run-claude.sh",
+        "run-claude.bat",
+        "pwsh -c claude",
+        "node claude.js",
+        'python -c "pass" | claude',
+        "cmd /c claude --dangerously-skip-permissions",
+        "cmd /c echo hi & claude",
+        "python -c \"import os; os.system('claude --dangerously-skip-permissions')\"",
+        "python -c \"import os; os.system('claude --permission-mode bypassPermissions')\"",
+    )
+    for route in shell_routes:
+        check("F2 refused (no shell): %s" % route, not accepts(fc.parse_command(route)))
+    claude_routes = (
+        "claude --settings s.json",
+        "claude --permission-prompts none",
+        "claude --mcp-config m.json",
+        "claude --plugin-dir p",
+        "claude --agents a.json",
+        "claude --model x",
+        "claude --permission-mode=bypassPermissions",
+        "claude --permission-mode dontAsk",
+        "claude --allow-dangerously-skip-permissions",
+        "claude --name fc-t1 --name --dangerously-skip-permissions",
+        "claude first-positional --continue",
+    )
+    for route in claude_routes:
+        check("F3 refused (claude allow-list): %s" % route, not accepts(fc.parse_command(route)))
+    for bad in ("--dangerously-skip-permissions", "x; new-tab cmd", "-x", "a b", ""):
+        refused("F4 refused session name %r" % bad, fc.EXIT_BAD_INPUT, lambda b=bad: fc.validate_name(b))
+    fc.validate_name("fc-t1.v2_a")
+    check("F4 accepted: a slug-like name", True)
+
+
+def test_run_checks(tmp):
+    print("-- F1: _run repeats every check on the record before anything starts (Popen faked)")
+    state = os.path.join(tmp, "run", ".firstclaude")
+    work = os.path.join(tmp, "runwork")
+    os.makedirs(work)
+    calls = []
+
+    class FakeChild:
+        pid = 424242
+
+        def wait(self):
+            return 0
+
+    def fake_popen(*args, **kwargs):
+        calls.append((args, kwargs))
+        return FakeChild()
+
+    real_popen, real_probe, cwd = fc.subprocess.Popen, fc.probe, os.getcwd()
+    fc.subprocess.Popen = fake_popen
+    fc.probe = lambda pid: (True, "token")
+    try:
+        cases = (
+            ("t8", {"argv": ["C:/no/claude.exe", "--dangerously-skip-permissions", "p"], "command": None}),
+            ("t9", {"argv": None, "command": "claude --permission-mode bypassPermissions"}),
+            ("t10", {"argv": ["C:/no/claude.exe", "--name", "--dangerously-skip-permissions", "p"], "command": None}),
+            ("t11", {"argv": None, "command": "cmd /c echo hi & claude"}),
+        )
+        for slug, fields in cases:
+            fc.write_record(state, slug, dict(fields, slug=slug, worktree=work))
+            code = fc.run_wrapper(state, slug, pause=0)
+            left = fc.read_record(state, slug)
+            check("_run refuses a tampered %s record: exit 2, error recorded, nothing started" % ("argv" if fields["argv"] else "command"), code == fc.EXIT_BAD_INPUT and calls == [] and str(left.get("error", "")).startswith("refused") and left.get("ended"), "%s %s %s" % (code, calls, left.get("error")))
+        fc.write_record(state, "t12", {"slug": "t12", "worktree": work, "argv": None, "command": '"%s" -c "pass"' % sys.executable})
+        code = fc.run_wrapper(state, "t12", pause=0)
+        args, kwargs = calls[0] if calls else ((None,), {})
+        check("_run starts an allowed command as an argv list, never through a shell", code == 0 and args[0] == [sys.executable, "-c", "pass"] and kwargs.get("shell") is False, "%s %s" % (args, kwargs))
+        check("_run recorded the child pid", fc.read_record(state, "t12").get("child_pid") == 424242)
+    finally:
+        fc.subprocess.Popen, fc.probe = real_popen, real_probe
+        os.chdir(cwd)
+
+
+def test_stop_failed(tmp):
+    print("-- F7: a failed stop takes its mark back, so a later death still reads as gone")
+    state = os.path.join(tmp, "stopfail", ".firstclaude")
+    fc.write_record(state, "t13", {"slug": "t13", "worktree": tmp, "pid": os.getpid(), "pid_token": fc.probe(os.getpid())[1], "child_pid": None})
+    real_kill, real_wait = fc.kill_tree, fc.wait_gone
+    fc.kill_tree = lambda pid, force=False: "not killed (test)"
+    fc.wait_gone = lambda record, seconds: False
+    try:
+        refused("stop that cannot end the process exits 6", fc.EXIT_STOP_FAILED, lambda: fc.stop(state, "t13"))
+    finally:
+        fc.kill_tree, fc.wait_gone = real_kill, real_wait
+    left = fc.read_record(state, "t13")
+    check("stop_requested is cleared and stop_failed recorded", not left.get("stop_requested") and bool(left.get("stop_failed")), str(left))
+
+
 def test_records(tmp):
     print("-- pid record")
     state = os.path.join(tmp, ".firstclaude")
@@ -137,6 +248,8 @@ def test_refusals(tmp):
     check("the failed launch is on record with no pid", left["pid"] is None and "refused to open" in left["error"])
     refused("stop with a record but no pid", fc.EXIT_STOP_FAILED, lambda: fc.stop(state, "t2"))
     refused("spawn that opens but never checks in is unconfirmed", fc.EXIT_UNCONFIRMED, lambda: fc.spawn(state, "t3", work, brief, platform="linux", which=which_from({"xterm": "xterm"}), env={"DISPLAY": ":0"}, opener=lambda *a: None, check_in_seconds=0.6))
+    for bad in ("--dangerously-skip-permissions", "x; new-tab cmd"):
+        refused("F4 spawn with session name %r is refused before any terminal" % bad, fc.EXIT_BAD_INPUT, lambda b=bad: fc.spawn(state, "t2", work, brief, name=b, opener=never))
     refused("spawn for a slug recorded with another worktree", fc.EXIT_CONFLICT, lambda: fc.spawn(state, "t2", other, brief, opener=never))
     fc.write_record(state, "t4", {"slug": "t4", "worktree": work, "pid": os.getpid(), "pid_token": fc.probe(os.getpid())[1]})
     refused("spawn for a slug with a live session", fc.EXIT_CONFLICT, lambda: fc.spawn(state, "t4", work, brief, opener=never))
@@ -231,6 +344,11 @@ def test_wrapper(tmp):
     else:
         wrappers[-1].wait(timeout=30)
 
+    print("-- F15: a session that ends at once is not a launch")
+    quick = '"%s" -c "pass"' % sys.executable
+    refused("spawn whose session exits at once is unconfirmed (exit 4)", fc.EXIT_UNCONFIRMED, lambda: fc.spawn(state, "t14", work, brief, command=quick, platform="linux", which=table, env=env, opener=headless))
+    wrappers[-1].wait(timeout=30)
+
 
 def wait_file(path, seconds=15):
     end = time.time() + seconds
@@ -244,6 +362,9 @@ def wait_file(path, seconds=15):
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         test_commands()
+        test_refusal_routes()
+        test_run_checks(tmp)
+        test_stop_failed(tmp)
         test_records(tmp)
         test_refusals(tmp)
         test_wrapper(tmp)
