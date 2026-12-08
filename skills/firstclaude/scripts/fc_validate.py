@@ -47,6 +47,10 @@ it does not have. The lines come from config.md in the main checkout, which only
 the first mate and the user write; a branch cannot change what is run, only what
 the commands look at.
 
+A program named by a relative path (tools/check.bat) is the branch's file in the
+clean copy, never one in the folder the script was started from; a bare name
+(python) is looked up on PATH.
+
 A batch file is the exception Windows makes: a program ending in .bat or .cmd,
 also one found through PATHEXT (npm is npm.cmd), is started through cmd.exe,
 which acts on & | < > ^ % ! " ( ) , ; = and spaces in its words. Such a program
@@ -273,7 +277,11 @@ def tail(text):
 def run_command(argv, cwd, timeout):
     """One result record for one command."""
     record = {"argv": argv, "exit": None, "timed_out": False, "seconds": 0.0, "output_tail": ""}
-    program = shutil.which(argv[0])
+    name = argv[0]
+    if not os.path.isabs(name) and ("/" in name or "\\" in name):
+        # a relative path names a file of the branch: look for it in the copy, never in the caller's folder
+        name = os.path.join(cwd, name)
+    program = shutil.which(name)
     if program is None:
         record["error"] = "not found: %s" % argv[0]
         return record

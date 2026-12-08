@@ -115,7 +115,7 @@ def main():
         g(repo, "config", "core.autocrlf", "false")
         commit(repo, "base.txt", "base\n", "base")
         write(os.path.join(repo, ".git", "info", "exclude"), ".firstclaude/\n")
-        slugs = ["green", "red", "hang", "dirty", "empty", "moved", "hidden", "nowt"]
+        slugs = ["green", "red", "hang", "dirty", "empty", "moved", "hidden", "nowt", "rel"]
         set_crew(repo, slugs + ["ghost"])
         work = {}
         work["green"] = task(repo, "green", [("check.py", OK), ("second.py", "print('second ran')\n")])
@@ -124,6 +124,7 @@ def main():
         work["dirty"] = task(repo, "dirty", [("check.py", OK)])
         work["empty"] = task(repo, "empty", [])
         work["moved"] = task(repo, "moved", [("check.py", OK)])
+        work["rel"] = task(repo, "rel", [])
         work["nowt"] = task(repo, "nowt", [("check.py", OK)])
         work["hidden"] = task(repo, "hidden", [("seen.py", SEEN), ("tests/bad.txt", "FAIL\n"), (".gitattributes", "tests export-ignore\n")])
         write(os.path.join(work["dirty"], "scratch.txt"), "not committed\n")
@@ -216,6 +217,34 @@ def main():
         set_config(repo, validate=[PY + " seen.py"])
         rec, code = fv.validate(repo, "hidden")
         check("a branch whose .gitattributes marks tests/ export-ignore still gets tests/ in the copy", code == 0 and rec["verdict"] == "passed" and "bad.txt" in rec["commands"][0]["output_tail"], str(rec.get("why")) + " " + (rec["commands"][0]["output_tail"] if rec["commands"] else ""))
+
+        print("-- a relative program is the one in the clean copy, never one in the caller's folder")
+        name = "tools/who.bat" if os.name == "nt" else "tools/who.sh"
+
+        def program_text(words):
+            return ("@echo %s\r\n" % words) if os.name == "nt" else ("#!/bin/sh\necho %s\n" % words)
+
+        commit(work["rel"], name, program_text("from-copy"), "a program on the branch")
+        if os.name != "nt":
+            g(work["rel"], "update-index", "--chmod=+x", name)
+            g(work["rel"], "commit", "-q", "-m", "make it executable")
+        caller = os.path.join(tmp, "caller")
+        write(os.path.join(caller, name), program_text("from-caller"))
+        if os.name != "nt":
+            os.chmod(os.path.join(caller, name), 0o755)
+        set_config(repo, validate=[name])
+        here = os.getcwd()
+        try:
+            os.chdir(caller)
+            rec, code = fv.validate(repo, "rel")
+            check("run from a folder holding its own %s: the branch's program ran" % name, code == 0 and "from-copy" in rec["commands"][0]["output_tail"] and "from-caller" not in rec["commands"][0]["output_tail"], str(rec.get("why")) + " " + (rec["commands"][0]["output_tail"] if rec["commands"] else ""))
+            empty = os.path.join(tmp, "empty-caller")
+            os.makedirs(empty)
+            os.chdir(empty)
+            rec, code = fv.validate(repo, "rel")
+            check("run from an empty folder: the branch's program is still found and runs", code == 0 and "from-copy" in rec["commands"][0]["output_tail"], str(rec.get("why")))
+        finally:
+            os.chdir(here)
 
         print("-- the dirty check says when it did not run")
         set_config(repo, validate=[PY + " check.py"])
