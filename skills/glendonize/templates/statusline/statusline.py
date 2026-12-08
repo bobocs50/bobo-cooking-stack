@@ -9,20 +9,25 @@ used_percentage is total_input_tokens as a percentage of the auto-compact window
 or of context_window_size when auto-compact is off; before Claude Code v2.1.336 it
 was a percentage of context_window_size. The auto-compact window itself (the
 autoCompactWindow setting) is not in the input. So the line adds the tokens from the
-input, never a guess: "· <total_input_tokens> of <context_window_size>" when both
-are numbers and some tokens were counted, and "to compact" when the percentage does
-not match tokens over window size, that is, when it counts toward compaction.
+input, when total_input_tokens and context_window_size are both numbers and some
+tokens were counted:
+- the percentage matches tokens over window size (within one point; an older Claude
+  Code, or auto-compact off): "ctx 22% · 219k of 1M", the window from the input;
+- it does not, so it counts toward compaction: "ctx 73% · 219k of ~300k", the
+  compaction point derived from the input's two numbers, tokens * 100 / percentage,
+  rounded to the nearest 10k; the "~" marks it derived;
+- under 5%, where that division is too coarse: the tokens only, "ctx 2% · 6k".
 Without both fields, or before the first answer (0 tokens), it is the plain
 "ctx N%". Claude Code compacts a session by itself at 100%; from 90% the line says
 "compacts by itself soon" right after the percentage. The name is the one other sessions
 see; it is found by matching session_id against the "sessionId" field of the *.json
 files in <config dir>/sessions, an undocumented location: if it moves, the line is
 printed without the name. The documented field session_name is the fallback.
-context_window.used_percentage is measured against the model's full window.
 
 After printing, it records the fill for firstclaude's first mate in
 <config dir>/firstclaude/fill/<name>.json (name, session_id, used_percentage, time,
-and total_input_tokens and context_window_size when the input carries them),
+total_input_tokens and context_window_size when the input carries them, and
+compact_at when the compaction point was derived),
 only for a valid name and a numeric percentage, atomically, and not again while the
 value and the minute are unchanged. Any failure there is silent; the line is unchanged.
 
@@ -114,6 +119,31 @@ def short(number):
     return str(number)
 
 
+MIN_DERIVE = 5
+
+
+def percent_of(data):
+    """used_percentage as a finite float, or None."""
+    window = data.get("context_window") if isinstance(data, dict) else None
+    value = window.get("used_percentage") if isinstance(window, dict) else None
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    value = float(value)
+    return value if value == value and value not in (float("inf"), float("-inf")) else None
+
+
+def compact_at(data):
+    """The compaction point derived from the input, tokens * 100 / used_percentage rounded
+    to the nearest 10k, when the percentage counts toward compaction; else None."""
+    tokens, size = tokens_of(data)
+    exact = percent_of(data)
+    if not tokens or exact is None or exact < MIN_DERIVE:
+        return None
+    if abs(tokens * 100.0 / size - exact) <= 1:
+        return None
+    return int(round(tokens * 100.0 / exact / 10000.0)) * 10000
+
+
 def context_text(data):
     try:
         exact = float(data["context_window"]["used_percentage"])
@@ -124,10 +154,14 @@ def context_text(data):
     text_ = "ctx %d%%" % used
     if used >= NEAR_FULL:
         text_ += " compacts by itself soon"
-    elif tokens and abs(tokens * 100.0 / size - exact) > 1:
-        text_ += " to compact"
     if tokens:
-        text_ += " \u00b7 %s of %s" % (short(tokens), short(size))
+        point = compact_at(data)
+        if exact < MIN_DERIVE:
+            text_ += " \u00b7 %s" % short(tokens)
+        elif point:
+            text_ += " \u00b7 %s of ~%s" % (short(tokens), short(point))
+        else:
+            text_ += " \u00b7 %s of %s" % (short(tokens), short(size))
     return text_
 
 
@@ -159,6 +193,9 @@ def record_fill(data, name):
     if tokens is not None:
         record["total_input_tokens"] = tokens
         record["context_window_size"] = size
+        point = compact_at(data)
+        if point:
+            record["compact_at"] = point
     os.makedirs(folder, exist_ok=True)
     handle, temp = tempfile.mkstemp(prefix=".fill-", suffix=".tmp", dir=folder)
     try:

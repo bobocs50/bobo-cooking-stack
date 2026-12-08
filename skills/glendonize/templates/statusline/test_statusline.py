@@ -136,11 +136,17 @@ def main():
         dot = "\u00b7"
         for window, want, label in (
             ({"used_percentage": 73, "total_input_tokens": 219000, "context_window_size": 1000000},
-             "ctx 73% to compact " + dot + " 219k of 1M", "both fields, percentage of the compact window: 'to compact' and the tokens"),
+             "ctx 73% " + dot + " 219k of ~300k", "percentage toward compaction: the compaction point derived from tokens / percentage, marked ~"),
+            ({"used_percentage": 60, "total_input_tokens": 182000, "context_window_size": 1000000},
+             "ctx 60% " + dot + " 182k of ~300k", "the owner's question, 60% of 300k: rounded to the nearest 10k"),
+            ({"used_percentage": 3, "total_input_tokens": 9000, "context_window_size": 1000000},
+             "ctx 3% " + dot + " 9k", "under 5%: tokens only, no division"),
+            ({"used_percentage": 0, "total_input_tokens": 2000, "context_window_size": 1000000},
+             "ctx 0% " + dot + " 2k", "0% with tokens: tokens only, no division by zero"),
             ({"used_percentage": 22, "total_input_tokens": 219000, "context_window_size": 1000000},
              "ctx 22% " + dot + " 219k of 1M", "both fields, percentage of the full window: the tokens, no 'to compact'"),
             ({"used_percentage": 8, "total_input_tokens": 15500, "context_window_size": 200000},
-             "ctx 8% " + dot + " 16k of 200k", "the docs' own example"),
+             "ctx 8% " + dot + " 16k of 200k", "the docs' own example, percentage of the full window"),
             ({"used_percentage": 73, "total_input_tokens": 219000}, "ctx 73%", "no window size: plain"),
             ({"used_percentage": 73, "context_window_size": 1000000}, "ctx 73%", "no token count: plain"),
             ({"used_percentage": 0, "total_input_tokens": 0, "context_window_size": 1000000}, "ctx 0%", "0 tokens before the first answer: plain"),
@@ -151,7 +157,9 @@ def main():
             ({"used_percentage": 73, "total_input_tokens": 219000.5, "context_window_size": 1000000}, "ctx 73%", "a fraction of a token: plain"),
             ({"used_percentage": None, "total_input_tokens": 219000, "context_window_size": 1000000}, "ctx ?", "no percentage: ctx ? as before"),
             ({"used_percentage": 92, "total_input_tokens": 276000, "context_window_size": 1000000},
-             "ctx 92% compacts by itself soon " + dot + " 276k of 1M", "90% and above: the suffix unchanged, right after the percentage"),
+             "ctx 92% compacts by itself soon " + dot + " 276k of ~300k", "90% and above: the suffix unchanged, right after the percentage"),
+            ({"used_percentage": 92, "total_input_tokens": 920000, "context_window_size": 1000000},
+             "ctx 92% compacts by itself soon " + dot + " 920k of 1M", "90%, percentage of the full window: the window size"),
             ({"used_percentage": 95}, "ctx 95% compacts by itself soon", "90% without tokens: exactly as before"),
         ):
             res = status(home, cwd=nogit, context_window=window)
@@ -199,10 +207,15 @@ def main():
 
         status(fill_home, session_id="id-crew", cwd=nogit, context_window={"used_percentage": 81, "total_input_tokens": 243000, "context_window_size": 1000000})
         again = json.load(open(fill_file, encoding="utf-8"))
-        expect(again.get("total_input_tokens") == 243000 and again.get("context_window_size") == 1000000, "fill: the token count and window size are recorded when present (got %r)" % again)
+        expect(again.get("total_input_tokens") == 243000 and again.get("context_window_size") == 1000000 and again.get("compact_at") == 300000,
+               "fill: the token count, window size and derived compact_at are recorded when present (got %r)" % again)
+        status(fill_home, session_id="id-crew", cwd=nogit, context_window={"used_percentage": 24, "total_input_tokens": 243000, "context_window_size": 1000000})
+        again = json.load(open(fill_file, encoding="utf-8"))
+        expect(again.get("total_input_tokens") == 243000 and "compact_at" not in again, "fill: no compact_at when the percentage is of the full window (got %r)" % again)
         status(fill_home, session_id="id-crew", cwd=nogit, context_window={"used_percentage": 82})
         again = json.load(open(fill_file, encoding="utf-8"))
-        expect(again.get("used_percentage") == 82 and "total_input_tokens" not in again and "context_window_size" not in again, "fill: without them, none are recorded (got %r)" % again)
+        expect(again.get("used_percentage") == 82 and "total_input_tokens" not in again and "context_window_size" not in again and "compact_at" not in again,
+               "fill: without them, none are recorded (got %r)" % again)
 
         os.remove(fill_file)
         status(fill_home, session_id="id-unknown", cwd=nogit)
