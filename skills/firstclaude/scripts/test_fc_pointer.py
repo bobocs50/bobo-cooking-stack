@@ -318,4 +318,12 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as error:
+        import traceback
+
+        traceback.print_exc(file=sys.stdout)
+        print("FAIL  the test stopped on an uncaught exception (traceback above): %s: %s" % (type(error).__name__, error))
+        print("\nFAILED: the test did not finish")
+        sys.exit(1)

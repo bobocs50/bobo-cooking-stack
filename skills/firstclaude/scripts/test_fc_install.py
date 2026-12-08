@@ -56,7 +56,7 @@ def tree(folder):
 
 def main():
     if not shutil.which("git"):
-        print("git is not on PATH; this test needs it")
+        print("FAIL  git is not on PATH; this test needs it")
         return 1
     with tempfile.TemporaryDirectory() as tmp:
         config = os.path.join(tmp, "config")
@@ -265,4 +265,12 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as error:
+        import traceback
+
+        traceback.print_exc(file=sys.stdout)
+        print("FAIL  the test stopped on an uncaught exception (traceback above): %s: %s" % (type(error).__name__, error))
+        print("\nFAILED: the test did not finish")
+        sys.exit(1)

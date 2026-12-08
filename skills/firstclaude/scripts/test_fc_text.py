@@ -19,6 +19,8 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 FAILED = []
+OWN_TESTS = ("test_fc_text.py", "test_fc_config.py", "test_fc_decisions.py", "test_fc_crew.py", "test_fc_init.py", "test_fc_pointer.py",
+             "test_fc_install.py", "test_fc_launch.py", "test_fc_launch_cap.py", "test_fc_one_crew.py")
 
 
 def check(label, condition, detail=""):
@@ -252,9 +254,29 @@ def main():
         for bad in ("abc\n", "abc\r\n", "\nabc", "ab c", "", None, 5):
             check("whole refuses %r, even with a pattern ending in $" % (bad,), fc_text.whole(slug, bad) is None and fc_text.whole(r"^[a-z]+$", bad) is None)
         print(json.dumps({"checked": "round trips"}))
+
+        print("-- a test that stops on an exception still says why on stdout")
+        boom = "import runpy, sys, tempfile\n" \
+               "class Broken(object):\n" \
+               "    def __init__(self, *a, **k): raise OSError('planted: the temp folder cannot be made')\n" \
+               "tempfile.TemporaryDirectory = Broken\n" \
+               "sys.argv = [sys.argv[1]]\n" \
+               "runpy.run_path(sys.argv[0], run_name='__main__')\n"
+        for name in OWN_TESTS:
+            done = subprocess.run([sys.executable, "-c", boom, os.path.join(HERE, name)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=tmp)
+            out = done.stdout.decode("utf-8", "replace")
+            check("%s with an uncaught exception: exit 1 and a FAIL line on stdout naming it" % name, done.returncode == 1 and any(line.startswith("FAIL") and "planted" in line for line in out.splitlines()), "exit %d %s" % (done.returncode, out[-200:]))
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except Exception as error:
+        import traceback
+
+        traceback.print_exc(file=sys.stdout)
+        print("FAIL  the test stopped on an uncaught exception (traceback above): %s: %s" % (type(error).__name__, error))
+        print("\nFAILED: the test did not finish")
+        sys.exit(1)
