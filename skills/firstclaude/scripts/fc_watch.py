@@ -252,6 +252,9 @@ def sample_task(repo, fc_dir, row):
     slug = row["task"]
     worktree = resolve_worktree(repo, row.get("worktree", ""))
     branch = row.get("branch", "").strip()
+    if row.get("kind", "").strip().lower() == "scout":
+        # A scout reads; its Worktree cell may name the main checkout. Never sample it.
+        worktree, branch = None, ""
     sample = {
         "slug": slug,
         "kind": row.get("kind", ""),

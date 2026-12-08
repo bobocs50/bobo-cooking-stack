@@ -247,6 +247,22 @@ def case_stalled():
     check("after a change the count starts again at repeat 1, dirty_files 1", code == 11 and ev3.get("repeat") == 1 and ev3.get("dirty_files") == 1, (code, data))
 
 
+def case_scout_by_kind():
+    print("\n[scout] F6: a scout row is never sampled as a worktree, whatever its cells say")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    lines = open(fc(repo, "crew.md"), encoding="utf-8").read()
+    lines = lines.replace("| alpha | ship | one | ../proj-fc-alpha | fc/alpha |", "| alpha | Scout | one | %s | main |" % repo)
+    with open(fc(repo, "crew.md"), "w", encoding="utf-8") as fh:
+        fh.write(lines)
+    with open(os.path.join(repo, "busy.txt"), "w") as fh:
+        fh.write("x\n")
+    code, data, _ = run(repo, "--once")
+    task = (data.get("tasks") or [{}])[0]
+    check("--once: the scout row has no worktree, head or branch tip", task.get("worktree") is None and task.get("head") is None and task.get("branch_tip") is None, task)
+    code, data, _ = run(repo, "--stall", "0.01", "--max-minutes", "0.05")
+    check("a working scout whose Worktree cell names the main checkout never fires stalled (timeout)", code == 15, (code, data))
+
+
 def case_never_started():
     print("\n[never-started] sent task, nothing changes")
     repo = make_repo([("alpha", "ship", "sent", True)])
@@ -579,6 +595,7 @@ def main():
         case_pid_record()
         case_report_refire()
         case_pr()
+        case_scout_by_kind()
         case_report_window()
         case_damaged_state()
         case_gh_option_only()
