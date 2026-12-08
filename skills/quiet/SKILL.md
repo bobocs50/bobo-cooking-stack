@@ -9,7 +9,7 @@ The user stays in the session and wants only what matters. Unlike `/afk`, chatti
 
 ## Needs a crew
 
-Read `.firstclaude/crew.md`. If it is missing, or its crew table is empty and its `Launch up to` line is missing or `0`, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
+Read `.firstclaude/crew.md`, and the one crew of several projects with `python <skill>/scripts/fc_crew.py list` (it reads `~/.claude/firstclaude/crew.md`; a project set up with `--crew global` has no Crew table of its own). If no `crew.md` exists, or neither lists a crewmate and neither has a `Launch up to` line above `0`, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. Stop there.
 
 ## `/quiet`
 
