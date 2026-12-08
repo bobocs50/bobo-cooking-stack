@@ -39,7 +39,7 @@ Opens a hand-drawn board in your browser. You draw the structure, Claude reads i
 <td width="50%" align="center" valign="top">
 <img src="assets/firstclaude.svg" width="64" alt=""><br>
 <h3><a href="skills/firstclaude/README.md">firstclaude</a></h3>
-<b>One session, a whole crew.</b> Terminals you have open, or ones it opens, take the tasks while a watcher wakes it when something happens. <code>/ahoy</code> catches you up, and finished work lands as a merge or a pull request.<br><br>
+<b>One session, a whole crew.</b> The terminals you have open take the tasks, a watcher wakes it when something happens, and it checks every report itself. <code>/ahoy</code> catches you up, and finished work lands as a merge or a pull request.<br><br>
 <code>/firstclaude</code>
 </td>
 </tr>
