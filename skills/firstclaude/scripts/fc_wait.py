@@ -4,7 +4,9 @@
 A crewmate that starts something long (a build, a full test run, a download) and
 will change nothing in its worktree meanwhile says so with this script. While the
 wait runs, fc_watch.py does not call the task `stalled`. The wait ends by itself
-at its time; the stall clock then starts from there.
+at its time; the stall clock then starts from there. The task's next report (a
+commit on its branch or its report file, made after the declaration) ends it too:
+the watcher then removes the file.
 
   fc_wait.py declare --repo <repo root> --slug <slug> --minutes <n> --reason "<what you wait on>"
   fc_wait.py clear   --repo <repo root> --slug <slug>
@@ -84,6 +86,9 @@ def declare(fc_dir, slug, minutes, reason, now):
     cap = fc_watch.wait_cap_minutes(fc_dir)
     granted = min(minutes, cap)
     until = now + granted * 60.0
+    # The file keeps the end that was asked for; fc_watch.read_wait cuts it to the cap,
+    # so a cut wait reads as capped there too.
+    asked_until = now + min(minutes, 1e6) * 60.0
     os.makedirs(os.path.join(fc_dir, "waits"), exist_ok=True)
     fc_watch.save_json(
         fc_watch.wait_path(fc_dir, slug),
@@ -91,7 +96,7 @@ def declare(fc_dir, slug, minutes, reason, now):
             "slug": slug,
             "reason": reason,
             "declared": now,
-            "until": until,
+            "until": asked_until,
             "declared_time": fc_watch.stamp(now),
             "until_time": fc_watch.stamp(until),
             "minutes": granted,
@@ -120,18 +125,6 @@ def clear(fc_dir, slug):
     return {"event": "wait-cleared", "slug": slug, "existed": existed}
 
 
-def describe(slug, wait, now):
-    return {
-        "slug": slug,
-        "reason": wait["reason"],
-        "declared": fc_watch.stamp(wait["declared"]),
-        "until": fc_watch.stamp(wait["until"]),
-        "capped": wait["capped"],
-        "running": now < wait["until"],
-        "minutes_left": max(0.0, fc_watch.minutes(wait["until"] - now)),
-    }
-
-
 def status(fc_dir, only, now):
     try:
         names = sorted(os.listdir(os.path.join(fc_dir, "waits")))
@@ -144,7 +137,7 @@ def status(fc_dir, only, now):
             continue
         wait, bad = fc_watch.read_wait(fc_dir, slug, now)
         if wait:
-            waits.append(describe(slug, wait, now))
+            waits.append(dict(fc_watch.describe_wait(wait, now), slug=slug))
         elif bad:
             broken.append(slug)
     return {

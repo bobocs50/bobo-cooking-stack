@@ -430,6 +430,39 @@ def case_wait_script():
     check("--help works and names the three commands", out.returncode == 0 and all(w in out.stdout for w in (b"declare", b"clear", b"status")))
 
 
+def case_wait_report():
+    print("")
+    print("[wait] the next report ends a wait; a report from before the declaration does not")
+    t0 = time.time()
+    repo = make_repo([("alpha", "ship", "working", True), ("beta", "ship", "working", True), ("gamma", "scout", "working", False)])
+    commit_in(repo, "beta", "before the wait")
+    time.sleep(1.1)
+    for slug in ("alpha", "beta", "gamma"):
+        wait_cmd("declare", "--repo", repo, "--slug", slug, "--minutes", "40", "--reason", "test run")
+    time.sleep(1.1)
+    commit_in(repo, "alpha", "after the wait")
+    with open(fc(repo, "reports", "gamma.md"), "w") as fh:
+        fh.write("# gamma\n")
+    old = time.time() - 30
+    os.utime(fc(repo, "reports", "gamma.md"), (old, old))
+    code, data, _ = run(repo, "--max-minutes", "0.5", clock=time.time())
+    ev = data.get("evidence", {})
+    check("all three report (10)", code == 10 and data.get("slugs") == ["alpha", "beta", "gamma"], (code, data))
+    check("alpha committed after declaring: its wait file is removed, the evidence says wait_cleared", ev.get("alpha", {}).get("wait_cleared") is True and not os.path.exists(fc(repo, "waits", "alpha.json")), ev)
+    check("beta's commit is older than its declaration: the wait stays", "wait_cleared" not in ev.get("beta", {}) and os.path.isfile(fc(repo, "waits", "beta.json")), ev)
+    check("gamma's report file is older than its declaration: the wait stays", "wait_cleared" not in ev.get("gamma", {}) and os.path.isfile(fc(repo, "waits", "gamma.json")), ev)
+    with open(fc(repo, "reports", "gamma.md"), "w") as fh:
+        fh.write("# gamma, final\n")
+    code, data, _ = run(repo, "--max-minutes", "0.5", clock=time.time() + 60)
+    ev = data.get("evidence", {})
+    check("a report file written after the declaration removes the wait", code == 10 and ev.get("gamma", {}).get("wait_cleared") is True and not os.path.exists(fc(repo, "waits", "gamma.json")), (code, data))
+    t1 = time.time() + 120
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "10", clock=t1)
+    check("alpha, wait ended by its report, is quiet for 10 more minutes: no stalled yet; beta is still inside its wait", code == 15, (code, data))
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "10", clock=t1 + 16 * 60)
+    check("alpha stalls a stall limit after its report although 40 minutes were declared; beta does not", code == 11 and data.get("slugs") == ["alpha"], (code, data))
+
+
 def case_wait_broken():
     print("")
     print("[wait] a broken wait file is ignored, never a crash")
@@ -869,6 +902,7 @@ def main():
         case_wait()
         case_wait_cap()
         case_wait_script()
+        case_wait_report()
         case_wait_broken()
         case_old_report()
         case_never_started()

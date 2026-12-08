@@ -26,8 +26,12 @@ The `pr` check runs `gh pr view <url> --json state` at most once every
 skips that row for the sample and never fails. The hidden option --gh-command, a
 JSON list, replaces the `gh` command; only the tests use it, to inject a fake.
 
+A report (a commit or a report file) made after a wait was declared with fc_wait.py
+ends the wait: the watcher removes the wait file.
+
 Files it writes under <repo>/.firstclaude/ (it never writes anywhere else):
   events.log        one JSON line per event, appended
+  waits/<slug>.json removed when the task reports after declaring the wait
   watch-state.json  last sample and what was already reported, per task
   watch.lock        pid of the running watcher, removed on exit
 
@@ -313,6 +317,35 @@ def read_wait(fc_dir, slug, now):
     declared, until = float(declared), float(until)
     limit = declared + wait_cap_minutes(fc_dir) * 60.0
     return {"reason": reason, "declared": declared, "until": min(until, limit), "capped": until > limit}, False
+
+
+def describe_wait(wait, now):
+    """A wait as --once and fc_wait.py status print it: times as text, minutes left."""
+    return {
+        "reason": wait["reason"],
+        "declared": stamp(wait["declared"]),
+        "until": stamp(wait["until"]),
+        "capped": wait["capped"],
+        "running": now < wait["until"],
+        "minutes_left": max(0.0, minutes(wait["until"] - now)),
+    }
+
+
+def report_ends_wait(repo, sample, evidence):
+    """True if the report in `evidence` was made after the task's wait was declared."""
+    wait = sample.get("wait")
+    if not wait:
+        return False
+    made = []
+    if evidence.get("report_file") and sample.get("report_mtime") is not None:
+        made.append(sample["report_mtime"])
+    if evidence.get("new_commit"):
+        text = git(repo, "log", "-1", "--format=%ct", evidence["new_commit"])
+        try:
+            made.append(float(text.strip()))
+        except (AttributeError, ValueError):
+            pass
+    return bool(made) and max(made) >= wait["declared"]
 
 
 def row_since(row):
@@ -923,6 +956,15 @@ def run_watch(args, repo, fc_dir, lock_path):
                         st = new_entry(now)
                         state[sample["slug"]] = st
                     for name, evidence in evaluate(repo, sample, st, now, stall_s, grace_s, settle_s):
+                        if name == "report" and report_ends_wait(repo, sample, evidence):
+                            try:
+                                os.remove(wait_path(fc_dir, sample["slug"]))
+                            except OSError:
+                                pass
+                            else:
+                                evidence["wait_cleared"] = True
+                                st["wait_until"] = min(st.get("wait_until") or now, now)
+                                st["wait_open"] = False
                         fired.setdefault(name, {})[sample["slug"]] = evidence
                     touch_lock()
                 for slug in resets:
