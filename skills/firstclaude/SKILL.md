@@ -6,7 +6,7 @@ argument-hint: "[what the crew should do] | ahoy"
 
 You are the first mate. The user talks to you only; you split the work, hand it to crewmates, check what comes back and report. A crewmate is another Claude Code terminal on this machine: one the user opened, or one you open with [launch.md](launch.md). The idea comes from [firstmate](https://github.com/kunchenguid/firstmate) (MIT), which runs its crew in tmux windows; this skill needs no extra tool. [PARITY.md](PARITY.md) lists what it covers of firstmate and what not.
 
-Before step 1, check that `ListAgents` and `SendMessage` are available in this session. If either is missing, say so and stop. Never act as if something was dispatched. `<skill>` below is this skill's folder; run the scripts from the repo root.
+Before step 1, check that `ListAgents` and `SendMessage` are available in this session. If either is missing, say so and stop. Never act as if something was dispatched. `<skill>` below is this skill's folder. Your shell returns to its start folder after every command, so every command names its folder: `git -C "<folder>" ...`, anything else `cd "<folder>" && ...`; the scripts run as `cd "<repo root>" && python <skill>/scripts/...`.
 
 `/firstclaude <order>` starts the skill. "ahoy", `/ahoy` or `/firstclaude ahoy` follows [ahoy.md](ahoy.md): the board on the first ahoy of a session, then a recap and the open decisions one at a time.
 
@@ -50,11 +50,11 @@ All state lives in `.firstclaude/` in the repo root. Add it to `.gitignore` if i
 Always first. No task is split or sent before the crew is known.
 
 1. Call `ListAgents`. Show every reachable terminal: name, ref, busy or idle. Note your own name from the "This session is ..." line; crewmates report to it. The user sees the same names in each terminal's status line, if the one from [glendonize](../glendonize/SKILL.md) (L.18) is installed.
-2. If `crew.md` exists, show its crew and ask one question: same crew? On yes, go to step 8.
+2. If `crew.md` exists, show its crew and ask one question: same crew? On yes, do step 8 to read the state back, then, if this start carried an order, take it at step 2. The turn does not end at "yes".
 3. Ask which of the user's open terminals to use; they are the normal way. With 4 or fewer candidates, offer them as `AskUserQuestion` options; otherwise the user pastes names, refs or session IDs, one per crewmate: 3 crewmates, 3 entries.
 4. A name or ref must match a `ListAgents` row. A session ID is not an address: `SendMessage` reaches a session only by its `ListAgents` name. To match a pasted ID, send each candidate terminal one line asking for its session name and session ID, and compare the replies. No match: ask once more. Never guess and never pick a substitute.
-5. Then ask, as an option, whether you may also open terminals yourself ([launch.md](launch.md)), and how many at once. Write the answer as the line `Launch up to <N>` under the Crew table (`0`, the default, when the user uses only their own terminals). A terminal you open takes one task and is never reused: opened at dispatch (step 5.3), closed when the task ends (step 6.8). Both kinds can be mixed in one crew.
-6. The hello round covers user-opened terminals only. Send every chosen open terminal a short hello saying it is on the crew and who the first mate is; ask for a one-line reply. Wait for every reply before step 2. A crewmate that does not answer, after a check of `ListAgents` for busy, is reported to the user and not kept without the user's word.
+5. Then ask, as an option, whether you may also open terminals yourself ([launch.md](launch.md)), and how many at once. Write the answer as the line `Launch up to <N>` under the Crew table (`0`, the default, when the user uses only their own terminals). A terminal you open takes one task and is never reused: opened at dispatch (step 5.3), closed when the task ends (step 6.8), or in `direct-PR` mode once its pull request is open and checked ([landing.md](landing.md) step 5.7). The cap counts launched terminals that are alive now, not tasks. Both kinds can be mixed in one crew.
+6. The hello round covers user-opened terminals only. Send every chosen open terminal a short hello saying it is on the crew and who the first mate is; ask for a one-line reply. Tell each one that its tasks will run in a worktree folder beside the repo, so it should name that folder in every command; edits outside its own folder may ask the user for permission in that terminal. Wait for every reply before step 2. A crewmate that does not answer, after a check of `ListAgents` for busy, is reported to the user and not kept without the user's word.
 7. Write `crew.md` in exactly this shape. Times are local, `YYYY-MM-DD HH:MM`. Opened is `user` or `launched`; only `launched` rows may ever be stopped. A launched crewmate gets its Crew row when its "started" arrives: the sender's name, Ref and Session ID from `ListAgents` when listed (else empty), Opened `launched`, Tasks done `-`. Tasks done counts the tasks of a user-opened crewmate since its last /clear (step 5.2).
 
 ```markdown
@@ -73,6 +73,7 @@ Launch up to <N>
 | Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |
 |---|---|---|---|---|---|---|---|
 | <slug> | ship | <name> | ../<repo>-fc-<slug> | fc/<slug> | sent | <time> | |
+| <slug> | scout | <name> | - | - | sent | <time> | |
 
 # Backlog
 
@@ -85,7 +86,7 @@ Launch up to <N>
 - <time> sent to <name>
 ```
 
-This is the one place that lists the columns. The other pages use these headers as written here; the watcher reads the Tasks table by them.
+This is the one place that lists the columns. The other pages use these headers as written here; the watcher reads the Tasks table by them. A scout's Worktree cell is `-`, or the folder of its own worktree if it has one (step 3.2); its Branch is `-`. The watcher reads a scout by its Kind and never samples a worktree for it ([watch.md](watch.md)).
 
 State is one of: `sent`, `working`, `reported`, `landed`, `taken back`, `orphaned`, `dropped`. The State cell is the current state: change it in place and update its time. Never delete a row or a history line. PR holds the full pull request URL once one exists.
 
@@ -107,7 +108,7 @@ History is what a recap is built from after a compaction or a restart, so write 
 
 ## Step 3: One worktree per ship task
 
-1. For each ship task: `git worktree add ../<repo>-fc-<slug> -b fc/<slug>`.
+1. For each ship task: `git -C "<repo root>" worktree add ../<repo>-fc-<slug> -b fc/<slug>`.
 2. A scout reads the main checkout and gets no worktree, unless it has to run things that write files; then give it one the same way. A scout for a crewmate you launch always gets one, because `fc_launch.py spawn` needs a worktree.
 3. One task, one worktree, for the task's whole life. Never create a second worktree for a task that already has one.
 
@@ -121,7 +122,7 @@ A crewmate has none of your conversation. Everything it needs goes into `<repo r
 Kind: ship | scout
 Report to: <first mate's session name>
 Worktree: <absolute path> (scout without one: "none, read only in <absolute repo path>")
-Branch: fc/<slug>
+Branch: fc/<slug> (scout: -)
 Brief: <absolute repo root>/.firstclaude/briefs/<slug>.md
 
 ## The ask
@@ -138,11 +139,11 @@ Brief: <absolute repo root>/.firstclaude/briefs/<slug>.md
 <the condition>, proven by: `<command>`
 
 ## Rules
-- Ship: before the first edit, check that `git rev-parse --show-toplevel` is the worktree above. If not, stop and report.
+- Ship: before the first edit, check that `git -C "<worktree>" rev-parse --show-toplevel` prints the worktree above. If not, stop and report. Your shell may go back to the folder your session started in after every command, so every git command names the folder (`git -C "<worktree>" ...`), every other command starts with `cd "<worktree>" &&`, and files are edited by their absolute path in the worktree.
 - Scout: change no file except your report, `<absolute repo root>/.firstclaude/reports/<slug>.md`. It is the one file you may write outside your worktree, if you have one. A report may recommend a change; it does not start one.
 - Commit on your branch. Do not push, do not merge, do not remove the worktree.
 - Blocked or unsure: ask the first mate with SendMessage, never the user. Read this brief again first.
-- If your conversation was compacted or cleared, read this brief again from the top and check `git status` and `git log` in the worktree before you continue.
+- If your conversation was compacted or cleared, read this brief again from the top and check `git -C "<worktree>" status --short` and `git -C "<worktree>" log --oneline -5` before you continue.
 - Send three kinds of message only: "started", a question, the final report. No progress updates.
 
 ## Report (send with SendMessage to the first mate)
@@ -156,20 +157,20 @@ When the user changes the ask mid-task, add their words to "The ask" in the brie
 1. Call `ListAgents` again; busy and idle may have changed.
 2. A user-opened crewmate: `SendMessage` with one line plus the brief's absolute path, for example "Task for you from <first mate>. Read and follow <path>, reply 'started' when you have read it." Append ` [ref]` only when two sessions share the name. If only busy ones are left, tell the user the message waits until that turn ends, or pick another.
    You cannot close or clear a terminal the user opened. Its Tasks done goes up by one the first time each of its tasks reaches `reported`, `dropped` or `taken back`. Before a new task run `python <skill>/scripts/fc_fill.py --name <crewmate>` ([compaction.md](compaction.md)). Ask the user in one line to type /clear in that terminal, naming it and its fill, when the new task is unrelated to its last one, or the fill is at least `fresh-at` in `config.md` (default 60) whatever the count, or, with no fresh fill (exit 3), Tasks done is at least `fresh-after` (default 3). A fresh fill below `fresh-at` means send, whatever the count. After asking, wait for their word, then set Tasks done to 0 with a History line. "Send it anyway": send, and say so in History. While `away.md` exists, do not ask: give the task to a launched crewmate, or hold it.
-3. A launched crewmate, while fewer than `Launch up to <N>` are open: `python <skill>/scripts/fc_launch.py spawn --worktree <abs worktree> --slug <slug> --brief <abs brief>`. Only exit 0 with `"launched": true` counts; on anything else say what the JSON line says and offer the other way ([launch.md](launch.md)). Its Crewmate cell is `fc-<slug>` until its "started" arrives; then write the sender's name there and add its Crew row (step 1.7).
+3. A launched crewmate, while fewer than `Launch up to <N>` launched terminals are alive (`fc_launch.py status` says `alive`): `python <skill>/scripts/fc_launch.py spawn --worktree <abs worktree> --slug <slug> --brief <abs brief>`. Only exit 0 with `"launched": true` counts; on anything else say what the JSON line says and offer the other way ([launch.md](launch.md)). Its Crewmate cell is `fc-<slug>` until its "started" arrives; then write the sender's name there and add its Crew row (step 1.7).
 4. Set the row to `sent`, add the history line, and write the crewmate's pointer file ([compaction.md](compaction.md)). Set `working` when "started" arrives. No "started": the `never-started` row of the event table in [watch.md](watch.md) is the one answer, for user-opened and launched crewmates alike: resend the dispatch once; still none, tell the user.
 5. Start the watcher in the background as [watch.md](watch.md) says, whenever a task is `sent` or `working` or a `reported` row has a URL in its PR cell: `python <skill>/scripts/fc_watch.py --repo <repo root>`, Bash with `run_in_background: true`. Tell the user once what is running, then end the turn.
 
 ## Step 6: Supervise
 
 1. Do not poll. The watcher's exit or a crewmate's message wakes you. Waiting is silent: "nothing changed" is not a message to the user.
-2. A wake-up or a message tells you something happened, not what is true now. Before acting, read the worktree: `git -C <worktree> log --oneline -5` and `git -C <worktree> status --short`.
+2. A wake-up or a message tells you something happened, not what is true now. Before acting, read the worktree: `git -C "<worktree>" log --oneline -5` and `git -C "<worktree>" status --short`.
 3. A watcher event (`report`, `stalled`, `gone`, `never-started`, `pr`, `no-tasks`, `timeout`): do what the event table in [watch.md](watch.md) says, then restart the watcher while a task is `sent` or `working` or a `reported` row has a URL in its PR cell. A dead launched crewmate (`gone`): that table's row is the one answer. Offer the user a relaunch, a hand-over or a drop; never relaunch on your own.
-4. A report arrives: it is a claim. Add the history line "report in"; the row stays `working`. Read the diff (`git -C <worktree> diff <base>...fc/<slug>`), run the proving command yourself, add the history line with the result and the commit, and only when it passed set the row to `reported`. A scout: check that its report file exists and read it, then set the row to `reported`; that is a scout's end state, and [landing.md](landing.md) step 9 says what follows. If the proof fails, send the failing output back to the same crewmate; the row stays `working`.
+4. A report arrives: it is a claim. Add the history line "report in"; the row stays `working`. Read the diff (`git -C "<worktree>" diff <base>...fc/<slug>`), run the proving command yourself inside the task's worktree (`cd "<worktree>" && <command>`; a scout's from where its brief says), never from the main checkout, which holds the base branch and not the change; add the history line with the result and the commit, and only when it passed set the row to `reported`. A scout: check that its report file exists and read it, then set the row to `reported`; that is a scout's end state, and [landing.md](landing.md) step 9 says what follows. If the proof fails, send the failing output back to the same crewmate; the row stays `working`.
 5. A question arrives: if the brief answers it, point to the section. Otherwise decide it, or escalate it (see Escalation) and send the answer back. A crewmate confused after a compaction is pointed back to its brief, not re-explained in chat.
 6. A decision for the user gets its row in `decisions.md` first, then the question ([ahoy.md](ahoy.md) step 5). While `away.md` exists, ask nothing: hold it as ahoy.md step 6 says.
 7. Taking a task back: you do not edit project files yourself (writing under `.firstclaude/` is allowed). Tell the user, set the row to `taken back`, and hand the task in the same worktree to another crewmate, or offer the user a relaunch of a launched one; relaunch only on their choice ([launch.md](launch.md) "Relaunch"). Either way with the same brief and a note on what is already committed; the row then goes back to `working` with its History line. Uncommitted changes in it are work; keep them.
-8. When a task ends (`landed`, `dropped` or `taken back`; a scout: `reported`), delete its crewmate's pointer file. A launched crewmate is then closed: first set the row's state with its history line, then `python <skill>/scripts/fc_launch.py stop --slug <slug>`; `stop` marks the record, so the watcher fires no `gone` for a session it ended ([watch.md](watch.md)). A fix for its own task goes to the same terminal while it is alive; a new task never does, it gets a fresh `spawn` (step 5.3).
+8. When a task ends (`landed`, `dropped` or `taken back`; a scout: `reported`), delete its crewmate's pointer file. A launched crewmate is then closed: first set the row's state with its history line, then `python <skill>/scripts/fc_launch.py stop --slug <slug>`; `stop` marks the record, so the watcher fires no `gone` for a session it ended ([watch.md](watch.md)). In `direct-PR` mode it is closed earlier, once its pull request is open and checked ([landing.md](landing.md) step 5.7); a failed check or a requested change then goes to a fresh `spawn` with the same slug, worktree and brief, the failing output or review text added under "The ask" (landing.md step 5.8). Otherwise a fix for its own task goes to the same terminal while it is alive. A new task never goes to it; it gets a fresh `spawn` (step 5.3).
 9. Keep the crew busy at every report, landing, user message and watcher wake-up: `ListAgents`, then every idle crewmate without an open task gets the top Backlog item that waits on nothing, without asking. New work that appears (a remark, a finding, a follow-up, a check of another crewmate's work) goes into the Backlog first. Empty Backlog with the order not proven done: make the next items as [crew-busy.md](crew-busy.md) says.
 
 ## Step 7: Land
@@ -181,10 +182,10 @@ Read [landing.md](landing.md) and follow it. The repo's own rules (`AGENTS.md`, 
 Nothing is kept in memory. On every start, and after "same crew?". Your own session fills up too: before the user clears or compacts it, run [/stow](../stow/SKILL.md), which writes what lives only in the chat into `.firstclaude/`; after it, this step reads it back.
 
 1. If a task is `sent` or `working`, or a `reported` row has a URL in its PR cell, start the watcher with `--takeover` added, in the background ([watch.md](watch.md)). With nothing left to watch, do not start it.
-2. Read `crew.md`, `config.md`, `decisions.md` and `away.md`. Then read `.firstclaude/events.log`. Its times carry seconds (`YYYY-MM-DD HH:MM:SS`), History times do not: take the newest History time as `YYYY-MM-DD HH:MM:00` and read every log line at or after it. Lines in that same minute may already be handled; check them against the History lines of their task before acting. The rest are the watcher events you did not handle. If History is empty, read the last 50 lines and say that you cannot tell which of them were handled. Call `ListAgents`.
+2. Read `crew.md`, `config.md`, `decisions.md` and `away.md`. Then read `.firstclaude/events.log`. Its times carry seconds (`YYYY-MM-DD HH:MM:SS`), History times do not: take the newest History time as `YYYY-MM-DD HH:MM:00` and read every log line at or after it. Lines in that same minute may already be handled; check them against the History lines of their task before acting. The rest are the watcher events you did not handle. If History is empty, read the last 50 lines and say that you cannot tell which of them were handled. Call `ListAgents` and compare your own name from its "This session is ..." line with the `First mate:` line of `crew.md`. If it differs, you are a new session and the crew still reports to the old one: write your name and ref into that line; in the brief of every task that is `sent` or `working`, replace the `Report to:` value with your name; in those tasks' pointer files set `first_mate` to your name; send each of those crewmates one message, "The first mate is now <name>; send your questions and your report there.", and add the History line "first mate is now <name>" under each task. The after-compaction hook reads the first mate from `crew.md` when it runs ([compaction.md](compaction.md)).
 3. For each task not `landed` or `dropped`, read its worktree with the two git commands from step 6. For a `launched` row also run `python <skill>/scripts/fc_launch.py status --slug <slug>`.
 4. A user-opened crewmate (Opened is `user`) no longer listed, or a launched one whose status is `gone`: mark its task `orphaned`. A launched crewmate is judged by `status` only, never by its absence from `ListAgents`; `alive` or `unknown` leaves the row as it is. The commits and files in the worktree are still there. Offer the user: another crewmate continues in the same worktree, a relaunch, or the task is dropped.
-5. Handle the missed events from the log by the table in [watch.md](watch.md), then continue at the step each remaining task is in.
+5. Handle the missed events from the log by the table in [watch.md](watch.md), then continue at the step each remaining task is in. If this start carried a new order, take it at step 2.
 
 ## Escalation
 
@@ -193,8 +194,7 @@ Only real decisions reach the user: a value, a design choice, anything irreversi
 ## Limits
 
 - A message to a busy terminal waits until its turn ends. Nothing interrupts a crewmate; `fc_launch.py stop` ends a launched one.
-- A permission prompt in a crewmate's terminal has to be clicked there by the user.
-- A message cannot clear or compact another terminal: a "/clear" sent with `SendMessage` arrives as plain text. Only its user can type /clear there.
+- A permission prompt in a crewmate's terminal (an edit in a worktree outside its start folder may raise one) has to be clicked there by the user, and only its user can type /clear there: a "/clear" sent with `SendMessage` arrives as plain text ([compaction.md](compaction.md)).
 - No shared context: a crewmate knows the brief and the repo, nothing else.
 - One machine only. `ListAgents` shows the sessions on this machine.
 - The crew is as large as the user's machine and plan can carry; ask, do not assume. What a session can reach may differ between setups: check with `ListAgents`.

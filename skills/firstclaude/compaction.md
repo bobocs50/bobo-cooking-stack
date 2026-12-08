@@ -2,7 +2,7 @@
 
 A crew session fills up over a task and Claude Code compacts it, sometimes mid-task. After that the crewmate may no longer remember its brief. firstclaude meets this in five ways.
 
-1. **The brief's rule.** Every brief says: if your conversation was compacted or cleared, read this brief again from the top and check `git status` and `git log` in the worktree before you continue ([SKILL.md](SKILL.md) step 4). A crewmate that is confused after a compaction is pointed back to its brief, not re-explained in chat (step 6.5).
+1. **The brief's rule.** Every brief says: if your conversation was compacted or cleared, read this brief again from the top and check `git -C "<worktree>" status --short` and `git -C "<worktree>" log --oneline -5` before you continue ([SKILL.md](SKILL.md) step 4). A crewmate that is confused after a compaction is pointed back to its brief, not re-explained in chat (step 6.5).
 2. **The after-compaction hook.** A sentence can be forgotten with the rest, so a hook repeats it. Right after a compaction, `scripts/fc_after_compact.py` tells the fresh session who it is, which task it holds, which brief to read again and where to check git. Details below.
 3. **Tasks done and /clear.** A terminal the user opened is reused task after task. Before each new task the first mate reads how full it is; at `fresh-at` (default 60%) or before an unrelated task it asks the user to type /clear there, and only when the fill is unknown does the Tasks done count against `fresh-after` (default 3) decide (step 5.2). See "The fill" below. A terminal the first mate opened takes one task and is closed after it (step 6.8).
 4. **/stow for the first mate.** Before the user clears or compacts the first mate's own session, [/stow](../stow/SKILL.md) writes what lives only in the chat into `.firstclaude/`; step 8 reads it back.
@@ -21,12 +21,12 @@ The hook runs in the crewmate's terminal, which may sit in another folder than t
 
 - Written at dispatch (step 5.4), one per crewmate with an open task. A launched crewmate's file is named after its `--name` (`fc-<slug>` unless another was given).
 - On a hand-over, write the new crewmate's file and delete the old one.
-- Deleted when the task ends: `landed`, `dropped` or `taken back`, a scout at `reported` (step 6.8).
+- Deleted when the task ends: `landed`, `dropped` or `taken back`, a scout at `reported` (step 6.8); for a launched crewmate in `direct-PR` already when its pull request is open and checked, and written again for the fresh spawn that takes a fix ([landing.md](landing.md) step 5.7, 5.8).
 - The crewmate name must be letters, digits, `.`, `_` or `-`; any other name gets no pointer.
 
 ## What the hook does
 
-Claude Code runs it at `SessionStart` with the matcher `compact`. It reads the hook's JSON on stdin and finds the session's name: from `session_title` when a pointer of that name exists, else from `~/.claude/sessions/*.json`, the file whose `sessionId` is the input's `session_id`, field `name`. That folder is not documented by Claude Code and may change; only those two fields are read. It then checks that the brief exists and that the task's row in `<repo>/.firstclaude/crew.md` is `sent` or `working`, and prints four lines. Claude Code adds a SessionStart hook's plain stdout to the session's context.
+Claude Code runs it at `SessionStart` with the matcher `compact`. It reads the hook's JSON on stdin and finds the session's name: from `session_title` when a pointer of that name exists, else from `~/.claude/sessions/*.json`, the file whose `sessionId` is the input's `session_id`, field `name`. That folder is not documented by Claude Code and may change; only those two fields are read. It then checks that the brief exists and that the task's row in `<repo>/.firstclaude/crew.md` is `sent` or `working`, and prints four lines. The first mate it names is read from the `First mate:` line of `crew.md` at that moment, not from the pointer, so a restarted first mate under a new name is the one named (its `first_mate` field is kept current too, [SKILL.md](SKILL.md) step 8.2). Claude Code adds a SessionStart hook's plain stdout to the session's context.
 
 No pointer, no matching session, a closed task, a missing brief, damaged JSON or any error: it prints nothing and exits 0. It never blocks a session. Tests: `python scripts/test_fc_after_compact.py`, offline, in a temporary home.
 
