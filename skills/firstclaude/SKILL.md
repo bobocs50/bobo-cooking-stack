@@ -47,7 +47,7 @@ All state lives in `.firstclaude/` in the repo root. Add it to `.gitignore` if i
 
 Always first. No task is split or sent before the crew is known.
 
-1. Call `ListAgents`. Show every reachable terminal: name, ref, busy or idle. Note your own name from the "This session is ..." line; crewmates report to it.
+1. Call `ListAgents`. Show every reachable terminal: name, ref, busy or idle. Note your own name from the "This session is ..." line; crewmates report to it. The user sees the same names in each terminal's status line, if the one from [glendonize](../glendonize/SKILL.md) (L.18) is installed.
 2. If `crew.md` exists, show its crew and ask one question: same crew? On yes, go to step 8.
 3. Ask which of the user's open terminals to use; they are the normal way. With 4 or fewer candidates, offer them as `AskUserQuestion` options; otherwise the user pastes names, refs or session IDs, one per crewmate: 3 crewmates, 3 entries.
 4. A name or ref must match a `ListAgents` row. A session ID is not an address: `SendMessage` reaches a session only by its `ListAgents` name. To match a pasted ID, send each candidate terminal one line asking for its session name and session ID, and compare the replies. No match: ask once more. Never guess and never pick a substitute.

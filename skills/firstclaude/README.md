@@ -87,6 +87,7 @@ firstclaude covers a part of firstmate, not all of it. [PARITY.md](PARITY.md) go
 | Permission prompts | You click them in the crewmate's terminal; the first mate cannot |
 | Clearing a terminal | A message cannot clear another terminal; only you can type /clear there. A crewmate whose chat was compacted re-reads its brief and its worktree's git state |
 | No shared context | A crewmate has none of the first mate's conversation, only the brief and the repo |
+| Telling terminals apart | Several terminals in one folder look the same. The session's name in the status line tells them apart; [glendonize](../glendonize/README.md) installs that status line on your yes |
 | One machine | The crew is the sessions on this machine |
 | Crew size | As many as your machine and plan can carry |
 | Missing tools | Without `ListAgents` and `SendMessage` the skill says so and stops |

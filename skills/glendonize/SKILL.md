@@ -75,7 +75,7 @@ is a ruling: `Setup: Full | Yolo` is written to `AGENT_READY.md` and as a dated 
 | L.17 housekeeping, L.18 after_compact | yes | yes, if they do not block |
 | L.27 worktree setup, L.28 `commit_range.py` (CI and the boundary checks use it, not only the pipeline) | yes | yes |
 | L.5 paid-run guard, L.26 protected-folder guard, L.8 push pipeline, L.13 revert-and-rerun | yes | no |
-| Templates installed | all in `templates/` | `claude/*`, `github/*`, `notes/PLANS.md`, `hooks/{after_compact,housekeeping,worktree_setup}.py`, `tests/{_drill,run_drills,commit_range,drill_boundaries,drill_run_drills,drill_commit_range,drill_after_compact,drill_housekeeping,drill_worktree_setup}.py` |
+| Templates installed | all in `templates/` | `claude/*`, `github/*`, `notes/PLANS.md`, `statusline/*`, `hooks/{after_compact,housekeeping,worktree_setup}.py`, `tests/{_drill,run_drills,commit_range,drill_boundaries,drill_run_drills,drill_commit_range,drill_after_compact,drill_housekeeping,drill_worktree_setup}.py` |
 | Templates not installed | none | `hooks/{ship,mutation_check,guard_paid_run,guard_private_paths}.py`, `hooks/ship_briefs/*`, `tests/{drill_ship,drill_mutation_check,drill_guard_paid_run,drill_guard_private_paths}.py`, `THIRD_PARTY_NOTICES.md` |
 
 What Yolo changes in what it writes:
@@ -312,6 +312,9 @@ vacuous-pass guards (L.10), each with its reason; for a repo with private conten
 protected-folder guard (L.26), for agents in worktrees the worktree setup (L.27), for a repo with a
 UI the optional `ui-compare` screenshots (L.8). With the pipeline the gate before a commit is
 the change's own minimum check; CI runs the whole list. Review depth follows L.16.
+
+For a Claude Code repo, Full or Yolo, also offer the status line that shows the session's name
+(L.18): one question, and only when the user's `~/.claude/settings.json` has no `statusLine`.
 
 Four more steps a production repo earned (Shapes L), each optional, each proposed with its
 reason: a CI step that fails a commit touching the spine dirs without a change under the test
@@ -1115,6 +1118,7 @@ other people or cloud sessions must get them too.
 | Worktree setup: link gitignored caches, copy `.env` (L.27) | `hooks/worktree_setup.py`, `tests/drill_worktree_setup.py` | repo | agents run in worktrees and a run needs gitignored caches or `.env` |
 | Per-commit test rule over a pushed range (L.28) | `tests/commit_range.py`, `tests/drill_commit_range.py` | repo | CI and the boundary checks share it; the spine-needs-a-test rule |
 | Before/after screenshots of a UI change, and the agent checking its own screenshots before it reports (L.8) | `ui-compare/{SKILL.md,ui_compare.py,test_ui_compare.py}` copied to `~/.claude/skills/ui-compare` when missing; a `.ui-compare.json` and a screenshot spec on invented data in the repo | user + repo | the repo has a UI |
+| Status line with the session's name, so several terminals in one folder can be told apart (L.18) | `statusline/{statusline.py,test_statusline.py}`; `statusline.py` copied to `~/.claude/statusline.py` and `statusLine` set in `~/.claude/settings.json`, only after a yes and only when both are missing | user | Claude Code, and the user's settings have no `statusLine` |
 | Push pipeline: reviewer, verifier, fixer, document pass, trunk report (L.8) (Full only) | `hooks/ship.py`, `hooks/ship_briefs/{review,verify,fix,document}.md`, `tests/drill_ship.py`, `THIRD_PARTY_NOTICES.md` | repo | code pushed by agents |
 | Revert-and-rerun check (L.13) (Full only) | `hooks/mutation_check.py`, `tests/drill_mutation_check.py` | repo | the pipeline is carried and its tests run in a second worktree |
 | Issue proof template (L.14) | `github/ISSUE_TEMPLATE/task.yml`, `config.yml` | repo | GitHub remote and the repo tracks issues |
@@ -1387,6 +1391,26 @@ near the model's full window, so each summary was squeezed from a huge transcrip
 holds, gos and gate state. Rejected: a hook that starts a compaction (Claude Code has none), one
 that writes into the summary (`PreCompact` cannot), keeping the summary rules in memory (memory
 does not survive a compaction; `CLAUDE.md` is re-read from disk).
+
+**The status line** is `templates/statusline/statusline.py` (test `test_statusline.py` beside it;
+run it once before offering). It prints the session's name, the model, the folder, the branch and
+the context fill, with `compact soon` from 40% and `COMPACT NOW` from 60%, for example
+`api | Opus | shop | main | ctx 50% compact soon`. With several terminals open in one folder the
+name is the only part that differs, and it is the name `ListAgents` shows. Phase 6 offers it, for
+Claude Code only:
+
+1. Read the user's `~/.claude/settings.json`. If it has a `statusLine`, change nothing, in the
+   settings or on disk, and tell the user once that the script exists and where.
+2. If it has none, ask one question: install the status line? On no, change nothing.
+3. On yes: copy the script to `~/.claude/statusline.py` only if no file is there (if one is, leave
+   it and say so), then add `"statusLine": {"type": "command", "command": "python ~/.claude/statusline.py"}`
+   to the settings, touching no other key. A settings file that is missing or does not parse is
+   not written; show the user the line to add.
+
+Never overwrite a file or a setting; a newer template does not replace an installed copy. The
+limit: the name comes from the `*.json` files in `~/.claude/sessions`, of which the script reads
+only `sessionId` and `name`. That folder is not a documented location; if it moves, the line shows
+without the name, or with the documented `session_name` when the user named the session.
 
 ### L.19 Commit with a pathspec in a shared checkout
 
