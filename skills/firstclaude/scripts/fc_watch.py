@@ -25,6 +25,8 @@ Exit codes:
   15  timeout        --max-minutes passed with nothing to report
   16  pr             the pull request in a `reported` row's PR cell was merged or closed,
                      or, while open, turned red, ran into a conflict or got changes requested
+  17  dialog         the crewmate waits at a dialog only the user can answer: fc_dialog.py,
+                     run by Claude Code's Notification hook, wrote .firstclaude/dialogs/<slug>.json
 
 The `pr` check runs `gh pr view <url> --json
 state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision` at most once every
@@ -38,6 +40,14 @@ evidence then carries `state: OPEN`, `health` and `failed_checks` (at most 10 na
 Without gh, without a login or on any error it skips that row for the sample, never
 fails, never fires and keeps the last health. The hidden option --gh-command, a
 JSON list, replaces the `gh` command; only the tests use it, to inject a fake.
+
+A `dialog` fires once per marker time, for a marker written after the row's Since,
+while the dialog still looks open: the transcript the marker names was last written
+no later than DIALOG_SLACK_S seconds after the marker (an answered dialog lets the
+session go on, and its transcript grows; that is observed, not documented). A
+transcript that cannot be read cannot show the dialog answered, so it fires. The
+evidence carries crewmate, type, message and minutes_waiting. A damaged marker is
+ignored.
 
 A wait a crewmate declared with fc_wait.py shows in three places: `--once` prints it
 in the task's sample under `wait`, events.log gets one `wait` line when the watcher
@@ -78,11 +88,12 @@ EXIT = {
     "no-tasks": 14,
     "timeout": 15,
     "pr": 16,
+    "dialog": 17,
 }
 EXIT_LOCKED = 3
 EXIT_ERROR = 4
 EXIT_SUPERSEDED = 5
-PRIORITY = ["report", "gone", "pr", "never-started", "stalled"]
+PRIORITY = ["dialog", "report", "gone", "pr", "never-started", "stalled"]
 WATCHED_STATES = ("sent", "working")
 PR_STATE = "reported"
 PR_DONE = ("MERGED", "CLOSED")
@@ -93,6 +104,7 @@ FAILED_CHECKS_MAX = 10
 # A report file counts once it has not changed for this long: a file still being
 # written would otherwise fire once half-written and again when finished.
 REPORT_SETTLE_S = 2.0
+DIALOG_SLACK_S = 2.0
 GH_TIMEOUT_S = 10
 NUMBER = (int, float)
 SKIP_DIRS = {
@@ -372,6 +384,32 @@ def read_wait(fc_dir, slug, now):
     return {"reason": reason, "declared": declared, "until": min(until, limit), "capped": until > limit}, False
 
 
+def read_dialog(fc_dir, slug):
+    """The task's dialog marker (fc_dialog.py) as a dict with a number "time", or None."""
+    if not fc_text.whole(SAFE_SLUG, slug):
+        return None
+    try:
+        with open(os.path.join(fc_dir, "dialogs", slug + ".json"), encoding="utf-8-sig") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("time"), NUMBER) or isinstance(data.get("time"), bool):
+        return None
+    return data
+
+
+def dialog_open(dialog):
+    """False when the marker's transcript was written after the dialog (it was answered)."""
+    path = dialog.get("transcript_path")
+    if not isinstance(path, str) or not path:
+        return True
+    try:
+        written = os.stat(path).st_mtime
+    except OSError:
+        return True
+    return written <= dialog["time"] + DIALOG_SLACK_S
+
+
 def describe_wait(wait, now):
     """A wait as --once and fc_wait.py status print it: times as text, minutes left."""
     return {
@@ -551,6 +589,7 @@ def sample_task(repo, fc_dir, row, now=None):
         "pid_exit_code": None,
         "wait": wait,
         "wait_broken": wait_broken,
+        "dialog": read_dialog(fc_dir, slug),
     }
     try:
         sample["report_mtime"] = round(os.stat(os.path.join(fc_dir, "reports", slug + ".md")).st_mtime, 3)
@@ -673,6 +712,23 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
     if evidence:
         events.append(("report", evidence))
 
+    dialog = sample.get("dialog")
+    if dialog and st.get("dialog_time") != dialog["time"]:
+        fresh = sample["since"] is None or dialog["time"] >= sample["since"]
+        if fresh and dialog_open(dialog):
+            st["dialog_time"] = dialog["time"]
+            events.append(
+                (
+                    "dialog",
+                    {
+                        "crewmate": dialog.get("crewmate") or sample["crewmate"],
+                        "type": dialog.get("type"),
+                        "message": dialog.get("message"),
+                        "minutes_waiting": minutes(max(0.0, now - dialog["time"])),
+                    },
+                )
+            )
+
     dead = sample["pid"] is not None and sample["pid_alive"] is False
     if dead and (not st.get("dead_key") or st["dead_key"][0] != sample["pid"]):
         st["dead_key"] = [sample["pid"], sample["crewmate"]]
@@ -762,7 +818,7 @@ def valid_entry(st):
     """A task entry the watcher can use; a damaged one is started afresh."""
     if not isinstance(st, dict) or not isinstance(st.get("last_change"), NUMBER):
         return False
-    for key in ("stalled_at", "never_at", "report_fired_at", "report_mtime", "wait_until", "wait_declared"):
+    for key in ("stalled_at", "never_at", "report_fired_at", "report_mtime", "wait_until", "wait_declared", "dialog_time"):
         if st.get(key) is not None and not isinstance(st.get(key), NUMBER):
             return False
     for key in ("stalled_n", "never_n"):

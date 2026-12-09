@@ -40,9 +40,9 @@ Work no terminal has yet waits in a backlog and goes out as soon as a crewmate i
 ## What needs you
 
 - **Choosing the crew.** Your open terminals are the crew. It opens terminals itself only if you have none open, ask for more hands, or allowed it with a cap (`Launch up to <N>`, default 0).
-- **Permission prompts.** A crewmate's prompts, and the trust question for a new worktree folder, are clicked in that terminal's tab. The first mate cannot.
+- **Permission prompts.** A crewmate's prompts, and the trust question for a new worktree folder, are clicked in that terminal's tab. The first mate cannot, and never answers one. A crewmate at a dialog sends the first mate one line with what it asks and its recommendation, and the first mate tells you at once which terminal waits on you.
 - **Pushes a repo guards.** If your repo pushes only through its own pipeline, or only you may run it, the first mate hands you the command ([landing.md](landing.md), [validate.md](validate.md)).
-- **The hooks.** It offers them once; you switch them on in `~/.claude/settings.json`: a start-up digest for the first mate, a reminder after a crewmate's compaction ([compaction.md](compaction.md)), and a guard that holds a turn ending with an open task and no watcher ([launch.md](launch.md)).
+- **The hooks.** It offers them once; you switch them on in `~/.claude/settings.json`: a start-up digest for the first mate, a reminder after a crewmate's compaction ([compaction.md](compaction.md)), a dialog hook that tells the watcher when a crewmate waits on you ([watch.md](watch.md)), and a guard that holds a turn ending with an open task and no watcher ([launch.md](launch.md)).
 - **Decisions.** Anything only you can decide is written to `.firstclaude/decisions.md` before it is asked.
 
 ## Under the hood

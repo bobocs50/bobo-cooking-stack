@@ -43,8 +43,12 @@ screen (fc_watch.signs_of_life):
 Each sign is the minutes since it, or "-" when there is none (a scout has no branch
 or worktree; a worktree that is gone has no files). Context is the fill record's
 used percentage, with its tokens and the point where the session compacts when the
-record has them. Health is one word:
+record has them. Health is one verdict:
 
+  waiting on the owner?  the crewmate's terminal shows a dialog only the user can
+           answer: fc_dialog.py's marker (Notification hook) is newer than the row's
+           Since and the session's transcript has not moved past it; the note says
+           what it asks and for how long. It wins over every other verdict
   waiting  a wait the crewmate declared (fc_wait.py) still holds
   alive    a sign is younger than 5 minutes
   stalled  the state is working and every sign is older than --stall minutes
@@ -180,6 +184,7 @@ def board(now=None, first_mate=None):
 
 # The states where a crewmate is meant to be at work; a reported row waits on the first mate.
 LIVE_STATES = ("sent", "working", "orphaned")
+DIALOG_HEALTH = "waiting on the owner?"
 HEALTH_COLUMNS = ("project", "task", "crewmate", "state", "fill", "commit", "files", "report", "context", "health", "note")
 SIGNS = ("fill", "commit", "files", "report")
 
@@ -228,6 +233,12 @@ def health_row(project, repo, fc_dir, row, now, stall_s):
     out["health"] = fc_watch.life_verdict(state, life, now, stall_s, wait)
     if wait and now < wait["until"]:
         notes.append("waits on %s" % (wait.get("reason") or "something"))
+    dialog = fc_watch.read_dialog(fc_dir, slug)
+    since = fc_watch.row_since(row)
+    if dialog and (since is None or dialog["time"] >= since) and fc_watch.dialog_open(dialog):
+        out["health"] = DIALOG_HEALTH
+        waited = int(round(max(0.0, now - dialog["time"]) / 60.0))
+        notes.append("dialog %s for %d min: %s" % (dialog.get("type") or "?", waited, dialog.get("message") or ""))
     if life["worktree"] and not life["worktree_exists"]:
         notes.append("worktree not found: %s" % life["worktree"])
     out["note"] = "; ".join(notes)
@@ -277,7 +288,7 @@ def render_health(data):
     for row in data["rows"]:
         words[row["health"]] = words.get(row["health"], 0) + 1
     head = "firstclaude health: %d task(s) sent, working or orphaned%s; stalled means working with every sign older than %g min." % (
-        len(data["rows"]), "".join(", %d %s" % (words[w], w) for w in ("stalled", "unknown", "quiet", "waiting", "alive") if w in words),
+        len(data["rows"]), "".join(", %d %s" % (words[w], w) for w in (DIALOG_HEALTH, "stalled", "unknown", "quiet", "waiting", "alive") if w in words),
         data["stall_minutes"])
     out = [head]
     for error in data["errors"]:

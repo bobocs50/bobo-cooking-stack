@@ -101,6 +101,12 @@ def main():
         check("ship-command: push only through it", "Push only by running `python ship.py`" in text and "Do not push" not in text)
         check("ship-command: added as the last step", "3. When the work is committed and the proving command passes, run `python ship.py`" in text)
         check("validate rows: the commit-everything rule names them", "(`python -m pytest`; `ruff check .`)" in text)
+        check("dialog rule: a dialog only the user can answer goes to the first mate at once, with the recommended choice",
+              "only the user can answer" in text and "send the first mate one line at once: what it asks and the choice you recommend" in text, text)
+        check("ask rule: a crewmate never opens a question dialog for the user; the first mate asks",
+              "Never ask the user with a question dialog (AskUserQuestion)" in text and "the first mate asks the user" in text, text)
+        check("dialog rule: the dialog line is one of the messages a crewmate sends",
+              'Send four kinds of message only: "started", a question, a dialog line, the final report.' in text, text)
         check("a subagent of the crewmate is told the brief's limits word for word in its own prompt", "word for word into its own prompt" in text, text)
         check("model: the agents line", "Your agents use sonnet." in text)
 
@@ -145,8 +151,8 @@ def main():
         code, data = run("check", "--repo", hand, "--slug", "old")
         missing = data.get("missing", [])
         check("check on a short brief: exit 1", code == 1, data)
-        check("it names Report to, the proving command, the AGENTS.md line, the re-read line, the Report section",
-              set(missing) == {"report to", "done when with a proving command", "the AGENTS.md line", "the re-read line", "the Report section"}, missing)
+        check("it names Report to, the proving command, the AGENTS.md line, the re-read line, the dialog line, the Report section",
+              set(missing) == {"report to", "done when with a proving command", "the AGENTS.md line", "the re-read line", "the dialog line", "the Report section"}, missing)
         code, data = run("check", "--repo", hand, "--slug", "none")
         check("check on a missing brief: exit 3", code == 3, data)
 

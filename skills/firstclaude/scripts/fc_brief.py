@@ -23,7 +23,8 @@ and the briefs cannot drift apart.
   python fc_brief.py check --repo <root> --slug <slug>   (or --file <path>)
       the required parts, each found or missing: the header lines Kind, Report to,
       Worktree, Branch, Brief; The ask; Done when with a proving command in
-      backticks; the AGENTS.md line; the re-read line; the Report section. Exit 1
+      backticks; the AGENTS.md line; the re-read line; the dialog line (a dialog
+      only the user can answer goes to the first mate at once); the Report section. Exit 1
       when one is missing (they are listed); a brief made by `new` passes.
   python fc_brief.py append --repo <root> --slug <slug> --heading <words>
                             (--text <text> ... | --text-file <path>) [--time ...]
@@ -86,6 +87,7 @@ TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
 CONDITIONS = ("ship", "scout", "ship-command", "no-ship-command", "validate", "model")
 AGENTS_LINE = "Read AGENTS.md and CLAUDE.md in "
 REREAD_LINE = "read this brief again from the top"
+DIALOG_LINE = "only the user can answer"
 
 
 class BriefError(Exception):
@@ -361,6 +363,7 @@ def check_text(text):
     parts["done when with a proving command"] = bool(done) and re.search(r"proven by:\s*`[^`]+`", done or "") is not None
     parts["the AGENTS.md line"] = AGENTS_LINE in text
     parts["the re-read line"] = REREAD_LINE in text
+    parts["the dialog line"] = DIALOG_LINE in text
     parts["the Report section"] = section(text, "Report") is not None
     missing = [name for name, ok in parts.items() if not ok]
     return {"missing": missing, "ok": not missing}

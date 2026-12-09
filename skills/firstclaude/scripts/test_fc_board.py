@@ -176,6 +176,19 @@ def health_checks(tmp):
     check("a declared wait still holding wins: waiting, the note says on what",
           rows.get("alpha", {}).get("health") == "waiting" and "CI run" in rows["alpha"]["note"], rows.get("alpha"))
     os.remove(os.path.join(repo, ".firstclaude", "waits", "alpha.json"))
+    transcript = os.path.join(root, "alpha.jsonl")
+    write(os.path.join(repo, ".firstclaude", "dialogs", "alpha.json"),
+          json.dumps({"slug": "alpha", "crewmate": "one", "type": "permission_prompt", "message": "Bash: npm test", "time": later + 3500, "transcript_path": transcript}))
+    code, rows, raw = health_run(config, repo, later + 3600)
+    check("an open dialog (fc_dialog.py's marker) wins: waiting on the owner?, the note says what it asks",
+          rows.get("alpha", {}).get("health") == "waiting on the owner?" and "permission_prompt" in rows["alpha"]["note"]
+          and "Bash: npm test" in rows["alpha"]["note"] and "2 min" in rows["alpha"]["note"], rows.get("alpha"))
+    write(transcript, "{}\n")
+    os.utime(transcript, (later + 3550, later + 3550))
+    code, rows, raw = health_run(config, repo, later + 3600)
+    check("a dialog the transcript moved past (answered) no longer shows",
+          rows.get("alpha", {}).get("health") != "waiting on the owner?" and "dialog" not in rows["alpha"]["note"], rows.get("alpha"))
+    os.remove(os.path.join(repo, ".firstclaude", "dialogs", "alpha.json"))
     git(repo, "worktree", "remove", "--force", os.path.join(root, "proj-alpha"))
     code, rows, raw = health_run(config, repo, later + 3600)
     check("the worktree is gone: files '-', a note naming it, still judged by the other signs (stalled)",

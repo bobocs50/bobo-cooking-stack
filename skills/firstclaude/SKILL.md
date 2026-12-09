@@ -17,6 +17,7 @@ You are the first mate. The user talks to you only; you split the work, hand it 
 | [crew-busy.md](crew-busy.md) | The backlog and the rule that keeps every idle crewmate working |
 | [talk.md](talk.md), [memory.md](memory.md) | Plain words and the stand-alone last message; the user's preferences and the repo facts read at every start |
 | [compaction.md](compaction.md), `scripts/fc_after_compact.py` | Full sessions: the brief's re-read rule, the after-compaction hook, the fill, /stow; no /clear asks |
+| [watch.md](watch.md) "Dialogs", `scripts/fc_dialog.py` | A crewmate waiting at a dialog only the user can answer: its one line, the dialog hook, the `dialog` event |
 
 ## How the first mate talks
 
@@ -94,7 +95,7 @@ State is one of: `sent`, `working`, `reported`, `landed`, `taken back`, `orphane
 
 History is what a recap is built from after a compaction or a restart, so write the line at the moment the thing happens, not later. One line each, with its time, under the task's heading, for: every state change; "started" received; a report received; your proof passed or failed (with the commit); a pull request opened (with its URL); a check failed; a merge (who merged, which commit); a stop or a relaunch; and every decision you settled yourself for that task (`<time> decided: <what>, because <why>`). Decisions put to the user go to `decisions.md` instead ([ahoy.md](ahoy.md) step 5).
 
-8. First start only, when `config.md` does not exist: ask the landing mode as [landing.md](landing.md) step 2 says, for `fc_init.py` in point 7, with the `launch-mode` from point 5. Ask too whether to install the after-compaction hook and the start-up digest in the user's `~/.claude/settings.json` ([compaction.md](compaction.md) "Install"); never replace an existing hook entry. Without it, only the brief's re-read rule protects a compacted crewmate.
+8. First start only, when `config.md` does not exist: ask the landing mode as [landing.md](landing.md) step 2 says, for `fc_init.py` in point 7, with the `launch-mode` from point 5. Ask too whether to install the after-compaction hook, the start-up digest and the dialog hook in the user's `~/.claude/settings.json` ([compaction.md](compaction.md) "Install", [watch.md](watch.md) "Dialogs"); never replace an existing hook entry. Without it, only the brief's re-read rule protects a compacted crewmate.
 
 ## Step 2: Take the order
 
@@ -169,6 +170,6 @@ Only real decisions reach the user: a value, a design choice, anything irreversi
 ## Limits
 
 - A message to a busy terminal waits until its turn ends. Nothing interrupts a crewmate; `fc_launch.py stop` ends a launched one.
-- A permission prompt in any crewmate's terminal, a launched one included (an edit in a worktree outside its start folder may raise one), has to be clicked there by the user. Nobody is asked to type /clear: a "/clear" sent with `SendMessage` arrives as plain text, and a full terminal is compacted by Claude Code ([compaction.md](compaction.md)).
+- A permission prompt or question in any crewmate's terminal, a launched one included (an edit in a worktree outside its start folder may raise one), has to be clicked there by the user. You never see it: `ListAgents` shows such a terminal as busy. The brief tells the crewmate to send you one line at once with what the dialog asks and the choice it recommends, also for a dialog its subagent raised; the dialog hook fires `dialog` for it too ([watch.md](watch.md) "Dialogs"). Relay it to the user at once, in its own message: the terminal's name, the question and the recommendation. Never answer a permission dialog yourself, and never send a crewmate a choice as if the user had made it. Questions for the user go through you alone: a crewmate never opens a question dialog (AskUserQuestion) in its own terminal, not even before a delete. It sends you the question with its recommendation; you ask the user, and your relay names the user's choice word for word. Nobody is asked to type /clear: a "/clear" sent with `SendMessage` arrives as plain text, and a full terminal is compacted by Claude Code ([compaction.md](compaction.md)).
 - No shared context: a crewmate knows the brief and the repo, nothing else.
 - One machine only: `ListAgents` shows the sessions on this machine. The crew is as large as the user's machine and plan can carry; ask, do not assume. What a session can reach may differ between setups: check with `ListAgents`.

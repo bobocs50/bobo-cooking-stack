@@ -674,6 +674,57 @@ def case_pid_record():
     check("ended without stop_requested is still gone, with ended and exit_code as evidence", code == 12 and ev.get("ended") == "2026-01-01 10:00:01" and ev.get("exit_code") == 3, (code, data))
 
 
+def case_dialog():
+    print("\n[dialog] a crewmate waiting at a dialog only the user can answer (fc_dialog.py's marker)")
+    # Every run sits on an explicit clock from one base time, and every mtime is set by
+    # hand, so no result depends on how many real seconds pass between the runs.
+    repo = make_repo([("delta", "ship", "working", True)])
+    base = time.time()
+    dialogs = fc(repo, "dialogs")
+    os.makedirs(dialogs)
+    transcript = os.path.join(os.path.dirname(repo), "delta.jsonl")
+    with open(transcript, "w") as fh:
+        fh.write("{}\n")
+    os.utime(transcript, (base + 100, base + 100))
+
+    def mark(at, path=transcript):
+        with open(os.path.join(dialogs, "delta.json"), "w", encoding="utf-8") as fh:
+            json.dump({"slug": "delta", "crewmate": "one", "type": "permission_prompt", "message": "Bash: npm test",
+                       "time": at, "session_id": "sid-1", "transcript_path": path}, fh)
+
+    mark(base + 200)
+    code, data, _ = run(repo, "--max-minutes", "0.5", clock=base + 230)
+    ev = data.get("evidence", {}).get("delta", {})
+    check("an open dialog fires dialog (exit 17) for the task", code == 17 and data.get("event") == "dialog" and data.get("slugs") == ["delta"], (code, data))
+    check("its evidence names crewmate, dialog type, message and minutes waiting",
+          ev.get("crewmate") == "one" and ev.get("type") == "permission_prompt" and ev.get("message") == "Bash: npm test" and ev.get("minutes_waiting") == 0.5, ev)
+    code, data, _ = run(repo, "--max-minutes", "0.02", clock=base + 300)
+    check("the same dialog fires once (timeout)", code == 15, (code, data))
+    mark(base + 500)
+    code, data, _ = run(repo, "--max-minutes", "0.5", clock=base + 510)
+    check("a new dialog (a later marker time) fires again", code == 17 and data.get("event") == "dialog", (code, data))
+
+    os.utime(transcript, (base + 700, base + 700))
+    mark(base + 650)
+    code, data, _ = run(repo, "--max-minutes", "0.02", clock=base + 760)
+    check("a dialog the transcript moved past (answered) does not fire (timeout)", code == 15, (code, data))
+    mark(base + 800, path=os.path.join(os.path.dirname(repo), "missing.jsonl"))
+    code, data, _ = run(repo, "--max-minutes", "0.5", clock=base + 810)
+    check("a dialog whose transcript cannot be read still fires: it cannot be shown answered", code == 17, (code, data))
+
+    repo = make_repo([("delta", "ship", "working", True)])
+    os.makedirs(fc(repo, "dialogs"))
+    with open(fc(repo, "dialogs", "delta.json"), "w", encoding="utf-8") as fh:
+        json.dump({"slug": "delta", "crewmate": "one", "type": "permission_prompt", "message": "", "time": 1000.0}, fh)
+    code, data, _ = run(repo, "--max-minutes", "0.02", clock=base + 100)
+    check("a marker older than the row's Since is old news (timeout)", code == 15, (code, data))
+    for label, text in (("damaged JSON", "{oops"), ("a time that is not a number", '{"time": "soon"}'), ("a JSON list", "[1]")):
+        with open(fc(repo, "dialogs", "delta.json"), "w", encoding="utf-8") as fh:
+            fh.write(text)
+        code, data, _ = run(repo, "--max-minutes", "0.02", clock=base + 100)
+        check("a marker with %s is ignored (timeout, no error)" % label, code == 15, (code, data))
+
+
 def case_report_refire():
     print("\n[report] a rewritten report file fires again; an unchanged one does not")
     # Every run sits on an explicit clock placed from one base time, and no sample lands
@@ -1345,6 +1396,7 @@ def main():
         case_gone()
         case_pid_record()
         case_report_refire()
+        case_dialog()
         case_pr()
         case_health_pure()
         case_pr_health()

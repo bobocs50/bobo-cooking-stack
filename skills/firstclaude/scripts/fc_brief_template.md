@@ -31,8 +31,10 @@ Brief: {brief}
 ?model - Your agents use {model}.
 ?ship - Before a step that runs long and changes nothing in your worktree (a build, a full test run, a download), declare it: `python "{skill}/scripts/fc_wait.py" declare --repo "{repo}" --slug {slug} --minutes <n> --reason "<what you wait on>"`. This script may write under {repo}/.firstclaude/waits/; that is allowed, although it is outside your worktree. A question is never a wait: ask the first mate.
 - Blocked or unsure: ask the first mate with SendMessage, never the user. Read this brief again first.
+- Never ask the user with a question dialog (AskUserQuestion), you or your subagents, not even before a delete: send the question to the first mate with your recommendation; the first mate asks the user and relays the answer as the user's choice, word for word.
+- A question or permission dialog in your terminal that only the user can answer (yours, or one your subagent raised): send the first mate one line at once: what it asks and the choice you recommend. The first mate cannot see your terminal; the user learns of the dialog only through that line. Then leave it for the user to answer there.
 - If your conversation was compacted or cleared, read this brief again from the top and check `git -C "{worktree_path}" status --short` and `git -C "{worktree_path}" log --oneline -5` before you continue.
-- Send three kinds of message only: "started", a question, the final report. No progress updates.
+- Send four kinds of message only: "started", a question, a dialog line, the final report. No progress updates.
 
 ## Report (send with SendMessage to the first mate)
 ?scout Your report file, `{report_file}`, is your deliverable: write the findings there first; the message names that file and sums it up.
