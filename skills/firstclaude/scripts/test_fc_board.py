@@ -206,6 +206,21 @@ def health_checks(tmp):
     check("--health messages nobody: no SendMessage, no fc_launch, no subprocess of its own", "SendMessage" not in source and "fc_launch" not in source and "subprocess" not in source)
 
 
+def no_registry_checks(tmp):
+    print("-- a repo with its own crew.md boards without any registry")
+    root = os.path.join(tmp, "solo")
+    repo = os.path.join(root, "alone")
+    write(os.path.join(repo, ".firstclaude", "crew.md"), crew_md([("solo-task", "ship", "one", "working", stamp(5), "")], []))
+    config = os.path.join(root, "config")
+    os.makedirs(os.path.join(root, "elsewhere"))
+    env = dict(os.environ, CLAUDE_CONFIG_DIR=config)
+    for label, args, cwd in (("--repo", ["--repo", repo], os.path.join(root, "elsewhere")), ("no flag, run inside the repo", [], os.path.join(repo, ".firstclaude"))):
+        proc = subprocess.run([sys.executable, BOARD] + args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=cwd)
+        out = proc.stdout.decode("utf-8", "replace")
+        check("%s: exit 0 and the board names the task, no registry file" % label,
+              proc.returncode == 0 and "solo-task" in out and "alone" in out and not os.path.exists(os.path.join(config, "firstclaude")), "exit %d %s" % (proc.returncode, out[:200]))
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         config = os.path.join(tmp, "config")
@@ -335,6 +350,7 @@ def main():
         write(os.path.join(config, "firstclaude", "projects.md"), b"\xff\xfe not a registry", raw=True)
         code, out, err = run()
         check("a registry that cannot be read: exit 4, a reason, no traceback", code == 4 and "cannot read" in out and "Traceback" not in err, "exit %d %s %s" % (code, out, err))
+        no_registry_checks(tmp)
         health_checks(tmp)
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0

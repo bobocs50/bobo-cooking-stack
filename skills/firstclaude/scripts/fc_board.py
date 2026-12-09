@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """fc_board.py - one board over every registered project, for a first mate of several.
 
-  python fc_board.py [--first-mate <name>] [--json]
+  python fc_board.py [--repo <root>] [--first-mate <name>] [--json]
   python fc_board.py --health [--repo <root>] [--first-mate <name>] [--stall 15] [--json]
 
-Reads the project registry (fc_projects.py, <config dir>/firstclaude/projects.md)
-and, in each project, .firstclaude/crew.md and .firstclaude/decisions.md. Prints a
+Reads the project registry (fc_projects.py, <config dir>/firstclaude/projects.md),
+plus the repo given by --repo or the one holding the current folder (a
+.firstclaude/crew.md here or above) when the registry does not list it, so a repo
+boards without any registry, and, in each project, .firstclaude/crew.md and .firstclaude/decisions.md. Prints a
 count line and one table with a Project column, in this order:
 
   1. the open tasks (every Tasks row not landed or dropped): kind, state,
@@ -66,7 +68,7 @@ project never stops the board; it gets its row.
 
 Exit codes:
   0  the board was printed
-  1  no project is registered (one line says so)
+  1  no project is registered and no repo was given or found (one line says so)
   4  the registry file cannot be read, or --repo has no readable crew.md with a
      Tasks table
 
@@ -155,13 +157,16 @@ def read_project(project, now):
     return "ok", tasks, backlog, decisions, None, mate
 
 
-def board(now=None, first_mate=None):
+def board(now=None, first_mate=None, repo=None):
     """The whole board as a dict; raises fc_projects.ProjectsError when the registry cannot be read.
 
     first_mate: leave out the projects whose crew.md names another first mate.
+    repo: a repo the registry may not list; it is added to the projects.
     """
     now = now or datetime.datetime.now()
     projects = fc_projects.read_projects()
+    if repo and not any(fc_fill.same_path(project["path"], repo) for project in projects):
+        projects.append({"name": os.path.basename(os.path.abspath(repo)), "path": repo})
     tasks, backlog, decisions, trouble, listed = [], [], [], [], []
     for project in projects:
         try:
@@ -330,7 +335,7 @@ def main(argv=None):
     parser.add_argument("--json", action="store_true", help="one JSON line instead of the table")
     parser.add_argument("--first-mate", metavar="NAME", help="only the projects whose crew.md names this first mate")
     parser.add_argument("--health", action="store_true", help="is each open task's crewmate alive: signs of life per task")
-    parser.add_argument("--repo", metavar="ROOT", help="--health: only this repo, registered or not")
+    parser.add_argument("--repo", metavar="ROOT", help="board this repo too, registered or not (default: the repo holding the current folder); --health: only this repo")
     parser.add_argument("--stall", type=fc_text.arg_number, default=15.0, metavar="MIN",
                         help="--health: working with every sign older than this is stalled (default 15)")
     parser.add_argument("--test-clock", type=float, default=None, help=argparse.SUPPRESS)
@@ -342,7 +347,7 @@ def main(argv=None):
     if args.health:
         return main_health(args)
     try:
-        data = board(first_mate=args.first_mate)
+        data = board(first_mate=args.first_mate, repo=args.repo or fc_watch.find_repo_upward(os.getcwd()))
     except fc_projects.ProjectsError as error:
         print(json.dumps({"error": error.message}) if args.json else error.message)
         return EXIT_NO_FILE
