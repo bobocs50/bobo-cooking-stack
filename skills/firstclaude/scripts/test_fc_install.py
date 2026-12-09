@@ -9,6 +9,7 @@ the home variables point into the temp folder. Needs git; no Claude session.
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -260,6 +261,100 @@ def main():
             check("--keep %s: exit 2, nothing written" % label, code == 2 and tree(skills) == before and "Traceback" not in err, "exit %d %s" % (code, out[:160]))
         check("the checkout holds no VERSION file", not [n for n in tree(src) if n.endswith("VERSION") and not n.startswith(".git/")])
         check("nothing was written into the home folder the test pointed away from", not os.path.exists(os.path.join(tmp, "empty home")))
+        print("-- the watcher guard is registered as a Stop hook of the config dir")
+
+        def guard_run(cfg, *extra):
+            env2 = dict(env, CLAUDE_CONFIG_DIR=cfg)
+            proc = subprocess.run([sys.executable, INSTALL, "install", "--from", src, "--skill", "firstclaude"] + list(extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env2, cwd=tmp)
+            out = proc.stdout.decode("utf-8", "replace").strip()
+            try:
+                data = json.loads(out)
+            except ValueError:
+                data = {}
+            return proc.returncode, data, out
+
+        def backups(cfg):
+            return sorted(n for n in os.listdir(cfg) if n.startswith("settings.json.fc-backup-"))
+
+        def stop_commands(settings):
+            found = []
+            for item in settings.get("hooks", {}).get("Stop", []):
+                for hook in item.get("hooks", []):
+                    found.append(hook.get("command", ""))
+            return found
+
+        cfg = os.path.join(tmp, "guard-missing")
+        guard_path = os.path.join(cfg, "skills", "firstclaude", "scripts", "fc_watch_guard.py")
+        wanted = 'python "%s"' % guard_path
+        code, data, out = guard_run(cfg)
+        settings_file = os.path.join(cfg, "settings.json")
+        check("no settings.json: guard added, and the file holds just the Stop hook, command python plus the quoted installed path, timeout 10",
+              code == 0 and data.get("guard") == "added" and os.path.isfile(settings_file) and json.loads(read(settings_file)) == {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": wanted, "timeout": 10}]}]}}, out[:300])
+        check("a settings.json that did not exist has nothing to back up", backups(cfg) == [])
+        once = read(settings_file)
+        code, data, out = guard_run(cfg)
+        check("a second install: guard present, settings.json byte for byte as it was, no backup", code == 0 and data.get("guard") == "present" and read(settings_file) == once and backups(cfg) == [], out[:300])
+
+        cfg = os.path.join(tmp, "guard-beside")
+        settings_file = os.path.join(cfg, "settings.json")
+        guard_path = os.path.join(cfg, "skills", "firstclaude", "scripts", "fc_watch_guard.py")
+        other = {"model": "opus", "permissions": {"allow": ["Bash(git status)"]},
+                 "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo pre"}]}],
+                           "Stop": [{"hooks": [{"type": "command", "command": "echo other stop hook"}]}]}}
+        write(settings_file, json.dumps(other, indent=2) + "\n")
+        before_text = read(settings_file)
+        code, data, out = guard_run(cfg)
+        after = json.loads(read(settings_file)) if code == 0 else {}
+        check("beside other keys and another Stop hook: guard added, every other key and hook kept, the old Stop hook first",
+              code == 0 and data.get("guard") == "added" and after.get("model") == "opus" and after.get("permissions") == other["permissions"] and after["hooks"]["PreToolUse"] == other["hooks"]["PreToolUse"]
+              and stop_commands(after) == ["echo other stop hook", 'python "%s"' % guard_path], out[:300] + str(stop_commands(after)))
+        saved = backups(cfg)
+        check("a backup settings.json.fc-backup-<YYYYMMDD-HHMMSS> holds the file as it was before the change", len(saved) == 1 and re.fullmatch(r"settings\.json\.fc-backup-\d{8}-\d{6}", saved[0]) and read(os.path.join(cfg, saved[0])) == before_text, str(saved))
+        check("no temp file is left beside settings.json", not [n for n in os.listdir(cfg) if n.endswith(".tmp")], str(os.listdir(cfg)))
+
+        cfg = os.path.join(tmp, "guard-old-path")
+        settings_file = os.path.join(cfg, "settings.json")
+        guard_path = os.path.join(cfg, "skills", "firstclaude", "scripts", "fc_watch_guard.py")
+        old = {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": 'python "/old/place/firstclaude/scripts/fc_watch_guard.py"', "timeout": 10}]}]}}
+        write(settings_file, json.dumps(old))
+        code, data, out = guard_run(cfg)
+        after = json.loads(read(settings_file)) if code == 0 else {}
+        check("an entry naming an older path of fc_watch_guard.py: guard updated to the installed path, not duplicated",
+              code == 0 and data.get("guard") == "updated" and stop_commands(after) == ['python "%s"' % guard_path] and len(backups(cfg)) == 1, out[:300] + str(stop_commands(after)))
+
+        cfg = os.path.join(tmp, "guard-bad-json")
+        settings_file = os.path.join(cfg, "settings.json")
+        write(settings_file, '{"hooks": {"Stop": [ not json')
+        before_text = read(settings_file)
+        code, data, out = guard_run(cfg)
+        check("settings.json that is not valid JSON: install exit 0, guard skipped with a reason, the file untouched, no backup",
+              code == 0 and data.get("guard") == "skipped" and data.get("guard_reason") and read(settings_file) == before_text and backups(cfg) == [] and os.path.isfile(os.path.join(cfg, "skills", "firstclaude", "VERSION")), out[:300])
+        cfg = os.path.join(tmp, "guard-odd-shape")
+        settings_file = os.path.join(cfg, "settings.json")
+        write(settings_file, json.dumps({"hooks": {"Stop": {"not": "a list"}}}))
+        before_text = read(settings_file)
+        code, data, out = guard_run(cfg)
+        check("hooks/Stop of an unexpected shape: guard skipped with a reason, the file untouched", code == 0 and data.get("guard") == "skipped" and data.get("guard_reason") and read(settings_file) == before_text, out[:300])
+
+        cfg = os.path.join(tmp, "guard-off")
+        settings_file = os.path.join(cfg, "settings.json")
+        write(settings_file, json.dumps({"model": "opus"}))
+        before_text = read(settings_file)
+        code, data, out = guard_run(cfg, "--no-guard")
+        check("--no-guard: guard off, settings.json byte for byte as it was, no backup", code == 0 and data.get("guard") == "off" and read(settings_file) == before_text and backups(cfg) == [], out[:300])
+        cfg = os.path.join(tmp, "guard-no-firstclaude")
+        env2 = dict(env, CLAUDE_CONFIG_DIR=cfg)
+        proc = subprocess.run([sys.executable, INSTALL, "install", "--from", src, "--skill", "ahoy"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env2, cwd=tmp)
+        check("an install without firstclaude writes no settings.json", proc.returncode == 0 and not os.path.exists(os.path.join(cfg, "settings.json")), proc.stdout.decode("utf-8", "replace")[:200])
+
+        cfg = os.path.join(tmp, "guard-to-config")
+        code, data, out = guard_run(cfg, "--to", os.path.join(cfg, "skills"))
+        check("--to <config dir>/skills: the settings file is the one in that config dir", code == 0 and data.get("guard") == "added" and os.path.isfile(os.path.join(cfg, "settings.json")), out[:300])
+        cfg = os.path.join(tmp, "guard-to-other")
+        elsewhere = os.path.join(tmp, "elsewhere")
+        code, data, out = guard_run(cfg, "--to", os.path.join(elsewhere, "skills"))
+        check("--to a folder whose parent is not the config dir: guard skipped with a reason, no settings.json guessed anywhere",
+              code == 0 and data.get("guard") == "skipped" and data.get("guard_reason") and not os.path.exists(os.path.join(elsewhere, "settings.json")) and not os.path.exists(os.path.join(cfg, "settings.json")), out[:300])
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 

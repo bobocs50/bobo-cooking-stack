@@ -39,6 +39,14 @@ Each file is written to a temp file beside it and renamed over the old one, so
 a failed write leaves the old file whole, never a cut one; the temp file is
 removed. A failure stops the install with exit 4: skills before it are done.
 
+Installing firstclaude also registers scripts/fc_watch_guard.py as a Stop hook in
+<config dir>/settings.json ("guard": "added", "updated" when an entry named an
+older path, "present", "skipped" with "guard_reason", or "off" with --no-guard).
+Other keys and hooks are kept; a backup settings.json.fc-backup-<time> is written
+before a change; a settings.json that is not valid JSON or has an unexpected
+hooks/Stop shape is left alone. With --to the file is the config dir's only when
+the target is <config dir>/skills, else the guard is skipped.
+
 install prints one JSON line. It runs git only to read: rev-parse, show, archive.
 
 Exit codes:
@@ -55,6 +63,7 @@ import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -168,7 +177,44 @@ def split_keep(entry):
     return parts[0], "/".join(parts[1:])
 
 
-def install(source, commit="HEAD", target=None, skills=None, keep=None):
+def add_guard(target):
+    """Merge the Stop hook for fc_watch_guard.py into the config dir's settings.json: (state, reason)."""
+    try:
+        config = config_dir()
+        if os.path.normcase(os.path.realpath(os.path.dirname(target))) != os.path.normcase(os.path.realpath(config)):
+            return "skipped", "%s is not <config dir>/skills, so its settings.json is not known" % target
+        path = os.path.join(config, "settings.json")
+        command = 'python "%s"' % os.path.join(target, "firstclaude", "scripts", "fc_watch_guard.py")
+        settings = {}
+        if os.path.exists(path):
+            with open(path, encoding="utf-8") as handle:
+                settings = json.load(handle)
+        hooks = settings.get("hooks", {}) if isinstance(settings, dict) else None
+        stops = hooks.get("Stop", []) if isinstance(hooks, dict) else None
+        if not isinstance(stops, list) or any(not isinstance(item, dict) or not isinstance(item.get("hooks", []), list) or any(not isinstance(hook, dict) for hook in item.get("hooks", [])) for item in stops):
+            return "skipped", "%s has no hooks/Stop list of the usual shape" % path
+        state = "added"
+        for item in stops:
+            for hook in item.get("hooks", []):
+                if "fc_watch_guard.py" in str(hook.get("command", "")):
+                    state = "present" if hook["command"] == command else "updated"
+                    hook["command"] = command
+        if state == "present":
+            return state, ""
+        if state == "added":
+            stops.append({"hooks": [{"type": "command", "command": command, "timeout": 10}]})
+            settings.setdefault("hooks", {})["Stop"] = stops
+        if os.path.exists(path):
+            shutil.copyfile(path, "%s.fc-backup-%s" % (path, time.strftime("%Y%m%d-%H%M%S")))
+        write_file(path, (json.dumps(settings, indent=2) + "\n").encode("utf-8"))
+        return state, ""
+    except InstallError as error:
+        return "skipped", error.message
+    except (OSError, ValueError) as error:
+        return "skipped", "settings.json not changed: %s" % error
+
+
+def install(source, commit="HEAD", target=None, skills=None, keep=None, guard=True):
     if not source or not os.path.isdir(source):
         raise InstallError(EXIT_BAD_INPUT, "no such folder: %s" % source)
     source = os.path.abspath(source)
@@ -267,7 +313,8 @@ def install(source, commit="HEAD", target=None, skills=None, keep=None):
                            "kept": kept, "keep_list": kept_list})
     except OSError as error:
         raise InstallError(EXIT_FAILED, "could not write into %s: %s" % (target, error))
-    return {"command": "install", "commit": full, "date": date, "source": top, "target": target, "skills": report,
+    state, reason = ("off", "") if not guard else add_guard(target) if "firstclaude" in files else ("skipped", "firstclaude is not among the installed skills")
+    return {"command": "install", "commit": full, "date": date, "source": top, "target": target, "skills": report, "guard": state, "guard_reason": reason,
             "note": "copied over, nothing deleted; 'left' counts files in the target that the commit does not hold"}
 
 
@@ -280,6 +327,7 @@ def main(argv=None):
     part.add_argument("--commit", default="HEAD", help="the commit to install (default HEAD)")
     part.add_argument("--to", dest="target", help="the skills folder to write into (default <config dir>/skills)")
     part.add_argument("--skill", action="append", help="install only this skill folder; may be given more than once")
+    part.add_argument("--no-guard", action="store_true", help="do not register the watcher guard as a Stop hook in settings.json")
     part.add_argument("--keep", action="append", help="<skill>/<path>: never write over this installed file, now and in later installs (added to the skill's KEEP file)")
     part = sub.add_parser("version", help="print the commit this copy of the skill was installed from")
     part.add_argument("--skill-dir", help="the skill folder to ask (default: the one this script sits in)")
@@ -293,7 +341,7 @@ def main(argv=None):
         print("%s %s, installed %s" % (os.path.basename(folder), version_text(version), version.get("installed", "?")))
         return EXIT_OK
     try:
-        record = install(args.source, args.commit, args.target, args.skill, args.keep)
+        record = install(args.source, args.commit, args.target, args.skill, args.keep, not args.no_guard)
     except InstallError as error:
         print(json.dumps({"command": "install", "error": error.message, "exit": error.code}))
         return error.code

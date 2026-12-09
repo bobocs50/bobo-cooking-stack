@@ -119,7 +119,7 @@ def finish(proc, timeout=40):
 def run(repo, *extra, clock=None):
     """One watcher run on the fake clock (--test-clock): nothing changes while it runs,
     so its limits pass in clock time without real waiting. Default clock: now."""
-    if "--once" in extra or "--guard" in extra:
+    if "--once" in extra:
         return finish(start(repo, *extra))
     now = time.time() if clock is None else clock
     return finish(start(repo, "--interval", "15", "--test-clock", repr(now), *extra))
@@ -1236,33 +1236,6 @@ def case_create_lock():
     check("no temp file is left behind", sorted(os.listdir(folder)) == ["watch.lock"], os.listdir(folder))
 
 
-def case_guard():
-    print("\n[guard] Stop-hook mode warns only when tasks are open and no watcher lives")
-    repo = make_repo([("alpha", "ship", "working", True)])
-    sub = os.path.join(repo, "sub")
-    os.makedirs(sub)
-    out = subprocess.run([sys.executable, WATCH, "--guard", "--repo", sub], stdout=subprocess.PIPE)
-    text = out.stdout.decode("utf-8", "replace").strip()
-    check("open task, no watcher: exit 0 and a systemMessage naming the task", out.returncode == 0 and "alpha" in json.loads(text or "{}").get("systemMessage", ""), text)
-    proc = start(repo)
-    wait_for(fc(repo, "watch.lock"))
-    out = subprocess.run([sys.executable, WATCH, "--guard", "--repo", repo], stdout=subprocess.PIPE)
-    check("watcher alive: silent", out.returncode == 0 and out.stdout.strip() == b"", out.stdout)
-    proc.kill()
-    proc.wait()
-    write_crew(repo, [("alpha", "ship", "landed", True)])
-    out = subprocess.run([sys.executable, WATCH, "--guard", "--repo", repo], stdout=subprocess.PIPE)
-    check("no open task: silent", out.returncode == 0 and out.stdout.strip() == b"", out.stdout)
-    write_pr_crew(repo, [("alpha", "reported", "https://github.com/example/repo/pull/5")])
-    out = subprocess.run([sys.executable, WATCH, "--guard", "--repo", repo], stdout=subprocess.PIPE)
-    text = out.stdout.decode("utf-8", "replace").strip()
-    check("F14: only a reported row with a PR URL, no watcher: the guard warns", out.returncode == 0 and "alpha" in json.loads(text or "{}").get("systemMessage", ""), text)
-    empty = tempfile.mkdtemp(prefix="fcwatch-none-")
-    ROOTS.append(empty)
-    out = subprocess.run([sys.executable, WATCH, "--guard", "--repo", empty], stdout=subprocess.PIPE)
-    check("folder without .firstclaude: silent", out.returncode == 0 and out.stdout.strip() == b"", out.stdout)
-
-
 def life_env(tag):
     cfg = tempfile.mkdtemp(prefix="fcwatch-cfg-%s-" % tag)
     ROOTS.append(cfg)
@@ -1438,9 +1411,6 @@ def case_review2():
     data = json.loads(out.splitlines()[-1]) if out else {}
     check("#18: --once on a UTF-16 crew.md: exit 4, an error naming UTF-16, no traceback",
           proc.returncode == 4 and "UTF-16" in data.get("error", "") and b"Traceback" not in proc.stderr, (proc.returncode, out, proc.stderr[-200:]))
-    proc = subprocess.run([sys.executable, WATCH, "--guard", "--repo", repo], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    check("#18: --guard on a UTF-16 crew.md: silent, exit 0, no traceback",
-          proc.returncode == 0 and proc.stdout.strip() == b"" and b"Traceback" not in proc.stderr, (proc.returncode, proc.stdout, proc.stderr[-200:]))
     with open(crew, "wb") as fh:
         fh.write(text.replace("| one |", "| J\u00fcrgen |").encode("latin-1"))
     proc = subprocess.run([sys.executable, WATCH, "--once", "--repo", repo], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -1537,7 +1507,6 @@ def main():
         case_two_events()
         case_lock()
         case_create_lock()
-        case_guard()
         case_review2()
         case_signs_of_life()
         case_ascii_digits()

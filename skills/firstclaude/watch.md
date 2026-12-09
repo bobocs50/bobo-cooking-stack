@@ -2,7 +2,7 @@
 
 `scripts/fc_watch.py` watches the open tasks without a model call. It runs as a background command and exits only when a task needs you. A background command that exits re-invokes your session, so its exit is your wake-up. While it sleeps, you spend no tokens.
 
-Exit codes: `0` `--once` or `--guard` finished. `2` bad arguments. `3` refused, another watcher holds the lock. `4` no `.firstclaude/crew.md`, one that is not UTF-8 (a UTF-16 file from PowerShell, a stray Latin-1 byte; the line says why), or no Tasks table, at start and while it runs (a `crew.md` that turns unreadable mid-watch ends it with exit 4 too), or an open row whose slug breaks the slug rule, named under `refused` (`--once` exits 4 too, after printing its sample): tell the user which file or row, and start the watcher again once it is fixed; `--guard` stays silent on an unreadable file. `5` superseded by `--takeover`. `10` report. `11` stalled. `12` gone. `13` never-started. `14` no-tasks. `15` timeout. `16` pr. `17` dialog. `18` long-running.
+Exit codes: `0` `--once` finished. `2` bad arguments. `3` refused, another watcher holds the lock. `4` no `.firstclaude/crew.md`, one that is not UTF-8 (a UTF-16 file from PowerShell, a stray Latin-1 byte; the line says why), or no Tasks table, at start and while it runs (a `crew.md` that turns unreadable mid-watch ends it with exit 4 too), or an open row whose slug breaks the slug rule, named under `refused` (`--once` exits 4 too, after printing its sample): tell the user which file or row, and start the watcher again once it is fixed; `5` superseded by `--takeover`. `10` report. `11` stalled. `12` gone. `13` never-started. `14` no-tasks. `15` timeout. `16` pr. `17` dialog. `18` long-running.
 
 ## Start it
 
@@ -124,28 +124,6 @@ A restarted first mate does this, in this order:
 3. Continue with the restart step in `SKILL.md`.
 
 Start the watcher first and read the log second. In the other order an old watcher could log an event between the two steps, and the new watcher would not repeat it.
-
-## Turn-end guard (optional, the user installs it)
-
-The blocking guard `fc_watch_guard.py` ([launch.md](launch.md) "The watcher guard") replaces this one; install one of the two, not both. This older one only warns the user.
-
-Without a watcher, nothing wakes you. This guard warns at the end of a turn when tasks are open and no watcher is alive. It is a Claude Code Stop hook. Offer it; do not install it without the user's word.
-
-The user adds this to `.claude/settings.local.json` in the repo (or merges it into an existing `hooks` block):
-
-```json
-{
-  "hooks": {
-    "Stop": [
-      { "hooks": [ { "type": "command", "command": "python \"<this skill's folder>/scripts/fc_watch.py\" --guard --repo \"<repo root>\"" } ] }
-    ]
-  }
-}
-```
-
-`--guard` looks for `.firstclaude/crew.md` in `--repo` or a folder above it. With open tasks (`sent`, `working`, or a `reported` row with a pull request URL) and no live watcher it prints `{"systemMessage": "..."}` naming the tasks and exits `0`. In every other case it prints nothing. It only warns: it never blocks the turn and never starts a watcher itself.
-
-Who sees the warning. Claude Code's hooks reference (https://code.claude.com/docs/en/hooks.md, read 2026-12-08) calls `systemMessage` a "warning message shown to the user". It does not say that the model sees a `systemMessage` from a Stop hook, so do not count on seeing it: the warning is for the user, who then tells you, and at every user message you check for a live watcher yourself (`--once` prints the running watcher's pid) and start one if it is missing (step 1). By the same reference, what does reach the model from a Stop hook is its stderr when it exits `2`, which also keeps the turn from ending, or `hookSpecificOutput.additionalContext`; `--guard` uses neither, and a guard that does is the first item under "Next" in [PARITY.md](PARITY.md). Unverified on this machine: the hook was never installed and run in a real session, so neither the warning on the user's screen nor what the model receives was observed.
 
 ## Dialogs
 

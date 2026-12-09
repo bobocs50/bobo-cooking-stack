@@ -7,14 +7,14 @@ exits with one JSON line on stdout as soon as an event holds. The exit is the
 wake-up: a background command that exits re-invokes the session that started it.
 
 Exit codes:
-   0  --once or --guard finished
+   0  --once finished
    2  bad arguments
    3  refused: another watcher holds the lock for this repo
    4  error: .firstclaude/crew.md is missing, is not UTF-8 (a UTF-16 file, a Latin-1
      byte) or has no Tasks table, or a row in state sent or working has a slug outside
      the rule (letters, digits, . _ -, at most 64; listed under "refused"); the error
      says which. At the start and while it runs; --once gives 4 for a refused row too,
-     after its sample line. --guard stays silent instead
+     after its sample line
    5  superseded: another watcher took the lock over (--takeover); no event
   10  report         a report file appeared or a new commit is on the task branch
   11  stalled        a working task changed nothing for --stall minutes, outside a
@@ -1460,31 +1460,6 @@ def find_repo_upward(start):
         path = parent
 
 
-def run_guard(start):
-    """Stop-hook mode: warn when tasks are open and no watcher is alive."""
-    repo = find_repo_upward(start)
-    if repo is None:
-        return 0
-    fc_dir = os.path.join(repo, ".firstclaude")
-    rows, watched = read_watched(repo, fc_dir)
-    open_rows = (watched or []) + pr_rows(rows)
-    if not open_rows:
-        return 0
-    if lock_holder(os.path.join(fc_dir, "watch.lock")) is not None:
-        return 0
-    watched = open_rows
-    slugs = ", ".join(r["task"] for r in watched)
-    emit(
-        {
-            "systemMessage": "firstclaude: %d task(s) open or waiting on a pull request (%s) "
-            "and no watcher is running. "
-            "Nothing will wake the first mate. Start fc_watch.py in the background "
-            "(see skills/firstclaude/watch.md)." % (len(watched), slugs)
-        }
-    )
-    return 0
-
-
 def run_watch(args, repo, fc_dir, lock_path):
     errors = []
     rows, watched = read_watched(repo, fc_dir, errors)
@@ -1664,7 +1639,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Watch the firstclaude crew without a model call. Exits with one JSON "
         "line and a distinct exit code when a task needs the first mate.",
-        epilog="Exit codes: 0 once/guard, 3 locked, 4 no crew.md, 5 superseded, 10 report, "
+        epilog="Exit codes: 0 once, 3 locked, 4 no crew.md, 5 superseded, 10 report, "
         "11 stalled, 12 gone, 13 never-started, 14 no-tasks, 15 timeout, 16 pr (merged, closed, or open and red/conflict/changes-requested), "
         "17 dialog, 18 long-running.",
     )
@@ -1689,11 +1664,8 @@ def main(argv=None):
     parser.add_argument("--test-clock", type=float, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--once", action="store_true", help="print the current sample and exit; writes nothing")
     parser.add_argument("--takeover", action="store_true", help="replace a running watcher; the old one exits with 5")
-    parser.add_argument("--guard", action="store_true", help="Stop-hook mode: warn if tasks are open and no watcher runs")
     args = parser.parse_args(argv)
 
-    if args.guard:
-        return run_guard(args.repo)
     repo = os.path.abspath(args.repo)
     fc_dir = os.path.join(repo, ".firstclaude")
     lock_path = os.path.join(fc_dir, "watch.lock")
