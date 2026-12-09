@@ -105,6 +105,8 @@ def main():
               "only the user can answer" in text and "send the first mate one line at once: what it asks and the choice you recommend" in text, text)
         check("ask rule: a crewmate never opens a question dialog for the user; the first mate asks",
               "Never ask the user with a question dialog (AskUserQuestion)" in text and "the first mate asks the user" in text, text)
+        check("hand-back rule: an irreversible act (a delete, a user-setting edit) goes back to the first mate, not done or asked",
+              "hand it back to the first mate" in text and "a delete outside your worktree, an edit to a user setting" in text, text)
         check("dialog rule: the dialog line is one of the messages a crewmate sends",
               'Send four kinds of message only: "started", a question, a dialog line, the final report.' in text, text)
         check("a subagent of the crewmate is told the brief's limits word for word in its own prompt", "word for word into its own prompt" in text, text)
