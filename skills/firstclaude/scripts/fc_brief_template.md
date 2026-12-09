@@ -9,6 +9,7 @@ Brief: {brief}
 
 ## The ask
 {ask}
+Read back to the user: {read_back}
 
 ## Steps
 {steps}
@@ -27,8 +28,12 @@ Brief: {brief}
 ?no-ship-command - Commit on your branch. Do not push, do not merge, do not remove the worktree.
 ?ship-command - Commit on your branch. Push only by running `{ship_command}` from your worktree, never with a plain `git push`; put its last lines and its exit code in your report. Do not merge, do not remove the worktree.
 ?validate - Commit everything before you report: the first mate runs this repo's checks on your committed branch tip in a clean copy ({validate}), so work that is not committed does not count.
-- You may run your own subagents for this task, several at once where it splits: one writer per file, within this machine's memory, and you check their work and report as one. Give each the limits this brief sets you (what you may not change, run, push, merge, remove or open) word for word into its own prompt; it keeps only the limits it was told, and a documented way around one is still not allowed.
+- Run your own subagents (a swarm) whenever the task needs it or it gets done faster: independent pieces only, one writer per file, within this machine's limit, and you check their work and report as one. Give each the limits this brief sets you (what you may not change, run, push, merge, remove or open) word for word into its own prompt; it keeps only the limits it was told, and a documented way around one is still not allowed.
 ?model - Your agents use {model}.
+?ship - A proof says what it does not test (an emulator or headless browser is not the device; list the gap under Skipped); pair any visual tolerance with a content check (element counts, text present) in each engine; every browser you launch runs muted.
+?ship - After your report the first mate may remove your worktree when it lands the task; a missing worktree after landing is expected, your commits are on the branch.
+- Follow the user's memory while you work: the MEMORY.md index of this project's memory folder and the notes it points to, as your session loads them; a note there wins over a habit of yours, the brief wins over a note.
+- Be ambitious: beside the task asked for, aim for its bold version (10x to 100x faster, safer or simpler, every past failure caught by a check) and prove it with a free check; a bold goal with no check is not claimed. Anything beyond this brief's scope goes to the first mate as a proposal with its check, not built unasked.
 ?ship - Before a step that runs long and changes nothing in your worktree (a build, a full test run, a download), declare it: `python "{skill}/scripts/fc_wait.py" declare --repo "{repo}" --slug {slug} --minutes <n> --reason "<what you wait on>"`. This script may write under {repo}/.firstclaude/waits/; that is allowed, although it is outside your worktree. A question is never a wait: ask the first mate.
 - Blocked or unsure: ask the first mate with SendMessage, never the user. Read this brief again first.
 - Never ask the user with a question dialog (AskUserQuestion), you or your subagents, not even before a delete: send the question to the first mate with your recommendation; the first mate asks the user and relays the answer as the user's choice, word for word.
@@ -39,4 +44,5 @@ Brief: {brief}
 
 ## Report (send with SendMessage to the first mate)
 ?scout Your report file, `{report_file}`, is your deliverable: write the findings there first; the message names that file and sums it up.
+?ship A change the user will see (a page, a screen, a layout) names its before/after sheet on a line of its own, `SHEET: <absolute path to the image>`, so the first mate opens it before any push question.
 1. Outcome 2. Files changed 3. Checks run, with their output 4. Skipped 5. Untouched

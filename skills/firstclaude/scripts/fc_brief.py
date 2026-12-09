@@ -8,7 +8,8 @@ and the briefs cannot drift apart.
 
   python fc_brief.py new --repo <root> --slug <slug> --kind ship|scout
                          --report-to <first mate> --ask <text> | --ask-file <path>
-                         --step <text> [--step ...] [--out-of-scope <text> ...]
+                         --read-back <one line> --step <text> [--step ...]
+                         [--out-of-scope <text> ...]
                          --done-when <condition> --proof <command>
                          [--worktree <abs path>] [--branch <branch>]
                          [--model <model>] [--report-file <abs path>]
@@ -19,6 +20,12 @@ and the briefs cannot drift apart.
       them: a ship-command turns the push rule into "push only through it" and
       adds it as the last step (validate.md step 3.2); validate rows add the
       rule to commit everything before the report. Every path is absolute.
+      --read-back is the first mate's one-line reading of the user's order; it
+      is written into The ask as "Read back to the user: <line>" and returned in
+      the JSON as read_back, with read_back_note: the line goes word for word
+      into the same message to the user as the dispatch.
+      Refused (exit 6, nothing written) when <repo>/.firstclaude/crew.md or
+      config.md is missing: the error names the file and the fc_init.py call.
       A brief that is already there is never overwritten: exit 5.
   python fc_brief.py check --repo <root> --slug <slug>   (or --file <path>)
       the required parts, each found or missing: the header lines Kind, Report to,
@@ -56,6 +63,9 @@ Exit codes:
   3  append or retarget: no such brief; --promote on a brief that is not a scout
   4  a file cannot be read or written; the template is missing
   5  new: the brief is already there; nothing was written
+  6  new: crew.md or config.md is missing in <repo>/.firstclaude/; nothing was
+     written (set the repo up with fc_init.py); a missing, empty or multi-line
+     --read-back is exit 2
 
 Python 3, standard library only.
 """
@@ -81,6 +91,7 @@ EXIT_BAD_INPUT = 2
 EXIT_REFUSED = 3
 EXIT_FILE = 4
 EXIT_EXISTS = 5
+EXIT_NOT_SET_UP = 6
 
 SAFE_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
@@ -88,6 +99,8 @@ CONDITIONS = ("ship", "scout", "ship-command", "no-ship-command", "validate", "m
 AGENTS_LINE = "Read AGENTS.md and CLAUDE.md in "
 REREAD_LINE = "read this brief again from the top"
 DIALOG_LINE = "only the user can answer"
+READ_BACK_NOTE = ("Put this line, word for word, in the same message to the user as the dispatch, "
+                  "so a wrong reading is corrected before work starts.")
 
 
 class BriefError(Exception):
@@ -237,7 +250,18 @@ def new(args):
     repo = slash(args.repo)
     if not os.path.isdir(repo):
         raise BriefError(EXIT_BAD_INPUT, "--repo %s is not a folder; name the repo root" % repo)
+    missing = []
+    for name in ("crew.md", "config.md"):
+        if not os.path.isfile(os.path.join(repo, ".firstclaude", name)):
+            missing.append(name)
+    if missing:
+        init = slash(os.path.join(HERE, "fc_init.py"))
+        raise BriefError(EXIT_NOT_SET_UP, "%s missing in %s/.firstclaude/: set the repo up first with: "
+                         'python "%s" --repo "%s" --first-mate "%s"' % (" and ".join(missing), repo, init, repo, args.report_to or "<your session name>"))
     slug = check_slug(args.slug)
+    read_back = one_line("--read-back", args.read_back)
+    if read_back is None:
+        raise BriefError(EXIT_BAD_INPUT, "give --read-back: your one-line reading of the user's order")
     kind = args.kind
     if kind not in ("ship", "scout"):
         raise BriefError(EXIT_BAD_INPUT, "--kind must be ship or scout, got %r" % kind)
@@ -294,6 +318,7 @@ def new(args):
         "brief": slash(path),
         "report_file": report_file,
         "ask": ask,
+        "read_back": read_back,
         "steps": "\n".join(numbered),
         "next_step": str(len(steps) + 1),
         "out_of_scope": "\n".join("- " + str(s) for s in out_of_scope) if out_of_scope else "- Anything the steps do not name; an improvement nobody asked for is a note in the report, not work.",
@@ -315,6 +340,8 @@ def new(args):
               "ship_command": bool(ship_command), "validate": len(validate) if kind == "ship" else 0}
     if config_note:
         record["config_note"] = config_note
+    record["read_back"] = read_back
+    record["read_back_note"] = READ_BACK_NOTE
     record["check"] = check_text(text)
     return record
 
@@ -488,6 +515,7 @@ def main(argv=None):
     part.add_argument("--report-to", required=True, help="the first mate's session name")
     part.add_argument("--ask", help="the user's own words for this task")
     part.add_argument("--ask-file", help="a file holding the ask")
+    part.add_argument("--read-back", help="one line: your reading of the user's order, shown to the user with the dispatch")
     part.add_argument("--step", action="append", help="one numbered step; repeat")
     part.add_argument("--out-of-scope", action="append", help="one line; repeat")
     part.add_argument("--done-when", required=True)

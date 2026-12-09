@@ -15,6 +15,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BRIEF = os.path.join(HERE, "fc_brief.py")
 FAILED = []
 T1 = "2026-12-08 15:00"
+READ_BACK = "Make the date test stable, nothing else."
 
 
 def check(label, condition, detail: object = ""):
@@ -47,9 +48,9 @@ def run(*args):
 def make_repo(base, name, config=None):
     repo = os.path.join(base, name).replace("\\", "/")
     os.makedirs(os.path.join(repo, ".firstclaude"), exist_ok=True)
-    if config is not None:
-        rows = "".join("| %s | %s |\n" % kv for kv in config)
-        write(os.path.join(repo, ".firstclaude", "config.md"), "# Config\n\n| Key | Value |\n|---|---|\n" + rows)
+    write(os.path.join(repo, ".firstclaude", "crew.md"), "# Crew\n\nFirst mate: mate\n")
+    rows = "".join("| %s | %s |\n" % kv for kv in (config or []))
+    write(os.path.join(repo, ".firstclaude", "config.md"), "# Config\n\n| Key | Value |\n|---|---|\n" + rows)
     return repo
 
 
@@ -58,8 +59,8 @@ def brief_file(repo, slug):
 
 
 def new_ship(repo, slug, *extra):
-    return run("new", "--repo", repo, "--slug", slug, "--kind", "ship", "--report-to", "mate",
-               "--ask", "make the date test stable", "--step", "find the flaky part", "--step", "fix it",
+    return run("new", "--read-back", READ_BACK, "--repo", repo, "--slug", slug, "--kind", "ship", "--report-to", "mate",
+               "--read-back", READ_BACK, "--ask", "make the date test stable", "--step", "find the flaky part", "--step", "fix it",
                "--out-of-scope", "the parser", "--done-when", "the test passes 20 times",
                "--proof", "python test_dates.py", "--worktree", repo + "-fc-" + slug, *extra)
 
@@ -80,7 +81,7 @@ def main():
         check("the Ship rule names the worktree", 'git -C "%s-fc-dates" rev-parse --show-toplevel' % repo in text)
         check("no Scout rule in a ship brief", "- Scout:" not in text)
         check("without a ship-command: do not push", "Do not push, do not merge" in text)
-        check("without config.md: a note says so", "config_note" in data, data)
+        check("a readable config.md: no config note", "config_note" not in data, data)
         check("no template marker is left", "\n?" not in text and "{" not in text.replace("{n}", ""), text)
         code, data = run("check", "--repo", repo, "--slug", "dates")
         check("check on it: exit 0, nothing missing", code == 0 and data.get("missing") == [], data)
@@ -110,10 +111,31 @@ def main():
         check("dialog rule: the dialog line is one of the messages a crewmate sends",
               'Send four kinds of message only: "started", a question, a dialog line, the final report.' in text, text)
         check("a subagent of the crewmate is told the brief's limits word for word in its own prompt", "word for word into its own prompt" in text, text)
+        check("swarm rule: the crewmate runs its own subagents whenever the task needs it or it gets done faster",
+              "Run your own subagents (a swarm) whenever the task needs it or it gets done faster: independent pieces only" in text
+              and "within this machine's limit" in text, text)
+        check("memory rule: the crewmate follows the user's memory index while it works",
+              "Follow the user's memory while you work: the MEMORY.md index" in text, text)
+        check("ambition rule: the bold version, proven by a free check; no check, no claim; beyond scope is a proposal",
+              "aim for its bold version (10x to 100x faster, safer or simpler, every past failure caught by a check)" in text
+              and "a bold goal with no check is not claimed" in text
+              and "goes to the first mate as a proposal with its check, not built unasked" in text, text)
         check("model: the agents line", "Your agents use sonnet." in text)
 
+        # --- the ask carries the read-back; the rules from today's mistakes
+        check("read-back: written into The ask as its own line", "## The ask\nmake the date test stable\nRead back to the user: %s\n" % READ_BACK in text, text)
+        code, data = new_ship(repo, "rb")
+        check("read-back: returned in the JSON with the note to put it in the dispatch message",
+              data.get("read_back") == READ_BACK and data.get("read_back_note") == "Put this line, word for word, in the same message to the user as the dispatch, so a wrong reading is corrected before work starts.", data)
+        check("proof rule: says what it does not test, tolerance paired with a content check, browsers muted",
+              "A proof says what it does not test (an emulator or headless browser is not the device; list the gap under Skipped); pair any visual tolerance with a content check (element counts, text present) in each engine; every browser you launch runs muted." in text, text)
+        check("cleanup rule: a missing worktree after landing is expected",
+              "After your report the first mate may remove your worktree when it lands the task; a missing worktree after landing is expected, your commits are on the branch." in text, text)
+        check("SHEET rule: a change the user will see names its sheet on a SHEET: line, in the Report block",
+              "A change the user will see (a page, a screen, a layout) names its before/after sheet on a line of its own, `SHEET: <absolute path to the image>`, so the first mate opens it before any push question." in text.split("## Report", 1)[-1], text.split("## Report", 1)[-1])
+
         # --- scout
-        code, data = run("new", "--repo", repo, "--slug", "tz", "--kind", "scout", "--report-to", "mate",
+        code, data = run("new", "--read-back", READ_BACK, "--repo", repo, "--slug", "tz", "--kind", "scout", "--report-to", "mate",
                          "--ask", "where do we parse time zones", "--step", "list every file",
                          "--done-when", "the report lists the files", "--proof", "type report")
         text = read(brief_file(repo, "tz"))
@@ -124,10 +146,12 @@ def main():
         check("scout: the Scout rule, no Ship rule", "- Scout: change no file except your report" in text and "- Ship:" not in text)
         check("scout: no commit, push or worktree rule", "Commit on your branch" not in text and "Do not push" not in text and "remove the worktree" not in text, text)
         check("scout: no wait rule", "fc_wait.py" not in text, text)
+        check("scout: none of the ship-only rules (emulation, tolerance, mute, SHEET)",
+              "emulates" not in text and "visual tolerance" not in text and "runs muted" not in text and "SHEET:" not in text, text)
         check("scout: the rules files are read in the repo, if present", "- Read AGENTS.md and CLAUDE.md in %s first, if present: they are this project's rules." % repo in text, text)
         check("scout: the Report section names the report file as the deliverable",
               text.split("## Report", 1)[-1].find("`%s/.firstclaude/reports/tz.md`, is your deliverable" % repo) > 0, text.split("## Report", 1)[-1])
-        code, data = run("new", "--repo", conf, "--slug", "look", "--kind", "scout", "--report-to", "mate",
+        code, data = run("new", "--read-back", READ_BACK, "--repo", conf, "--slug", "look", "--kind", "scout", "--report-to", "mate",
                          "--ask", "where is the cache", "--step", "list it", "--done-when", "the report names it", "--proof", "type report")
         text = read(brief_file(conf, "look"))
         check("scout in a repo with ship-command and validate: passes check", code == 0 and data.get("check", {}).get("ok"), data)
@@ -138,14 +162,43 @@ def main():
 
         # --- bad input
         for label, args in (
-            ("a ship without --worktree", ["new", "--repo", repo, "--slug", "w", "--kind", "ship", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p"]),
-            ("a bad kind", ["new", "--repo", repo, "--slug", "w", "--kind", "build", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p"]),
-            ("no step", ["new", "--repo", repo, "--slug", "w", "--kind", "scout", "--report-to", "m", "--ask", "a", "--done-when", "d", "--proof", "p"]),
-            ("a relative worktree", ["new", "--repo", repo, "--slug", "w", "--kind", "ship", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p", "--worktree", "rel/wt"]),
+            ("a ship without --worktree", ["new", "--read-back", READ_BACK, "--repo", repo, "--slug", "w", "--kind", "ship", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p"]),
+            ("a bad kind", ["new", "--read-back", READ_BACK, "--repo", repo, "--slug", "w", "--kind", "build", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p"]),
+            ("no step", ["new", "--read-back", READ_BACK, "--repo", repo, "--slug", "w", "--kind", "scout", "--report-to", "m", "--ask", "a", "--done-when", "d", "--proof", "p"]),
+            ("a relative worktree", ["new", "--read-back", READ_BACK, "--repo", repo, "--slug", "w", "--kind", "ship", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p", "--worktree", "rel/wt"]),
             ("a bad slug", ["new", "--repo", repo, "--slug", "a b", "--kind", "scout", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p"]),
         ):
             code, data = run(*args)
             check(label + ": exit 2, nothing written", code == 2 and not os.path.exists(brief_file(repo, "w")), data)
+
+        # --- read-back refused when missing, empty or multi-line
+        base = ["new", "--repo", repo, "--slug", "rbx", "--kind", "scout", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p"]
+        for label, extra in (("missing", []), ("empty", ["--read-back", "  "]), ("multi-line", ["--read-back", "one\ntwo"])):
+            code, data = run(*(base + extra))
+            check("--read-back %s: exit 2, nothing written" % label, code == 2 and not os.path.exists(brief_file(repo, "rbx")), data)
+
+        # --- no .firstclaude/ set up: refuse, write nothing, name the fix
+        bare = os.path.join(tmp, "bare").replace("\\", "/")
+        os.makedirs(bare)
+        code, data = new_ship(bare, "b1")
+        err = data.get("error", "")
+        check("no crew.md and config.md: exit 6, nothing written", code == 6 and not os.path.exists(os.path.join(bare, ".firstclaude")), data)
+        check("the error names both files and the fc_init.py command with the repo",
+              "crew.md" in err and "config.md" in err and 'python "%s"' % os.path.join(HERE, "fc_init.py").replace("\\", "/") in err and '--repo "%s"' % bare in err, err)
+        half = make_repo(tmp, "half")
+        os.remove(os.path.join(half, ".firstclaude", "crew.md"))
+        code, data = new_ship(half, "h1")
+        check("only crew.md missing: exit 6, it names crew.md alone, no brief written",
+              code == 6 and "crew.md" in data.get("error", "") and "config.md" not in data.get("error", "") and not os.path.exists(brief_file(half, "h1")), data)
+        os.remove(os.path.join(half, ".firstclaude", "config.md"))
+        write(os.path.join(half, ".firstclaude", "crew.md"), "# Crew\n")
+        code, data = new_ship(half, "h2")
+        check("only config.md missing: exit 6, it names config.md alone", code == 6 and "config.md" in data.get("error", "") and "crew.md" not in data.get("error", ""), data)
+        broken = make_repo(tmp, "broken")
+        with open(os.path.join(broken, ".firstclaude", "config.md"), "wb") as fh:
+            fh.write(b"\xff\xfe\x00bad")
+        code, data = new_ship(broken, "k1")
+        check("a config.md that exists but cannot be read: the brief is written, with a config note", code == 0 and "config_note" in data, data)
 
         # --- check finds what a hand-written brief lacks
         hand = make_repo(tmp, "hand")
@@ -221,7 +274,7 @@ def main():
         check("retarget --report-to with U+2028: exit 2", code == 2 and read(brief_file(crlf, "c")) == before, data)
 
         # --- review 2, open question: a promotion in a repo with validate rows
-        run("new", "--repo", conf, "--slug", "pv", "--kind", "scout", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p")
+        run("new", "--read-back", READ_BACK, "--repo", conf, "--slug", "pv", "--kind", "scout", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p")
         code, data = run("append", "--repo", conf, "--slug", "pv", "--heading", "Promoted to ship", "--promote", "--worktree", conf + "-fc-pv",
                          "--done-when", "ok", "--proof", "python t.py", "--text", "go", "--time", T1)
         tail = read(brief_file(conf, "pv")).split("## Promoted to ship", 1)[-1]
@@ -234,7 +287,7 @@ def main():
         real_exists = fc_brief.os.path.exists
         fc_brief.os.path.exists = lambda p: False if p.endswith("dates.md") else real_exists(p)
         try:
-            code = fc_brief.main(["new", "--repo", repo, "--slug", "dates", "--kind", "scout", "--report-to", "m", "--ask", "a",
+            code = fc_brief.main(["new", "--read-back", READ_BACK, "--repo", repo, "--slug", "dates", "--kind", "scout", "--report-to", "m", "--ask", "a",
                                   "--step", "s", "--done-when", "d", "--proof", "p"])
         finally:
             fc_brief.os.path.exists = real_exists
@@ -243,15 +296,15 @@ def main():
         check("and no temp file is left", leftovers == [], leftovers)
 
         # --- review 2, #16: an ask whose line starts a new section
-        code, data = run("new", "--repo", repo, "--slug", "hd", "--kind", "scout", "--report-to", "m", "--ask", "## Context\nfix the date parser",
+        code, data = run("new", "--read-back", READ_BACK, "--repo", repo, "--slug", "hd", "--kind", "scout", "--report-to", "m", "--ask", "## Context\nfix the date parser",
                          "--step", "s", "--done-when", "d", "--proof", "p")
         check("an ask with a '## ' line: exit 2, it names the ask, nothing written", code == 2 and "the ask" in data.get("error", "") and not os.path.exists(brief_file(repo, "hd")), data)
-        code, data = run("new", "--repo", repo, "--slug", "hd", "--kind", "scout", "--report-to", "m", "--ask", "# Context\nfix the date parser",
+        code, data = run("new", "--read-back", READ_BACK, "--repo", repo, "--slug", "hd", "--kind", "scout", "--report-to", "m", "--ask", "# Context\nfix the date parser",
                          "--step", "s", "--done-when", "d", "--proof", "p")
         check("an ask with a '# ' line is the user's words and passes", code == 0 and data.get("check", {}).get("ok") is True, data)
 
         # --- review 2, #24: a backtick in the proof of a promotion
-        run("new", "--repo", repo, "--slug", "tz2", "--kind", "scout", "--report-to", "mate", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p")
+        run("new", "--read-back", READ_BACK, "--repo", repo, "--slug", "tz2", "--kind", "scout", "--report-to", "mate", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p")
         before = read(brief_file(repo, "tz2"))
         code, data = run("append", "--repo", repo, "--slug", "tz2", "--heading", "Promoted to ship", "--promote", "--worktree", repo + "-fc-tz2",
                          "--done-when", "ok", "--proof", "a`b", "--text", "go", "--time", T1)
@@ -259,7 +312,7 @@ def main():
 
         # --- review 2, #25: a --repo that does not exist
         ghost = os.path.join(tmp, "ghost").replace("\\", "/")
-        code, data = run("new", "--repo", ghost, "--slug", "s3", "--kind", "scout", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p")
+        code, data = run("new", "--read-back", READ_BACK, "--repo", ghost, "--slug", "s3", "--kind", "scout", "--report-to", "m", "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p")
         check("new with a --repo that does not exist: exit 2, nothing created", code == 2 and not os.path.exists(ghost), data)
 
         leftovers = [n for n in os.listdir(os.path.join(repo, ".firstclaude", "briefs")) if n.endswith(".tmp")]
