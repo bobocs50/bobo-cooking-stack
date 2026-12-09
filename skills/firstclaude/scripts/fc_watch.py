@@ -27,6 +27,8 @@ Exit codes:
                      or, while open, turned red, ran into a conflict or got changes requested
   17  dialog         the crewmate waits at a dialog only the user can answer: fc_dialog.py,
                      run by Claude Code's Notification hook, wrote .firstclaude/dialogs/<slug>.json
+  18  long-running   a working task changes files but made no commit or report for
+                     --long-running minutes (default 20); evidence: changed files, session lines
 
 The `pr` check runs `gh pr view <url> --json
 state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision` at most once every
@@ -65,6 +67,7 @@ Standard library only. Runs on Windows, macOS and Linux.
 """
 
 import argparse
+import glob
 import hashlib
 import json
 import math
@@ -89,11 +92,12 @@ EXIT = {
     "timeout": 15,
     "pr": 16,
     "dialog": 17,
+    "long-running": 18,
 }
 EXIT_LOCKED = 3
 EXIT_ERROR = 4
 EXIT_SUPERSEDED = 5
-PRIORITY = ["dialog", "report", "gone", "pr", "never-started", "stalled"]
+PRIORITY = ["dialog", "report", "gone", "pr", "never-started", "stalled", "long-running"]
 WATCHED_STATES = ("sent", "working")
 PR_STATE = "reported"
 PR_DONE = ("MERGED", "CLOSED")
@@ -130,6 +134,8 @@ WAIT_FUTURE_S = 300.0
 # The longest a declared wait holds off `stalled`, in minutes, unless config.md has
 # a `wait-cap` row. A longer wait is cut to it.
 WAIT_CAP_MIN = 60.0
+# Minutes a busy working task may go without a commit or report (--long-running, config.md).
+LONG_RUNNING_MIN = 20.0
 
 
 # ---------------------------------------------------------------- crew.md
@@ -328,24 +334,36 @@ def wait_path(fc_dir, slug):
     return os.path.join(fc_dir, "waits", slug + ".json")
 
 
-def wait_cap_minutes(fc_dir):
-    """The `wait-cap` row of .firstclaude/config.md in minutes, or the default."""
+def config_cell(fc_dir, key):
+    """The value cell of the `key` row of .firstclaude/config.md, or None."""
+    if not fc_dir:
+        return None
     try:
         with open(os.path.join(fc_dir, "config.md"), "r", encoding="utf-8-sig") as fh:
             lines = fh.read().split("\n")
     except (OSError, UnicodeDecodeError):
-        return WAIT_CAP_MIN
+        return None
     for line in lines:
         if not line.strip().startswith("|"):
             continue
         cells = split_row(line)
-        if len(cells) < 2 or cells[0].lower() != "wait-cap":
-            continue
-        if not fc_text.whole(ASCII_NUMBER, cells[1]):
-            return WAIT_CAP_MIN
-        value = float(cells[1])
-        return value if math.isfinite(value) and value > 0 else WAIT_CAP_MIN
-    return WAIT_CAP_MIN
+        if len(cells) >= 2 and cells[0].lower() == key:
+            return cells[1]
+    return None
+
+
+def config_minutes(fc_dir, key, default):
+    """A positive number of minutes from config.md's `key` row, or the default."""
+    cell = config_cell(fc_dir, key)
+    if cell is None or not fc_text.whole(ASCII_NUMBER, cell):
+        return default
+    value = float(cell)
+    return value if math.isfinite(value) and value > 0 else default
+
+
+def wait_cap_minutes(fc_dir):
+    """The `wait-cap` row of .firstclaude/config.md in minutes, or the default."""
+    return config_minutes(fc_dir, "wait-cap", WAIT_CAP_MIN)
 
 
 def read_wait(fc_dir, slug, now):
@@ -480,13 +498,11 @@ def branch_commit_time(repo, branch, since):
     return when if since is None or when >= since else None
 
 
-def dirty_newest(worktree, since):
-    """The newest modification time among the worktree's uncommitted files after since, or None."""
+def dirty_entries(worktree):
+    """The worktree's uncommitted files as (mtime or None, path, status), from git status."""
     out = git(worktree, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all")
-    if not out:
-        return None
-    newest = None
-    items = out.split("\0")
+    items = (out or "").split("\0")
+    found = []
     index = 0
     while index < len(items):
         entry = items[index]
@@ -498,10 +514,15 @@ def dirty_newest(worktree, since):
         try:
             when = os.stat(os.path.join(worktree, entry[3:])).st_mtime
         except OSError:
-            continue
-        if (since is None or when >= since) and (newest is None or when > newest):
-            newest = when
-    return newest
+            when = None
+        found.append((when, entry[3:], entry[:2].strip()))
+    return found
+
+
+def dirty_newest(worktree, since):
+    """The newest modification time among the worktree's uncommitted files after since, or None."""
+    times = [when for when, _, _ in dirty_entries(worktree) if when is not None and (since is None or when >= since)]
+    return max(times) if times else None
 
 
 def signs_of_life(repo, fc_dir, row):
@@ -509,8 +530,10 @@ def signs_of_life(repo, fc_dir, row):
 
     signs: epoch seconds or None for "fill" (its fill record's time), "commit" (the
     newest commit by anyone on the row's branch after the row's Since), "files" (the
-    newest uncommitted file in the row's worktree after Since) and "report" (its
-    report file after Since). A scout has no branch or worktree to read. newest is the
+    newest uncommitted file in the row's worktree after Since), "report" (its
+    report file after Since) and "session" (its session transcript written after Since:
+    a busy session, or one that messaged the first mate, writes it; a scout without a
+    worktree has nothing else). A scout has no branch or worktree to read. newest is the
     youngest sign or None; fill is the fill record (context, tokens).
     """
     since = row_since(row)
@@ -518,7 +541,7 @@ def signs_of_life(repo, fc_dir, row):
     worktree = None if scout else resolve_worktree(repo, row.get("worktree", ""))
     branch = "" if scout else row.get("branch", "").strip()
     record = fill_record(row.get("crewmate", "").strip())
-    signs = {"fill": record["time"] if record else None, "commit": None, "files": None, "report": None}
+    signs = {"fill": record["time"] if record else None, "commit": None, "files": None, "report": None, "session": None}
     if branch and branch.lower() not in NO_WORKTREE:
         signs["commit"] = branch_commit_time(repo, branch, since)
     exists = bool(worktree) and os.path.isdir(worktree)
@@ -529,6 +552,14 @@ def signs_of_life(repo, fc_dir, row):
             when = os.stat(os.path.join(fc_dir, "reports", row["task"] + ".md")).st_mtime
             if since is None or when >= since:
                 signs["report"] = when
+        except OSError:
+            pass
+    transcript = crewmate_transcript(row.get("crewmate", "").strip())
+    if transcript:
+        try:
+            when = os.stat(transcript).st_mtime
+            if since is None or when >= since:
+                signs["session"] = when
         except OSError:
             pass
     present = [value for value in signs.values() if value is not None]
@@ -637,14 +668,69 @@ def signature(sample):
     return [sample[k] for k in keys]
 
 
-def base_commit(repo, sample):
-    """The commit the task started from, for a task seen for the first time."""
+BASE_REFS = (
+    "refs/remotes/origin/HEAD",
+    "refs/remotes/origin/main",
+    "refs/remotes/origin/master",
+    "refs/heads/main",
+    "refs/heads/master",
+)
+SAFE_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._/-]{0,199}")
+
+
+def fork_point(where, tip, candidates):
+    """The merge base of tip with the candidate closest to it (fewest commits up to tip), or None."""
+    best = None
+    for ref in candidates:
+        base = git(where, "merge-base", tip, ref)
+        base = base.strip() if base else ""
+        if not base:
+            continue
+        count = git(where, "rev-list", "--count", base + ".." + tip)
+        try:
+            n = int(count.strip())
+        except (AttributeError, ValueError):
+            continue
+        if best is None or n < best[0]:
+            best = (n, base)
+    return best[1] if best else None
+
+
+def base_commit(repo, sample, fc_dir=None):
+    """The commit a task seen for the first time started from, read in its own worktree:
+    the merge base of its tip with the nearest of config.md's `base`, the branch's
+    upstream, origin's HEAD, main, master and the first mate's HEAD, moved up to the
+    newest commit older than the row's Since. Else the tip itself (case_late_task_base).
+    """
     tip = sample["branch_tip"] or sample["head"]
-    if sample["branch_tip"]:
-        base = git(repo, "merge-base", "HEAD", sample["branch_tip"])
-        if base and base.strip():
-            return base.strip()
-    return tip
+    if not tip:
+        return None
+    where = sample["worktree"] if sample.get("worktree_exists") else repo
+    candidates = []
+    base = config_cell(fc_dir, "base")
+    if base and fc_text.whole(SAFE_REF, base):
+        candidates += ["refs/remotes/origin/" + base, "refs/heads/" + base]
+    branch = sample.get("branch") or ""
+    if branch and fc_text.whole(SAFE_REF, branch):
+        candidates.append("refs/heads/" + branch + "@{upstream}")
+    candidates += list(BASE_REFS)
+    mate_head = git(repo, "rev-parse", "--verify", "--quiet", "HEAD")
+    if mate_head and mate_head.strip():
+        candidates.append(mate_head.strip())
+    fork = fork_point(where, tip, candidates)
+    if fork is None:
+        return tip
+    since = sample.get("since")
+    if since is not None and fork != tip:
+        out = git(where, "log", "--format=%H %ct", fork + ".." + tip, "--")
+        for line in (out or "").splitlines():
+            parts = line.split()
+            try:
+                if len(parts) == 2 and float(parts[1]) < since:
+                    return parts[0]
+            except ValueError:
+                continue
+    return fork
 
 
 # ---------------------------------------------------------------- events
@@ -654,7 +740,7 @@ def minutes(seconds):
     return round(seconds / 60.0, 2)
 
 
-def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
+def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S, long_s=None, fc_dir=None):
     """Update the task's state entry and return the events that hold now."""
     events = []
     sig = signature(sample)
@@ -686,11 +772,12 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
     evidence = {}
     tip = sample["branch_tip"] or sample["head"]
     if st.get("commit") is None:
-        st["commit"] = base_commit(repo, sample)
+        st["commit"] = base_commit(repo, sample, fc_dir)
     if tip and st.get("commit") and tip != st["commit"]:
         evidence["old_commit"] = st["commit"]
         evidence["new_commit"] = tip
         st["commit"] = tip
+        progress(st, now)
     # A report file older than the row's last state change (a scout promoted to a ship,
     # a task sent back) is old news: it neither fires nor hides a stall. One already
     # announced does not hide a stall either; only a new, unannounced one does.
@@ -708,6 +795,7 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
             st["report_fired"] = True
             st["report_fired_at"] = now
             st["report_mtime"] = sample["report_mtime"]
+            progress(st, now)
         fresh_report = sample["report_mtime"] != st.get("report_mtime")
     if evidence:
         events.append(("report", evidence))
@@ -755,7 +843,15 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
 
     if events or dead_here or fresh_report:
         return events
+    quiet_events = quiet_checks(sample, st, now, stall_s, grace_s, quiet, wait)
+    if not quiet_events and long_s:
+        quiet_events = long_running(sample, st, now, stall_s, long_s, wait)
+    return events + quiet_events
 
+
+def quiet_checks(sample, st, now, stall_s, grace_s, quiet, wait):
+    """never-started for a sent task, stalled for a working one; the events that hold now."""
+    events = []
     if sample["state"] == "sent":
         since = now - (st.get("never_at") or st["last_change"])
         if since >= grace_s:
@@ -814,14 +910,138 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S):
     return events
 
 
+def progress(st, now):
+    """A new commit or report restarts the long-running clock."""
+    st["progress_at"] = now
+    st["long_n"] = 0
+
+
+def long_running(sample, st, now, stall_s, long_s, wait):
+    """A working task that changed something within stall_s but made no commit or report
+    for long_s since its last one, its Since or its first sample; again every long_s.
+    A running wait holds it off; `inspect` from the third time (firstmate's
+    demand-deep-inspection)."""
+    if sample["state"] != "working" or not sample["worktree"] or not long_s or long_s <= 0 or (wait and now < wait["until"]):
+        return []
+    since = sample.get("since") if (sample.get("since") or 0) <= now else None
+    start = max(st.get("progress_at") or 0, st.get("first_seen") or now, since or 0)
+    busy = st.get("seen_change") or 0
+    signs = (sample.get("life") or {}).get("signs") or {}
+    for key in ("files", "fill", "session"):
+        if signs.get(key) is not None and signs[key] <= now:
+            busy = max(busy, signs[key])
+    last = st.get("long_at") or 0
+    if not busy or now - busy >= stall_s or now - max(start, last, min(st.get("wait_until") or 0, now)) < long_s:
+        return []
+    st["long_n"] = (st.get("long_n") or 0) + 1 if last >= start else 1
+    st["long_at"] = now
+    ev = {
+        "minutes_without_commit": minutes(now - start),
+        "repeat": st["long_n"],
+        "head": sample["head"],
+        "dirty_files": sample["dirty_files"],
+        "minutes_since_change": minutes(now - busy),
+        "files": changed_files(sample["worktree"], now) if sample.get("worktree_exists") else [],
+        "log": crewmate_log(sample.get("crewmate", "")),
+    }
+    if st["long_n"] >= 3:
+        ev["inspect"] = True
+    return [("long-running", ev)]
+
+
+DIGEST_FILES = 10
+DIGEST_LOG_LINES = 6
+DIGEST_LINE_CHARS = 200
+TRANSCRIPT_TAIL_BYTES = 256 * 1024
+
+
+def changed_files(worktree, now):
+    """Up to DIGEST_FILES uncommitted files, newest first: [{"path", "status", "minutes_ago"}]."""
+    found = sorted(dirty_entries(worktree), key=lambda item: item[0] or 0, reverse=True)
+    return [{"path": path, "status": status, "minutes_ago": minutes(max(0.0, now - when)) if when else None}
+            for when, path, status in found[:DIGEST_FILES]]
+
+
+SESSION_ID = re.compile(r"[A-Za-z0-9-]{1,80}")
+
+
+def crewmate_transcript(crewmate):
+    """The newest transcript of a Claude Code session named crewmate, or None: its
+    <config dir>/sessions/*.json record names the session id, and the transcript is
+    <config dir>/projects/*/<id>.jsonl (folders Claude Code does not document)."""
+    if not fc_text.whole(SAFE_SLUG, crewmate or ""):
+        return None
+    try:
+        import fc_fill  # type: ignore[import-not-found]
+
+        base = fc_fill.config_dir()
+    except Exception:
+        return None
+    paths = []
+    for record in glob.glob(os.path.join(base, "sessions", "*.json")):
+        data = load_json(record, None)
+        sid = data.get("sessionId") if isinstance(data, dict) and data.get("name") == crewmate else None
+        if isinstance(sid, str) and fc_text.whole(SESSION_ID, sid):
+            paths += glob.glob(os.path.join(base, "projects", "*", sid + ".jsonl"))
+    try:
+        return max(paths, key=os.path.getmtime) if paths else None
+    except OSError:
+        return None
+
+
+def one_line(text):
+    text = " ".join(str(text).split())
+    return text if len(text) <= DIGEST_LINE_CHARS else text[: DIGEST_LINE_CHARS - 3] + "..."
+
+
+def crewmate_log(crewmate):
+    """The newest lines of the crewmate's own session, oldest first: what it said and
+    which tools it ran (a Bash call by its description). [] when none can be read."""
+    path = crewmate_transcript(crewmate)
+    if not path:
+        return []
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(max(0, os.path.getsize(path) - TRANSCRIPT_TAIL_BYTES))
+            raw = fh.read()
+    except OSError:
+        return []
+    lines = []
+    for text in reversed(raw.decode("utf-8", "replace").split("\n")):
+        if len(lines) >= DIGEST_LOG_LINES:
+            break
+        try:
+            entry = json.loads(text)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict) or entry.get("type") != "assistant":
+            continue
+        content = (entry.get("message") or {}).get("content")
+        if not isinstance(content, list):
+            continue
+        for part in reversed(content):
+            if not isinstance(part, dict):
+                continue
+            if part.get("type") == "text" and str(part.get("text", "")).strip():
+                lines.append(one_line(part["text"]))
+            elif part.get("type") == "tool_use":
+                args = part.get("input") if isinstance(part.get("input"), dict) else {}
+                what = args.get("description") or args.get("command") or args.get("file_path") or args.get("pattern") or ""
+                lines.append(one_line("%s: %s" % (part.get("name", "tool"), what)))
+    lines = lines[:DIGEST_LOG_LINES]
+    lines.reverse()
+    return lines
+
+
 def valid_entry(st):
     """A task entry the watcher can use; a damaged one is started afresh."""
     if not isinstance(st, dict) or not isinstance(st.get("last_change"), NUMBER):
         return False
-    for key in ("stalled_at", "never_at", "report_fired_at", "report_mtime", "wait_until", "wait_declared", "dialog_time"):
+    for key in ("stalled_at", "never_at", "report_fired_at", "report_mtime", "wait_until", "wait_declared", "dialog_time",
+                "progress_at", "long_at"):
         if st.get(key) is not None and not isinstance(st.get(key), NUMBER):
             return False
-    for key in ("stalled_n", "never_n"):
+    for key in ("stalled_n", "never_n", "long_n"):
         if st.get(key) is not None and not isinstance(st.get(key), int):
             return False
     dead_key = st.get("dead_key")
@@ -1297,6 +1517,8 @@ def run_watch(args, repo, fc_dir, lock_path):
     grace_s = args.start_grace * 60.0
     max_s = args.max_minutes * 60.0
     settle_s = max(REPORT_SETTLE_S, args.interval)
+    long_min = args.long_running if args.long_running is not None else config_minutes(fc_dir, "long-running", LONG_RUNNING_MIN)
+    long_s = long_min * 60.0
 
     def touch_lock():
         try:
@@ -1377,7 +1599,7 @@ def run_watch(args, repo, fc_dir, lock_path):
                                 "watcher_pid": os.getpid(),
                             },
                         )
-                    for name, evidence in evaluate(repo, sample, st, now, stall_s, grace_s, settle_s):
+                    for name, evidence in evaluate(repo, sample, st, now, stall_s, grace_s, settle_s, long_s, fc_dir):
                         if name == "report" and report_ends_wait(repo, sample, evidence):
                             try:
                                 os.remove(wait_path(fc_dir, sample["slug"]))
@@ -1443,11 +1665,18 @@ def main(argv=None):
         description="Watch the firstclaude crew without a model call. Exits with one JSON "
         "line and a distinct exit code when a task needs the first mate.",
         epilog="Exit codes: 0 once/guard, 3 locked, 4 no crew.md, 5 superseded, 10 report, "
-        "11 stalled, 12 gone, 13 never-started, 14 no-tasks, 15 timeout, 16 pr (merged, closed, or open and red/conflict/changes-requested).",
+        "11 stalled, 12 gone, 13 never-started, 14 no-tasks, 15 timeout, 16 pr (merged, closed, or open and red/conflict/changes-requested), "
+        "17 dialog, 18 long-running.",
     )
     parser.add_argument("--repo", default=os.getcwd(), help="repo that holds .firstclaude/ (default: cwd)")
     parser.add_argument("--interval", type=float, default=30.0, help="seconds between samples (default 30)")
     parser.add_argument("--stall", type=float, default=15.0, help="minutes without change on a working task (default 15)")
+    parser.add_argument(
+        "--long-running",
+        type=float,
+        default=None,
+        help="minutes a busy working task may go without a commit or report (default: config.md long-running, else 20; 0 = off)",
+    )
     parser.add_argument("--start-grace", type=float, default=5.0, help="minutes without change on a sent task (default 5)")
     parser.add_argument("--max-minutes", type=float, default=120.0, help="exit with timeout after this long (default 120)")
     parser.add_argument(

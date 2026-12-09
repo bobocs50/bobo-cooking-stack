@@ -23,6 +23,9 @@ The keys, what a value must be, and the default a missing row stands for:
   fresh-at       a whole number 1..100, below fresh-hard        60
   fresh-hard     a whole number 1..100, above fresh-at          85
   wait-cap       minutes, a whole number 1..1440     60
+  long-running   minutes, a whole number 1..1440     20
+                 (minutes a working task may run with no commit before the
+                 watcher's long-running event)
   validate       a command line that runs without a shell (validate.md); one row
                  per command, kept in order: add and remove, never set
   ship-command   a command line that runs without a shell; optional
@@ -83,10 +86,11 @@ KEYS = {
     "fresh-at": {"kind": "number", "low": 1, "high": 100, "default": "60"},
     "fresh-hard": {"kind": "number", "low": 1, "high": 100, "default": "85"},
     "wait-cap": {"kind": "number", "low": 1, "high": 1440, "default": "60"},
+    "long-running": {"kind": "number", "low": 1, "high": 1440, "default": "20"},
     "validate": {"kind": "command", "default": None, "many": True},
     "ship-command": {"kind": "command", "default": None},
 }
-ORDER = ("mode", "yolo", "branch-prefix", "base", "merge-method", "launch-mode", "fresh-at", "fresh-hard", "wait-cap", "validate", "ship-command")
+ORDER = ("mode", "yolo", "branch-prefix", "base", "merge-method", "launch-mode", "fresh-at", "fresh-hard", "wait-cap", "long-running", "validate", "ship-command")
 
 
 class ConfigError(Exception):

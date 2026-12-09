@@ -213,6 +213,121 @@ def case_report_before_first_watch():
     check("exit 10 at the first sample, old = branch point", code == 10 and ev.get("old_commit") == base and ev.get("new_commit") == new, (code, data))
 
 
+def case_late_task_base():
+    print("\n[report] a task added while its worktree already existed: the baseline is the task's own branch base")
+    repo = make_repo([])
+    git(repo, "checkout", "-q", "-b", "upstream-sim")
+    with open(os.path.join(repo, "a.txt"), "a") as fh:
+        fh.write("pushed by someone else\n")
+    git(repo, "commit", "-q", "-am", "on origin only")
+    upstream = git(repo, "rev-parse", "HEAD")
+    git(repo, "update-ref", "refs/remotes/origin/main", upstream)
+    git(repo, "checkout", "-q", "main")
+    git(repo, "branch", "-q", "-D", "upstream-sim")
+    behind = git(repo, "rev-parse", "HEAD")
+    git(repo, "worktree", "add", "-q", "../proj-fc-late", "-b", "fc/late", "refs/remotes/origin/main")
+    write_crew(repo, [("late", "ship", "working", True)])
+    code, data, _ = run(repo, "--max-minutes", "0.5")
+    check("the main checkout is behind origin, the worktree untouched on origin's tip: no report, timeout (15)",
+          code == 15 and data.get("event") == "timeout", (code, data, "main checkout HEAD %s, branch %s" % (behind[:7], upstream[:7])))
+    check("events.log holds no report line", "report" not in [e["event"] for e in log_events(repo)], log_events(repo))
+    new = commit_in(repo, "late", "work")
+    code, data, _ = run(repo, "--max-minutes", "0.5")
+    ev = data.get("evidence", {}).get("late", {})
+    check("the crewmate's first commit fires report, old = the branch base, not the main checkout's HEAD",
+          code == 10 and ev.get("old_commit") == upstream and ev.get("new_commit") == new, (code, data))
+
+    repo = make_repo([("old", "ship", "working", True)])
+    hour_ago = int(time.time() - 3600)
+    commit_env = dict(os.environ, GIT_COMMITTER_DATE="@%d +0000" % hour_ago, GIT_AUTHOR_DATE="@%d +0000" % hour_ago)
+    subprocess.run(["git", "-C", wt(repo, "old"), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q",
+                    "--allow-empty", "-m", "before the task was sent"], env=commit_env, check=True)
+    set_row_time(repo, "old", time.strftime("%Y-%m-%d %H:%M"))
+    code, data, _ = run(repo, "--max-minutes", "0.5")
+    check("a commit older than the row's Since is old news: no report, timeout (15)", code == 15, (code, data))
+
+
+def touch_in(repo, slug, name="work.txt"):
+    with open(os.path.join(wt(repo, slug), name), "a") as fh:
+        fh.write("x\n")
+
+
+def put_session(cfg, name, session_id, entries):
+    """A Claude Code session record and its transcript, as the watcher reads them for the log digest."""
+    os.makedirs(os.path.join(cfg, "sessions"), exist_ok=True)
+    with open(os.path.join(cfg, "sessions", "4242.json"), "w", encoding="utf-8") as fh:
+        json.dump({"pid": 4242, "sessionId": session_id, "cwd": "C:/x", "name": name}, fh)
+    folder = os.path.join(cfg, "projects", "C--x")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, session_id + ".jsonl"), "w", encoding="utf-8") as fh:
+        for entry in entries:
+            fh.write(json.dumps(entry) + "\n")
+
+
+def case_long_running():
+    print("\n[long-running] a working task busy for N minutes with no commit wakes the first mate (fake clock)")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    cfg, env = life_env("long")
+    put_session(cfg, "one", "sid-1", [
+        {"type": "user", "message": {"role": "user", "content": "go"}},
+        {"type": "assistant", "message": {"role": "assistant", "content": [
+            {"type": "text", "text": "The pixel diff is still 1 of 255 off; trying another tolerance."},
+            {"type": "tool_use", "name": "Bash", "input": {"command": "npm test", "description": "Run the pixel test"}}]}},
+    ])
+    t0 = time.time()
+    code, data, _ = run_env(repo, env, t0, "--max-minutes", "5", "--interval", "60")
+    check("first sample: timeout (15), nothing to say yet", code == 15, (code, data))
+    touch_in(repo, "alpha")
+    code, data, _ = run_env(repo, env, t0 + 8 * 60, "--max-minutes", "5", "--interval", "60")
+    check("busy 8 minutes without a commit: timeout (15)", code == 15, (code, data))
+    touch_in(repo, "alpha")
+    code, data, _ = run_env(repo, env, t0 + 16 * 60, "--max-minutes", "10", "--interval", "60")
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("files changing, no commit for 20 minutes: exit 18, event long-running",
+          code == 18 and data.get("event") == "long-running", (code, data))
+    check("evidence: minutes_without_commit >= 20, repeat 1",
+          ev.get("minutes_without_commit", 0) >= 20 and ev.get("repeat") == 1, ev)
+    check("evidence lists the changed files", "work.txt" in [f.get("path") for f in ev.get("files", [])], ev)
+    check("evidence carries the crewmate's newest log lines",
+          any("1 of 255" in line for line in ev.get("log", [])) and any("Run the pixel test" in line for line in ev.get("log", [])), ev)
+    check("events.log has the long-running line", "long-running" in [e["event"] for e in log_events(repo)], log_events(repo))
+    touch_in(repo, "alpha")
+    code, data, _ = run_env(repo, env, t0 + 22 * 60, "--max-minutes", "5", "--interval", "60")
+    check("just announced: no repeat within the next N minutes (timeout)", code == 15, (code, data))
+    touch_in(repo, "alpha")
+    code, data, _ = run_env(repo, env, t0 + 36 * 60, "--max-minutes", "10", "--interval", "60")
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("still busy, still no commit N minutes later: long-running again, repeat 2",
+          code == 18 and ev.get("repeat") == 2, (code, data))
+    commit_in(repo, "alpha", "progress")
+    code, data, _ = run_env(repo, env, t0 + 47 * 60, "--max-minutes", "5", "--interval", "60")
+    check("a commit: report (10)", code == 10, (code, data))
+    touch_in(repo, "alpha")
+    code, data, _ = run_env(repo, env, t0 + 55 * 60, "--max-minutes", "5", "--interval", "60")
+    check("busy again after the commit, under N minutes: timeout (15)", code == 15, (code, data))
+
+    repo = make_repo([("quiet", "ship", "working", True)])
+    t0 = time.time()
+    code, data, _ = run(repo, "--interval", "60", "--max-minutes", "40", clock=t0)
+    check("a task that changes nothing is stalled (11), never long-running", code == 11, (code, data))
+
+    repo = make_repo([("short", "ship", "working", True)])
+    write_config(repo, ("long-running", "5"))
+    t0 = time.time()
+    run(repo, "--interval", "60", "--max-minutes", "2", clock=t0)
+    touch_in(repo, "short")
+    code, data, _ = run(repo, "--interval", "60", "--max-minutes", "5", clock=t0 + 3 * 60)
+    check("config.md long-running 5: fires after 5 minutes", code == 18, (code, data))
+
+    repo = make_repo([("held", "ship", "working", True)])
+    t0 = time.time()
+    run(repo, "--interval", "60", "--max-minutes", "2", "--long-running", "5", clock=t0)
+    write_wait(repo, "held", t0 + 2 * 60, t0 + 40 * 60)
+    touch_in(repo, "held")
+    code, data, _ = run(repo, "--interval", "60", "--max-minutes", "10", "--long-running", "5", clock=t0 + 3 * 60)
+    check("a declared wait holds long-running off (timeout)", code == 15, (code, data))
+
+
 def case_report_file():
     print("\n[report] a scout without a worktree writes its report file")
     repo = make_repo([("gamma", "scout", "working", False)])
@@ -246,9 +361,10 @@ def case_stalled():
     check("quiet time kept counting across the restarts (>= 30 min)", ev2.get("minutes_quiet", 0) >= 30, ev2)
     with open(os.path.join(wt(repo, "alpha"), "new.txt"), "w") as fh:
         fh.write("x\n")
-    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "10", clock=t0 + 40 * 60)
+    # A file changing for 40 minutes with no commit is also long-running; this case checks the stall clock alone.
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "10", "--long-running", "0", clock=t0 + 40 * 60)
     check("an edited file resets the quiet clock (timeout, not stalled)", code == 15, (code, data))
-    code, data, _ = run(repo, "--interval", "300", clock=t0 + 45 * 60)
+    code, data, _ = run(repo, "--interval", "300", "--long-running", "0", clock=t0 + 45 * 60)
     ev3 = data.get("evidence", {}).get("alpha", {})
     check("after a change the count starts again at repeat 1, dirty_files 1", code == 11 and ev3.get("repeat") == 1 and ev3.get("dirty_files") == 1, (code, data))
 
@@ -1244,13 +1360,13 @@ def case_signs_of_life():
     ev = data.get("evidence", {}).get("alpha", {})
     check("every sign three hours old: stalled at once, not 15 watcher minutes later",
           code == 11 and ev.get("signs", {}).get("commit", 0) >= 170 and ev.get("signs", {}).get("fill") is None, (code, data))
-    check("the evidence lists each sign's age in minutes (commit, files, report, fill)", sorted(ev.get("signs", {})) == ["commit", "files", "fill", "report"], ev)
+    check("the evidence lists each sign's age in minutes (commit, files, report, fill, session)", sorted(ev.get("signs", {})) == ["commit", "files", "fill", "report", "session"], ev)
 
     repo = make_repo([("alpha", "ship", "working", True)])
     cfg, env = life_env("b")
     run_env(repo, env, later - 40 * 60, "--max-minutes", "1", "--interval", "60")
     put_fill(cfg, "one", later - 60)
-    code, data, _ = run_env(repo, env, later, "--max-minutes", "10", "--interval", "60")
+    code, data, _ = run_env(repo, env, later, "--max-minutes", "10", "--interval", "60", "--long-running", "0")
     check("watched quiet for 40 minutes, but a fill record one minute old: not stalled for the next 10 minutes (timeout)", code == 15, (code, data))
     code, data, _ = run_env(repo, env, later + 30 * 60, "--max-minutes", "30")
     check("the same fill record half an hour later: stalled", code == 11, (code, data))
@@ -1262,7 +1378,7 @@ def case_signs_of_life():
         fh.write("x\n")
     run_env(repo, env, later - 40 * 60, "--max-minutes", "1", "--interval", "60")
     os.utime(touched, (later - 120, later - 120))
-    code, data, _ = run_env(repo, env, later, "--max-minutes", "12", "--interval", "60")
+    code, data, _ = run_env(repo, env, later, "--max-minutes", "12", "--interval", "60", "--long-running", "0")
     check("no fill record, an uncommitted file two minutes old: alive (timeout)", code == 15, (code, data))
 
     repo = make_repo([("alpha", "ship", "working", True)])
@@ -1285,6 +1401,17 @@ def case_signs_of_life():
     code, data, _ = run_env(repo, env, later, "--max-minutes", "1")
     ev = data.get("evidence", {}).get("look", {})
     check("a scout without a worktree, its fill three hours old: stalled", code == 11 and ev.get("signs", {}).get("fill", 0) >= 170, (code, data))
+    repo = make_repo([("look", "scout", "working", False)])
+    cfg, env = life_env("busy-scout")
+    put_fill(cfg, "one", later - 3 * 3600)
+    put_session(cfg, "one", "sid-scout", [{"type": "assistant", "message": {"content": [{"type": "text", "text": "running the test"}]}}])
+    transcript = os.path.join(cfg, "projects", "C--x", "sid-scout.jsonl")
+    os.utime(transcript, (later - 60, later - 60))
+    code, data, _ = run_env(repo, env, later, "--max-minutes", "10", "--interval", "60")
+    check("a scout without a worktree whose session wrote a minute ago is busy, not stalled (timeout)", code == 15, (code, data))
+    os.utime(transcript, (later - 20 * 60, later - 20 * 60))
+    code, data, _ = run_env(repo, env, later + 5 * 60, "--max-minutes", "1")
+    check("the same scout once its session is 25 minutes quiet: stalled", code == 11, (code, data))
     repo = make_repo([("look", "scout", "working", False)])
     cfg, env = life_env("g")
     code, data, _ = run_env(repo, env, later, "--max-minutes", "20", "--interval", "60")
@@ -1383,6 +1510,8 @@ def main():
         case_no_tasks_and_errors()
         case_report_commit_and_restart()
         case_report_before_first_watch()
+        case_late_task_base()
+        case_long_running()
         case_report_file()
         case_stalled()
         case_wait()

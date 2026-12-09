@@ -51,8 +51,8 @@ def main():
         print("-- list and get")
         code, data, out, err = run("list", "--repo", repo)
         print(out)
-        check("list: exit 0, every known key with its value or default", code == 0 and err == "" and data["config"]["mode"] == "local-only" and data["config"]["fresh-at"] == "60" and data["config"]["wait-cap"] == "60" and data["config"]["validate"] == [] and data["config"]["ship-command"] is None, out)
-        check("list names the keys without a row", data.get("unset") == ["launch-mode", "fresh-at", "fresh-hard", "wait-cap", "validate", "ship-command"], str(data.get("unset")))
+        check("list: exit 0, every known key with its value or default", code == 0 and err == "" and data["config"]["mode"] == "local-only" and data["config"]["fresh-at"] == "60" and data["config"]["wait-cap"] == "60" and data["config"]["long-running"] == "20" and data["config"]["validate"] == [] and data["config"]["ship-command"] is None, out)
+        check("list names the keys without a row", data.get("unset") == ["launch-mode", "fresh-at", "fresh-hard", "wait-cap", "long-running", "validate", "ship-command"], str(data.get("unset")))
         check("a table under a later heading is not the Config table", data["config"]["mode"] == "local-only")
         code, _, out, _ = run("get", "base", "--repo", repo)
         check("get base: the bare value, exit 0", code == 0 and out == "main", out)
@@ -73,10 +73,15 @@ def main():
         code, data, out, _ = run("set", "fresh-at", "70", "--repo", repo)
         check("the same value again: changed false, the file is not rewritten", code == 0 and data.get("changed") is False and text() == got, out)
         bad = (("mode", "github"), ("yolo", "yes"), ("merge-method", "fast-forward"), ("launch-mode", "bypassPermissions"), ("launch-mode", "dontAsk"),
-               ("fresh-at", "sixty"), ("fresh-at", "0"), ("fresh-at", "101"), ("fresh-at", "90"), ("fresh-hard", "50"), ("wait-cap", "-5"), ("wait-cap", "2000"),
+               ("fresh-at", "sixty"), ("fresh-at", "0"), ("fresh-at", "101"), ("fresh-at", "90"), ("fresh-hard", "50"), ("wait-cap", "-5"), ("wait-cap", "2000"), ("long-running", "0"), ("long-running", "1441"), ("long-running", "abc"),
                ("branch-prefix", "fc"), ("branch-prefix", "my prefix/"), ("branch-prefix", "../x/"), ("base", "-main"), ("base", "ma..in"), ("base", "main/"),
                ("ship-command", "python ship.py | tee log"), ("ship-command", "python ship.py && echo done"), ("ship-command", "python 'open"), ("ship-command", ""),
                ("colour", "blue"), ("validate", "python -m pytest"))
+        code, data, out, _ = run("set", "long-running", "30", "--repo", repo)
+        check("set long-running 30 succeeds", code == 0 and data.get("value") == "30", out)
+        code, data, out, err = run("get", "long-running", "--repo", repo)
+        check("get long-running returns 30", code == 0 and out.strip() == "30", out)
+        got = text()
         for key, value in bad:
             code, data, out, _ = run("set", key, value, "--repo", repo)
             check("set %s %r: exit 2, nothing written" % (key, value), code == 2 and text() == got, out)
