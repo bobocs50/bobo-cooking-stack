@@ -14,11 +14,16 @@ refuses and changes nothing.
       wait on nothing.
   python fc_task.py state   --repo <root> --slug <slug> --to <state> [--note <text>]
                             [--kind ship] [--crewmate <name>] [--worktree <path>]
-                            [--branch <branch>] [--pr <url>]
+                            [--branch <branch>] [--pr <url>] [--sheet <abs path> ... | --no-sheet]
       a new State and its time, and the History line "<old> -> <new>" (plus
       "; <note>"). Only the moves the skill allows (below). At landed, dropped or
       taken back it says, under "pointers", which pointer files still name the
       task and the fc_pointer.py call that clears each; it clears nothing itself.
+      --to reported for a ship needs --sheet (the before/after screenshot file,
+      absolute, existing; repeatable) or --no-sheet (nothing the user sees
+      changed), else exit 2. Each sheet is opened in the OS viewer (os.startfile,
+      open, xdg-open); the line then carries "sheets": [paths] and a "note" to
+      describe each panel to the user before any push question.
   python fc_task.py set     --repo <root> --slug <slug> [--crewmate ...] [--worktree ...]
                             [--branch ...] [--pr <url>] [--note <text>]
       other cells of the row, the state unchanged; with --note also a History line.
@@ -74,6 +79,7 @@ import glob
 import json
 import os
 import re
+import subprocess
 import sys
 import time
 
@@ -471,7 +477,36 @@ def change_cells(cells, crewmate, worktree, branch, pr):
     return changed
 
 
-def state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp):
+SHEET_NOTE = "Describe each panel to the user before any push question."
+
+
+def check_sheets(sheets, no_sheet, task_kind):
+    """The sheet paths a move to reported carries; a ship must give --sheet or --no-sheet."""
+    if sheets and no_sheet:
+        raise TaskError(EXIT_BAD_INPUT, "give --sheet or --no-sheet, not both")
+    if not sheets and not no_sheet and task_kind == "ship":
+        raise TaskError(EXIT_BAD_INPUT, "a ship reports with --sheet <abs path of its before/after screenshots> (a UI report names its sheet) or --no-sheet when nothing the user sees changed")
+    for path in sheets:
+        if not os.path.isabs(path) or not os.path.isfile(path):
+            raise TaskError(EXIT_BAD_INPUT, "--sheet must be the absolute path of an existing file, got %r" % path)
+    return list(sheets)
+
+
+def open_sheet(path, opener):
+    """Open one sheet in the viewer; an error text when that failed, else None."""
+    try:
+        if opener is not None:
+            subprocess.run(opener + [path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, check=True)
+        elif os.name == "nt":
+            os.startfile(path)  # type: ignore[attr-defined]
+        else:
+            subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", path], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
+        return str(error)
+    return None
+
+
+def state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp, sheets=(), no_sheet=False, opener=None):
     check_slug(slug)
     if to not in STATES:
         raise TaskError(EXIT_BAD_INPUT, "state must be one of %s, got %r" % (", ".join(STATES), to))
@@ -494,6 +529,7 @@ def state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp):
             raise TaskError(EXIT_REFUSED, "reported -> sent is the promotion of a scout: give --kind ship, --worktree and --branch (landing.md step 9.4)")
     if kind is not None and kind != task_kind and not (old == "reported" and to == "sent"):
         raise TaskError(EXIT_REFUSED, "the kind changes only when a scout is promoted")
+    paths = check_sheets(sheets, no_sheet, task_kind) if to == "reported" else []
     changed = change_cells(cells, crewmate, worktree, branch, pr)
     if kind is not None and kind != task_kind:
         cells[1] = kind
@@ -511,6 +547,16 @@ def state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp):
     record = {"command": "state", "file": crew.path, "task": task_record(cells), "from": old, "history": line, "changed": changed}
     if to in POINTER_STATES:
         record["pointers"] = pointers_for(repo, slug)
+    if paths:
+        failed = {}
+        for path in paths:
+            problem = open_sheet(path, opener)
+            if problem is not None:
+                failed[path] = problem
+        record["sheets"] = paths
+        record["note"] = SHEET_NOTE
+        if failed:
+            record["open_failed"] = failed
     return record
 
 
@@ -588,6 +634,18 @@ def list_all(repo):
     return {"command": "list", "file": crew.path, "tasks": tasks, "backlog": backlog, "history": slugs}
 
 
+def parse_opener(text):
+    if text is None:
+        return None
+    try:
+        value = json.loads(text)
+    except ValueError:
+        value = None
+    if not (isinstance(value, list) and value and all(isinstance(a, str) for a in value)):
+        raise TaskError(EXIT_BAD_INPUT, "--opener must be a JSON list of strings")
+    return value
+
+
 def emit(record):
     sys.stdout.write(json.dumps(record, sort_keys=True) + "\n")
     sys.stdout.flush()
@@ -623,6 +681,9 @@ def main(argv=None):
     part.add_argument("--kind", help="ship, only to promote a scout")
     cells(part)
     part.add_argument("--pr", help="the pull request URL")
+    part.add_argument("--sheet", action="append", default=[], help="to reported: the absolute path of a before/after sheet; repeatable")
+    part.add_argument("--no-sheet", action="store_true", help="to reported: nothing the user sees changed")
+    part.add_argument("--opener", help=argparse.SUPPRESS)
 
     part = sub.add_parser("set", help="other cells of a task, the state unchanged")
     common(part)
@@ -668,7 +729,7 @@ def main(argv=None):
         if args.command == "add":
             emit(add(repo, args.slug, args.kind, args.crewmate, args.worktree, args.branch, args.from_backlog, stamp, args.note))
         elif args.command == "state":
-            emit(state(repo, args.slug, args.to, args.note, args.kind, args.crewmate, args.worktree, args.branch, args.pr, stamp))
+            emit(state(repo, args.slug, args.to, args.note, args.kind, args.crewmate, args.worktree, args.branch, args.pr, stamp, args.sheet, args.no_sheet, parse_opener(args.opener)))
         elif args.command == "set":
             emit(set_cells(repo, args.slug, args.crewmate, args.worktree, args.branch, args.pr, args.note, stamp))
         elif args.command == "history":

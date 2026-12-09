@@ -91,6 +91,31 @@ def main():
         os.makedirs(config)
         run = Runner(config)
 
+        # --- a ship reports with its sheet or says it has none
+        srepo = repo_with(tmp, "sheet", "# Crew\n\nFirst mate: mate [r1]\n")
+        sheet = os.path.join(tmp, "sheet.png")
+        write(sheet, "x")
+        marker = sheet + ".opened"
+        fake = json.dumps([sys.executable, "-c", "import sys; open(sys.argv[1] + '.opened', 'w').write('x')"])
+        for slug, kind in (("s1", "ship"), ("s2", "ship"), ("s3", "ship"), ("sc", "scout")):
+            run(srepo, "add", "--slug", slug, "--kind", kind, "--crewmate", "api")
+            run(srepo, "state", "--slug", slug, "--to", "working")
+        code, data = run(srepo, "state", "--slug", "s1", "--to", "reported")
+        check("sheet: a ship reported with neither --sheet nor --no-sheet is refused (exit 2) and says which flags", code == 2 and "--sheet" in data.get("error", "") and "--no-sheet" in data.get("error", ""), data)
+        check("sheet: the refused ship is still working", run(srepo, "list", no_time=True)[1]["tasks"][0]["state"] == "working")
+        code, data = run(srepo, "state", "--slug", "s1", "--to", "reported", "--no-sheet")
+        check("sheet: --no-sheet lets a ship report, and lists no sheet", code == 0 and "sheets" not in data, data)
+        code, data = run(srepo, "state", "--slug", "s2", "--to", "reported", "--sheet", "relative.png", "--opener", fake)
+        check("sheet: a relative path is exit 2", code == 2, data)
+        code, data = run(srepo, "state", "--slug", "s2", "--to", "reported", "--sheet", os.path.join(tmp, "missing.png"), "--opener", fake)
+        check("sheet: a file that does not exist is exit 2, nothing opened and the ship still working", code == 2 and not os.path.exists(marker) and run(srepo, "list", no_time=True)[1]["tasks"][1]["state"] == "working", data)
+        code, data = run(srepo, "state", "--slug", "s2", "--to", "reported", "--sheet", sheet, "--no-sheet", "--opener", fake)
+        check("sheet: --sheet together with --no-sheet is exit 2", code == 2, data)
+        code, data = run(srepo, "state", "--slug", "s2", "--to", "reported", "--sheet", sheet, "--opener", fake)
+        check("sheet: --sheet reports, runs the viewer on the file and lists it with the note", code == 0 and os.path.exists(marker) and data.get("sheets") == [sheet] and data.get("note") == "Describe each panel to the user before any push question.", data)
+        code, data = run(srepo, "state", "--slug", "sc", "--to", "reported")
+        check("sheet: a scout reports without either flag", code == 0 and "sheets" not in data, data)
+
         # --- a task's whole life in six calls, on a crew.md that has only its First mate line
         repo = repo_with(tmp, "life", "# Crew\n\nFirst mate: mate [r1]\n")
         wt = os.path.join(tmp, "life-fc-flag")
@@ -101,7 +126,7 @@ def main():
         check("life 2: sent -> working exits 0", code == 0 and data.get("from") == "sent", data)
         check("life 2: working sets the time cell", data.get("task", {}).get("time") == T2, data)
         check("life 2: working names no pointers", "pointers" not in data, data)
-        code, data = run(repo, "state", "--slug", "flag", "--to", "reported", "--note", "diff read, proof passed")
+        code, data = run(repo, "state", "--slug", "flag", "--to", "reported", "--no-sheet", "--note", "diff read, proof passed")
         check("life 3: working -> reported exits 0", code == 0, data)
         code, data = run(repo, "set", "--slug", "flag", "--pr", "https://example.invalid/pr/1")
         check("life 4: set --pr fills the PR cell", code == 0 and data.get("task", {}).get("pr") == "https://example.invalid/pr/1", data)

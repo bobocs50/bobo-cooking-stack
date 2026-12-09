@@ -27,7 +27,7 @@ After your own proof passed and before the row is set to `reported`:
 
 | Exit | Verdict | What you do |
 |---|---|---|
-| 0 | `passed` | Go on to `reported` with `fc_task.py state --slug <slug> --to reported --note "validated, <commit>"` ([SKILL.md](SKILL.md) step 6.4). The commit must be the one you note in [landing.md](landing.md) step 3.3 |
+| 0 | `passed` | Go on to `reported` with `fc_task.py state --slug <slug> --to reported --sheet <path>|--no-sheet --note "validated, <commit>"` ([SKILL.md](SKILL.md) step 6.4). The commit must be the one you note in [landing.md](landing.md) step 3.3 |
 | 1 | `failed` | Not `reported`. Send the command and its output lines to the same crewmate; the row stays `working`. After the fix, prove and validate again |
 | 3 | `dirty` or `no commits` | Not `reported`. Ask the crewmate to commit or remove what `files` lists, or to say why nothing is committed |
 | 5 | `nothing to run` | No `validate` row exists. Say so in your report to the user in these words; never "validated", never "checks passed". Your own proof from step 6.4 is then all there is |
