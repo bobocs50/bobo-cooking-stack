@@ -344,6 +344,35 @@ def case_report_file():
     check("restart: report file not re-fired, no stall after a report", code == 15, (code, data))
 
 
+def case_sheet():
+    print("\n[report] the sheet the brief names is in the report the moment it is written (2026-12-10)")
+    repo = make_repo([("delta", "ship", "working", True)])
+    shots = os.path.join(os.path.dirname(repo), "my shots")
+    os.makedirs(shots)
+    owner = os.path.join(shots, "Screenshot input.png")
+    sheet = os.path.join(shots, "delta-before-after.png")
+    for path in (owner, sheet):
+        with open(path, "wb") as fh:
+            fh.write(b"png")
+    os.utime(owner, (1700000000, 1700000000))
+    os.makedirs(fc(repo, "briefs"))
+    with open(fc(repo, "briefs", "delta.md"), "w", encoding="utf-8") as fh:
+        fh.write("1. Open the owner's screenshot first: %s.\n2. Sheet into %s. Then run it.\n" % (owner.replace("\\", "/"), sheet))
+    now = time.time()
+    os.utime(sheet, (now - 60, now - 60))
+    new = commit_in(repo, "delta", "fix")
+    code, data, _ = run(repo, "--max-minutes", "0.5", clock=now)
+    ev = data.get("evidence", {}).get("delta", {})
+    sheets = ev.get("sheets") or []
+    check("the commit's report names the sheet written after the row, with its time", code == 10 and ev.get("new_commit") == new and [s.get("path") for s in sheets] == [sheet] and sheets[0].get("mtime") == time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(now - 60)), (code, data))
+    code, data, _ = run(repo, "--max-minutes", "0.02", clock=now)
+    check("restart: the same sheet does not fire again", code == 15, (code, data))
+    os.utime(sheet, (now - 30, now - 30))
+    code, data, _ = run(repo, "--max-minutes", "0.5", clock=now)
+    ev = data.get("evidence", {}).get("delta", {})
+    check("a rewritten sheet alone fires report, without a commit", code == 10 and "new_commit" not in ev and [s.get("path") for s in ev.get("sheets") or []] == [sheet], (code, data))
+
+
 def case_stalled():
     print("")
     print("[stalled] working task, nothing changes; quiet time survives restarts (fake clock)")
@@ -1483,6 +1512,7 @@ def main():
         case_late_task_base()
         case_long_running()
         case_report_file()
+        case_sheet()
         case_stalled()
         case_wait()
         case_wait_cap()

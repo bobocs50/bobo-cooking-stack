@@ -589,6 +589,35 @@ def sign_ages(life, now):
     return ages
 
 
+SHEET_PATH = re.compile(r"(?<![\w:/\\.])(?:[A-Za-z]:[\\/]|/)[^\n\"'`<>|*?]*?\.(?:png|jpe?g|webp|gif)(?!\w)", re.IGNORECASE)
+
+
+def task_sheets(fc_dir, slug, since):
+    """The images the task's brief or report names by absolute path and that were
+    written after the row's Since (an owner's screenshot quoted in the brief is older):
+    [[path, mtime]], sorted. The sheet a UI task makes is one of them."""
+    found = {}
+    for folder in ("briefs", "reports"):
+        try:
+            with open(os.path.join(fc_dir, folder, slug + ".md"), "r", encoding="utf-8", errors="replace") as fh:
+                text = fh.read()
+        except OSError:
+            continue
+        for match in SHEET_PATH.finditer(text):
+            path = os.path.normpath(match.group(0))
+            try:
+                mtime = round(os.stat(path).st_mtime, 3)
+            except (OSError, ValueError):
+                continue
+            if since is None or mtime >= since:
+                found[os.path.normcase(path)] = [path, mtime]
+    return sorted(found.values())
+
+
+def sheet_list(sheets, now):
+    return [{"path": path, "mtime": stamp(mtime), "minutes_ago": minutes(max(0.0, now - mtime))} for path, mtime in sheets]
+
+
 def sample_task(repo, fc_dir, row, now=None):
     slug = row["task"]
     wait, wait_broken = read_wait(fc_dir, slug, time.time() if now is None else now)
@@ -621,6 +650,7 @@ def sample_task(repo, fc_dir, row, now=None):
         "wait": wait,
         "wait_broken": wait_broken,
         "dialog": read_dialog(fc_dir, slug),
+        "sheets": task_sheets(fc_dir, slug, row_since(row)) if SAFE_SLUG.fullmatch(slug) else [],
     }
     try:
         sample["report_mtime"] = round(os.stat(os.path.join(fc_dir, "reports", slug + ".md")).st_mtime, 3)
@@ -665,7 +695,7 @@ def signature(sample):
         "pid_stopped",
         "crewmate",
     )
-    return [sample[k] for k in keys]
+    return [sample[k] for k in keys] + [sample.get("sheets") or []]
 
 
 BASE_REFS = (
@@ -797,6 +827,15 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S, 
             st["report_mtime"] = sample["report_mtime"]
             progress(st, now)
         fresh_report = sample["report_mtime"] != st.get("report_mtime")
+    # A sheet the brief or report names fires on its own once it settled, and rides on
+    # every report, so the first mate can show it in the same turn (2026-12-10).
+    sheets = [sheet for sheet in sample.get("sheets") or [] if now - sheet[1] >= settle_s]
+    fresh_sheet = any((st.get("sheets") or {}).get(path) != mtime for path, mtime in sheets)
+    if sheets and (evidence or fresh_sheet):
+        evidence["sheets"] = sheet_list(sheets, now)
+        st["sheets"] = dict(sheets)
+        if fresh_sheet:
+            progress(st, now)
     if evidence:
         events.append(("report", evidence))
 
@@ -944,6 +983,8 @@ def long_running(sample, st, now, stall_s, long_s, wait):
         "files": changed_files(sample["worktree"], now) if sample.get("worktree_exists") else [],
         "log": crewmate_log(sample.get("crewmate", "")),
     }
+    if sample.get("sheets"):
+        ev["sheets"] = sheet_list(sample["sheets"], now)
     if st["long_n"] >= 3:
         ev["inspect"] = True
     return [("long-running", ev)]
@@ -1044,6 +1085,8 @@ def valid_entry(st):
     for key in ("stalled_n", "never_n", "long_n"):
         if st.get(key) is not None and not isinstance(st.get(key), int):
             return False
+    if st.get("sheets") is not None and not isinstance(st.get("sheets"), dict):
+        return False
     dead_key = st.get("dead_key")
     if dead_key is not None and not (isinstance(dead_key, list) and len(dead_key) == 2):
         return False
