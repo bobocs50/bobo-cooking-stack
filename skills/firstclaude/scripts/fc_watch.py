@@ -589,12 +589,17 @@ def sign_ages(life, now):
     return ages
 
 
-SHEET_PATH = re.compile(r"(?<![\w:/\\.])(?:[A-Za-z]:[\\/]|/)[^\n\"'`<>|*?]*?\.(?:png|jpe?g|webp|gif)(?!\w)", re.IGNORECASE)
+# Every start of an absolute path, overlapping, so a route such as /neetcode earlier on
+# the line cannot swallow the real path; a candidate that is no file is dropped.
+SHEET_PATH = re.compile(r"(?<![\w:/\\.])(?=((?:[A-Za-z]:[\\/]|/)[^\n\"'`<>|*?]*?\.(?:png|jpe?g|webp|gif)(?!\w)))", re.IGNORECASE)
+# The heading fc_brief.py append writes: "## <words> (YYYY-MM-DD HH:MM)".
+SECTION_TIME = re.compile(r"#+ .*\((\d{4}-\d{2}-\d{2} \d{2}:\d{2})\)\s*")
 
 
 def task_sheets(fc_dir, slug, since):
     """The images the task's brief or report names by absolute path and that were
-    written after the row's Since (an owner's screenshot quoted in the brief is older):
+    written after the row's Since and after the minute of the dated section that names
+    them, so an owner's screenshot quoted in a later section is input, not a sheet:
     [[path, mtime]], sorted. The sheet a UI task makes is one of them."""
     found = {}
     for folder in ("briefs", "reports"):
@@ -603,14 +608,22 @@ def task_sheets(fc_dir, slug, since):
                 text = fh.read()
         except OSError:
             continue
-        for match in SHEET_PATH.finditer(text):
-            path = os.path.normpath(match.group(0))
-            try:
-                mtime = round(os.stat(path).st_mtime, 3)
-            except (OSError, ValueError):
-                continue
-            if since is None or mtime >= since:
-                found[os.path.normcase(path)] = [path, mtime]
+        floor = since or 0
+        for line in text.split("\n"):
+            heading = fc_text.whole(SECTION_TIME, line.strip())
+            if heading:
+                try:
+                    floor = max(since or 0, time.mktime(time.strptime(heading.group(1), "%Y-%m-%d %H:%M")) + 60)
+                except (ValueError, OverflowError):
+                    pass
+            for match in SHEET_PATH.finditer(line):
+                path = os.path.normpath(match.group(1))
+                try:
+                    mtime = round(os.stat(path).st_mtime, 3)
+                except (OSError, ValueError):
+                    continue
+                if mtime >= floor:
+                    found[os.path.normcase(path)] = [path, mtime]
     return sorted(found.values())
 
 

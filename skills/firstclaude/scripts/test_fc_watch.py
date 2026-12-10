@@ -373,6 +373,35 @@ def case_sheet():
     check("a rewritten sheet alone fires report, without a commit", code == 10 and "new_commit" not in ev and [s.get("path") for s in ev.get("sheets") or []] == [sheet], (code, data))
 
 
+def case_sheet_quoted():
+    print("\n[report] a brief like neetcode-top's: a route before the sheet path, the owner's screenshot in a later section (2026-12-10)")
+    repo = make_repo([("eps", "ship", "working", True)])
+    shots = os.path.join(os.path.dirname(repo), "my shots")
+    os.makedirs(shots)
+    owner = os.path.join(shots, "Screenshot 2026-01-01 110847.png")
+    sheet = os.path.join(shots, "eps-before-after.png")
+    for path in (owner, sheet):
+        with open(path, "wb") as fh:
+            fh.write(b"png")
+    shot_time = time.mktime(time.strptime("2026-01-01 11:08:48", "%Y-%m-%d %H:%M:%S"))
+    os.utime(owner, (shot_time, shot_time))
+    now = time.time()
+    os.utime(sheet, (now - 60, now - 60))
+    slashed = sheet.replace("\\", "/")
+    quoted = owner.replace("\\", "/")
+    os.makedirs(fc(repo, "briefs"))
+    with open(fc(repo, "briefs", "eps.md"), "w", encoding="utf-8") as fh:
+        fh.write(
+            "# eps\n\n## Steps\n"
+            "4. Sheet: before and after, top of /neetcode with the island area, to %s. Message me the moment it is written.\n\n"
+            "## Fix sent back: live b20af66 still shows the strips (2026-01-01 11:09)\n"
+            "Owner, 11:07, real iPhone: %s (/neetcode: a cream strip) and Screenshot 2026-01-01 110905.png\n" % (slashed, quoted[0].lower() + quoted[1:])
+        )
+    code, data, _ = run(repo, "--max-minutes", "0.5", clock=now)
+    paths = [os.path.normcase(s.get("path", "")) for s in data.get("evidence", {}).get("eps", {}).get("sheets") or []]
+    check("the sheet after a route is found, the owner's screenshot from the later section is not", code == 10 and paths == [os.path.normcase(sheet)], (code, data))
+
+
 def case_stalled():
     print("")
     print("[stalled] working task, nothing changes; quiet time survives restarts (fake clock)")
@@ -1513,6 +1542,7 @@ def main():
         case_long_running()
         case_report_file()
         case_sheet()
+        case_sheet_quoted()
         case_stalled()
         case_wait()
         case_wait_cap()
