@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/logo.svg" width="96" alt="">
+<img src="assets/readme/hero.svg" width="100%" alt="bobo-cooking-stack, the only way to use agents. Four plates drop into a stack, one per skill: /glendonize, /grilling, /whiteboard, /firstclaude. Steam rises above it. One plate after the other lifts while its claim shows on the left.">
 
 # bobo-cooking-stack
 
@@ -13,6 +13,8 @@ Four Claude Code skills for building real software with AI agents.
 </div>
 
 <br>
+
+<img src="assets/readme/skills.svg" width="100%" alt="What each skill does, in four scenes played from left to right. glendonize: drills, review, tests and push get their check and end in a shield. grilling: the open nodes of a decision tree are settled one by one. whiteboard: three boxes and their arrows are drawn by hand. firstclaude: one terminal hands tasks to three terminals, they get a check and report back.">
 
 <table>
 <tr>
@@ -46,6 +48,8 @@ Opens a hand-drawn board in your browser. You draw the structure, Claude reads i
 </table>
 
 ## Install
+
+<img src="assets/readme/install.svg" width="100%" alt="A terminal types /plugin marketplace add bobocs50/bobo-cooking-stack, then /plugin install bobo-cooking-stack@bobo-cooking-stack. Four chips with a check appear: glendonize, grilling, whiteboard, firstclaude.">
 
 As a Claude Code plugin:
 
