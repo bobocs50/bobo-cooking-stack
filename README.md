@@ -14,7 +14,7 @@ Four Claude Code skills for building real software with AI agents.
 
 <br>
 
-<img src="assets/readme/skills.svg" width="100%" alt="What each skill does, in four scenes played from left to right. glendonize: drills, review, tests and push get their check and end in a shield. grilling: the open nodes of a decision tree are settled one by one. whiteboard: three boxes and their arrows are drawn by hand. firstclaude: one terminal hands tasks to three terminals, they get a check and report back.">
+<img src="assets/readme/skills.svg" width="100%" alt="What each skill does, in four scenes played from left to right. glendonize: a repo gets its notes (AGENTS.md, decision log), its checks (drills, boundary checks) and its harness (push pipeline, guards), a source file cites decision D-014 from the log, and a shield with a check comes last. grilling: the open nodes of a decision tree are settled one by one. whiteboard: three boxes and their arrows are drawn by hand. firstclaude: one terminal hands tasks to three terminals, they get a check and report back.">
 
 <table>
 <tr>

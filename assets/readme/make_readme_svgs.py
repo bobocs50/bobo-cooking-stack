@@ -419,25 +419,36 @@ def skills():
             + sans(px + 20, py + 280, captions[i], P["muted"], size=13.5)
         )
 
-    # 1 glendonize: the rows of the pipeline get their check, the last one is the shield
+    # 1 glendonize: what it gives a repo, group after group (notes, checks, harness), the
+    # code citing a numbered decision, and last the shield
     px, t0, tint = 64, T[0], SKILLS[0][2]
-    rows = ["drills", "review", "tests", "push"]
-    ys = [py + 86 + k * 36 for k in range(4)]
-    sx, sy = px + 192, py + 132
-    b.append(f'<path d="M{px + 34} {ys[0]}V{py + 232}H{sx}V{sy + 26}" fill="none" stroke="{P["line"]}" stroke-width="1.5" stroke-linejoin="round"/>')
-    for k, row in enumerate(rows):
+    groups = [("notes", ["AGENTS.md", "decision log"]), ("checks", ["drills", "boundary checks"]), ("harness", ["push pipeline", "guards"])]
+    starts = [t0 + 0.15, t0 + 1.0, t0 + 1.45]  # the citation is drawn between the first and the second group
+    for g, (title, items) in enumerate(groups):
+        gy = py + 76 + g * 62
         b.append(
-            f'<circle cx="{px + 34}" cy="{ys[k]}" r="9" fill="{P["panel"]}" stroke="{P["dim"]}" stroke-width="1.5"/>'
-            + mono(px + 54, ys[k] + 4.5, row, P["ink"], size=13)
-            + check(px + 34, ys[k], tint, r=9, back=P["panel"], cls=S.enter(t0 + 0.3 + k * 0.4, END, scale=0.9, dur=0.35))
+            mono(px + 20, gy, title.upper(), tint, size=11, weight=600, track=1.2)
+            + f'<path d="M{px + 21} {gy + 9}v32" stroke="{P["dim"]}" stroke-width="1.5" stroke-linecap="round"/>'
         )
-    shield = '<path d="M48 20l24 9v17c0 15-10 26-24 31-14-5-24-16-24-31V29z" stroke-width="2.2" stroke-linejoin="round" '
-    place = f'<g transform="translate({sx - 40} {sy - 40}) scale({80 / 96:.4g})">'
-    b.append(f'{place}{shield}fill="{P["panel"]}" stroke="{P["dim"]}"/></g>')
+        for k, item in enumerate(items):
+            b.append(mono(px + 32, gy + 20 + k * 20, item, P["ink"], size=13, cls=S.enter(starts[g] + k * 0.07, END, dur=0.4)))
+    # a source file whose comment cites the decision log
+    fx, fy = px + 178, py + 66
+    b.append(
+        f'<path d="M{fx} {fy}h46l12 12v42h-58z" fill="{P["bg"]}" stroke="{P["dim"]}" stroke-width="1.5" stroke-linejoin="round"/>'
+        f'<path d="M{fx + 9} {fy + 15}h24M{fx + 9} {fy + 43}h34" stroke="{P["dim"]}" stroke-width="1.6" stroke-linecap="round"/>'
+        + mono(fx + 9, fy + 33, "D-014", tint, size=12, weight=600)
+        + f'<path class="{S.draw(t0 + 0.55, END, dur=0.35)}" d="M{fx - 5} {fy + 30}c-16 0 -20 9 -38 19m7.5 -8l-8 8l11 1.5" fill="none" stroke="{tint}" '
+        'stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" pathLength="1" stroke-dasharray="1"/>'
+    )
+    sx, sy = px + 204, py + 206
+    b.append(f'<defs><path id="sh1" d="M48 20l24 9v17c0 15-10 26-24 31-14-5-24-16-24-31V29z" stroke-width="2.4" stroke-linejoin="round"/></defs>')
+    place = f'<g transform="translate({sx - 36} {sy - 36}) scale(.75)">'
+    b.append(f'{place}<use href="#sh1" fill="{P["panel"]}" stroke="{P["dim"]}"/></g>')
     b.append(
         f'<g class="{S.enter(t0 + 1.95, END, scale=0.9, dur=0.4)}">{place}'
-        f'{shield}fill="{P["panel"]}" stroke="{P["panel"]}"/>{shield}fill="{tint}" fill-opacity=".16" stroke="{tint}"/>'
-        f'<path d="M37 48l8 8 15-16" fill="none" stroke="{tint}" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></g></g>'
+        f'<use href="#sh1" fill="{P["panel"]}" stroke="{P["panel"]}"/><use href="#sh1" fill="{tint}" fill-opacity=".16" stroke="{tint}"/>'
+        f'<path d="M37 48l8 8 15-16" fill="none" stroke="{tint}" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/></g></g>'
     )
 
     # 2 grilling: a decision tree, the open nodes are settled one by one
@@ -498,7 +509,7 @@ def skills():
     b.append(check(cx + 38, ty + 40, tint, r=9, back=P["bg"], cls=S.enter(t0 + 2.2, END, scale=0.9, dur=0.35)))
 
     label = (
-        "Four scenes: glendonize checks off drills, review, tests and push and ends in a shield; "
+        "Four scenes: glendonize gives a repo notes, checks and a harness, the code cites a numbered decision, and it ends in a shield; "
         "grilling settles the open nodes of a decision tree; whiteboard draws boxes and arrows by hand; "
         "firstclaude hands tasks from one terminal to three and gets their reports back."
     )
