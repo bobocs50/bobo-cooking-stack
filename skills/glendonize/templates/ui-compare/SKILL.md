@@ -1,6 +1,6 @@
 ---
 name: ui-compare
-description: Screenshots of a UI change. Before reporting ANY UI change, take your own screenshots, open them, judge them against the target and keep fixing until they match ("Look before you come back"). Show the user a before/after page only after a UI change that matters (a new screen, layout or flow), or when the user types /ui-compare or asks "show me what changed" on screen. Needs a .ui-compare.json in the repo.
+description: Screenshots of a UI change. Before reporting ANY UI change, take your own screenshots, open them, judge them against the target and keep fixing until they match ("Look before you come back"). Show the user a before/after page only after a UI change that matters (a new screen, layout or flow), or when the user types /ui-compare or asks "show me what changed" on screen. A change that is only motion gets no screenshot: report a motion test in words. Needs a .ui-compare.json in the repo.
 ---
 
 # ui-compare
@@ -48,6 +48,24 @@ report. The user, 2026-12-11: "you alwys prrove with scerenshots never with loca
 never by a localhost or preview link for the user to open. If you could not look (the data rule forbids it, the shots failed, no image
 tool), say so and do not claim the loop ran; "the page is open for you" is then the
 honest report.
+
+### Motion only: a motion test in words, no screenshot
+
+The user, 2026-12-11: "if oyu show anmtion i dont need the screenshto remove this and fix".
+A change that is only motion (an animation added, removed or retimed, every frame at rest
+looking as before) gets no screenshot and no before/after image. Prove it with a motion test
+in a headless, muted browser and report it in words:
+
+- two screenshots N seconds apart: they differ where motion should run, and are identical
+  where it should not;
+- the running animations (`document.getAnimations()`), counted on the elements that should
+  move and on those that should not;
+- with reduced motion emulated, nothing moves that the change animates;
+- a content check beside it (the text and elements present), so an empty page cannot pass.
+
+Run the test on the commit before the change too, so it is shown to fail there. A change
+that touches the look at rest as well (colour, layout, size) is not motion only: the loop
+above and the before/after image apply.
 
 ## Run it
 

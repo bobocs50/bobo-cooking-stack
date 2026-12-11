@@ -1251,6 +1251,14 @@ hold it:
    setup when it launches a browser without `--mute-audio` or turns headless off;
    `test_ui_compare.py` holds that too.
 
+One exception from the user, the same day: "if oyu show anmtion i dont need the screenshto remove
+this and fix". A change that is only motion (an animation added, removed or retimed, the look of
+every frame at rest unchanged) gets no screenshot and no before/after image: a still image cannot
+show it. The agent proves it with a motion test and reports the result in words: two screenshots N
+seconds apart that differ or are identical, the count of running animations, and reduced motion
+respected. Prose in ui-compare's SKILL.md, since no check can tell a motion-only change from a
+report.
+
 **Trunk report: removed 2026-10-21.** The annotated-diff report after the push, and a verifier on
 every fixer edit of a test in the test and CI steps, were both chosen and then dropped the same
 day as additions that answered no failure that had happened. A spine finding reaches the human as
