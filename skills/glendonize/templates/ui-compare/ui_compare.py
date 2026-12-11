@@ -3,6 +3,11 @@
 Usage: python ui_compare.py --repo <path> --base <commit> --head <commit|WORKTREE> [--open] [--prune-dry-run]
        python ui_compare.py --repo <path> --after-only [--head <commit|WORKTREE>]
 Last stdout line: "UI_COMPARE <path of compare.html>" or "UI_COMPARE FAILED <reason>".
+Before it, one "UI_PAIR <absolute png path>" line per view shot on both sides: before left, after
+right, joined into one image in pairs/ (the user, 2026-12-11: "always befoer after screenshots
+instrad of giving serferal").
+A shots spec that launches a browser must pass --mute-audio and must not turn headless off, or
+the run stops before setup (the user heard music from test browsers, 2026-12-11).
 --after-only shoots the head alone (default WORKTREE) for the agent's own look: one line
 "UI_SHOT <absolute png path>" per screenshot, then "UI_COMPARE <path of the after folder>".
 Exit codes: 0 success, 1 failure, 2 usage error. Python 3 stdlib only.
@@ -12,15 +17,19 @@ Env UI_COMPARE_ROOT overrides the output root (default ~/ui-compare), used by th
 import argparse
 import datetime
 import html
+import glob
 import json
 import os
+import re
 import shutil
+import struct
 import socket
 import stat
 import subprocess
 import sys
 import tempfile
 import urllib.parse
+import zlib
 
 CONFIG_NAME = ".ui-compare.json"
 MARKER = ".ui-compare-run"
@@ -106,6 +115,145 @@ def read_config(checkout):
     if not isinstance(cfg, dict) or "shots" not in cfg:
         raise Fail(CONFIG_NAME + " has no 'shots'")
     return cfg
+
+
+LAUNCHES_BROWSER = re.compile(r"playwright|puppeteer|chromium|firefox|webkit|\.launch\(", re.I)
+HEADED = re.compile(r"headless\s*[:=]\s*(false|False)\b|--headed\b")
+
+
+def spec_texts(cfg, cwd):
+    """The shots spec as text: copy_into_base files, files the shots command names, playwright configs."""
+    paths = [os.path.join(cwd, name) for name in cfg.get("copy_into_base", [])]
+    paths += [os.path.join(cwd, arg) for arg in cfg["shots"][1:] if not arg.startswith("-")]
+    paths += glob.glob(os.path.join(cwd, "playwright.config.*"))
+    texts = {}
+    for path in paths:
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8", errors="replace") as handle:
+                texts[os.path.relpath(path, cwd)] = handle.read()
+    return texts
+
+
+def check_browsers(cfg, cwd):
+    texts = spec_texts(cfg, cwd)
+    args = " ".join(cfg["shots"])
+    if HEADED.search(args):
+        raise Fail("the shots command runs a headed browser: every test browser runs headless")
+    for name, text in texts.items():
+        if HEADED.search(text):
+            raise Fail(name + " turns headless off: every test browser runs headless")
+    if any(LAUNCHES_BROWSER.search(text) for text in texts.values()) and not any(
+        "--mute-audio" in text for text in texts.values()
+    ):
+        raise Fail(
+            "the shots spec launches a browser without --mute-audio ("
+            + ", ".join(sorted(texts))
+            + "): add it to the launch args, the user hears test browsers' sound"
+        )
+
+
+def read_png(path):
+    """Rows of RGBA bytes of an 8-bit RGB or RGBA, non-interlaced PNG (what browsers write)."""
+    with open(path, "rb") as handle:
+        data = handle.read()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError("not a PNG")
+    pos, idat, head = 8, [], None
+    while pos + 8 <= len(data):
+        length, kind = struct.unpack(">I4s", data[pos : pos + 8])
+        body = data[pos + 8 : pos + 8 + length]
+        if kind == b"IHDR":
+            head = struct.unpack(">IIBBBBB", body)
+        elif kind == b"IDAT":
+            idat.append(body)
+        elif kind == b"IEND":
+            break
+        pos += 12 + length
+    if head is None:
+        raise ValueError("no IHDR")
+    width, height, depth, color, _, _, interlace = head
+    if depth != 8 or color not in (2, 6) or interlace:
+        raise ValueError("only 8-bit RGB or RGBA, non-interlaced, is joined")
+    bpp = 4 if color == 6 else 3
+    raw = zlib.decompress(b"".join(idat))
+    stride = width * bpp
+    rows, prev = [], bytearray(stride)
+    for y in range(height):
+        start = y * (stride + 1)
+        kind = raw[start]
+        line = bytearray(raw[start + 1 : start + 1 + stride])
+        if kind == 1:
+            for i in range(bpp, stride):
+                line[i] = (line[i] + line[i - bpp]) & 255
+        elif kind == 2:
+            line = bytearray((a + b) & 255 for a, b in zip(line, prev))
+        elif kind == 3:
+            for i in range(stride):
+                left = line[i - bpp] if i >= bpp else 0
+                line[i] = (line[i] + ((left + prev[i]) >> 1)) & 255
+        elif kind == 4:
+            for i in range(stride):
+                a = line[i - bpp] if i >= bpp else 0
+                b = prev[i]
+                c = prev[i - bpp] if i >= bpp else 0
+                p = a + b - c
+                pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+                pred = a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+                line[i] = (line[i] + pred) & 255
+        elif kind != 0:
+            raise ValueError("bad filter type")
+        prev = line
+        if bpp == 3:
+            rgba = bytearray(width * 4)
+            rgba[0::4], rgba[1::4], rgba[2::4] = line[0::3], line[1::3], line[2::3]
+            rgba[3::4] = b"\xff" * width
+            line = rgba
+        rows.append(bytes(line))
+    return width, height, rows
+
+
+def write_png(path, width, rows):
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    raw = b"".join(b"\0" + row for row in rows)
+    head = struct.pack(">IIBBBBB", width, len(rows), 8, 6, 0, 0, 0)
+    with open(path, "wb") as handle:
+        handle.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b""))
+
+
+PAIR_GAP = 24
+
+
+def join_pair(before, after, out):
+    """One image: before on the left, after on the right, on white, tops aligned."""
+    wb, hb, rb = read_png(before)
+    wa, ha, ra = read_png(after)
+    white = b"\xff" * 4
+    gap = white * PAIR_GAP
+    rows = []
+    for y in range(max(hb, ha)):
+        left = rb[y] if y < hb else white * wb
+        right = ra[y] if y < ha else white * wa
+        rows.append(left + gap + right)
+    write_png(out, wb + PAIR_GAP + wa, rows)
+
+
+def join_pairs(run_dir):
+    """pairs/<name>-before-after.png for every name shot on both sides; {name: path or reason}."""
+    before = set(shots_in(os.path.join(run_dir, "before")))
+    joined = {}
+    for name in shots_in(os.path.join(run_dir, "after")):
+        if name not in before:
+            continue
+        os.makedirs(os.path.join(run_dir, "pairs"), exist_ok=True)
+        out = os.path.join(run_dir, "pairs", name[:-4] + "-before-after.png")
+        try:
+            join_pair(os.path.join(run_dir, "before", name), os.path.join(run_dir, "after", name), out)
+            joined[name] = out
+        except (ValueError, zlib.error, struct.error) as err:
+            joined[name] = "not joined: " + str(err)
+    return joined
 
 
 def make_env(cfg, out_dir):
@@ -194,13 +342,24 @@ def shots_in(folder):
     return names
 
 
-def build_html(repo_name, base_label, head_label, run_dir):
+def build_html(repo_name, base_label, head_label, run_dir, joined=None):
+    joined = joined or {}
     before = shots_in(os.path.join(run_dir, "before"))
     after = shots_in(os.path.join(run_dir, "after"))
     names = sorted(set(before) | set(after))
     rows = []
     for name in names:
         quoted = urllib.parse.quote(name)
+        pair = joined.get(name, "")
+        if pair and not pair.startswith("not joined"):
+            rows.append(
+                '<section class="row"><h2>'
+                + html.escape(name)
+                + ' <span class="tag">before left, after right</span></h2><img src="pairs/'
+                + urllib.parse.quote(os.path.basename(pair))
+                + '" alt="before left, after right"></section>'
+            )
+            continue
         if name in before and name in after:
             status = "same name"
         elif name in after:
@@ -311,6 +470,7 @@ def run(args):
         add_checkout(top, args.head, head_dir, created)
         cfg = read_config(head_dir)
         sub = cfg.get("cwd", ".")
+        check_browsers(cfg, os.path.join(head_dir, sub))
         sides = (("after", head_dir),)
         if not args.after_only:
             sides = (("before", base_dir), ("after", head_dir))
@@ -329,10 +489,11 @@ def run(args):
             handle.write("ui-compare run\n")
         if args.after_only:
             ok = True
-            return os.path.join(run_dir, "after")
-        path = build_html(repo_name, base_sha, head_label, run_dir)
+            return os.path.join(run_dir, "after"), {}
+        joined = join_pairs(run_dir)
+        path = build_html(repo_name, base_sha, head_label, run_dir, joined)
         ok = True
-        return path
+        return path, joined
     finally:
         remove_checkouts(top, created)
         rmtree(tmp)
@@ -360,10 +521,15 @@ def main():
             top = git(args.repo, "rev-parse", "--show-toplevel").strip()
             prune(os.path.join(out_root(), repo_name_of(top)), True)
             return 0
-        path = run(args)
+        path, joined = run(args)
     except Fail as err:
         print("UI_COMPARE FAILED " + str(err).replace("\n", " "))
         return 1
+    for name in sorted(joined):
+        if joined[name].startswith("not joined"):
+            print("ui-compare: " + name + " " + joined[name])
+        else:
+            print("UI_PAIR " + joined[name])
     if args.after_only:
         for name in shots_in(path):
             print("UI_SHOT " + os.path.join(path, name))

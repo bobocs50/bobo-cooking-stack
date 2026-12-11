@@ -43,7 +43,9 @@ For every UI change, small ones too: it costs the user nothing. Follow it litera
    focus order, real devices, real data). Never call those checked.
 
 A visual check is claimed only for PNGs you opened in this session, in the round you
-report. If you could not look (the data rule forbids it, the shots failed, no image
+report. The user, 2026-12-11: "you alwys prrove with scerenshots never with locahost" and
+"we have this harness": a UI result is proven by screenshots you opened, named in the report,
+never by a localhost or preview link for the user to open. If you could not look (the data rule forbids it, the shots failed, no image
 tool), say so and do not claim the loop ran; "the page is open for you" is then the
 honest report.
 
@@ -57,7 +59,10 @@ honest report.
 
    In Git Bash use `"$USERPROFILE/.claude/skills/ui-compare/ui_compare.py"`.
 3. The last stdout line is `UI_COMPARE <path>` (the compare.html) or
-   `UI_COMPARE FAILED <reason>`. Exit 0 ok, 1 failure, 2 usage error.
+   `UI_COMPARE FAILED <reason>`. Exit 0 ok, 1 failure, 2 usage error. Before it, one
+   `UI_PAIR <path>` line per view shot on both sides: one PNG, before left, after right.
+   The user, 2026-12-11: "always befoer after screenshots instrad of giving serferal". The
+   report names one pair per view, each opened by you, not the loose before and after shots.
 4. Tell the user the full path of compare.html. `--open` has already opened it in the
    default browser; if the run was started without it, run `start "" "<path>"`.
 5. Report what the page shows only if you opened the PNGs in this session (see data
@@ -72,8 +77,13 @@ On `FAILED`, quote the reason verbatim and stop; do not retry blindly.
   tracked and untracked-not-ignored files), runs the repo's `setup` and `shots`
   commands in each, removes the worktrees afterwards, also on failure.
 - Output: `C:\Users\<user>\ui-compare\<repo>\<YYYY-MM-DD-HHMM>-<shortsha>\` with
-  `before\`, `after\`, `compare.html` (inline CSS, relative images, no CDN) and the
-  marker `.ui-compare-run`. A name on one side only shows as "new" or "gone".
+  `before\`, `after\`, `pairs\<view>-before-after.png` (joined, stdlib only; a PNG it cannot
+  read stays as two images with a "not joined" line), `compare.html` (one joined image per
+  view, inline CSS, relative images, no CDN) and the marker `.ui-compare-run`. A name on one
+  side only shows as "new" or "gone".
+- Before any setup it reads the shots spec as text (the `copy_into_base` files, files the
+  `shots` command names, `playwright.config.*`) and stops when it launches a browser without
+  `--mute-audio` or turns headless off: the user heard music from test browsers on 2026-12-11.
 - Retention at every run: the newest 10 run folders per repo stay. A folder without the
   marker, or holding a file named `keep`, is never deleted. The first prune on a machine
   runs dry and writes `.pruned-once`. `--prune-dry-run` only prints what would go.
@@ -97,7 +107,9 @@ No `.ui-compare.json` makes the script stop with a message. To add one:
    no such data exists, say so and stop; do not point the app at real data.
 2. Find how the repo starts its UI and runs browser tests (usually Playwright).
 3. Write a spec that opens each screen and saves PNGs to the folder in env
-   `UI_COMPARE_OUT`, serving on env `UI_PORT` (a free port the script picks).
+   `UI_COMPARE_OUT`, serving on env `UI_PORT` (a free port the script picks). Every
+   browser it launches runs headless with `--mute-audio` in its launch args; the script
+   refuses a spec without it.
 4. Commit `.ui-compare.json` at the repo root:
 
        {"cwd": "frontend",

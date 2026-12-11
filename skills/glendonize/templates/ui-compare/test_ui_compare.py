@@ -7,9 +7,11 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
+import zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCRIPT = os.path.join(HERE, "ui_compare.py")
@@ -53,6 +55,122 @@ def commit(repo, names, msg):
     sh("git", "add", "names.txt", cwd=repo)
     sh("git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", msg, cwd=repo)
     return sh("git", "rev-parse", "HEAD", cwd=repo).stdout.strip()
+
+
+def paeth(a, b, c):
+    p = a + b - c
+    pa, pb, pc = abs(p - a), abs(p - b), abs(p - c)
+    return a if pa <= pb and pa <= pc else (b if pb <= pc else c)
+
+
+def make_png(path, width, height, color, pixel):
+    """A real PNG whose row y uses filter y % 5, so every filter the joiner undoes is exercised."""
+    bpp = 4 if color == 6 else 3
+    rows = [bytes(v for x in range(width) for v in pixel(x, y)[:bpp]) for y in range(height)]
+    raw, prev = b"", bytes(width * bpp)
+    for y, row in enumerate(rows):
+        kind = y % 5
+        out = bytearray()
+        for i, v in enumerate(row):
+            a = row[i - bpp] if i >= bpp else 0
+            b = prev[i]
+            c = prev[i - bpp] if i >= bpp else 0
+            pred = [0, a, b, (a + b) >> 1, paeth(a, b, c)][kind]
+            out.append((v - pred) & 255)
+        raw += bytes([kind]) + bytes(out)
+        prev = row
+
+    def chunk(kind, body):
+        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+
+    head = struct.pack(">IIBBBBB", width, height, 8, color, 0, 0, 0)
+    with open(path, "wb") as handle:
+        handle.write(PNG[:8] + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+def before_px(x, y):
+    return ((x * 7 + y) % 256, (y * 13) % 256, (x * y) % 256, 255)
+
+
+def after_px(x, y):
+    return ((x * 3) % 256, (x + y * 5) % 256, 200, (x * 11 + y) % 256)
+
+
+COPY = """import os, shutil, sys
+out = os.environ["UI_COMPARE_OUT"]
+for n in open("names.txt").read().split():
+    shutil.copy(os.path.join("shots", n), os.path.join(out, n))
+"""
+
+
+def check_pairs_and_browsers(tmp, env):
+    """One joined image per view, before left and after right; and a spec that launches a browser
+    must mute it and keep it headless (the user's rules of 2026-12-11)."""
+    repo = os.path.join(tmp, "pairs")
+    os.makedirs(os.path.join(repo, "shots"))
+    sh("git", "init", "-q", cwd=repo)
+    with open(os.path.join(repo, "copy_shots.py"), "w") as handle:
+        handle.write(COPY)
+    cfg = {"shots": [sys.executable, "copy_shots.py"], "data": "invented"}
+    with open(os.path.join(repo, ".ui-compare.json"), "w") as handle:
+        json.dump(cfg, handle)
+    make_png(os.path.join(repo, "shots", "home.png"), 9, 7, 2, before_px)
+    sh("git", "add", "-A", cwd=repo)
+    base = commit(repo, ["home.png"], "base")
+    make_png(os.path.join(repo, "shots", "home.png"), 6, 11, 6, after_px)
+    sh("git", "add", "-A", cwd=repo)
+    head = commit(repo, ["home.png"], "head")
+
+    res = sh(sys.executable, SCRIPT, "--repo", repo, "--base", base, "--head", head, env=env)
+    lines = res.stdout.strip().splitlines()
+    pairs = [line[len("UI_PAIR ") :] for line in lines if line.startswith("UI_PAIR ")]
+    expect(res.returncode == 0 and len(pairs) == 1, "one UI_PAIR line for the one view shot on both sides")
+    pair = pairs[0]
+    expect(
+        os.path.basename(pair) == "home-before-after.png" and os.path.basename(os.path.dirname(pair)) == "pairs",
+        "the pair is pairs/<view>-before-after.png",
+    )
+    sys.path.insert(0, HERE)
+    import ui_compare
+
+    width, height, rows = ui_compare.read_png(pair)
+    gap = ui_compare.PAIR_GAP
+    expect((width, height) == (9 + gap + 6, 11), "pair is both widths plus the gap wide, the taller one high")
+    px = lambda x, y: tuple(rows[y][x * 4 : x * 4 + 4])
+    expect(
+        all(px(x, y) == before_px(x, y) for x in range(9) for y in range(7)),
+        "left half is the before, pixel for pixel, through all five row filters (RGB)",
+    )
+    expect(
+        all(px(9 + gap + x, y) == after_px(x, y) for x in range(6) for y in range(11)),
+        "right half is the after, pixel for pixel (RGBA)",
+    )
+    expect(px(3, 9) == (255, 255, 255, 255) and px(9, 0) == (255, 255, 255, 255), "padding and gap are white")
+    doc = open(lines[-1][len("UI_COMPARE ") :], encoding="utf-8").read()
+    expect('src="pairs/home-before-after.png"' in doc and 'src="before/home.png"' not in doc, "the page shows the one joined image")
+
+    def shots_with(spec, args=()):
+        with open(os.path.join(repo, "spec.ts"), "w") as handle:
+            handle.write(spec)
+        cfg["shots"] = [sys.executable, "copy_shots.py", *args]
+        cfg["copy_into_base"] = ["spec.ts"]
+        with open(os.path.join(repo, ".ui-compare.json"), "w") as handle:
+            json.dump(cfg, handle)
+        sh("git", "add", "-A", cwd=repo)
+        rev = commit(repo, ["home.png"], "spec")
+        return sh(sys.executable, SCRIPT, "--repo", repo, "--after-only", "--head", rev, env=env)
+
+    res = shots_with("const b = await chromium.launch({ args: [] });\n")
+    expect(
+        res.returncode == 1 and "UI_COMPARE FAILED" in res.stdout and "--mute-audio" in res.stdout,
+        "a spec that launches a browser without --mute-audio stops the run",
+    )
+    res = shots_with('const b = await chromium.launch({ headless: false, args: ["--mute-audio"] });\n')
+    expect(res.returncode == 1 and "headless" in res.stdout, "a spec that turns headless off stops the run")
+    res = shots_with('const b = await chromium.launch({ args: ["--mute-audio"] });\n', ("--headed",))
+    expect(res.returncode == 1 and "headed" in res.stdout, "a shots command with --headed stops the run")
+    res = shots_with('const b = await chromium.launch({ args: ["--mute-audio"] });\n')
+    expect(res.returncode == 0, "a headless spec with --mute-audio runs")
 
 
 def main():
@@ -198,6 +316,8 @@ def main():
             res.returncode == 1 and "UI_COMPARE FAILED" in res.stdout and "Traceback" not in res.stderr,
             "invalid config JSON fails cleanly with exit 1, no traceback",
         )
+
+        check_pairs_and_browsers(tmp, env)
 
         repo_out = os.path.join(root, "demo")
         for name in os.listdir(repo_out):

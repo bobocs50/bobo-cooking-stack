@@ -1117,7 +1117,7 @@ other people or cloud sessions must get them too.
 | Protected folders denied to the file tools, repo-bounded (L.26) (Full only) | `hooks/guard_private_paths.py`, `tests/drill_guard_private_paths.py` | repo | private content must stay out of the session (reports, customer data, caches) |
 | Worktree setup: link gitignored caches, copy `.env` (L.27) | `hooks/worktree_setup.py`, `tests/drill_worktree_setup.py` | repo | agents run in worktrees and a run needs gitignored caches or `.env` |
 | Per-commit test rule over a pushed range (L.28) | `tests/commit_range.py`, `tests/drill_commit_range.py` | repo | CI and the boundary checks share it; the spine-needs-a-test rule |
-| Before/after screenshots of a UI change, and the agent checking its own screenshots before it reports (L.8) | `ui-compare/{SKILL.md,ui_compare.py,test_ui_compare.py}` copied to `~/.claude/skills/ui-compare` when missing; a `.ui-compare.json` and a screenshot spec on invented data in the repo | user + repo | the repo has a UI |
+| Before/after screenshots of a UI change, one joined image per view, the agent checking its own screenshots before it reports, and test browsers headless and muted (L.8) | `ui-compare/{SKILL.md,ui_compare.py,test_ui_compare.py}` copied to `~/.claude/skills/ui-compare` when missing; a `.ui-compare.json` and a screenshot spec on invented data in the repo | user + repo | the repo has a UI |
 | Status line with the session's name, so several terminals in one folder can be told apart (L.18) | `statusline/{statusline.py,test_statusline.py}`; `statusline.py` copied to `~/.claude/statusline.py` and `statusLine` set in `~/.claude/settings.json`, only after a yes and only when both are missing | user | Claude Code, and the user's settings have no `statusLine` |
 | Push pipeline: reviewer, verifier, fixer, document pass, trunk report (L.8) (Full only) | `hooks/ship.py`, `hooks/ship_briefs/{review,verify,fix,document}.md`, `tests/drill_ship.py`, `THIRD_PARTY_NOTICES.md` | repo | code pushed by agents |
 | Revert-and-rerun check (L.13) (Full only) | `hooks/mutation_check.py`, `tests/drill_mutation_check.py` | repo | the pipeline is carried and its tests run in a second worktree |
@@ -1233,6 +1233,23 @@ and fixes and shoots again until all are met or 5 rounds pass. The report names 
 verdicts, the rounds and what a still image cannot show. A visual check is claimed only for PNGs
 the agent opened in that session; the data rule above is unchanged, so the loop runs on the
 invented fixture.
+
+Four rules from the user, 2026-12-11, each put as high in the trust pyramid (L.20) as a check can
+hold it:
+
+1. "you alwys prrove with scerenshots never with locahost": a UI result is proven by screenshots
+   the agent opened and names in its report, never by a localhost or preview link. Prose in
+   ui-compare's SKILL.md, since no check can read a report.
+2. "always befoer after screenshots instrad of giving serferal": one image per view, before left
+   and after right, same page, width and theme. Codebase: `ui_compare.py` joins every pair into
+   `pairs/<view>-before-after.png`, prints a `UI_PAIR` line for each and shows only the joined
+   image on its page; `test_ui_compare.py` holds it pixel for pixel.
+3. "we have this harness": the agent runs ui-compare and looks at its own screenshots before it
+   reports (the loop above). Prose in ui-compare's SKILL.md.
+4. The music the user heard from test browsers: every test browser runs headless with
+   `--mute-audio`. Static check: `ui_compare.py` reads the shots spec as text and stops before
+   setup when it launches a browser without `--mute-audio` or turns headless off;
+   `test_ui_compare.py` holds that too.
 
 **Trunk report: removed 2026-10-21.** The annotated-diff report after the push, and a verifier on
 every fixer edit of a test in the test and CI steps, were both chosen and then dropped the same
