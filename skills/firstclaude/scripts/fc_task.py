@@ -14,14 +14,17 @@ refuses and changes nothing.
       wait on nothing.
   python fc_task.py state   --repo <root> --slug <slug> --to <state> [--note <text>]
                             [--kind ship] [--crewmate <name>] [--worktree <path>]
-                            [--branch <branch>] [--pr <url>] [--sheet <abs path> ... | --no-sheet]
+                            [--branch <branch>] [--pr <url>] [--sheet <abs path> ... --shows <text> | --no-sheet]
       a new State and its time, and the History line "<old> -> <new>" (plus
       "; <note>"). Only the moves the skill allows (below). At landed, dropped or
       taken back it says, under "pointers", which pointer files still name the
       task and the fc_pointer.py call that clears each; it clears nothing itself.
       --to reported for a ship needs --sheet (the before/after screenshot file,
-      absolute, existing; repeatable) or --no-sheet (nothing the user sees
-      changed), else exit 2. Each sheet is opened in the OS viewer (os.startfile,
+      absolute, existing; repeatable) with --shows (the visible change the sheet
+      shows), or --no-sheet (data, tests, docs or anything else the user does not
+      see), else exit 2. A sheet without --shows is refused before it opens: a
+      screenshot of an unchanged screen on the user's laptop reads as a broken
+      change (2026-12-14). Each sheet is opened in the OS viewer (os.startfile,
       open, xdg-open); the line then carries "sheets": [paths] and a "note" to
       describe each panel to the user before any push question.
   python fc_task.py set     --repo <root> --slug <slug> [--crewmate ...] [--worktree ...]
@@ -490,12 +493,18 @@ def change_cells(cells, crewmate, worktree, branch, pr):
 SHEET_NOTE = "Describe each panel to the user before any push question."
 
 
-def check_sheets(sheets, no_sheet, task_kind):
-    """The sheet paths a move to reported carries; a ship must give --sheet or --no-sheet."""
+def check_sheets(sheets, no_sheet, task_kind, shows=None):
+    """The sheet paths a move to reported carries; a ship must give --sheet with --shows, or --no-sheet.
+    A sheet opens on the user's screen, so it is only for a change the user sees and only showing that change."""
     if sheets and no_sheet:
         raise TaskError(EXIT_BAD_INPUT, "give --sheet or --no-sheet, not both")
+    if shows is not None and not sheets:
+        raise TaskError(EXIT_BAD_INPUT, "--shows goes with --sheet")
     if not sheets and not no_sheet and task_kind == "ship":
-        raise TaskError(EXIT_BAD_INPUT, "a ship reports with --sheet <abs path of its before/after screenshots> (a UI report names its sheet) or --no-sheet when nothing the user sees changed")
+        raise TaskError(EXIT_BAD_INPUT, "a ship reports with --sheet <abs path of its before/after screenshots> --shows <the visible change> or --no-sheet when nothing the user sees changed")
+    cell("--shows", shows)
+    if sheets and not (shows or "").strip():
+        raise TaskError(EXIT_BAD_INPUT, "a sheet opens on the user's screen only for a visible change: add --shows <the change it shows on screen>, or report with --no-sheet when the change is data, tests, docs or anything else the user does not see")
     for path in sheets:
         if not os.path.isabs(path) or not os.path.isfile(path):
             raise TaskError(EXIT_BAD_INPUT, "--sheet must be the absolute path of an existing file, got %r" % path)
@@ -516,7 +525,7 @@ def open_sheet(path, opener):
     return None
 
 
-def state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp, sheets=(), no_sheet=False, opener=None):
+def state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp, sheets=(), no_sheet=False, opener=None, shows=None):
     check_slug(slug)
     if to not in STATES:
         raise TaskError(EXIT_BAD_INPUT, "state must be one of %s, got %r" % (", ".join(STATES), to))
@@ -539,7 +548,9 @@ def state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp, she
             raise TaskError(EXIT_REFUSED, "reported -> sent is the promotion of a scout: give --kind ship, --worktree and --branch (landing.md step 9.4)")
     if kind is not None and kind != task_kind and not (old == "reported" and to == "sent"):
         raise TaskError(EXIT_REFUSED, "the kind changes only when a scout is promoted")
-    paths = check_sheets(sheets, no_sheet, task_kind) if to == "reported" else []
+    if shows is not None and to != "reported":
+        raise TaskError(EXIT_BAD_INPUT, "--shows goes with --to reported --sheet")
+    paths = check_sheets(sheets, no_sheet, task_kind, shows) if to == "reported" else []
     changed = change_cells(cells, crewmate, worktree, branch, pr)
     if kind is not None and kind != task_kind:
         cells[1] = kind
@@ -552,6 +563,8 @@ def state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp, she
         line += "; promoted to ship"
     if note:
         line += "; " + (cell("--note", note) or "")
+    if paths:
+        line += "; sheet shows " + (cell("--shows", shows) or "")
     crew.add_history(slug, line)
     crew.save()
     record = {"command": "state", "file": crew.path, "task": task_record(cells), "from": old, "history": line, "changed": changed}
@@ -564,6 +577,7 @@ def state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp, she
             if problem is not None:
                 failed[path] = problem
         record["sheets"] = paths
+        record["shows"] = (shows or "").strip()
         record["note"] = SHEET_NOTE
         if failed:
             record["open_failed"] = failed
@@ -692,7 +706,8 @@ def main(argv=None):
     cells(part)
     part.add_argument("--pr", help="the pull request URL")
     part.add_argument("--sheet", action="append", default=[], help="to reported: the absolute path of a before/after sheet; repeatable")
-    part.add_argument("--no-sheet", action="store_true", help="to reported: nothing the user sees changed")
+    part.add_argument("--shows", help="with --sheet: the visible change the sheet shows; a sheet without it is refused")
+    part.add_argument("--no-sheet", action="store_true", help="to reported: nothing the user sees changed (data, tests, docs)")
     part.add_argument("--opener", help=argparse.SUPPRESS)
 
     part = sub.add_parser("set", help="other cells of a task, the state unchanged")
@@ -739,7 +754,7 @@ def main(argv=None):
         if args.command == "add":
             emit(add(repo, args.slug, args.kind, args.crewmate, args.worktree, args.branch, args.from_backlog, stamp, args.note))
         elif args.command == "state":
-            emit(state(repo, args.slug, args.to, args.note, args.kind, args.crewmate, args.worktree, args.branch, args.pr, stamp, args.sheet, args.no_sheet, parse_opener(args.opener)))
+            emit(state(repo, args.slug, args.to, args.note, args.kind, args.crewmate, args.worktree, args.branch, args.pr, stamp, args.sheet, args.no_sheet, parse_opener(args.opener), args.shows))
         elif args.command == "set":
             emit(set_cells(repo, args.slug, args.crewmate, args.worktree, args.branch, args.pr, args.note, stamp))
         elif args.command == "history":

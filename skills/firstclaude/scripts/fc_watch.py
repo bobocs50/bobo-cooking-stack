@@ -592,6 +592,10 @@ def sign_ages(life, now):
 # Every start of an absolute path, overlapping, so a route such as /neetcode earlier on
 # the line cannot swallow the real path; a candidate that is no file is dropped.
 SHEET_PATH = re.compile(r"(?<![\w:/\\.])(?=((?:[A-Za-z]:[\\/]|/)[^\n\"'`<>|*?]*?\.(?:png|jpe?g|webp|gif)(?!\w)))", re.IGNORECASE)
+# A report line that says the change shows nothing new on screen: no sheet is listed then,
+# whatever images the brief or report name (2026-12-14: two shots of an unchanged
+# screen opened on the user's laptop read as a broken restyle).
+NO_SHEET = re.compile(r"\s*(?:[-*]\s*)?SHEET:\s*none\b", re.IGNORECASE)
 # The heading fc_brief.py append writes: "## <words> (YYYY-MM-DD HH:MM)".
 SECTION_TIME = re.compile(r"#+ .*\((\d{4}-\d{2}-\d{2} \d{2}:\d{2})\)\s*")
 
@@ -600,7 +604,8 @@ def task_sheets(fc_dir, slug, since):
     """The images the task's brief or report names by absolute path and that were
     written after the row's Since and after the minute of the dated section that names
     them, so an owner's screenshot quoted in a later section is input, not a sheet:
-    [[path, mtime]], sorted. The sheet a UI task makes is one of them."""
+    [[path, mtime]], sorted. The sheet a UI task makes is one of them. A report with a
+    line "SHEET: none" lists none: its change is nothing the user sees."""
     found = {}
     for folder in ("briefs", "reports"):
         try:
@@ -608,6 +613,8 @@ def task_sheets(fc_dir, slug, since):
                 text = fh.read()
         except OSError:
             continue
+        if folder == "reports" and any(NO_SHEET.match(line) for line in text.split("\n")):
+            return []
         floor = since or 0
         for line in text.split("\n"):
             heading = fc_text.whole(SECTION_TIME, line.strip())

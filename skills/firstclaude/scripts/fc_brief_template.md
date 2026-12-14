@@ -44,5 +44,5 @@ Read back to the user: {read_back}
 
 ## Report (send with SendMessage to the first mate)
 ?scout Your report file, `{report_file}`, is your deliverable: write the findings there first; the message names that file and sums it up.
-?ship A change the user will see (a page, a screen, a layout) names its before/after sheet on a line of its own, `SHEET: <absolute path to the image>`, so the first mate opens it before any push question.
+?ship A change the user will see (a page, a screen, a layout) names its before/after sheet on a line of its own, `SHEET: <absolute path to the image>`, so the first mate opens it before any push question; the sheet shows that change, never the unchanged screen. Any other change (data, tests, docs, a script) writes `SHEET: none (no visible change)` on a line of its own and lists no screenshot as a sheet: a sheet opens on the user's screen.
 1. Outcome 2. Files changed 3. Checks run, with their output 4. Skipped 5. Untouched

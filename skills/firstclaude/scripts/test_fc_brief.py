@@ -151,7 +151,9 @@ def main():
         check("cleanup rule: a missing worktree after landing is expected",
               "After your report the first mate may remove your worktree when it lands the task; a missing worktree after landing is expected, your commits are on the branch." in text, text)
         check("SHEET rule: a change the user will see names its sheet on a SHEET: line, in the Report block",
-              "A change the user will see (a page, a screen, a layout) names its before/after sheet on a line of its own, `SHEET: <absolute path to the image>`, so the first mate opens it before any push question." in text.split("## Report", 1)[-1], text.split("## Report", 1)[-1])
+              "A change the user will see (a page, a screen, a layout) names its before/after sheet on a line of its own, `SHEET: <absolute path to the image>`, so the first mate opens it before any push question; the sheet shows that change, never the unchanged screen. Any other change (data, tests, docs, a script) writes `SHEET: none (no visible change)` on a line of its own and lists no screenshot as a sheet: a sheet opens on the user's screen." in text.split("## Report", 1)[-1], text.split("## Report", 1)[-1])
+        check("SHEET rule: a change the user does not see writes SHEET: none and lists no sheet (2026-12-14)",
+              "writes `SHEET: none (no visible change)` on a line of its own and lists no screenshot as a sheet" in text.split("## Report", 1)[-1], text.split("## Report", 1)[-1])
 
         # --- scout
         code, data = run("new", "--read-back", READ_BACK, "--repo", repo, "--slug", "tz", "--kind", "scout", "--report-to", "mate",

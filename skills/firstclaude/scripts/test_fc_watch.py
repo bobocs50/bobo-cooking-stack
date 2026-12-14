@@ -402,6 +402,36 @@ def case_sheet_quoted():
     check("the sheet after a route is found, the owner's screenshot from the later section is not", code == 10 and paths == [os.path.normcase(sheet)], (code, data))
 
 
+def case_sheet_none():
+    print("\n[report] a report that says SHEET: none lists no sheet, though it names a fresh screenshot (2026-12-14)")
+    repo = make_repo([("echo", "ship", "working", True)])
+    shots = os.path.join(os.path.dirname(repo), "my shots")
+    os.makedirs(shots)
+    shot = os.path.join(shots, "echo-unchanged-screen.png")
+    with open(shot, "wb") as fh:
+        fh.write(b"png")
+    now = time.time()
+    os.utime(shot, (now - 60, now - 60))
+    os.makedirs(fc(repo, "briefs"))
+    with open(fc(repo, "briefs", "echo.md"), "w", encoding="utf-8") as fh:
+        fh.write("1. Add invented test data. A change the user will see names its sheet; else write `SHEET: none (no visible change)`.\n")
+    with open(fc(repo, "reports", "echo.md"), "w", encoding="utf-8") as fh:
+        fh.write("1 Outcome: invented test data added.\nSHEET: none (no visible change)\nA look at the old screen, for the record: %s\n" % shot)
+    report_time = now - 60
+    os.utime(fc(repo, "reports", "echo.md"), (report_time, report_time))
+    new = commit_in(repo, "echo", "data")
+    code, data, _ = run(repo, "--max-minutes", "0.5", clock=now)
+    ev = data.get("evidence", {}).get("echo", {})
+    check("the report fires with its commit and lists no sheet", code == 10 and ev.get("new_commit") == new and not ev.get("sheets"), (code, data))
+    with open(fc(repo, "reports", "echo.md"), "w", encoding="utf-8") as fh:
+        fh.write("1 Outcome: the header restyled.\nSHEET: %s\n" % shot)
+    os.utime(fc(repo, "reports", "echo.md"), (now - 40, now - 40))
+    os.utime(shot, (now - 30, now - 30))
+    code, data, _ = run(repo, "--max-minutes", "0.5", clock=now)
+    ev = data.get("evidence", {}).get("echo", {})
+    check("the same report naming the shot as its SHEET lists it", code == 10 and [s.get("path") for s in ev.get("sheets") or []] == [shot], (code, data))
+
+
 def case_stalled():
     print("")
     print("[stalled] working task, nothing changes; quiet time survives restarts (fake clock)")
@@ -1543,6 +1573,7 @@ def main():
         case_report_file()
         case_sheet()
         case_sheet_quoted()
+        case_sheet_none()
         case_stalled()
         case_wait()
         case_wait_cap()
