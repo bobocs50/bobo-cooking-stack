@@ -33,6 +33,36 @@ def write(path, text):
         fh.write(text)
 
 
+def spaced_names():
+    """A crewmate named as ListAgents shows it gets its row; | and a line break do not."""
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=os.path.join(tmp, "config"))
+        crew = os.path.join(tmp, "config", "firstclaude", "crew.md")
+
+        def run(*args):
+            proc = subprocess.run([sys.executable, CREW] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp)
+            out = proc.stdout.decode("utf-8", "replace").strip()
+            try:
+                data = json.loads(out)
+            except ValueError:
+                data = {}
+            return proc.returncode, data, out
+
+        def text():
+            return open(crew, encoding="utf-8").read() if os.path.isfile(crew) else ""
+
+        code, data, out = run("add", "--name", "  dev terminal 2 ", "--ref", "cd34")
+        check("add --name 'dev terminal 2': exit 0, one row named without the outer spaces", code == 0 and data.get("row", {}).get("crewmate") == "dev terminal 2" and "| dev terminal 2 |" in text(), out)
+        code, data, out = run("add", "--name", "/crew two", "--opened", "launched")
+        check("add --name '/crew two': exit 0", code == 0 and "| /crew two |" in text(), out)
+        for bad, label in (("a|b", "a |"), ("dev\nterminal", "a line break"), ("   ", "only spaces")):
+            before = text()
+            code, data, out = run("add", "--name", bad)
+            check("add --name with %s: exit 2, the file unchanged" % label, code == 2 and text() == before, out)
+        code, data, out = run("remove", "--name", "dev terminal 2")
+        check("remove --name 'dev terminal 2': exit 0, its row gone, the other kept", code == 0 and "dev terminal 2" not in text() and "| /crew two |" in text(), out)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         config = os.path.join(tmp, "config")
@@ -75,7 +105,7 @@ def main():
         row = [r for r in data.get("crew", []) if r["crewmate"] == "one"]
         check("add for a name already listed updates only the cells given", code == 0 and data.get("added") is False and data.get("updated") is True and len(row) == 1 and row[0] == {"crewmate": "one", "ref": "bb22", "session id": "s-one", "opened": "user", "chosen": chosen, "tasks done": "3"}, out)
         check("and adds no second row", text().count("| one |") == 1, text())
-        for args, label in ((("--name", "../x"), "a path-like name"), (("--name", "x", "--ref", "a|b"), "a cell with | in it"), (("--name", "x", "--opened", "robot"), "an unknown --opened"), (("--name", "x", "--tasks-done", "-1"), "a negative count")):
+        for args, label in ((("--name", "a|x"), "a name with a |"), (("--name", "x", "--ref", "a|b"), "a cell with | in it"), (("--name", "x", "--opened", "robot"), "an unknown --opened"), (("--name", "x", "--tasks-done", "-1"), "a negative count")):
             before = text()
             code, data, out, _ = run(CREW, "add", *args)
             check("add with %s: exit 2, the file unchanged" % label, code == 2 and text() == before, out)
@@ -313,6 +343,7 @@ def main():
         code, data, out, _ = run(CREW, "set-cap", "2", "--repo", odd)
         check("a repo's crew.md takes no lock: set-cap --repo is exit 0 beside a lock file", code == 0 and "lock_note" not in data, out)
         os.remove(odd_lock)
+    spaced_names()
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 

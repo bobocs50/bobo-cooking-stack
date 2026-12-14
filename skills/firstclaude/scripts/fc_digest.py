@@ -55,7 +55,6 @@ import fc_text  # type: ignore[import-not-found]  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES = (None, "startup", "resume", "clear", "compact", "fork")
 FORK_LINE = "This session is a fork of another one: if that one is still open, only one of the two can be the first mate."
-FIRST_MATE = re.compile(r"^First mate:\s*([A-Za-z0-9._-]{1,80})(?:\s|$)", re.IGNORECASE)
 CLOSED = ("landed", "dropped")
 # ASCII digits only: Python's strptime, int and float also take Arabic-Indic and other
 # Unicode digits (fixes-review #9).
@@ -344,9 +343,8 @@ def digest(repo, me, lines, now, with_fills=True):
 def first_mate_of(lines):
     """The name on the "First mate:" line of the Crew part, or None."""
     for line in crew_part(lines):
-        match = FIRST_MATE.match(line.strip())
-        if match:
-            return match.group(1)
+        if line.strip().lower().startswith("first mate:"):
+            return fc_text.first_mate_name(line)
     return None
 
 
@@ -443,8 +441,7 @@ def message(event, now=None):
     crew += [r.get("crewmate") for r in table(lines, "tasks")]
     if me and me in crew:
         return None
-    pointer = os.path.join(config_dir(), "firstclaude", "crew", (me or "") + ".json")
-    if me and os.path.isfile(pointer):
+    if me and fc_text.is_name(me) and os.path.isfile(os.path.join(config_dir(), "firstclaude", "crew", fc_text.name_stem(me) + ".json")):
         return None
     return ("firstclaude: this repo has a crew whose first mate is %s. If you are taking over as its first mate, "
             "type /firstclaude ahoy; SKILL.md step 8 then re-announces you to the crew." % first_mate)

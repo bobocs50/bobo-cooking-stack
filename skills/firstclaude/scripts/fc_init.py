@@ -69,7 +69,6 @@ import fc_text  # type: ignore[import-not-found]  # noqa: E402
 EXIT_OK = 0
 EXIT_BAD_INPUT = 2
 EXIT_FAILED = 4
-SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 SAFE_REF = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 FIRST_MATE = re.compile(r"^First mate:", re.IGNORECASE)
 CONFIG_OPTIONS = ("mode", "yolo", "branch-prefix", "base", "merge-method", "launch-mode", "fresh-at", "fresh-hard", "wait-cap", "validate", "ship-command")
@@ -262,8 +261,11 @@ def init(repo, first_mate=None, first_mate_ref=None, crew=None, launch_up_to=Non
     common = common if os.path.isabs(common) else os.path.join(repo, common)
     if own and common and not fc_fill.same_path(own, common):
         raise InitError(EXIT_BAD_INPUT, "%s is a linked worktree; set up the main checkout, whose .firstclaude/ the crew reads" % repo)
-    if first_mate is not None and not fc_text.whole(SAFE_NAME, first_mate):
-        raise InitError(EXIT_BAD_INPUT, "not a session name: %r (letters, digits, . _ - only)" % first_mate)
+    if first_mate is not None:
+        try:
+            first_mate = fc_text.check_name(first_mate)
+        except fc_text.BadName as error:
+            raise InitError(EXIT_BAD_INPUT, str(error))
     if first_mate_ref is not None and not fc_text.whole(SAFE_REF, first_mate_ref.strip("[]")):
         raise InitError(EXIT_BAD_INPUT, "not a ref: %r" % first_mate_ref)
     ref = first_mate_ref.strip("[]") if first_mate_ref else None

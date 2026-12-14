@@ -227,7 +227,7 @@ def health_row(project, repo, fc_dir, row, now, stall_s):
     if not fc_text.whole(fc_watch.SAFE_SLUG, slug):
         out["note"] = "slug refused by fc_watch: letters, digits, dot, dash, underscore"
         return out
-    if not fc_text.whole(fc_fill.SAFE_NAME, row.get("crewmate", "").strip()):
+    if not fc_text.is_name(row.get("crewmate", "")):
         notes.append("crewmate name refused, so no fill record")
     life = fc_watch.signs_of_life(repo, fc_dir, row)
     ages = fc_watch.sign_ages(life, now)

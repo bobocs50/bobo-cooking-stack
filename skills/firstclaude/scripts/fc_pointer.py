@@ -64,9 +64,7 @@ EXIT_BAD_INPUT = 2
 EXIT_CANNOT_TELL = 5
 EXIT_HELD = 7
 
-SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-FIRST_MATE = re.compile(r"^First mate:\s*([A-Za-z0-9._-]{1,80})(?:\s|$)", re.IGNORECASE)
 
 
 class PointerError(Exception):
@@ -77,7 +75,7 @@ class PointerError(Exception):
 
 
 def pointer_path(name):
-    return os.path.join(fc_fill.config_dir(), "firstclaude", "crew", name + ".json")
+    return fc_fill.pointer_path(name)
 
 
 def read_pointer(name):
@@ -98,9 +96,8 @@ def read_pointer(name):
 def first_mate_of(repo):
     """The name on the "First mate:" line of <repo>/.firstclaude/crew.md, or None."""
     for line in fc_fill.read_lines(os.path.join(repo, ".firstclaude", "crew.md")) or []:
-        found = FIRST_MATE.match(line.strip())
-        if found:
-            return found.group(1)
+        if line.strip().lower().startswith("first mate:"):
+            return fc_text.first_mate_name(line)
     return None
 
 
@@ -120,22 +117,28 @@ def same_task(pointer, repo, slug):
     return pointer.get("slug") == slug and fc_fill.same_path(pointer.get("repo", ""), repo)
 
 
+def crew_name(name):
+    try:
+        return fc_text.check_name(name)
+    except fc_text.BadName as error:
+        raise PointerError(EXIT_BAD_INPUT, str(error).replace("session name", "crewmate name", 1))
+
+
 def check(name, repo, slug, force=False):
     """Raise PointerError when the crewmate must not get this task; return quietly otherwise.
 
     Nothing is written. fc_launch.py spawn calls it before it opens a terminal.
     """
-    if not fc_text.whole(SAFE_NAME, name or ""):
-        raise PointerError(EXIT_BAD_INPUT, "not a crewmate name: %r" % name)
+    name = crew_name(name)
     if not fc_text.whole(SLUG_RE, slug or ""):
         raise PointerError(EXIT_BAD_INPUT, "bad slug %r: letters, digits, . _ - only" % slug)
     if not repo or not os.path.isdir(repo):
         raise PointerError(EXIT_BAD_INPUT, "no such repo folder: %s" % repo)
     path = pointer_path(name)
     present, exists = read_pointer(name)
-    hint = '; clear it with `python fc_pointer.py clear --name %s` once you know it is over' % name
+    hint = '; clear it with `python fc_pointer.py clear --name %s` once you know it is over' % fc_text.name_arg(name)
     if exists and present is None and not force:
-        raise PointerError(EXIT_CANNOT_TELL, "the pointer of %s cannot be read: %s; look at it, then clear it with `python fc_pointer.py clear --name %s --force`, or pass --force here" % (name, path, name))
+        raise PointerError(EXIT_CANNOT_TELL, "the pointer of %s cannot be read: %s; look at it, then clear it with `python fc_pointer.py clear --name %s --force`, or pass --force here" % (name, path, fc_text.name_arg(name)))
     if present is not None and not same_task(present, repo, slug):
         status = task_status(present["repo"], present["slug"])
         if status == "held":
@@ -174,6 +177,7 @@ def write(name, repo, slug, brief, worktree=None):
 
 def set_pointer(name, repo, slug, brief=None, worktree=None, force=False):
     """Check, then write. Returns the record for the JSON line."""
+    name = crew_name(name)
     repo = os.path.abspath(repo) if repo else repo
     check(name, repo, slug, force=force)
     brief = os.path.abspath(brief) if brief else os.path.join(repo, ".firstclaude", "briefs", slug + ".md")
@@ -197,8 +201,7 @@ def clear(name, slug=None, repo=None, force=False):
 
     A pointer that cannot be read may name another task, so it is removed only with force.
     """
-    if not fc_text.whole(SAFE_NAME, name or ""):
-        raise PointerError(EXIT_BAD_INPUT, "not a crewmate name: %r" % name)
+    name = crew_name(name)
     path = pointer_path(name)
     present, exists = read_pointer(name)
     if not exists:
@@ -217,8 +220,7 @@ def clear(name, slug=None, repo=None, force=False):
 
 
 def show(name):
-    if not fc_text.whole(SAFE_NAME, name or ""):
-        raise PointerError(EXIT_BAD_INPUT, "not a crewmate name: %r" % name)
+    name = crew_name(name)
     present, exists = read_pointer(name)
     if not exists:
         return {"command": "show", "pointer": None, "path": pointer_path(name)}, EXIT_NONE

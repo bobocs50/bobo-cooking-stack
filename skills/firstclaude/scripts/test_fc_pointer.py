@@ -51,6 +51,69 @@ def same(a, b):
     return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
+def spaced_names():
+    """A crewmate and a first mate named as ListAgents shows them: the pointer round trip through
+    fc_pointer.py, the after-compaction hook and fc_fill.py; a pointer under an old plain name still found."""
+    mate = "/firstclaude crew orchestration"
+    name = "dev terminal 2"
+    with tempfile.TemporaryDirectory() as tmp:
+        config = os.path.join(tmp, "config")
+        repo = os.path.join(tmp, "work", "shop")
+        crew_dir = os.path.join(config, "firstclaude", "crew")
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=config)
+        env["HOME"] = env["USERPROFILE"] = os.path.join(tmp, "empty home")
+        env.pop("HOMEDRIVE", None)
+        env.pop("HOMEPATH", None)
+        crew_md(repo, [("cart", "ship", name, "working"), ("old", "ship", "old-mate", "working")], first_mate=mate)
+        for slug in ("cart", "old"):
+            write(os.path.join(repo, ".firstclaude", "briefs", slug + ".md"), "# %s\n" % slug)
+
+        def run(script, *args, stdin=None):
+            proc = subprocess.run([sys.executable, script] + list(args), input=(stdin or "").encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tmp)
+            out = proc.stdout.decode("utf-8", "replace").strip()
+            try:
+                data = json.loads(out)
+            except ValueError:
+                data = {}
+            return proc.returncode, data, out
+
+        def hook(session_name):
+            event = {"hook_event_name": "SessionStart", "source": "compact", "cwd": repo, "session_id": "none", "session_name": session_name}
+            return run(HOOK, stdin=json.dumps(event))[2]
+
+        code, data, out = run(POINTER, "set", "--name", name, "--repo", repo, "--slug", "cart")
+        path = data.get("path", "")
+        on = {}
+        if os.path.isfile(path):
+            with open(path, encoding="utf-8") as fh:
+                on = json.load(fh)
+        check("set --name '%s': exit 0, one file inside crew/, the full name and the first mate '%s' inside it" % (name, mate),
+              code == 0 and same(os.path.dirname(path), crew_dir) and on.get("name") == name and on.get("first_mate") == mate, out)
+        out = hook(name)
+        check("the after-compaction hook finds it by the session name and names the first mate", ("You are crewmate %s of %s, working on task cart" % (name, mate)) in out, out)
+        code, data, out = run(POINTER, "show", "--name", name)
+        check("show --name '%s': exit 0, the pointer" % name, code == 0 and (data.get("pointer") or {}).get("slug") == "cart", out)
+        code, _, out = run(FILL, "--free", name)
+        check("fc_fill.py --free '%s': exit 1, it holds cart" % name, code == 1 and "cart" in out, out)
+
+        write(os.path.join(crew_dir, "old-mate.json"), json.dumps({"name": "old-mate", "repo": repo, "slug": "old",
+                                                                    "brief": os.path.join(repo, ".firstclaude", "briefs", "old.md"), "worktree": "", "first_mate": mate, "time": "2026-12-01 10:00"}))
+        code, data, out = run(POINTER, "show", "--name", "old-mate")
+        check("a pointer written under the old rule, crew/old-mate.json, is still found by show", code == 0 and (data.get("pointer") or {}).get("slug") == "old" and same(data.get("path", ""), os.path.join(crew_dir, "old-mate.json")), out)
+        check("and by the after-compaction hook", "You are crewmate old-mate of %s, working on task old" % mate in hook("old-mate"), "")
+
+        code, data, out = run(POINTER, "set", "--name", "../x", "--repo", repo, "--slug", "cart", "--force")
+        check("a path-like name '../x' stays inside crew/", same(os.path.dirname(data.get("path", "") or tmp), crew_dir) or code != 0, out)
+        run(POINTER, "clear", "--name", "../x", "--force")
+        for bad, label, word in (("dev\nterminal", "a line break", "line break"), ("a|b", "a |", "|"),
+                                 ("C:/Program Files/Git" + mate, "the path Git Bash makes of a leading /", "MSYS_NO_PATHCONV=1")):
+            before = sorted(os.listdir(crew_dir))
+            code, data, out = run(POINTER, "set", "--name", bad, "--repo", repo, "--slug", "cart")
+            check("set --name with %s: exit 2, the error names %s, nothing written" % (label, word), code == 2 and word in data.get("error", "") and sorted(os.listdir(crew_dir)) == before, out)
+        code, data, out = run(POINTER, "clear", "--name", name, "--slug", "cart", "--repo", repo)
+        check("clear --name '%s': its file removed, the old-mate one kept" % name, code == 0 and data.get("cleared") is True and sorted(os.listdir(crew_dir)) == ["old-mate.json"], out)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         config = os.path.join(tmp, "config")
@@ -129,7 +192,7 @@ def main():
 
         code, data, out, _ = run(POINTER, "set", "--name", "three", "--repo", shop, "--slug", "prices")
         check("a task not yet in the Tasks table: written, with a note to set its row", code == 0 and data.get("task") == "unlisted" and "does not list" in data.get("note", ""), out)
-        for bad, label in ((("--name", "../x", "--repo", shop, "--slug", "prices"), "a path-like name"), (("--name", "x", "--repo", shop, "--slug", "../p"), "a bad slug"),
+        for bad, label in ((("--name", "x|y", "--repo", shop, "--slug", "prices"), "a name with a |"), (("--name", "x", "--repo", shop, "--slug", "../p"), "a bad slug"),
                            (("--name", "x", "--repo", os.path.join(work, "nope"), "--slug", "prices"), "a repo that is not there"), (("--name", "x", "--repo", shop, "--slug", "no-brief"), "a missing brief"),
                            (("--name", "x", "--repo", shop, "--slug", "prices", "--worktree", os.path.join(work, "nope")), "a missing worktree")):
             code, data, out, _ = run(POINTER, "set", *bad)
@@ -313,6 +376,7 @@ def main():
         check("and as free once the task has landed and the pointer is cleared", code == 0, out)
         check("at the end no pointer is left", os.listdir(crew_dir) == [], os.listdir(crew_dir))
         wrappers[-1].wait(timeout=15)
+    spaced_names()
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 

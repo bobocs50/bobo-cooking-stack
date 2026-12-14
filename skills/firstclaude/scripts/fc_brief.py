@@ -84,6 +84,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import fc_config  # type: ignore[import-not-found]  # noqa: E402
+import fc_text  # type: ignore[import-not-found]  # noqa: E402
 
 EXIT_OK = 0
 EXIT_MISSING = 1
@@ -119,6 +120,16 @@ def one_line(label, value):
     if not value:
         raise BriefError(EXIT_BAD_INPUT, "%s is empty" % label)
     return value
+
+
+def report_name(value):
+    """--report-to: the first mate's session name (fc_text.check_name), or None when not given."""
+    if value is None:
+        return None
+    try:
+        return fc_text.check_name(value)
+    except fc_text.BadName as error:
+        raise BriefError(EXIT_BAD_INPUT, "--report-to: %s" % error)
 
 
 def proof_value(value):
@@ -265,7 +276,7 @@ def new(args):
     kind = args.kind
     if kind not in ("ship", "scout"):
         raise BriefError(EXIT_BAD_INPUT, "--kind must be ship or scout, got %r" % kind)
-    report_to = one_line("--report-to", args.report_to)
+    report_to = report_name(args.report_to)
     if args.ask_file:
         ask = read_text(args.ask_file, "ask file").strip()
     else:
@@ -488,7 +499,7 @@ def retarget(args):
     slug = check_slug(args.slug)
     path = brief_path(repo, slug)
     text = read_text(path, "brief")
-    name = one_line("--report-to", args.report_to)
+    name = report_name(args.report_to)
     old = header_value(text, "Report to")
     text = replace_header(text, "Report to", name or "")
     write_atomic(path, text)

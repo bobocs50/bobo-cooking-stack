@@ -38,7 +38,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fc_digest  # noqa: E402
 
 OPEN_STATES = ("sent", "working")
-SAFE_NAME = re.compile(r"[A-Za-z0-9._-]{1,80}")
 
 
 def config_dir():
@@ -57,9 +56,9 @@ def read_json(path):
 
 
 def pointer_path(name):
-    if not isinstance(name, str) or not fc_text.whole(SAFE_NAME, name):
+    if not fc_text.is_name(name):
         return None
-    return os.path.join(config_dir(), "firstclaude", "crew", name + ".json")
+    return os.path.join(config_dir(), "firstclaude", "crew", fc_text.name_stem(name) + ".json")
 
 
 def read_crew(repo, slug):

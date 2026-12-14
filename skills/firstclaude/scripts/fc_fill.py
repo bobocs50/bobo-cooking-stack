@@ -51,7 +51,6 @@ if HERE_TEXT not in sys.path:
 import fc_text  # type: ignore[import-not-found]  # noqa: E402
 
 # Checked with fullmatch: a trailing line break no longer passes (review 2).
-SAFE_NAME = re.compile(r"[A-Za-z0-9._-]{1,80}")
 # ASCII digits only: strptime also takes Arabic-Indic digits (fixes-review #9).
 FILL_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}")
 # A record this far ahead of the clock is not trusted (review 2, finding 23).
@@ -67,11 +66,21 @@ def config_dir():
     return value if value and value.strip() else os.path.join(os.path.expanduser("~"), ".claude")
 
 
+def pointer_path(name):
+    """<config dir>/firstclaude/crew/<stem>.json, the stem from fc_text.name_stem."""
+    return os.path.join(config_dir(), "firstclaude", "crew", fc_text.name_stem(name) + ".json")
+
+
+def fill_path(name):
+    """<config dir>/firstclaude/fill/<stem>.json, the stem from fc_text.name_stem."""
+    return os.path.join(config_dir(), "firstclaude", "fill", fc_text.name_stem(name) + ".json")
+
+
 def read_fill(name, max_age):
     """Return (percent, age_minutes, None) for a fresh record, else (None, None, reason)."""
-    if not fc_text.whole(SAFE_NAME, name or ""):
+    if not fc_text.is_name(name):
         return None, None, "not a crewmate name: %r" % name
-    path = os.path.join(config_dir(), "firstclaude", "fill", name + ".json")
+    path = fill_path(name)
     if not os.path.isfile(path):
         return None, None, "no fill recorded for %s (its status line may not record it)" % name
     try:
@@ -107,9 +116,9 @@ def read_record(name):
     record means the session has said nothing since: idle, waiting for its user, or
     closed (or a status line that does not record).
     """
-    if not fc_text.whole(SAFE_NAME, name or ""):
+    if not fc_text.is_name(name):
         return None
-    path = os.path.join(config_dir(), "firstclaude", "fill", name + ".json")
+    path = fill_path(name)
     try:
         with open(path, "rb") as handle:
             record = json.loads(fc_text.decode(handle.read(), path))
@@ -280,18 +289,18 @@ def holdings(name, extra_repos=()):
             seen.add(key)
             held.append({"project": project_name(repo, projects), "repo": repo, "task": row.get("task"), "state": row.get("state", "").strip().lower()})
 
-    pointer_path = os.path.join(config_dir(), "firstclaude", "crew", name + ".json")
-    if os.path.isfile(pointer_path):
+    pointer_file = pointer_path(name)
+    if os.path.isfile(pointer_file):
         pointer = None
         try:
-            with open(pointer_path, encoding="utf-8") as handle:
+            with open(pointer_file, encoding="utf-8") as handle:
                 pointer = json.load(handle)
         except (OSError, ValueError):
             pass
         repo = pointer.get("repo") if isinstance(pointer, dict) else None
         slug = pointer.get("slug") if isinstance(pointer, dict) else None
         if not (isinstance(repo, str) and repo and isinstance(slug, str) and slug):
-            unknown.append("the pointer of %s cannot be read: %s" % (name, pointer_path))
+            unknown.append("the pointer of %s cannot be read: %s" % (name, pointer_file))
         else:
             lines = read_lines(os.path.join(repo, ".firstclaude", "crew.md"))
             rows = table_rows(lines, "tasks") if lines is not None else None
@@ -320,7 +329,7 @@ def holdings(name, extra_repos=()):
 
 def free_check(name, extra_repos=()):
     """(exit code, one line): 0 free, 1 holds a task, 5 cannot tell."""
-    if not fc_text.whole(SAFE_NAME, name or ""):
+    if not fc_text.is_name(name):
         return 2, "not a crewmate name: %r" % name
     held, unknown = holdings(name, extra_repos)
     if held:
@@ -397,7 +406,7 @@ def main():
     print("| Crewmate | Fill | Age | Project | Task |")
     print("|---|---|---|---|---|")
     for name in names:
-        held, unknown = holdings(name, [repo] if repo else []) if fc_text.whole(SAFE_NAME, name) else ([], [])
+        held, unknown = holdings(name, [repo] if repo else []) if fc_text.is_name(name) else ([], [])
         project = ", ".join(h["project"] for h in held) or ("?" if unknown else "-")
         task = ", ".join("%s (%s)" % (h["task"], h["state"]) for h in held) or ("?" if unknown else "-")
         print("| %s | %s | %s | %s | %s |" % ((name,) + fill_cells(name, args.max_age) + (project, task)))

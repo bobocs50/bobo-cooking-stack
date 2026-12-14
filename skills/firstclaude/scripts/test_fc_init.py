@@ -54,6 +54,33 @@ def tree(folder):
     return found
 
 
+def spaced_names():
+    """A first mate named as ListAgents shows it, spaces and a leading slash, is written as is; | and a line break are not."""
+    name = "/firstclaude crew orchestration"
+    with tempfile.TemporaryDirectory() as tmp:
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=os.path.join(tmp, "config"))
+
+        def init(repo, *args):
+            proc = subprocess.run([sys.executable, INIT, "--repo", repo, "--base", "main", "--crew", "local"] + list(args),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+            return proc.returncode, proc.stdout.decode("utf-8", "replace") + proc.stderr.decode("utf-8", "replace")
+
+        repo = new_repo(os.path.join(tmp, "spaced"))
+        code, out = init(repo, "--first-mate", name, "--first-mate-ref", "ab12")
+        crew = os.path.join(repo, ".firstclaude", "crew.md")
+        text = open(crew, encoding="utf-8").read() if os.path.isfile(crew) else ""
+        check("--first-mate '%s': exit 0 and the line 'First mate: %s [ab12]'" % (name, name), code == 0 and ("First mate: %s [ab12]\n" % name) in text, out)
+        code, out = init(repo, "--first-mate", "two words")
+        text = open(crew, encoding="utf-8").read() if os.path.isfile(crew) else ""
+        check("--first-mate 'two words' on that repo rewrites only the First mate line", code == 0 and "First mate: two words\n" in text and name not in text, out)
+        for bad, label, word in (("a|b", "a |", "|"), ("mate\n", "a line break", "line break"),
+                                 ("C:/Program Files/Git" + name, "the path Git Bash makes of a leading /", "MSYS_NO_PATHCONV=1")):
+            fresh = new_repo(os.path.join(tmp, "bad%d" % len(word)))
+            code, out = init(fresh, "--first-mate", bad)
+            check("--first-mate with %s: exit 2, the error names %s, no .firstclaude/ made" % (label, word),
+                  code == 2 and word in out and not os.path.exists(os.path.join(fresh, ".firstclaude")), out)
+
+
 def main():
     if not shutil.which("git"):
         print("FAIL  git is not on PATH; this test needs it")
@@ -191,7 +218,7 @@ def main():
                  (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--yolo", "yes"), "a value fc_config.py refuses", fresh),
                  (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--fresh-at", "90"), "fresh-at above fresh-hard", fresh),
                  (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--validate", "pytest | tee x"), "a validate line that needs a shell", fresh),
-                 (("--repo", fresh, "--first-mate", "../x", "--base", "main"), "a bad first mate name", fresh),
+                 (("--repo", fresh, "--first-mate", "a|x", "--base", "main"), "a bad first mate name", fresh),
                  (("--repo", fresh, "--base", "main"), "no --first-mate on a repo without crew.md", fresh),
                  (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--crew", "global", "--launch-up-to", "3"), "--launch-up-to with --crew global", fresh),
                  (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--crew", "global", "--launch-up-to", "0"), "--launch-up-to 0 with --crew global", fresh))
@@ -280,6 +307,7 @@ def main():
             fc_init.os.replace = real_replace
         left = [n for n in os.listdir(os.path.dirname(mate_file)) if n.endswith(".tmp")]
         check("--first-mate with a rename that fails: exit 4, crew.md byte for byte as it was, no temp file left", failed == 4 and real_open(mate_file, "rb").read() == before and left == [], str((failed, left)))
+    spaced_names()
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 

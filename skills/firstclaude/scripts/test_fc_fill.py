@@ -98,8 +98,8 @@ def main():
         code, out, _ = run(config, "--name", "crew-c")
         check("percentage that is not a number: exit 3", code == 3 and "cannot be read" in out, out)
 
-        code, out, _ = run(config, "--name", "../crew-a")
-        check("a path-like name is refused with exit 3", code == 3 and "not a crewmate name" in out, out)
+        code, out, _ = run(config, "--name", "crew|a")
+        check("a name with a | is refused with exit 3", code == 3 and "not a crewmate name" in out, out)
 
         code, out, _ = run(config, "--repo", repo)
         rows = out.splitlines()

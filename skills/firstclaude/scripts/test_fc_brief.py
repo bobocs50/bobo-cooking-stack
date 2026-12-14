@@ -65,6 +65,25 @@ def new_ship(repo, slug, *extra):
                "--proof", "python test_dates.py", "--worktree", repo + "-fc-" + slug, *extra)
 
 
+def spaced_names(base):
+    """--report-to takes the first mate's name as ListAgents shows it; | , a line break and Git Bash's path form are refused."""
+    name = "/firstclaude crew orchestration"
+    repo = make_repo(base, "spaced")
+    code, data = run("new", "--read-back", READ_BACK, "--repo", repo, "--slug", "sp", "--kind", "scout", "--report-to", name,
+                     "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p")
+    text = read(brief_file(repo, "sp")) if os.path.isfile(brief_file(repo, "sp")) else ""
+    check("new --report-to '%s': exit 0, the line 'Report to: %s'" % (name, name), code == 0 and ("Report to: %s\n" % name) in text, data)
+    code, data = run("retarget", "--repo", repo, "--slug", "sp", "--report-to", "first mate two")
+    check("retarget --report-to 'first mate two': exit 0, the line changed", code == 0 and "Report to: first mate two\n" in read(brief_file(repo, "sp")), data)
+    for bad, label in (("a|b", "a |"), ("C:/Program Files/Git" + name, "the path Git Bash makes of a leading /")):
+        before = read(brief_file(repo, "sp"))
+        code, data = run("retarget", "--repo", repo, "--slug", "sp", "--report-to", bad)
+        check("retarget --report-to with %s: exit 2, the brief unchanged" % label, code == 2 and read(brief_file(repo, "sp")) == before, data)
+        code, data = run("new", "--read-back", READ_BACK, "--repo", repo, "--slug", "sp-bad", "--kind", "scout", "--report-to", bad,
+                         "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p")
+        check("new --report-to with %s: exit 2, no brief" % label, code == 2 and not os.path.exists(brief_file(repo, "sp-bad")), data)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         # --- new, plain ship, no config.md
@@ -317,6 +336,7 @@ def main():
 
         leftovers = [n for n in os.listdir(os.path.join(repo, ".firstclaude", "briefs")) if n.endswith(".tmp")]
         check("no temp file is left behind", leftovers == [], leftovers)
+        spaced_names(tmp)
 
     print()
     if FAILED:

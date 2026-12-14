@@ -48,6 +48,30 @@ def get_bytes(path):
 NOTE ="\fA note with a\u2028line separator and a lone \r carriage return"
 
 
+def name_rule():
+    """fc_text's one name rule and file stem, which every script uses."""
+    import fc_text  # type: ignore[import-not-found]
+
+    for good in ("/firstclaude crew orchestration", "dev terminal 2", "mate-1", "x" * 200, "Bäcker 3"):
+        check("%r is a name" % good[:40], fc_text.is_name(good) and fc_text.check_name("  " + good + " ") == good)
+    for bad in ("", "   ", "a|b", "mate\n", "mate\r", "a\u2028b", "a\tb", "x" * 201, "C:/Program Files/Git/firstclaude crew orchestration"):
+        check("%r is not a name" % bad[:40], not fc_text.is_name(bad))
+    try:
+        fc_text.check_name("C:/Program Files/Git/firstclaude crew orchestration")
+        said = ""
+    except fc_text.BadName as error:
+        said = str(error)
+    check("Git Bash's path form of '/firstclaude ...' is refused with the MSYS_NO_PATHCONV=1 hint", "MSYS_NO_PATHCONV=1" in said, said)
+    for plain in ("mate-1", "fc-docs", "a.b_c", "x" * 80):
+        check("a plain name %r is its own file stem, so an old pointer is still found" % plain[:20], fc_text.name_stem(plain) == plain)
+    stems = [fc_text.name_stem(n) for n in ("/firstclaude crew orchestration", "firstclaude crew orchestration", "firstclaude-crew-orchestration ", "../x", "x" * 81)]
+    check("every stem is letters, digits, . _ - only, and no two names share one", all(fc_text.SAFE_STEM.fullmatch(s) for s in stems) and len(set(stems)) == len(stems), str(stems))
+    check("a stem never names its folder or the one above", all(s not in ("", ".", "..") and not s.startswith("..") for s in stems), str(stems))
+    check("first_mate_name reads a spaced name with or without its ref",
+          fc_text.first_mate_name("First mate: /firstclaude crew orchestration [ab12]") == "/firstclaude crew orchestration"
+          and fc_text.first_mate_name("First mate: mate-1") == "mate-1" and fc_text.first_mate_name("First mate:") is None)
+
+
 def main():
     sys.stdout.reconfigure(errors="backslashreplace")
     with tempfile.TemporaryDirectory() as tmp:
@@ -266,6 +290,7 @@ def main():
             done = subprocess.run([sys.executable, "-c", boom, os.path.join(HERE, name)], stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=tmp)
             out = done.stdout.decode("utf-8", "replace")
             check("%s with an uncaught exception: exit 1 and a FAIL line on stdout naming it" % name, done.returncode == 1 and any(line.startswith("FAIL") and "planted" in line for line in out.splitlines()), "exit %d %s" % (done.returncode, out[-200:]))
+    name_rule()
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 

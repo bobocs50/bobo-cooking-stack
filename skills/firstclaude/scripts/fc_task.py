@@ -148,6 +148,16 @@ def cell(label, value):
     return value
 
 
+def crew_cell(value):
+    """--crewmate: a session name (fc_text.check_name), or None when not given."""
+    if value is None:
+        return None
+    try:
+        return fc_text.check_name(value)
+    except fc_text.BadName as error:
+        raise TaskError(EXIT_BAD_INPUT, "--crewmate: %s" % error)
+
+
 def check_slug(slug):
     if not fc_text.whole(SAFE_SLUG, slug or ""):
         raise TaskError(EXIT_BAD_INPUT, "not a slug: %r (letters, digits, . _ -, at most 64)" % slug)
@@ -413,7 +423,7 @@ def task_record(cells):
 def add(repo, slug, kind, crewmate, worktree, branch, from_backlog, stamp, note=None):
     check_slug(slug)
     check_kind(kind)
-    crewmate = cell("--crewmate", crewmate)
+    crewmate = crew_cell(crewmate)
     if not crewmate:
         raise TaskError(EXIT_BAD_INPUT, "--crewmate is required")
     worktree = cell("--worktree", worktree) or "-"
@@ -455,16 +465,16 @@ def pointers_for(repo, slug):
             continue
         if os.path.normcase(os.path.abspath(str(data.get("repo", "")))) != here:
             continue
-        name = os.path.splitext(os.path.basename(path))[0]
+        name = data.get("name") if fc_text.is_name(data.get("name")) else os.path.splitext(os.path.basename(path))[0]
         found.append({"name": name, "file": path,
-                      "clear": 'python "%s" clear --name %s --slug %s --repo "%s"' % (os.path.join(HERE, "fc_pointer.py"), name, slug, repo)})
+                      "clear": 'python "%s" clear --name %s --slug %s --repo "%s"' % (os.path.join(HERE, "fc_pointer.py"), fc_text.name_arg(name), slug, repo)})
     return found
 
 
 def change_cells(cells, crewmate, worktree, branch, pr):
     changed = {}
     for column, value in (("crewmate", crewmate), ("worktree", worktree), ("branch", branch), ("pr", pr)):
-        value = cell("--" + column, value)
+        value = crew_cell(value) if column == "crewmate" and value else cell("--" + column, value)
         if value is None:
             continue
         if not value and column != "pr":

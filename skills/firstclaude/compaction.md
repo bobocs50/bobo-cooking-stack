@@ -12,7 +12,7 @@ A crew session fills up over a task and Claude Code compacts it, sometimes mid-t
 
 The hook runs in the crewmate's terminal, which may sit in another folder than the repo that holds `.firstclaude/`. So each crewmate with an open task has a pointer in the user's home folder, written by a script, never by hand:
 
-`~/.claude/firstclaude/crew/<crewmate name>.json`
+`~/.claude/firstclaude/crew/<name stem>.json`
 
 ```json
 {"name": "<crewmate>", "repo": "<absolute repo root>", "slug": "<slug>", "brief": "<absolute brief path>",
@@ -22,7 +22,7 @@ The hook runs in the crewmate's terminal, which may sit in another folder than t
 - Written at dispatch (step 5.4): for a user-opened crewmate by `python <skill>/scripts/fc_pointer.py set --name <crewmate> --repo "<repo root>" --slug <slug> --worktree <abs worktree>`, which reads `first_mate` from `crew.md` and defaults the brief to `<repo>/.firstclaude/briefs/<slug>.md`; for a launched one by `fc_launch.py spawn`, named after its `--name` (`fc-<slug>` unless another was given). Both refuse a second open task for the same crewmate (`set` exit 7, `spawn` exit 8). `fc_pointer.py show --name <crewmate>` prints it.
 - On a hand-over, `set` the new crewmate's pointer and `clear` the old one.
 - Cleared when the task ends: `landed`, `dropped` or `taken back`, a scout at `reported` (step 6.8), with `fc_pointer.py clear --name <crewmate> --slug <slug> --repo "<repo root>"` (with `--slug` it leaves a pointer that already names the next task; a pointer it cannot read is refused with exit 5, because it may name another task: look at it, then clear it with `--force`), or `fc_launch.py stop ... --clear-pointer` for a launched one. A stop before a relaunch keeps it. In `direct-PR` a launched crewmate is stopped with `--clear-pointer` once its pull request is open and checked, and the fresh spawn that takes a fix writes it again ([landing.md](landing.md) step 5.7, 5.8).
-- The crewmate name must be letters, digits, `.`, `_` or `-`; any other name gets no pointer.
+- Any name ListAgents shows works, up to 200 characters, but never `|` or a line break; a plain name is its own file stem, any other is made safe and hashed.
 - The pointer names the repo of the task, so a crewmate whose terminal sits in another project gets the brief of the project its task is in. The pointer and session files are read from `CLAUDE_CONFIG_DIR` when it is set, else `~/.claude`.
 
 ## What the hook does

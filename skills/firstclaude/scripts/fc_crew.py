@@ -71,7 +71,6 @@ EXIT_OPEN_TASK = 3
 EXIT_NO_FILE = 4
 EXIT_LOCKED = 6
 
-SAFE_NAME = re.compile(r"^[A-Za-z0-9._-]{1,80}$")
 COLUMNS = ("Crewmate", "Ref", "Session ID", "Opened", "Chosen", "Tasks done")
 LAUNCH_RE = re.compile(r"^Launch up to\s+([0-9]+)\s*$", re.IGNORECASE)
 FIRST_MATE = re.compile(r"^First mate:", re.IGNORECASE)
@@ -257,9 +256,15 @@ def state(path, rows, cap, **extra):
     return record
 
 
+def crew_name(name):
+    try:
+        return fc_text.check_name(name)
+    except fc_text.BadName as error:
+        raise CrewError(EXIT_BAD_INPUT, str(error).replace("session name", "crewmate name", 1))
+
+
 def add(name, ref=None, session_id=None, opened=None, tasks_done=None, repo=None, path=None):
-    if not fc_text.whole(SAFE_NAME, name or ""):
-        raise CrewError(EXIT_BAD_INPUT, "not a crewmate name: %r (letters, digits, . _ - only)" % name)
+    name = crew_name(name)
     if opened is not None and opened not in ("user", "launched"):
         raise CrewError(EXIT_BAD_INPUT, "--opened is user or launched, not %r" % opened)
     if tasks_done is not None and tasks_done < 0:
@@ -297,8 +302,7 @@ def add_locked(path, name, ref, session_id, opened, tasks_done):
 
 
 def remove(name, with_open_task=False, repo=None):
-    if not fc_text.whole(SAFE_NAME, name or ""):
-        raise CrewError(EXIT_BAD_INPUT, "not a crewmate name: %r" % name)
+    name = crew_name(name)
     path = crew_file(repo)
     with guard(path) as note:
         lines, columns, rows, cap, span, launch = load(path)

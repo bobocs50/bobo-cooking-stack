@@ -24,6 +24,13 @@ Two helpers for any reader:
   fc_text.decode(raw, path)           # text of UTF-8 bytes without a BOM; NotUtf8 for UTF-16 or non-UTF-8
   fc_text.whole(PATTERN, value)       # fullmatch: a name, slug, id or time with a trailing line break fails
 
+and for a session or crewmate name (any name ListAgents shows, no | and no line break):
+
+  fc_text.check_name(value)           # the name stripped, or BadName (a ValueError) saying why
+  fc_text.is_name(value)              # the same as a yes or no, for readers
+  fc_text.name_stem(name)             # its file stem: a plain name is its own stem, any other is made safe and hashed
+  fc_text.first_mate_name(line)       # the name on a "First mate: <name> [<ref>]" line, or None
+
 and one for a file that several first mates share (the global crew.md and
 projects.md; a repo's own files take none):
 
@@ -142,6 +149,110 @@ def whole(pattern, value):
     if isinstance(pattern, str):
         pattern = re.compile(pattern)
     return pattern.fullmatch(value)
+
+
+NAME_MAX = 200
+SAFE_STEM = re.compile(r"[A-Za-z0-9._-]{1,80}")
+NAME_BREAKS = "\r\n\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
+GIT_HOMES = ("C:/Program Files/Git", "C:/Program Files (x86)/Git")
+
+
+class BadName(ValueError):
+    """Not a session name; the message says why."""
+
+
+_HOMES = []
+
+
+def git_homes():
+    """Folders Git for Windows may sit in: the usual two, EXEPATH, and the one git on PATH belongs to."""
+    import shutil
+
+    if _HOMES:
+        return _HOMES[0]
+    found: list = list(GIT_HOMES)
+    if os.environ.get("EXEPATH"):
+        found.append(os.environ["EXEPATH"])
+    git = shutil.which("git")
+    if git:
+        folder = os.path.dirname(os.path.abspath(git))
+        for _ in range(2):
+            if os.path.basename(folder).lower() in ("cmd", "bin", "mingw64", "usr"):
+                folder = os.path.dirname(folder)
+        found.append(folder)
+    _HOMES.append([home.replace("\\", "/").rstrip("/").lower() for home in found if home])
+    return _HOMES[0]
+
+
+def git_mangled(value):
+    """True when value starts with a Git for Windows folder: Git Bash turned a leading / into that path."""
+    flat = value.replace("\\", "/").lower()
+    return any(flat.startswith(home + "/") for home in git_homes())
+
+
+def name_problem(value):
+    """Why value is not a session or crewmate name, or None.
+
+    A name is any name ListAgents shows: 1 to NAME_MAX characters once leading and
+    trailing spaces are stripped, never only spaces, no line break or other control
+    character, no | (a Markdown table cell would split there)."""
+    if not isinstance(value, str):
+        return "a name is text"
+    for char in value:
+        if char in NAME_BREAKS or ord(char) < 32 or ord(char) == 127:
+            return "the name holds a line break or a control character"
+    name = value.strip()
+    if not name:
+        return "the name is empty"
+    if len(name) > NAME_MAX:
+        return "the name is longer than %d characters" % NAME_MAX
+    if "|" in name:
+        return "the name holds a | , which would split a table cell"
+    if git_mangled(name):
+        return ("%r looks like Git Bash turned a leading / into a path; run the command again with "
+                "MSYS_NO_PATHCONV=1 in front of it" % name)
+    return None
+
+
+def check_name(value):
+    """value stripped when it is a name, else BadName."""
+    problem = name_problem(value)
+    if problem:
+        raise BadName("not a session name: %r: %s" % (value, problem))
+    return value.strip()
+
+
+def is_name(value):
+    return name_problem(value) is None
+
+
+def name_arg(name):
+    """name as one shell word in a command line we print: as it is when plain, else in double quotes."""
+    return name if SAFE_STEM.fullmatch(name) else '"%s"' % name.replace('"', '\\"')
+
+
+def name_stem(name):
+    """The file stem for a name: a name of letters, digits, . _ - (at most 80) is its own stem,
+    so a file written under the old rule is still found; any other name gets its characters
+    outside that set as -, cut to 60, and 10 hex of its SHA-1, so two names never share a file."""
+    import hashlib
+
+    name = name.strip()
+    if SAFE_STEM.fullmatch(name):
+        return name
+    base = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.")[:60].strip("-.") or "name"
+    return "%s-%s" % (base, hashlib.sha1(name.encode("utf-8")).hexdigest()[:10])
+
+
+FIRST_MATE_LINE = re.compile(r"^First mate:\s*(.*?)(?:\s+\[[A-Za-z0-9._-]{1,40}\])?\s*$", re.IGNORECASE)
+
+
+def first_mate_name(line):
+    """The name on a "First mate: <name> [<ref>]" line, or None when it is not one or holds no name."""
+    found = FIRST_MATE_LINE.match(line.strip()) if isinstance(line, str) else None
+    if not found or not is_name(found.group(1)):
+        return None
+    return found.group(1).strip()
 
 
 NUMBER_RE = re.compile(r"-?[0-9]+")
