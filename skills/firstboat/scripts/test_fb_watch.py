@@ -23,6 +23,7 @@ sys.path.insert(0, HERE)
 import fb_boat
 import fb_common
 import fb_crew
+import fb_fake_boat
 import fb_fake_claude
 import fb_task
 import fb_watch
@@ -493,10 +494,7 @@ class OneWatcher(Home):
             self.assertEqual(new.read()["token"], new.mine["token"])
 
 
-MISSING = [tool for tool in ("bash", "tmux", "git") if not shutil.which(tool)]
-
-
-@unittest.skipIf(MISSING or os.name == "nt", "needs bash, tmux and git on a Unix system; missing: %s" % (", ".join(MISSING) or "Unix"))
+@unittest.skipIf(fb_fake_boat.NO_TMUX, fb_fake_boat.NO_TMUX)
 class Program(Home):
     """fb_watch.py as a command, the real fb_boat.py and fb_crew.py, the fake boat and the fake claude."""
 

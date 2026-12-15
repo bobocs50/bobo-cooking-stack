@@ -151,7 +151,11 @@ def obey(line, typed):
             subprocess.run(["git", "add", "--", name], check=False, capture_output=True)
             subprocess.run(["git", "commit", "-q", "-m", "crew: " + name], check=False, capture_output=True)
     elif word == "sh":
-        done = subprocess.run(["bash", "-c", rest], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        bash = "bash"
+        if os.name == "nt":   # no boat, but test_fb_crew.py calling obey() beside this file
+            import fb_fake_boat
+            bash = fb_fake_boat.bash()
+        done = subprocess.run([bash, "-c", rest], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         return done.stdout.decode("utf-8", "replace").rstrip("\n")
     elif word == "say":
         return rest

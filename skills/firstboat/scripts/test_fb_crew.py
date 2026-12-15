@@ -3,7 +3,6 @@
 
 import contextlib
 import glob
-import io
 import json
 import os
 import re
@@ -21,20 +20,24 @@ sys.path.insert(0, HERE)
 import fb_boat  # noqa: E402
 import fb_common  # noqa: E402
 import fb_crew  # noqa: E402
+import fb_fake_boat  # noqa: E402
 import fb_fake_claude  # noqa: E402
 import fb_task  # noqa: E402
+import run_tests  # noqa: E402
 
 FAKE = os.path.join(HERE, "fb_fake_boat.py")
-MISSING = [tool for tool in ("bash", "tmux", "git") if not shutil.which(tool)]
 SECRET = "ghp_" + "a1B2c3D4" * 4
 
 
 class Case(unittest.TestCase):
     """One laptop (state, project demo on branch main) and one fake boat service whose template holds the fake claude."""
+    needs_screen = True    # its tests start the fake claude in tmux
 
     def setUp(self):
-        if MISSING or os.name == "nt":
-            self.skipTest("needs bash, tmux and git on a Unix system; missing: %s" % (", ".join(MISSING) or "Unix"))
+        if self.needs_screen and fb_fake_boat.NO_TMUX:
+            self.skipTest(fb_fake_boat.NO_TMUX)
+        if not fb_fake_boat.bash():
+            self.skipTest("the fake boat needs bash to run commands (on Windows: Git's)")
         self.root = os.path.realpath(tempfile.mkdtemp(prefix="fbcrew"))
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         self.fake, self.repo = os.path.join(self.root, "fake"), os.path.join(self.root, "demo")
@@ -46,7 +49,7 @@ class Case(unittest.TestCase):
         with open(os.path.join(self.fake, "snapshots.json"), "w") as handle:
             json.dump({"firstboat": template}, handle)
         new = {"FIRSTBOAT_HOME": os.path.join(self.root, "state"), "FAKE_BOAT_DIR": self.fake, "BOAT_BIN": FAKE, "FIRSTBOAT_PAUSE": "0",
-               "GIT_CONFIG_GLOBAL": os.path.join(self.root, "gitconfig")}
+               "GIT_CONFIG_GLOBAL": os.path.join(self.root, "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1"}
         old = {name: os.environ.get(name) for name in new}
         os.environ.update(new)
         self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v) for k, v in old.items()])
@@ -78,7 +81,7 @@ class Case(unittest.TestCase):
         return self.git("rev-parse", "HEAD")
 
     def put(self, path, text):
-        with open(path, "w", encoding="utf-8") as handle:
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
 
     def add_task(self, slug, kind="ship"):
@@ -179,6 +182,8 @@ class Screen(unittest.TestCase):
 
 
 class Send(Case):
+    needs_screen = False
+
     def test_a_project_that_is_not_allowed_sends_nothing(self):
         fb_boat.start_boat("fix", fb_boat.Client())
         before = len(self.calls("exec"))
@@ -595,6 +600,7 @@ class Answer(Case):
 
 class Fetch(Case):
     """The crewmate's hands without Claude's screen: faster, with the same git on the same boat."""
+    needs_screen = False
 
     def start(self, slug="fix"):
         fb_boat.start_boat(slug, fb_boat.Client())
@@ -604,7 +610,7 @@ class Fetch(Case):
 
     def say(self, *lines):
         code = "import sys; sys.path.insert(0, sys.argv[1]); import fb_fake_claude as fake; [fake.obey(line, None) for line in sys.argv[2:]]"
-        subprocess.run([sys.executable, "-c", code, HERE] + list(lines), cwd=self.work(), env=dict(os.environ, HOME=self.home()), check=True)
+        subprocess.run([sys.executable, "-c", code, HERE] + list(lines), cwd=self.work(), env=dict(os.environ, HOME=self.home(), USERPROFILE=self.home(), GIT_CONFIG_NOSYSTEM="1"), check=True)
 
     def fetched(self):
         return self.boat()["work"]["fetched_at"]
@@ -821,31 +827,7 @@ class Base(Case):
         self.assertEqual(len(self.calls("files", "put")), before)
 
 
-def names():
-    return [test.id().replace("__main__.", "") for suite in unittest.defaultTestLoader.loadTestsFromModule(sys.modules["__main__"])
-            for test in suite]
-
-
-def in_parts(parts=6):
-    """All tests, in a few processes at once: every test has its own laptop and boats, and most of the time is spent waiting."""
-    started = time.time()
-    every = names()
-    running = [subprocess.Popen([sys.executable, os.path.abspath(__file__)] + every[part::parts], stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace") for part in range(parts)]
-    ran, good = 0, True
-    for child in running:
-        out = child.communicate()[0]
-        count = re.search(r"^Ran (\d+) tests? in", out, re.M)
-        ran += int(count.group(1)) if count else 0
-        if child.returncode != 0:
-            good = False
-            print(out)
-    good = good and ran == len(every)
-    print("Ran %d tests in %.3fs\n\n%s" % (ran, time.time() - started, "OK" if good else "FAILED"))
-    return 0 if good else 1
-
-
 if __name__ == "__main__":
-    if len(sys.argv) > 1 or MISSING or os.name == "nt":
+    if len(sys.argv) > 1:
         unittest.main()
-    sys.exit(in_parts())
+    sys.exit(run_tests.in_parts(6))

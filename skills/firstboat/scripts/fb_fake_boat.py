@@ -15,7 +15,7 @@ is lost: a connection error), cut (a connection error, nothing done), garbage (d
 hang (done, then sleeps 60 s), plan (403), error (500, nothing done).
 
 `exec` runs the command with bash here, with HOME and /home/user pointing into the box, TMUX_TMPDIR inside it,
-and ~/bin (a fake `claude` can sit there) first on PATH. `stop` kills the box's tmux server, as a real stop does.
+and ~/bin (a fake `claude` can sit there) first on PATH. On Windows that is the bash that came with Git. `stop` kills the box's tmux server, as a real stop does.
 Shapes follow docs.boat.dev and what was measured on 2026-12-15: JSON Lines for `new`, a last line with
 stdout/stderr/exitCode for `exec`, {"event":"error",...} and exit 1 for a failure.
 """
@@ -30,6 +30,8 @@ import sys
 import tempfile
 import time
 
+from fb_common import retry_permission
+
 ROOT = os.environ.get("FAKE_BOAT_DIR", "")
 
 
@@ -39,7 +41,7 @@ def path(*parts):
 
 def read(name, default):
     try:
-        with open(path(name), encoding="utf-8") as handle:
+        with retry_permission(lambda: open(path(name), encoding="utf-8")) as handle:
             return json.load(handle)
     except FileNotFoundError:
         return default
@@ -49,7 +51,7 @@ def write(name, value):
     tmp = path("%s.%d" % (name, os.getpid()))
     with open(tmp, "w", encoding="utf-8") as handle:
         json.dump(value, handle, indent=1)
-    os.replace(tmp, path(name))
+    retry_permission(lambda: os.replace(tmp, path(name)))
 
 
 @contextlib.contextmanager
@@ -64,7 +66,7 @@ def lock():
     try:
         yield
     finally:
-        os.remove(name)
+        retry_permission(lambda: os.remove(name))
 
 
 def now():
@@ -98,6 +100,41 @@ def take_fault(command):
                 write("faults.json", faults)
                 return fault
     return {}
+
+
+def bash():
+    """The bash that stands in for the boat's shell, or None. On Windows `bash` alone can be WSL, another system."""
+    if os.name != "nt":
+        return shutil.which("bash")
+    import fb_land
+    try:
+        return fb_land.git_bash(os.environ.get("PATH", "").split(os.pathsep))
+    except fb_land.FirstboatError:
+        return None
+
+
+NO_TMUX = ("the fake Claude needs tmux and Python's termios, which Windows does not have" if os.name == "nt"
+           else "" if shutil.which("tmux") else "tmux is not installed")   # why the tests with a screen cannot run here, or empty
+
+
+def link_folder(source, target):
+    """For the tests: a link to a folder. On Windows a junction, because a symlink needs a right there."""
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(source, target)
+    else:
+        os.symlink(source, target)
+
+
+def shell(box, text):
+    """The argv that runs text on the box. On Windows through a file: there an argument is changed on its way into bash."""
+    text = text.replace("/home/user", box_home(box).replace("\\", "/"))
+    if os.name != "nt":
+        return ["bash", "-c", text]
+    script = path("exec-%d.sh" % os.getpid())
+    with open(script, "w", encoding="utf-8", newline="\n") as handle:
+        handle.write(text)
+    return [bash(), script.replace("\\", "/")]
 
 
 def kill_programs(box):
@@ -135,6 +172,8 @@ def box_env(box):
     # a unix socket path may hold about 100 characters, so tmux's folder sits in the short system temp folder
     sockets = socket_dir(box)
     os.makedirs(sockets, mode=0o700, exist_ok=True)
+    if os.name == "nt":
+        env.update(USERPROFILE=home, GIT_CONFIG_NOSYSTEM="1")   # a boat is a Linux machine: no line ends changed by Git for Windows
     env.update(HOME=home, TMUX_TMPDIR=sockets, PATH=os.path.join(home, "bin") + os.pathsep + env.get("PATH", ""))
     return env
 
@@ -258,7 +297,7 @@ def main(argv):
         text = rest[1] if len(rest) == 2 else " ".join(rest[1:])
         limit = int(opts.get("--timeout", ["30"])[0])
         try:
-            ran = subprocess.run(["bash", "-c", text.replace("/home/user", box_home(box))], cwd=box_home(box), env=box_env(box),
+            ran = subprocess.run(shell(box, text), cwd=box_home(box), env=box_env(box),
                                  stdin=subprocess.DEVNULL, capture_output=True, timeout=limit)
             out, err, code = ran.stdout, ran.stderr, ran.returncode
         except subprocess.TimeoutExpired as late:

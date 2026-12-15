@@ -7,7 +7,6 @@ import hashlib
 import io
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
@@ -20,14 +19,16 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import fb_boat   # noqa: E402
 import fb_common   # noqa: E402
+import fb_fake_boat   # noqa: E402
+import fb_land   # noqa: E402
+import run_tests   # noqa: E402
 
 FAKE = os.path.join(HERE, "fb_fake_boat.py")
 SCRIPT = os.path.join(HERE, "fb_boat.py")
 DESKTOP_SECRET = "FAKE-DESKTOP-SECRET"
-HAS_BASH = os.name == "posix" and shutil.which("bash") is not None
-HAS_TMUX = HAS_BASH and shutil.which("tmux") is not None
-needs_bash = unittest.skipUnless(HAS_BASH, "the fake boat needs bash to run commands")
-needs_tmux = unittest.skipUnless(HAS_TMUX, "tmux is not installed")
+HAS_BASH = fb_fake_boat.bash() is not None
+needs_bash = unittest.skipUnless(HAS_BASH, "the fake boat needs bash to run commands (on Windows: Git's)")
+needs_tmux = unittest.skipIf(fb_fake_boat.NO_TMUX, fb_fake_boat.NO_TMUX)
 
 
 class Case(unittest.TestCase):
@@ -38,7 +39,7 @@ class Case(unittest.TestCase):
         self.home, self.fake = self.path("home"), self.path("fake")
         os.makedirs(self.fake)
         env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-        env.update(FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.fake, BOAT_BIN=FAKE, FIRSTBOAT_PAUSE="0.01", HOME=self.path("user"),
+        env.update(FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.fake, BOAT_BIN=FAKE, FIRSTBOAT_PAUSE="0.01", HOME=self.path("user"), USERPROFILE=self.path("user"),
                    GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
         patched = mock.patch.dict(os.environ, env, clear=True)
         patched.start()
@@ -68,7 +69,7 @@ class Case(unittest.TestCase):
 
     def write(self, path, text):
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w", encoding="utf-8") as handle:
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
             handle.write(text)
 
     def put_json(self, name, value):
@@ -288,14 +289,13 @@ class Projects(Case):
         self.refused(2, fb_boat.allow, os.path.join(self.repo, "src"), "yes")
         self.assertEqual({}, fb_common.load()["projects"])
 
-    @unittest.skipUnless(os.name == "posix", "needs symlinks")
     def test_paths_are_compared_by_their_real_place(self):
         link = self.path("link")
-        os.symlink(self.repo, link)
+        fb_fake_boat.link_folder(self.repo, link)
         self.assertEqual(self.repo, fb_boat.allow(link, "yes", "one")["path"])
         self.refused(3, fb_boat.allow, self.repo, "yes", "two")
         os.rename(self.repo, self.path("moved"))
-        os.symlink(self.fake, self.repo)
+        fb_fake_boat.link_folder(self.fake, self.repo)
         self.refused(3, fb_boat.allowed_project, fb_common.load(), "one")
 
 
@@ -678,7 +678,7 @@ class Work(Case):
                          tuple(seen[key] for key in ("head", "dirty", "report", "question", "github", "claude_login", "session")))
 
     def test_probe_never_calls_a_broken_folder_clean(self):
-        shutil.rmtree(os.path.join(self.work, ".git"))
+        self.assertTrue(fb_land.remove_folder(os.path.join(self.work, ".git")))
         seen = fb_boat.probe(fb_boat.Client(), self.row())
         self.assertEqual((None, -1), (seen["head"], seen["dirty"]))
         self.fault("exec", "garbage")
@@ -1005,7 +1005,7 @@ class Work(Case):
     def test_only_boats_of_this_skill_are_touched(self):
         boxes = self.boxes()
         boxes[self.boat["id"]]["labels"] = {"firstboat": "somebody-else"}
-        boxes["bx_mine"] = {"id": "bx_mine", "name": "mine", "state": "ready", "labels": {}, "size": "small", "deadline": 9e12}
+        boxes["bx_mine"] = {"id": "bx_mine", "name": "mine", "state": "ready", "labels": {}, "size": "small", "deadline": 9e9}
         self.put_json("boats.json", boxes)
         for name in ("boat-1", "mine", "bx_mine", "current", "self", self.boat["id"]):
             for call in (fb_boat.stop_boat, fb_boat.extend_boat, fb_boat.view_boat, lambda n: fb_boat.delete_boat(n, "yes")):
@@ -1154,28 +1154,7 @@ class Desktop(Case):
         self.assertEqual([], self.calls("new"))
 
 
-def run_side_by_side():
-    """Every class in a process of its own at the same time: the fake boat starts Python for each call, which is slow."""
-    classes = [Pure, Projects, Start, Work, Desktop]
-    children = [subprocess.Popen([sys.executable, os.path.abspath(__file__), "-v", case.__name__], stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT) for case in classes]
-    began, failed, count, skipped = time.time(), False, 0, 0
-    for case, child in zip(classes, children):
-        text = child.communicate()[0].decode("utf-8", "replace")
-        ran = re.search(r"^Ran (\d+) test", text, re.M)
-        count += int(ran.group(1)) if ran else 0
-        reasons = re.findall(r"^.*\.\.\. skipped .*$", text, re.M)
-        skipped += len(reasons)
-        good = child.returncode == 0 and ran is not None
-        failed = failed or not good
-        print("%s: %s" % (case.__name__, "ok" if good else "failed\n" + text), flush=True)
-        if reasons:
-            print("\n".join(reasons), flush=True)
-    print("Ran %d tests in %.3fs\n\n%s%s" % (count, time.time() - began, "FAILED" if failed else "OK", " (skipped=%d)" % skipped if skipped else ""))
-    return 1 if failed else 0
-
-
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         unittest.main()
-    sys.exit(run_side_by_side())
+    sys.exit(run_tests.in_parts(12))   # the fake boat starts Python for each call, which is slow

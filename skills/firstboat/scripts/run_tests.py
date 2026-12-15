@@ -3,6 +3,8 @@
 
   python run_tests.py            all test_*.py beside this file, one after another
   python run_tests.py boat land  only test_fb_boat.py and test_fb_land.py
+
+A test that did not run is listed with its reason. in_parts() runs the tests of one file in several processes at once.
 """
 
 import glob
@@ -11,8 +13,31 @@ import re
 import subprocess
 import sys
 import time
+import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def in_parts(parts):
+    """All tests of the running file in a few processes: each test has its own folders, and most of the time is waiting."""
+    started, file = time.time(), os.path.abspath(sys.argv[0])
+    every = [test.id().replace("__main__.", "") for suite in unittest.defaultTestLoader.loadTestsFromModule(sys.modules["__main__"])
+             for test in suite]
+    running = [subprocess.Popen([sys.executable, file, "-v"] + every[part::parts], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, encoding="utf-8", errors="replace") for part in range(min(parts, len(every)))]
+    ran, good, skips = 0, True, []
+    for child in running:
+        out = child.communicate()[0]
+        count = re.search(r"^Ran (\d+) tests? in", out, re.M)
+        ran += int(count.group(1)) if count else 0
+        skips += re.findall(r"^.*\.\.\. skipped .*$", out, re.M)
+        if child.returncode != 0:
+            good = False
+            print(out[out.find("\n====="):] if "\n=====" in out else out)
+    good = good and ran == len(every)
+    print("\n".join(skips))
+    print("Ran %d tests in %.3fs\n\n%s%s" % (ran, time.time() - started, "OK" if good else "FAILED", " (skipped=%d)" % len(skips) if skips else ""))
+    return 0 if good else 1
 
 
 def main(names):
@@ -22,20 +47,25 @@ def main(names):
     if not files:
         print("no test found")
         return 2
+    os.environ["BOAT_BIN"] = os.path.join(HERE, "fb_fake_boat.py")   # no test may find the real boat program: that costs money
     failed = []
     total = skipped = 0
     for path in files:
         started = time.time()
-        done = subprocess.run([sys.executable, path], cwd=HERE, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        whole = "in_parts(" in open(path, encoding="utf-8").read()   # it lists its skips by itself
+        done = subprocess.run([sys.executable, path] + ([] if whole else ["-v"]), cwd=HERE, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=900)
-        ran = re.search(r"^Ran (\d+) tests? in", done.stdout, re.M)
+        ran = re.findall(r"^Ran (\d+) tests? in", done.stdout, re.M)   # the last one: in_parts() shows a failed part before it
         skips = re.search(r"skipped=(\d+)", done.stdout)
-        count = int(ran.group(1)) if ran else 0
+        reasons = re.findall(r"\.\.\. skipped ['\"](.*)['\"]\s*$", done.stdout, re.M)
+        count = int(ran[-1]) if ran else 0
         total += count
         skipped += int(skips.group(1)) if skips else 0
         good = done.returncode == 0 and count > 0
         print("%-4s %-22s %3d tests %5.1f s%s" % ("ok" if good else "FAIL", os.path.basename(path), count, time.time() - started,
                                                   ", %s skipped" % skips.group(1) if skips else ""), flush=True)
+        for reason in sorted(set(reasons)):
+            print("       %d not run: %s" % (reasons.count(reason), reason))
         if not good:
             failed.append(path)
             print(done.stdout[-6000:].encode("ascii", "replace").decode("ascii"))
