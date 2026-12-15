@@ -1,0 +1,22 @@
+# Watch
+
+`fb_watch.py` looks at every running boat twice a minute without a model call, renews the automatic stop of boats that work, and exits when you are needed. One watcher for all boats, in the background; a second one is refused (exit 3). Start it after each dispatch and after each wake-up while a task is open. After a restart of your own session: `--takeover`.
+
+It prints one JSON line: `event`, `boats`, `evidence`, and under `other` what else holds at the same moment. Handle all of them. What it says happened may have changed since: look (`fb_crew.py look --boat <boat>`) before you act.
+
+| Exit | Event | What you do |
+|---|---|---|
+| 10 | `report`: the crewmate says it is done | [landing.md](landing.md) step 1 |
+| 11 | `question` | [SKILL.md](SKILL.md) step 4.2 |
+| 12 | `gone`: the boat vanished, or Claude ended on it | Boat still there: `fb_crew.py restart --boat <boat>`, once. Boat vanished: its commits since the last fetch are lost; `fb_task.py state --task <name> --to waiting --note "boat lost"`, tell the user, send it again |
+| 13 | `stopped`: the boat stopped by itself | Its files are safe. Task still open: `fb_boat.py resume --boat <boat>`, then `fb_crew.py restart --boat <boat>`. Waiting for the user: leave it |
+| 14 | `stalled`: nothing changed for 15 minutes | Read `evidence`. A dialog on the screen: tell the user, who answers it through `fb_boat.py view --boat <boat>`. Otherwise one line: `fb_crew.py tell --boat <boat> --text "Are you blocked? If so write question.md."` The second time: tell the user |
+| 15 | `unreachable`: no answer for five looks | `"network": true`: the laptop is offline, start the watcher again. Otherwise `fb_boat.py sync` |
+| 16 | `limit`: a renewal was refused for money | Tell the user which boats stop and when, and ask for a new limit. Their files stay |
+| 17 | `timeout` | Start it again. No message |
+| 18 | `nothing` to watch | Go on with landing, or report |
+| 3, 4, 5 | another watcher runs; the state file cannot be read; another one took over | Nothing; [boats.md](boats.md) exit 4; nothing |
+
+- A boat whose crewmate asked or reported is renewed for ten more minutes only, then it stops by itself with its files. That is meant.
+- Waiting is silent: a timeout or a restart of the watcher is no message to the user.
+- The watcher runs inside your session. If the laptop sleeps or closes, the crew works on until the automatic stop, and nothing is lost.

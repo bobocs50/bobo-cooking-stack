@@ -1,0 +1,54 @@
+# Boats
+
+`fb_boat.py` is the only script that runs the `boat` program. Its state is one file on the laptop, `~/.claude/firstboat/state.json`; never edit it by hand.
+
+| Exit | Meaning | What you do |
+|---|---|---|
+| 0 | done | go on |
+| 2 | bad input, or the `boat` program is missing | fix the call |
+| 3 | refused by a rule | tell the user what it says; do not go around it |
+| 4 | the state file is damaged | stop; `state.json.bak` is the state before the last change; ask before copying it back |
+| 5 | the boat did not answer, or an answer was lost | `fb_boat.py sync`, then the same call again |
+| 6 | another script holds the state | the same call again |
+| 7 | Boat's start limit stayed full | wait some minutes, the same call again |
+| 8 | the maximum is reached | the task waits; send it when a place is free |
+| 9 | the spending limit is reached | tell the user what is spent and ask for a new limit |
+
+## The maximum and the numbers
+
+- The maximum counts every boat that may cost money now: starting, running, stopping, and one whose answer was lost. A stopped boat costs nothing and does not count, so waking one needs a free place.
+- `fb_boat.py order --max <N>` changes it. Lowering it stops no boat; it only holds back new ones.
+- A boat gets the lowest free number. A boat of the user that is already called `boat-1` keeps its name; the skill takes `boat-2`.
+
+## Money
+
+- A `large` boat costs $0.072 an hour. The limit (default $5 in any 24 hours) counts the worst case: what was spent, plus every running boat up to its automatic stop. A start, a resume or a renewal that could pass the limit is refused.
+- `fb_boat.py spend` shows it. `fb_boat.py order --max <N> --limit <dollars>` changes it, only on the user's word.
+- It is the skill's own sum from list prices. It does not know other boats of the user, saved snapshots, or Claude's own usage. The bill is in `boat billing status`.
+- The automatic stop (two hours, `fb_boat.py set ttl <seconds>`) is the guard if the laptop disappears. The watcher renews it while it runs.
+
+## The template
+
+Every boat is a copy of one saved snapshot, named `firstboat`. Saving one needs Boat's $100 plan or higher, and so does the size `large`. Made once, by the user's hand where a login is needed:
+
+1. `fb_boat.py template-make` starts an empty boat and opens its desktop.
+2. The user opens a terminal there, runs `claude`, logs in with `/login`, and installs what their projects need. They do not log in to GitHub there.
+3. `fb_boat.py template-save` checks that a Claude login is present and no GitHub login is, saves the snapshot and deletes the template boat.
+
+Whoever can start a boat from that snapshot can use that Claude login. Never share the snapshot.
+
+To renew it (an expired login, new tools): the same three steps; the name then points to the new one.
+
+Why no copy is started with `--no-env`: Boat's docs say that flag removes Claude's login from a copy. The template boat itself is made with it, and the docs say a snapshot of such a boat stays without the account's secrets. Each new boat is checked for both: a GitHub login means it is deleted again before any file goes there; no Claude login means it is stopped.
+
+## Stop, resume, delete
+
+- `fb_boat.py stop --boat boat-2` saves the disk and ends the cost. Boat keeps the disk for at least 14 days. Running programs end.
+- `fb_boat.py resume --boat boat-2`, then `fb_crew.py restart --boat boat-2`: Claude goes on with its last conversation.
+- `fb_boat.py delete --boat boat-2` works only when the boat's work was fetched and nothing changed there since. Refused: fetch first. A boat that stopped by itself has to be resumed before it can be checked.
+- Work nobody wants: `--discard "<the user's words>"`, only after the user said so for this boat. It cannot be undone.
+- `fb_boat.py sync` compares the list with what Boat says. A boat that is gone is named there, with the task that lost its work.
+
+## Claude's permission mode on a boat
+
+`auto` by default, so nobody has to click. `fb_boat.py set mode bypassPermissions` is freer and only on the user's word: the boat holds a copy of the project and a Claude login, and nothing else of theirs. Only Claude's own question about the new folder is answered by the script. Any other dialog is shown to you, never answered by it.
