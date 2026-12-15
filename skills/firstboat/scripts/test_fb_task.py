@@ -27,7 +27,7 @@ ALLOWED = {
     "working": {"question", "reported", "dropped", "waiting"},
     "question": {"working", "reported", "dropped"},
     "reported": {"checked", "working", "dropped"},
-    "checked": {"landed", "working", "dropped"},
+    "checked": {"landed", "reported", "working", "dropped"},
     "landed": set(),
     "dropped": set(),
 }
@@ -190,6 +190,21 @@ class Add(Case):
         done = self.raw(*self.add_args("one", ask="use " + login))
         self.assertIn("warning", json.loads(done.stdout))
         self.assertNotIn(login.encode(), done.stdout + self.raw("list").stdout + self.raw("board").stdout)
+        for number, words in enumerate((["--step", login], ["--done-when", login], ["--proof", "run " + login], ["--out-of-scope", login])):
+            self.assertIn("warning", json.loads(self.raw(*(self.add_args("more-%d" % number) + words)).stdout), words[0])
+        self.assertNotIn("warning", json.loads(self.raw(*self.add_args("plain")).stdout))
+        self.assertIn("warning", json.loads(self.raw("append", "--task", "plain", "--heading", "Key", "--text", login).stdout))
+
+    def test_a_login_in_an_answer_or_a_note_is_not_stored(self):
+        login = "sk-" + "a1" * 12
+        self.add("one")
+        self.raw("ask", "--question", "Which key?")
+        self.assertEqual(self.raw("answer", "--id", "D1", "--text", "take " + login).returncode, 0)
+        self.raw("note", "--task", "one", "--text", "key " + login)
+        self.raw("state", "--task", "one", "--to", "dropped", "--note", "key " + login)
+        text = fb_common.read_text(fb_common.state_path())
+        self.assertIn("[hidden]", text)
+        self.assertNotIn(login, text)
 
 
 class Template(Case):
@@ -319,6 +334,20 @@ class Next(Case):
         self.put("one", "dropped")
         answer = self.run_task("next")
         self.assertEqual((answer["next"], answer["blocked"]), ([], [{"task": "two", "dropped": ["one"]}]))
+
+    def test_a_begun_task_on_a_stopped_boat_goes_first(self):
+        for slug in ("one", "two", "new"):
+            self.add(slug)
+        self.put("one", "working")
+        self.put("two", "question")
+        self.put_boats(boat(1, "stopped", task="one"), boat(2, "stopped", task="two"), max=2)
+        self.run_task("ask", "--task", "two", "--question", "Red?")
+        answer = self.run_task("next")
+        self.assertEqual((answer["wake"], answer["next"]), (["one"], ["new"]))
+        self.assertIn("wake it", self.raw("board").stdout.decode())
+        self.run_task("answer", "--id", "D1", "--text", "yes")
+        answer = self.run_task("next")
+        self.assertEqual((answer["wake"], answer["next"], answer["waiting_for_place"]), (["one", "two"], [], 1))
 
     def test_a_broken_off_start_needs_no_second_place(self):
         self.add("one")

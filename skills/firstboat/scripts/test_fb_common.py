@@ -69,6 +69,14 @@ class State(Base):
         self.assertEqual([run.wait(60) for run in runs], [0] * 6)
         self.assertEqual(len(common.load()["tasks"]), 90)
 
+    def test_a_holder_that_lost_its_lock_writes_nothing(self):
+        with self.assertRaises(common.FirstboatError) as caught:
+            with common.change() as state:
+                state["settings"]["max"] = 9
+                common.write_text(common.state_path() + ".lock", "another one")
+        self.assertEqual((caught.exception.code, common.load()["settings"]["max"]), (6, 3))
+        os.remove(common.state_path() + ".lock")
+
     def test_stale_lock_is_taken_over_and_a_live_one_is_not(self):
         path = common.state_path()
         os.makedirs(os.path.dirname(path))
@@ -102,9 +110,47 @@ class Secrets(Base):
             for part in ("abcdefgh", "hunter2"):
                 self.assertNotIn(part, shown)
 
+    def test_more_shapes(self):
+        key = "a1B2c3D4" * 4
+        for text in ("Authorization: Basic " + key, "Authorization: token " + key, "X-Api-Key: " + key, "api-key=" + key, r'{"x": "{\"token\":\"%s\"}"}' % key,
+                     r'\"viewerUrl\":\"https://d.example/view/%s\"' % key, "https://%s@github.com/x" % key, "xox" + "b-" + key, "AI" + "za" + key,
+                     "npm" + "_" + key, "gl" + "pat-" + key, "sk" + "_live_" + key, "hf" + "_" + key, "curl -u bob:%s x" % key,
+                     "tool --password %s x" % key, "MYSQL_PWD=" + key, "AWS_SECRET_ACCESS_KEY=" + key, "client_secret: '%s'" % key, "password: hunterhunter"):
+            shown = common.scrub(text)
+            self.assertNotIn(key[-12:], shown, text)
+            self.assertNotIn("hunterhunter", shown)
+
+    def test_a_key_over_two_lines(self):
+        for cut in (8, 12, 20, 30):
+            text = "key %s\n  %s end" % (FAKES[0][:cut], FAKES[0][cut:])
+            self.assertNotIn(FAKES[0][cut:], common.scrub(text))
+
+    def test_long_lines_take_no_time(self):
+        for text in ("a" * 300000, "token" * 60000, "a_" * 150000, "-" * 300000, "token=" * 50000, "://" * 100000, "sk-\n" * 70000, "eyJ" * 100000,
+                     "a1" * 150000, "\x1b" * 200000, "\x1b]" * 100000, "bearer " * 40000, "-----BEGIN PRIVATE KEY-----" * 10000, " -u" * 100000, "a.b-" * 80000):
+            began = time.time()
+            common.scrub(common.plain(text))
+            self.assertLess(time.time() - began, 4, text[:12])
+
+    def test_a_text_changed_by_git_bash_is_refused(self):
+        for text in ("C:/Program Files/Git/firstboat max 3: x", "C:/Users/o/AppData/Local/Programs/Git/api/users", "D:\\Git\\x", "", " \n", "\ud800"):
+            with self.assertRaises(common.FirstboatError) as caught:
+                common.own_words("--ask", text)
+            self.assertEqual(caught.exception.code, 2)
+        for text in ("see C:/Program Files/Git/x", "C:/work/digit/x", "Git: fix", "/api"):
+            self.assertEqual(common.own_words("--ask", text), text)
+        self.assertEqual(common.own_words("--ask", "a\r\nb"), "a\nb")
+
+    def test_escapes_are_removed(self):
+        dirty = "a\x1b[31mred\x1b[0m \x1b]52;c;ZXZpbA==\x07b\x1b]0;title\x1b\\c\x1b[2J\x1b(B\x08\x9b5md\r\n\te\x00"
+        self.assertEqual(common.plain(dirty), "ared bcd\n\te")
+        self.assertNotIn(FAKES[0][8:], common.scrub(common.plain(FAKES[0][:8] + "\x1b[0m" + FAKES[0][8:])))
+
     def test_plain_text_stays(self):
         for text in ("3 tests passed in 2.1 s", "https://docs.boat.dev/limits.md", "git commit 9329d4b59be1", "the token count is 12",
-                     "the author: Ada", "risk-free"):
+                     "the author: Ada", "risk-free", "https://docs.python.org/3/library/re.html#regular-expression-syntax",
+                     "http://localhost:3000/#/dashboard", "tokenizer = Tokenizer(model)", "token: string;", "max_tokens: 1000000", "Secretary: Johnson",
+                     "boat_configuration_file", "secret: yes", "basic understanding", "const token = getToken();", "see user@example.com"):
             self.assertEqual(common.scrub(text), text)
 
     def test_emit_and_log_are_scrubbed_ascii(self):

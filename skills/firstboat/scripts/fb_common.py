@@ -57,27 +57,63 @@ class StateError(FirstboatError):
 
 # ---------------------------------------------------------------- secrets
 
+ESCAPES = re.compile(r"\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)?|\x1b[PX^_][^\x1b]*(?:\x1b\\)?|[\x1b\x9b]\[?[0-9;:<=>?]*[ -/]*[@-~]"
+                     r"|[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def plain(text):
+    """text from a boat without terminal escapes and control characters (line breaks and tabs stay)."""
+    return ESCAPES.sub("", text.replace("\r\n", "\n"))
+
+
+# Logins that can be told by their form alone. Every repetition is bounded: a long line must not take long.
+KNOWN_KEY = re.compile(
+    r"(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{12,}|[sr]k_(?:live|test)_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}"
+    r"|glpat-[A-Za-z0-9_-]{12,}|npm_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|xox[a-z]-[A-Za-z0-9-]{10,}|AIza[A-Za-z0-9_-]{20,}|AKIA[0-9A-Z]{16}"
+    r"|boat_(?=[A-Za-z_-]{0,40}[0-9])[A-Za-z0-9_-]{12,}|bsh_[A-Za-z0-9]{8,}|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?)")
 SECRET_PATTERNS = [
-    re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)", re.S),
-    re.compile(r"\bsk-[A-Za-z0-9_-]{12,}"),
-    re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,})"),
-    re.compile(r"\bboat_[A-Za-z0-9_-]{12,}"),
-    re.compile(r"\bAKIA[0-9A-Z]{16}\b"),
-    re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}(?:\.[A-Za-z0-9_-]*)?"),
-    re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"),
-    re.compile(r"(?i)(?<=://)[^\s/@:]+:[^\s/@]+(?=@)"),
-    re.compile(r"(?i)https?://[^\s\"'<>]*(?:#|[?&](?:token|key|code|auth|access_token|sig)=)[^\s\"'<>]{8,}"),
+    re.compile(r"-----BEGIN [A-Z ]{0,40}PRIVATE KEY-----.*?(?:-----END [A-Z ]{0,40}PRIVATE KEY-----|\Z)", re.S),
+    KNOWN_KEY,
+    re.compile(r"(?i)\b(?:bearer|basic)\s+(?=[A-Za-z._~+/=-]{0,60}[0-9=])[A-Za-z0-9._~+/=-]{8,}"),
+    re.compile(r"(?<=://)[^\s/@\"'<>]{1,300}(?=@)"),                                   # user:password@ or key@ in an address
+    re.compile(r"(?i)(?<=[?&#])(?:[a-z_]{0,20}(?:token|key|auth|sig|secret|password)|code)=[^\s\"'<>&]{6,}"),
+    re.compile(r"(?i)(?<=\s)(?:-u|--user)\s+[^\s:]{1,80}:[^\s]{3,}"),
+    re.compile(r"(?i)(?<=\s)--?(?:password|passwd|token|secret|api-?key)[ =][^\s]{6,}"),
 ]
+# name = value, also in JSON, also in JSON inside JSON
 SECRET_PAIR = re.compile(
-    r"(?i)([\"']?[A-Za-z0-9_]*(?:viewerUrl|token|secret|password|passwd|api_?key|credential|authorization)[A-Za-z0-9_]*[\"']?\s*[:=]\s*)"
-    r"(\"[^\"\n]{6,}\"|'[^'\n]{6,}'|[^\s\"',;}]{6,})")
+    r"(?i)(?<![A-Za-z0-9])((?:[A-Za-z0-9]{1,30}[_.-]){0,6}"
+    r"(?:viewerUrl|[a-z]{0,20}(?:token|secret|password|passwd|passphrase)|api[-_]?key|[a-z]{0,20}credentials?|authorization|mysql_pwd|private[-_]?key|access[-_]?key)"
+    r"(?:[_-][A-Za-z0-9]{1,30}){0,2}\\{0,3}[\"']?\s{0,5}[:=]\s{0,5})((?:basic|bearer|token|digest)\s+)?"
+    r"(\\{0,3}\"[^\"\n]{6,}\"|'[^'\n]{6,}'|[^\s\"',;}{()\[\]]{6,})")
+PLAIN_VALUE = re.compile(r"(?i)\\{0,3}[\"']?(?:[0-9][0-9_.,]*|[a-z]+[.:]?|\[hidden\])\\{0,3}[\"']?")
+
+
+def _hide_pair(found):
+    """A value after a word such as token: hidden, unless it is a plain word or number (max_tokens: 1000000)."""
+    name, value = found.group(1).lower(), found.group(3)
+    strict = any(word in name for word in ("passw", "passphrase", "pwd", "viewerurl")) or found.group(2)
+    if PLAIN_VALUE.fullmatch(value) and not strict and len(value) < 20:
+        return found.group(0)
+    return found.group(1) + "[hidden]"
+
+
+# A login that a narrow screen broke over two lines: the rest stands at the start of the next line.
+BROKEN = re.compile(r"(?<![A-Za-z0-9])((?:sk-|gh[pousr]_|github_pat_|glpat-|npm_|hf_|xox[a-z]-|AIza|AKIA|boat_|eyJ)[A-Za-z0-9_.-]{0,400})\n([ \t│]*)([A-Za-z0-9_.-]{4,})")
+
+
+def _hide_broken(found):
+    both = found.group(1) + found.group(3)
+    return "[hidden]\n" + found.group(2) + "[hidden]" if KNOWN_KEY.match(both) and re.search("[0-9]", found.group(3)) else found.group(0)
 
 
 def scrub(text):
-    """text without anything that looks like a login. Applied to all output, logs and stored boat output."""
+    """text without anything that looks like a login. Applied to all output, logs and stored boat output. Scrub first,
+    then cut: half a key is no longer recognised."""
+    text = BROKEN.sub(_hide_broken, text)
     for pattern in SECRET_PATTERNS:
         text = pattern.sub("[hidden]", text)
-    return SECRET_PAIR.sub(lambda m: m.group(1) + "[hidden]", text)
+    return SECRET_PAIR.sub(_hide_pair, text)
 
 
 def scrub_value(value):
@@ -207,11 +243,21 @@ def locked(path, wait=LOCK_WAIT, stale=LOCK_STALE):
         with os.fdopen(handle, "w") as out:
             out.write(mine)
         break
+
+    def still_mine():
+        """Raise when this process slept so long that another one took the lock: what it read before is old."""
+        try:
+            held = retry_permission(lambda: read_text(lock)) == mine
+        except OSError:
+            held = False
+        if not held:
+            raise FirstboatError(LOCK_BUSY, "this call lost its hold on %s, perhaps because the computer slept; nothing was changed, run it again" % path)
+
     try:
-        yield
+        yield still_mine
     finally:
         with contextlib.suppress(OSError):
-            if read_text(lock) == mine:
+            if retry_permission(lambda: read_text(lock)) == mine:
                 retry_permission(lambda: os.remove(lock))
 
 
@@ -246,9 +292,10 @@ def load():
 def change():
     """Read, change and write the state under its lock. An exception inside writes nothing."""
     path = state_path()
-    with locked(path):
+    with locked(path) as still_mine:
         state = load()
         yield state
+        still_mine()
         if os.path.exists(path):
             write_text(path + ".bak", read_text(path))
         write_text(path, json.dumps(state, ensure_ascii=False, indent=1) + "\n")
@@ -263,6 +310,24 @@ def log_event(record):
 
 
 # ---------------------------------------------------------------- small helpers
+
+CHANGED_BY_GIT_BASH = re.compile(r"(?i)[a-z]:[/\\](?:[^/\\:\n]{1,60}[/\\]){0,8}Git[/\\]")
+
+
+def own_words(label, text):
+    """A text given as an argument, with \\n line ends. Refused when it is empty, no valid text, or was changed on the way:
+    Git Bash turns an argument that starts with / into a path below its own folder."""
+    if not text.strip():
+        raise FirstboatError(BAD_INPUT, "%s is empty" % label)
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        raise FirstboatError(BAD_INPUT, "%s holds characters that are not valid text" % label)
+    if CHANGED_BY_GIT_BASH.match(text):
+        raise FirstboatError(BAD_INPUT, "%s starts with a folder of Git: Git Bash changed a text that began with /. Run the command again with "
+                                        "MSYS_NO_PATHCONV=1 in front and every path as C:/..., or begin the text with a word" % label)
+    return text.replace("\r\n", "\n")
+
 
 SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 
@@ -320,5 +385,5 @@ def git(repo, *args, timeout=300, check=True):
     if not check:
         return done
     if done.returncode != 0:
-        raise FirstboatError(BAD_INPUT, "git %s failed in %s: %s" % (args[0], repo, scrub(done.stderr.strip()[-600:])))
+        raise FirstboatError(BAD_INPUT, "git %s failed in %s: %s" % (args[0], repo, scrub(done.stderr.strip())[-600:]))
     return done.stdout.strip()

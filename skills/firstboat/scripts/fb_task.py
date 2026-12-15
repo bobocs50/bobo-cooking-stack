@@ -38,7 +38,7 @@ NEXT = {
     "working": ("question", "reported", "waiting", "dropped"),
     "question": ("working", "reported", "dropped"),
     "reported": ("checked", "working", "dropped"),
-    "checked": ("landed", "working", "dropped"),
+    "checked": ("landed", "reported", "working", "dropped"),   # reported: a new check failed, the base had moved
     "landed": (),
     "dropped": (),
 }
@@ -79,7 +79,7 @@ def set_state(state, task, to, note=""):
     if to == "landed" and task["kind"] != "ship":
         raise FirstboatError(REFUSED, "%s is a scout: it has nothing to land, checked is its end" % task["slug"])
     task["state"] = to
-    fb_common.add_history(task, "%s -> %s%s" % (old, to, "; " + note if note else ""))
+    fb_common.add_history(task, "%s -> %s%s" % (old, to, "; " + fb_common.scrub(note) if note else ""))
     return True
 
 
@@ -107,22 +107,11 @@ def brief_text(task):
 
 # ---------------------------------------------------------------- input
 
-def text_value(label, value):
-    """The text unchanged; refused when it is empty or cannot be stored as UTF-8."""
-    if not value.strip():
-        raise FirstboatError(BAD_INPUT, "%s is empty" % label)
-    try:
-        value.encode("utf-8")
-    except UnicodeEncodeError:
-        raise FirstboatError(BAD_INPUT, "%s holds characters that are not valid text" % label)
-    return value
-
-
 def ask_value(args):
     if args.ask_file is None:
-        return text_value("--ask", args.ask)
+        return fb_common.own_words("--ask", args.ask)
     try:
-        return text_value("--ask-file", fb_common.read_text(args.ask_file))
+        return fb_common.own_words("--ask-file", fb_common.read_text(args.ask_file))
     except (OSError, UnicodeDecodeError) as error:
         raise FirstboatError(BAD_INPUT, "--ask-file cannot be read as UTF-8 text: %s" % error)
 
@@ -133,9 +122,9 @@ def cmd_add(args):
     slug = fb_common.check_slug(args.task)
     task = {
         "slug": slug, "kind": args.kind, "project": args.project, "state": "waiting", "ask": ask_value(args),
-        "steps": [text_value("--step", step) for step in args.step],
-        "out_of_scope": [text_value("--out-of-scope", item) for item in args.out_of_scope],
-        "done_when": text_value("--done-when", args.done_when), "proof": text_value("--proof", args.proof),
+        "steps": [fb_common.own_words("--step", step) for step in args.step],
+        "out_of_scope": [fb_common.own_words("--out-of-scope", item) for item in args.out_of_scope],
+        "done_when": fb_common.own_words("--done-when", args.done_when), "proof": fb_common.own_words("--proof", args.proof),
         "waits_on": list(dict.fromkeys(args.waits_on)), "boat": None, "commit": None, "history": [],
         "created": fb_common.stamp()}
     with fb_common.change() as state:
@@ -154,15 +143,20 @@ def cmd_add(args):
         fb_common.write_text(brief_path(slug), brief_text(task))   # if this fails, no row is written
         state["tasks"].append(task)
     record = {"ok": True, "task": slug, "state": "waiting", "brief": brief_path(slug)}
-    if fb_common.scrub(task["ask"]) != task["ask"]:
-        record["warning"] = "the ask holds something that looks like a login; the brief goes to a boat as it is"
-    fb_common.emit(record)
+    fb_common.emit(dict(record, **login_warning(brief_text(task))))
     return 0
 
 
+def login_warning(text):
+    """The brief is the owner's text and stays as it is, so the first mate is told in time."""
+    if fb_common.scrub(text) == text:
+        return {}
+    return {"warning": "the brief holds something that looks like a login, and it goes to a boat as it is: take it out before you dispatch"}
+
+
 def cmd_append(args):
-    heading = " ".join(text_value("--heading", args.heading).split())
-    text = text_value("--text", args.text)
+    heading = " ".join(fb_common.own_words("--heading", args.heading).split())
+    text = fb_common.own_words("--text", args.text)
     with fb_common.change() as state:
         task = fb_common.find_task(state, args.task)
         if task["state"] in ("landed", "dropped"):
@@ -175,7 +169,7 @@ def cmd_append(args):
         gap = "\n" if old.endswith("\n") else "\n\n"
         fb_common.write_text(path, "%s%s## %s (%s)\n\n%s\n" % (old, gap, heading, fb_common.stamp(), text))
         fb_common.add_history(task, "brief extended: " + heading)
-    fb_common.emit({"ok": True, "task": args.task, "brief": path, "then": "fb_crew.py send --task " + args.task})
+    fb_common.emit(dict({"ok": True, "task": args.task, "brief": path, "then": "fb_crew.py send --task " + args.task}, **login_warning(text)))
     return 0
 
 
@@ -187,15 +181,25 @@ def cmd_state(args):
 
 
 def cmd_note(args):
-    text = text_value("--text", args.text)
+    text = fb_common.scrub(fb_common.own_words("--text", args.text))
     with fb_common.change() as state:
         fb_common.add_history(fb_common.find_task(state, args.task), text)
     fb_common.emit({"ok": True, "task": args.task})
     return 0
 
 
+def to_wake(state, task):
+    """The task was begun, its boat is stopped, and no decision of the owner is open for it."""
+    if task["state"] not in ("sent", "working", "question"):
+        return False
+    boat = fb_common.task_boat(state, task["slug"])
+    asked = any(row["task"] == task["slug"] and row["state"] == "open" for row in state["decisions"])
+    return bool(boat) and boat["state"] == "stopped" and not asked
+
+
 def plan(state):
-    """Which waiting tasks may start now. "continue": the start of these broke off, they hold a running boat already."""
+    """Which waiting tasks may start now. "continue": the start of these broke off, they hold a running boat already.
+    "wake": begun tasks on a stopped boat that wait for nobody but a free place; they get theirs before a new task."""
     by_slug = {task["slug"]: task for task in state["tasks"]}
     places = free_places(state)
     ready, going_on, blocked, waiting = [], [], [], []
@@ -213,8 +217,10 @@ def plan(state):
             going_on.append(task["slug"])
         else:
             ready.append(task["slug"])
-    return {"free_places": places, "next": ready[:places], "continue": going_on,
-            "waiting_for_place": len(ready[places:]), "waiting": waiting, "blocked": blocked}
+    wake = [task["slug"] for task in state["tasks"] if to_wake(state, task)]
+    left = max(0, places - len(wake))
+    return {"free_places": places, "wake": wake, "next": ready[:left], "continue": going_on,
+            "waiting_for_place": len(ready[left:]), "waiting": waiting, "blocked": blocked}
 
 
 def cmd_next(args):
@@ -231,7 +237,7 @@ def cmd_list(args):
 
 def cmd_ask(args):
     # a question often comes from a boat, so it is scrubbed before it is stored
-    question = fb_common.scrub(text_value("--question", args.question))
+    question = fb_common.scrub(fb_common.own_words("--question", args.question))
     recommendation = fb_common.scrub(args.recommendation)
     with fb_common.change() as state:
         if args.task is not None:
@@ -252,7 +258,7 @@ def same_words(one, other):
 
 
 def cmd_answer(args):
-    text = text_value("--text", args.text)
+    text = fb_common.scrub(fb_common.own_words("--text", args.text))
     with fb_common.change() as state:
         row = next((row for row in state["decisions"] if row["id"] == args.id), None)
         if row is None:
@@ -327,7 +333,7 @@ def board_lines(state, now):
         elif task["state"] == "checked":
             owner.append(["land?", slug, "checked, waits for a yes to land: " + ask])
         else:
-            running.append([slug, task["state"], ask])
+            running.append([slug, task["state"] + (", stopped: wake it" if to_wake(state, task) else ""), ask])
     hidden = len(done) - 5
     done_lines = table(done[-5:]) + (["  and %d older" % hidden] if hidden > 0 else [])
     boat_rows = [[boat["name"], boat["state"], boat["task"] or "-", until_stop(boat, now)] for boat in boats]
