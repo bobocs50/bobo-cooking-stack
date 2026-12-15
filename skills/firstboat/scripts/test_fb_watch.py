@@ -1,0 +1,597 @@
+#!/usr/bin/env python3
+"""Tests for fb_watch.py. Run: python test_fb_watch.py
+
+First part: stand-ins for the boat calls and a clock the test moves. Second part: the program itself as a
+command, with the real fb_boat.py and the fake boat (needs bash and tmux, else skipped).
+"""
+
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import fb_boat
+import fb_common
+import fb_crew
+import fb_fake_claude
+import fb_task
+import fb_watch
+from fb_common import FirstboatError
+
+WATCH = os.path.join(HERE, "fb_watch.py")
+FAKE = os.path.join(HERE, "fb_fake_boat.py")
+
+
+def look(**changes):
+    return dict({"session": "alive", "head": "a1", "dirty": 0, "report": None, "question": None, "pane": "Reading files",
+                 "pane_hash": "x", "github": False, "claude_login": True}, **changes)
+
+
+def boat_row(name="boat-1", task="one", now=None, left=7200, **changes):
+    now = now or time.time()
+    return dict({"name": name, "number": int(name[5:]), "id": "bx_" + name, "token": "t", "kind": "crew", "state": "running",
+                 "size": "large", "task": task, "project": "p", "runs": [{"from": now, "until": None, "deadline": now + left}],
+                 "created": fb_common.stamp(now), "note": "", "work": None,
+                 "claude": {"mode": "auto", "started": now, "restarts": 0}}, **changes)
+
+
+def task_row(slug="one", state="working", boat="boat-1"):
+    return {"slug": slug, "kind": "ship", "project": "p", "state": state, "ask": "a", "steps": [], "out_of_scope": [],
+            "done_when": "d", "proof": "p", "waits_on": [], "boat": boat, "commit": None, "history": [],
+            "created": fb_common.stamp()}
+
+
+class Home(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="fb-watch-")
+        self.addCleanup(shutil.rmtree, self.home, True)
+        self.patch(mock.patch.dict(os.environ, {"FIRSTBOAT_HOME": self.home}))
+
+    def patch(self, patcher):
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def put(self, boats, tasks):
+        with fb_common.change() as state:
+            state["boats"], state["tasks"] = boats, tasks
+
+    def task_state(self, slug="one"):
+        return fb_common.find_task(fb_common.load(), slug)["state"]
+
+    def logged(self):
+        try:
+            return [json.loads(line) for line in fb_common.read_text(os.path.join(self.home, "events.log")).splitlines()]
+        except FileNotFoundError:
+            return []
+
+
+class StandIn(Home):
+    """The boats are self.looks (a dict, or an exception); the clock is self.now."""
+
+    def setUp(self):
+        super().setUp()
+        self.now = 1800000000.0
+        self.looks = {"boat-1": look()}
+        self.extended, self.refuse, self.sync_error = [], None, None
+        self.patch(mock.patch.object(fb_boat, "sync", self.sync))
+        self.patch(mock.patch.object(fb_boat, "probe", self.probe))
+        self.patch(mock.patch.object(fb_boat, "extend_boat", self.extend))
+        self.patch(mock.patch.object(fb_watch.time, "sleep", lambda seconds: None))
+        self.patch(mock.patch.object(fb_common.os, "fsync", lambda handle: None))   # hundreds of samples: no waiting for the disk
+        self.put([boat_row(now=self.now)], [task_row()])
+        self.restart()
+
+    def sync(self, client=None):
+        if self.sync_error:
+            raise self.sync_error
+        return []
+
+    def probe(self, client, boat):
+        answer = self.looks[boat["name"]]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def extend(self, name, client=None):
+        self.extended.append(name)
+        if self.refuse:
+            raise self.refuse
+
+    def restart(self):
+        self.watcher = fb_watch.Watcher(30, 15, client=object(), clock=lambda: self.now)
+
+    def see(self, seconds=30, **changes):
+        """One sample `seconds` later; the printed line, or {} without an event."""
+        self.looks["boat-1"] = dict(self.looks["boat-1"], **changes) if changes else self.looks["boat-1"]
+        self.now += seconds
+        events, self.left = self.watcher.sample()
+        if not events:
+            self.watcher.save()
+            return {}
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.code = fb_watch.speak(events, save=self.watcher.save)
+        return json.loads(out.getvalue())
+
+    def quiet(self, minutes, **changes):
+        """Samples for so many minutes; the events in order."""
+        seen = [self.see(**changes) for _ in range(int(minutes * 2))]
+        return [line for line in seen if line]
+
+    def change_boat(self, **changes):
+        with fb_common.change() as state:
+            state["boats"][0].update(changes)
+
+    def change_task(self, to):
+        with fb_common.change() as state:
+            state["tasks"][0]["state"] = to
+
+
+class Events(StandIn):
+    def test_report_counts_when_it_is_whole_and_once(self):
+        self.assertEqual(self.see(), {})
+        self.assertEqual(self.see(report="r-half"), {})
+        self.assertEqual(self.see(report="r-full"), {})
+        line = self.see()
+        self.assertEqual((line["event"], line["boats"], self.code), ("report", ["boat-1"], 10))
+        self.assertEqual(line["evidence"]["boat-1"]["sha256"], "r-full")
+        self.assertEqual(self.logged()[-1]["event"], "report")
+        self.restart()
+        self.assertEqual([self.see(), self.see()], [{}, {}])
+        self.assertEqual([self.see(report="r-2"), self.see()["event"]], [{}, "report"])
+        self.assertEqual(self.task_state(), "working")
+
+    def test_same_report_after_it_was_taken_away_is_new(self):
+        self.see(report="r")
+        self.assertEqual(self.see()["event"], "report")
+        self.see(report=None)
+        self.see(report="r")
+        self.assertEqual(self.see()["event"], "report")
+
+    def test_question_moves_the_task(self):
+        self.change_task("sent")
+        self.assertEqual(self.see(question="q"), {})
+        line = self.see()
+        self.assertEqual((line["event"], self.code, self.task_state()), ("question", 11, "question"))
+        self.restart()
+        self.assertEqual(self.quiet(40), [])
+
+    def test_sent_becomes_working_at_the_first_change(self):
+        self.change_task("sent")
+        self.see()
+        self.assertEqual(self.task_state(), "sent")
+        self.assertEqual(self.see(head="a2"), {}, "a commit alone is not an event")
+        self.assertEqual(self.task_state(), "working")
+
+    def test_dead_session_is_gone_once(self):
+        self.see()
+        line = self.see(session="dead")
+        self.assertEqual((line["event"], self.code), ("gone", 12))
+        self.restart()
+        self.assertEqual(self.quiet(30), [])
+        self.change_boat(claude={"mode": "auto", "started": 5, "restarts": 1})
+        self.assertEqual(self.see()["event"], "gone", "it was started again and died again")
+
+    def test_dead_session_with_a_new_report_is_a_report(self):
+        self.assertEqual(self.see(session="dead", report="r")["event"], "report")
+
+    def test_claude_not_started_or_waiting_is_not_gone(self):
+        self.change_boat(claude=None)
+        self.assertEqual(self.see(session="none"), {})
+        self.change_boat(claude={"mode": "auto", "started": 5, "restarts": 0})
+        self.change_task("reported")
+        self.assertEqual(self.see(), {})
+
+    def test_vanished_and_broken_boats_are_gone(self):
+        for state in ("gone", "error"):
+            self.change_boat(state=state)
+            line = self.see()
+            self.assertEqual((line["event"], self.code), ("gone", 12))
+            self.restart()
+            self.assertEqual(self.see(), {})
+            self.assertEqual(self.left, 0)
+
+    def test_stopped_by_itself_once_and_not_on_purpose(self):
+        run = {"from": self.now - 100, "until": self.now, "deadline": self.now + 500}
+        self.change_boat(state="stopped", runs=[dict(run)])
+        self.assertEqual((self.see(), self.left), ({}, 0), "stopped early: somebody did it on purpose")
+        self.change_boat(runs=[dict(run), dict(run, deadline=run["until"])])
+        self.change_task("question")
+        line = self.see()
+        self.assertEqual((line["event"], self.code, line["evidence"]["boat-1"]["task_state"]), ("stopped", 13, "question"))
+        self.restart()
+        self.assertEqual((self.see(), self.left), ({}, 0))
+
+    def test_boat_that_falls_while_watched(self):
+        self.see()
+
+        def fall(client=None):
+            self.change_boat(state="stopped", runs=[{"from": 1, "until": 5, "deadline": 9}])
+            return fb_common.load()["boats"]
+        with mock.patch.object(fb_boat, "sync", fall):
+            self.assertEqual(self.see()["event"], "stopped")
+
+    def test_fetched_report_is_not_new_after_the_memory_is_lost(self):
+        self.change_task("reported")
+        self.change_boat(work={"fetched_report": "r"})
+        self.assertEqual([self.see(report="r"), self.see()], [{}, {}])
+        self.assertEqual([self.see(report="r2"), self.see()["event"]], [{}, "report"])
+
+    def test_task_sent_back_after_the_check_does_not_repeat_its_report(self):
+        self.see(report="r")
+        self.assertEqual(self.see()["event"], "report")
+        self.change_task("checked")
+        self.assertEqual((self.see(), self.left), ({}, 0))
+        self.restart()
+        self.change_task("working")
+        self.assertEqual([self.see(), self.see()], [{}, {}])
+        self.assertEqual([self.see(report="r2"), self.see()["event"]], [{}, "report"])
+
+    def test_deleted_boat_is_not_watched(self):
+        self.change_boat(state="deleted")
+        self.assertEqual((self.see(), self.left), ({}, 0))
+
+    def test_stalled_repeats_after_another_span_with_the_pane(self):
+        pane = "Do you want to proceed?\ntoken=abcdefgh12345678\n 1. Yes"
+        lines = self.quiet(31, pane=pane)
+        self.assertEqual([line["event"] for line in lines], ["stalled", "stalled"])
+        self.assertEqual(self.code, 14)
+        self.assertEqual([line["evidence"]["boat-1"]["repeat"] for line in lines], [1, 2])
+        self.assertEqual(lines[1]["evidence"]["boat-1"]["minutes_quiet"], 30)
+        self.assertIn("Do you want to proceed?", lines[0]["evidence"]["boat-1"]["pane"])
+        self.assertNotIn("abcdefgh12345678", json.dumps(lines))
+        self.see(dirty=3)
+        self.assertEqual(self.quiet(16)[0]["evidence"]["boat-1"]["repeat"], 1)
+
+    def test_quiet_time_goes_on_over_a_restart(self):
+        self.quiet(10)
+        self.restart()
+        self.assertEqual(self.quiet(6)[0]["event"], "stalled")
+
+    def test_spinner_and_clock_are_no_change(self):
+        for count in range(40):
+            line = self.see(pane="%s Bash(make)\n%s %s… (%dm %ds · ↑ %d.2k tokens · esc to interrupt)\n 12:%02d:07" % (
+                "●" if count % 2 else " ", "✢✳✻"[count % 3], ("Thinking", "Baking")[count % 2], count, count, count, count))
+            if line:
+                break
+        self.assertEqual(line.get("event"), "stalled")
+
+    def test_text_that_grows_is_a_change(self):
+        for count in range(60):
+            self.assertEqual(self.see(pane="[%d/400] compiling" % count), {})
+
+    def test_unreachable_after_five_and_once(self):
+        self.looks["boat-2"] = look()
+        self.put([boat_row(now=self.now), boat_row("boat-2", "two", self.now)], [task_row(), task_row("two", boat="boat-2")])
+        self.looks["boat-1"] = FirstboatError(5, "no answer")
+        self.assertEqual([self.see() for _ in range(4)], [{}] * 4)
+        line = self.see()
+        self.assertEqual((line["event"], line["boats"], self.code), ("unreachable", ["boat-1"], 15))
+        self.assertNotIn("network", line["evidence"]["boat-1"])
+        self.restart()
+        self.assertEqual([self.see() for _ in range(6)], [{}] * 6)
+        self.looks["boat-1"] = look()
+        self.see()
+        self.looks["boat-1"] = FirstboatError(5, "no answer")
+        self.assertEqual([bool(self.see()) for _ in range(5)], [False] * 4 + [True])
+
+    def test_network_away(self):
+        self.looks["boat-1"] = self.sync_error = FirstboatError(5, "no network")
+        self.assertEqual([self.see() for _ in range(4)], [{}] * 4)
+        evidence = self.see()["evidence"]["boat-1"]
+        self.assertEqual((evidence["network"], evidence["list_answered"]), (True, False))
+
+    def test_several_events_in_one_line(self):
+        self.looks["boat-2"] = look(session="dead")
+        self.looks["boat-1"] = look(report="r", question="q")
+        self.put([boat_row(now=self.now), boat_row("boat-2", "two", self.now)], [task_row(), task_row("two", boat="boat-2")])
+        line = self.see()
+        self.assertEqual((line["event"], line["boats"]), ("gone", ["boat-2"]))
+        line = self.see()
+        self.assertEqual([line["event"]] + [part["event"] for part in line["other"]], ["question", "report"])
+
+    def test_clock_jump_is_not_a_stall(self):
+        self.quiet(14)
+        self.assertEqual(self.see(seconds=8 * 3600), {})
+        self.assertEqual(self.quiet(14), [])
+        self.assertEqual(self.quiet(2)[0]["event"], "stalled")
+        self.assertEqual(self.see(seconds=-7200), {})
+
+    def test_time_between_two_watchers_is_not_quiet_time(self):
+        self.quiet(10)
+        self.restart()
+        self.assertEqual(self.see(seconds=200), {})
+        self.assertEqual(self.quiet(4), [])
+        self.assertEqual(self.quiet(2)[0]["event"], "stalled")
+
+    def test_damaged_memory_is_reset(self):
+        for text in ("{half", "[]", '{"last": 1, "boats": []}', '{"last": 1, "boats": {"bx_boat-1": {"task": 3}}}', "\x00"):
+            fb_common.write_text(fb_watch.memory_path(), text)
+            self.restart()
+            self.assertEqual(self.see(), {})
+            json.loads(fb_common.read_text(fb_watch.memory_path()))
+
+    def test_damaged_state_ends_with_4(self):
+        fb_common.write_text(fb_common.state_path(), "{half")
+        with self.assertRaises(FirstboatError) as caught:
+            self.see()
+        self.assertEqual(caught.exception.code, 4)
+
+    def test_state_damaged_for_a_moment(self):
+        good, tries = fb_common.load, []
+
+        def load():
+            tries.append(1)
+            if len(tries) < 3:
+                raise fb_common.StateError("half written")
+            return good()
+        with mock.patch.object(fb_common, "load", load):
+            self.assertEqual(self.see(), {})
+
+
+class Heartbeat(StandIn):
+    def left_over(self, seconds):
+        self.change_boat(runs=[{"from": self.now, "until": None, "deadline": self.now + seconds}])
+
+    def test_renewed_below_half(self):
+        self.left_over(3700)
+        self.see()
+        self.assertEqual(self.extended, [])
+        self.see(seconds=90)
+        self.assertEqual(self.extended, ["boat-1"])
+
+    def test_unreachable_boat_is_renewed_too(self):
+        self.left_over(600)
+        self.looks["boat-1"] = FirstboatError(5, "slow")
+        self.see()
+        self.assertEqual(self.extended, ["boat-1"])
+
+    def test_waiting_boat_is_renewed_for_ten_minutes_only(self):
+        for state in ("question", "reported"):
+            self.change_task("working")
+            self.left_over(7200)
+            self.see()
+            self.change_task(state)
+            self.see()
+            self.left_over(600)
+            self.extended = []
+            self.quiet(9)
+            self.assertTrue(self.extended)
+            self.quiet(2)
+            self.extended = []
+            self.quiet(5)
+            self.assertEqual(self.extended, [])
+
+    def test_refused_for_money_is_told_once(self):
+        self.left_over(3000)
+        self.refuse = FirstboatError(fb_common.LIMIT_REACHED, "the limit of $5 is reached")
+        line = self.see()
+        self.assertEqual((line["event"], self.code), ("limit", 16))
+        self.assertEqual(line["evidence"]["boat-1"]["minutes_left"], 50)
+        self.restart()
+        self.assertEqual([self.see(), self.see()], [{}, {}])
+        self.assertEqual(len(self.extended), 1)
+        self.quiet(13)
+        self.assertEqual(len(self.extended), 2, "asked again later, without a second event")
+
+    def test_other_failure_is_tried_again(self):
+        self.left_over(3000)
+        self.refuse = FirstboatError(5, "no answer")
+        self.assertEqual([self.see(), self.see()], [{}, {}])
+        self.assertEqual(len(self.extended), 2)
+
+
+class OneWatcher(Home):
+    def test_damaged_state_as_a_command(self):
+        fb_common.write_text(fb_common.state_path(), "{half")
+        done = subprocess.run([sys.executable, WATCH], env=dict(os.environ, BOAT_BIN=FAKE), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", timeout=40)
+        self.assertEqual((done.returncode, json.loads(done.stdout)["ok"], done.stderr), (4, False, ""))
+        self.assertFalse(os.path.exists(os.path.join(self.home, "watch.lock")))
+
+    def test_second_is_refused_and_takeover_ends_the_first(self):
+        first, second = fb_watch.Lock(30), fb_watch.Lock(30)
+        first.take(False)
+        with self.assertRaises(FirstboatError) as caught:
+            second.take(False)
+        self.assertEqual(caught.exception.code, 3)
+        second.take(True)
+        with self.assertRaises(FirstboatError) as caught:
+            first.beat()
+        self.assertEqual(caught.exception.code, 5)
+        first.drop()
+        self.assertEqual(first.read()["token"], second.mine["token"], "the old one leaves the new lock alone")
+        second.drop()
+        self.assertIsNone(second.read())
+
+    def test_dead_or_damaged_lock_is_taken(self):
+        old = fb_watch.Lock(1)
+        fb_common.write_text(old.path, json.dumps(dict(old.mine, beat=time.time() - 119)))
+        with self.assertRaises(FirstboatError):
+            fb_watch.Lock(1).take(False)
+        for text in (json.dumps(dict(old.mine, beat=time.time() - 121)), "{half", "[]"):
+            fb_common.write_text(old.path, text)
+            new = fb_watch.Lock(1)
+            new.take(False)
+            self.assertEqual(new.read()["token"], new.mine["token"])
+
+
+MISSING = [tool for tool in ("bash", "tmux", "git") if not shutil.which(tool)]
+
+
+@unittest.skipIf(MISSING or os.name == "nt", "needs bash, tmux and git on a Unix system; missing: %s" % (", ".join(MISSING) or "Unix"))
+class Program(Home):
+    """fb_watch.py as a command, the real fb_boat.py and fb_crew.py, the fake boat and the fake claude."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = tempfile.mkdtemp(prefix="fb-watch-boat-")
+        self.addCleanup(shutil.rmtree, self.root, True)
+        self.fake, repo = os.path.join(self.root, "fake"), os.path.join(self.root, "demo")
+        config = os.path.join(self.root, "gitconfig")
+        fb_common.write_text(config, "[user]\n name = Owner\n email = owner@example.invalid\n")
+        fb_fake_claude.install(os.path.join(self.root, "template"))
+        # the probe only tests that a login file is there; this one is empty
+        fb_common.write_text(os.path.join(self.root, "template", ".claude", ".credentials.json"), "{}")
+        self.fake_file("snapshots.json", {"firstboat": os.path.join(self.root, "template")})
+        self.patch(mock.patch.dict(os.environ, {"FAKE_BOAT_DIR": self.fake, "BOAT_BIN": FAKE, "GIT_CONFIG_GLOBAL": config,
+                                                "FIRSTBOAT_PAUSE": "0.05"}))
+        self.patch(mock.patch.object(fb_crew, "POLL", 0.1))
+        self.addCleanup(self.end_boats)
+        fb_common.write_text(os.path.join(repo, "a.txt"), "one\n")
+        for words in (["init", "-q", "-b", "main"], ["add", "a.txt"], ["commit", "-q", "-m", "one"]):
+            fb_common.git(repo, *words)
+        with fb_common.change() as state:
+            state["projects"]["demo"] = {"path": repo, "allowed": fb_common.stamp(), "words": "yes"}
+            state["settings"].update(limit=100.0)
+            state["tasks"].append(dict(task_row(state="waiting", boat=None), project="demo"))
+        fb_common.write_text(fb_task.brief_path("one"), "the brief\n")
+        fb_crew.dispatch("one")
+
+    def fake_file(self, name, value):
+        fb_common.write_text(os.path.join(self.fake, name), value if isinstance(value, str) else json.dumps(value))
+
+    def fakes(self):
+        return json.loads(fb_common.read_text(os.path.join(self.fake, "boats.json")))
+
+    def fake_boat(self, *words):
+        subprocess.run([sys.executable, FAKE] + list(words) + ["--json"], check=False, stdout=subprocess.DEVNULL, timeout=30)
+
+    def end_boats(self):
+        for ident in self.fakes():
+            if not ident.startswith("deleted-"):
+                self.fake_boat("delete", ident, "--yes")
+
+    def start(self, *options):
+        child = subprocess.Popen([sys.executable, WATCH, "--interval", "0.3"] + list(options), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8")
+        self.addCleanup(lambda: child.poll() is None and (child.kill(), child.communicate()))
+        return child
+
+    def end(self, child):
+        out, err = child.communicate(timeout=40)
+        self.assertEqual(err, "")
+        self.assertEqual(len(out.splitlines()), 1, out)
+        return child.returncode, json.loads(out)
+
+    def watch(self, *options):
+        return self.end(self.start(*options))
+
+    def until(self, check):
+        end = time.time() + 15
+        while not check():
+            self.assertLess(time.time(), end, "waited too long")
+            time.sleep(0.05)
+
+    def running_watcher(self, *options):
+        """Started, and at least one sample done."""
+        with contextlib.suppress(FileNotFoundError):
+            os.remove(fb_watch.memory_path())
+        child = self.start(*options)
+        self.until(lambda: os.path.exists(fb_watch.memory_path()) or child.poll() is not None)
+        return child
+
+    def test_work_report_fetch(self):
+        child = self.running_watcher()
+        self.assertEqual(self.task_state(), "sent")
+        fb_crew.tell("boat-1", "commit b.txt")
+        self.until(lambda: self.task_state() == "working")
+        self.assertIsNone(child.poll(), "a commit alone does not end it")
+        fb_crew.tell("boat-1", "write-report all good")
+        code, line = self.end(child)
+        self.assertEqual((code, line["event"], line["boats"]), (10, "report", ["boat-1"]))
+        self.assertEqual(self.logged()[-1]["event"], "report")
+        self.assertFalse(os.path.exists(os.path.join(self.home, "watch.lock")))
+        fb_crew.fetch("one")
+        self.assertEqual(self.task_state(), "reported")
+        self.assertEqual(self.watch("--max-minutes", "0.03")[0], 17)
+
+    def test_question_answer_and_a_dead_claude(self):
+        fb_crew.tell("boat-1", "ask Which colour?")
+        self.assertEqual(self.watch()[0], 11)
+        self.assertEqual(self.task_state(), "question")
+        fb_crew.answer("one", "blue")
+        self.assertEqual(self.task_state(), "working")
+        fb_crew.tell("boat-1", "die 1")
+        code, line = self.watch()
+        self.assertEqual((code, line["event"]), (12, "gone"))
+        self.assertEqual(self.watch("--max-minutes", "0.03")[0], 17, "told once")
+
+    def test_automatic_stop_then_nothing(self):
+        child = self.running_watcher()
+        self.fake_file("clock", "10000")
+        code, line = self.end(child)
+        self.assertEqual((code, line["event"]), (13, "stopped"))
+        self.assertEqual(self.watch()[0], 18)
+
+    def test_stop_on_purpose_is_no_event(self):
+        child = self.running_watcher()
+        fb_boat.stop_boat("boat-1")
+        self.assertEqual(self.end(child)[0], 18)
+
+    def test_vanished_boat(self):
+        child = self.running_watcher()
+        self.fake_boat("delete", fb_common.load()["boats"][0]["id"], "--yes")
+        self.assertEqual(self.end(child)[0], 12)
+
+    def test_stalled_at_a_dialog(self):
+        fb_crew.tell("boat-1", "dialog")
+        code, line = self.watch("--stall", "0.02")
+        self.assertEqual((code, line["event"]), (14, "stalled"))
+        self.assertIn("Do you want to proceed?", "\n".join(line["evidence"]["boat-1"]["pane"]))
+
+    def test_network_away(self):
+        self.fake_file("faults.json", [{"on": "exec", "kind": "cut", "times": 99}, {"on": "list", "kind": "cut", "times": 99}])
+        code, line = self.watch()
+        self.assertEqual((code, line["evidence"]["boat-1"]["network"]), (15, True))
+
+    def test_renewal_and_its_refusal(self):
+        def shorten():
+            with fb_common.change() as state:
+                state["boats"][0]["runs"][-1]["deadline"] = int(time.time()) + 900
+        shorten()
+        before = list(self.fakes().values())[0]["deadline"]
+        time.sleep(1.1)
+        self.assertEqual(self.watch("--max-minutes", "0.01")[0], 17)
+        self.assertGreater(list(self.fakes().values())[0]["deadline"], before)
+        self.assertGreater(fb_common.load()["boats"][0]["runs"][-1]["deadline"], time.time() + 7000)
+        shorten()
+        with fb_common.change() as state:
+            state["settings"]["limit"] = 0.03
+        code, line = self.watch()
+        self.assertEqual((code, line["event"], line["evidence"]["boat-1"]["minutes_left"]), (16, "limit", 15))
+        self.assertEqual(self.watch("--max-minutes", "0.03")[0], 17, "told once")
+
+    def test_once_then_two_watchers_and_takeover(self):
+        def files():
+            return {name: fb_common.read_text(os.path.join(self.home, name)) for name in os.listdir(self.home)
+                    if os.path.isfile(os.path.join(self.home, name))}
+        before = files()
+        code, line = self.watch("--once")
+        self.assertEqual((code, line["boats"][0]["session"], line["boats"][0]["task_state"]), (0, "alive", "sent"))
+        self.assertEqual(files(), before, "--once changes nothing")
+        first = self.running_watcher()
+        code, line = self.watch()
+        self.assertEqual((code, line["ok"], line["pid"]), (3, False, first.pid))
+        events = len(self.logged())
+        second = self.start("--takeover")
+        code, line = self.end(first)
+        self.assertEqual((code, "event" in line, len(self.logged())), (5, False, events))
+        self.assertIsNone(second.poll())
+        second.terminate()
+        second.communicate(timeout=10)
+        self.assertFalse(os.path.exists(os.path.join(self.home, "watch.lock")))
+
+
+if __name__ == "__main__":
+    unittest.main()

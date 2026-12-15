@@ -1,0 +1,1006 @@
+#!/usr/bin/env python3
+"""Tests of fb_boat.py against the fake boat program. Run: python test_fb_boat.py"""
+
+import contextlib
+import glob
+import hashlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import fb_boat   # noqa: E402
+import fb_common   # noqa: E402
+
+FAKE = os.path.join(HERE, "fb_fake_boat.py")
+SCRIPT = os.path.join(HERE, "fb_boat.py")
+DESKTOP_SECRET = "FAKE-DESKTOP-SECRET"
+HAS_BASH = os.name == "posix" and shutil.which("bash") is not None
+HAS_TMUX = HAS_BASH and shutil.which("tmux") is not None
+needs_bash = unittest.skipUnless(HAS_BASH, "the fake boat needs bash to run commands")
+needs_tmux = unittest.skipUnless(HAS_TMUX, "tmux is not installed")
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="fb-test-")
+        self.addCleanup(temp.cleanup)
+        self.root = os.path.realpath(temp.name)
+        self.home, self.fake = self.path("home"), self.path("fake")
+        os.makedirs(self.fake)
+        env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        env.update(FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.fake, BOAT_BIN=FAKE, FIRSTBOAT_PAUSE="0.01", HOME=self.path("user"),
+                   GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
+        patched = mock.patch.dict(os.environ, env, clear=True)
+        patched.start()
+        self.addCleanup(patched.stop)
+        self.template = self.path("template")
+        self.write(self.path("template", ".claude", ".credentials.json"), "{}")
+        os.makedirs(self.path("template", "bin"))
+        self.put_json("snapshots.json", {"firstboat": self.template})
+        self.project = self.path("project")
+        os.makedirs(self.project)
+        with fb_common.change() as state:
+            state["projects"]["p"] = {"path": self.project, "allowed": "now", "words": "yes"}
+        self.addCleanup(self.end_boats)
+
+    def end_boats(self):
+        for ident, box in self.boxes().items():
+            if box["state"] != "deleted":
+                subprocess.run([sys.executable, FAKE, "delete", ident, "--yes"], stdout=subprocess.DEVNULL, timeout=30)
+        # tmux folders of boats that a test took out of the fake's list
+        mark = hashlib.sha1(self.fake.encode("utf-8")).hexdigest()[:8]
+        for folder in glob.glob(os.path.join(tempfile.gettempdir(), "fb-%s-*" % mark)):
+            shutil.rmtree(folder, ignore_errors=True)
+
+    # ---- helpers
+    def path(self, *parts):
+        return os.path.join(self.root, *parts)
+
+    def write(self, path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def put_json(self, name, value):
+        self.write(os.path.join(self.fake, name), json.dumps(value))
+
+    def boxes(self):
+        with contextlib.suppress(FileNotFoundError):
+            with open(os.path.join(self.fake, "boats.json"), encoding="utf-8") as handle:
+                return json.load(handle)
+        return {}
+
+    def live(self):
+        return [box for box in self.boxes().values() if box["state"] != "deleted"]
+
+    def calls(self, command):
+        with contextlib.suppress(FileNotFoundError):
+            with open(os.path.join(self.fake, "calls.jsonl"), encoding="utf-8") as handle:
+                return [argv for argv in map(json.loads, handle) if argv[0] == command]
+        return []
+
+    def fault(self, on, kind, times=1):
+        self.put_json("faults.json", [{"on": on, "kind": kind, "times": times}])
+
+    def faults(self, *faults):
+        self.put_json("faults.json", [{"on": on, "kind": kind, "times": times} for on, kind, times in faults])
+
+    def add_tasks(self, *slugs, **fields):
+        with fb_common.change() as state:
+            for slug in slugs:
+                task = {"slug": slug, "kind": "ship", "project": "p", "state": "waiting", "ask": "x", "waits_on": [], "boat": None, "history": []}
+                state["tasks"].append(dict(task, **fields))
+
+    def cli(self, *argv):
+        done = subprocess.run([sys.executable, SCRIPT] + list(argv), capture_output=True, encoding="utf-8", timeout=60)
+        self.assertEqual("", done.stderr if done.returncode not in (0, 2) else "")
+        return done.returncode, json.loads(done.stdout) if done.stdout else {}
+
+    def refused(self, code, function, *args, **kwargs):
+        with self.assertRaises(fb_common.FirstboatError) as caught:
+            function(*args, **kwargs)
+        self.assertEqual(code, caught.exception.code, str(caught.exception))
+        return str(caught.exception)
+
+    def row(self, name="boat-1"):
+        return [boat for boat in fb_common.load()["boats"] if boat["name"] == name][-1]
+
+    def edit(self, name="boat-1", **fields):
+        with fb_common.change() as state:
+            [boat for boat in state["boats"] if boat["name"] == name][-1].update(fields)
+
+    def age(self, seconds, name="boat-1"):
+        """Make the last call on a boat look older."""
+        with fb_common.change() as state:
+            row = [boat for boat in state["boats"] if boat["name"] == name][-1]
+            row["since"] -= seconds
+            row["runs"][-1]["from"] -= seconds
+            row["runs"][-1]["deadline"] -= seconds
+
+    def ledger(self, *boats):
+        """Boats that exist only in the ledger."""
+        with fb_common.change() as state:
+            for number, fields in enumerate(boats, 50):
+                row = {"name": "boat-%d" % number, "number": number, "id": "bx_x%d" % number, "token": "t%d" % number, "kind": "crew",
+                       "state": "running", "size": "large", "task": None, "project": None, "runs": [], "created": "", "note": "",
+                       "work": None, "claude": None}
+                state["boats"].append(dict(row, **fields))
+
+
+# ---------------------------------------------------------------- without the need for bash on the boat
+
+class Pure(Case):
+    def test_settings_are_checked(self):
+        good = [("max", "30", 30), ("limit", "100", 100.0), ("ttl", "600", 600), ("size", "small", "small"),
+                ("mode", "bypassPermissions", "bypassPermissions"), ("template", "my-box", "my-box"), ("boat", FAKE, FAKE)]
+        for key, text, value in good:
+            self.assertEqual(value, fb_boat.save_settings({key: text})["settings"][key])
+        bad = [("max", "0"), ("max", "31"), ("max", "2.5"), ("limit", "0"), ("limit", "101"), ("limit", "nan"), ("limit", "inf"), ("ttl", "599"),
+               ("ttl", "86401"), ("size", "huge"), ("mode", "plan"), ("template", "--no-env"), ("template", "bsh_abc"), ("template", ""),
+               ("boat", self.path("none")), ("other", "1")]
+        for key, text in bad:
+            self.refused(2, fb_boat.save_settings, {key: text})
+        self.assertEqual((2, False), (lambda done: (done[0], done[1]["ok"]))(self.cli("order", "--max", "31")))
+        code, out = self.cli("order", "--max", "5", "--limit", "7")
+        self.assertEqual((0, 5, 7.0, 0), (code, out["max"], out["limit"], out["running"]))
+
+    def test_order_changes_nothing_when_one_value_is_bad(self):
+        self.assertEqual(2, self.cli("order", "--max", "9", "--limit", "0")[0])
+        self.assertEqual(3, fb_common.load()["settings"]["max"])
+
+    def test_spend_clips_to_the_window_and_counts_the_worst_case(self):
+        now, hour = 1000000, 3600
+        self.ledger({"runs": [{"from": now - 25 * hour, "until": now - 23 * hour, "deadline": now}], "state": "stopped"},
+                    {"runs": [{"from": now - 50 * hour, "until": now - 30 * hour, "deadline": now}], "state": "deleted"},
+                    {"runs": [{"from": now - hour, "until": None, "deadline": now + hour}], "size": "xlarge"},
+                    {"runs": [{"from": now - hour, "until": None, "deadline": now - 1}], "state": "unknown", "size": "small"})
+        spend = fb_boat.spend(fb_common.load(), now)
+        self.assertAlmostEqual(0.072 + 0.20 + 0.018, spend["spent"])
+        self.assertAlmostEqual(0.072 + 0.40 + 0.018, spend["committed"])
+        self.assertEqual((5.0, 24), (spend["limit"], spend["window_hours"]))
+
+    def test_unknown_size_is_refused_not_free(self):
+        self.ledger({"runs": [{"from": 1, "until": None, "deadline": 2}], "size": "giant"})
+        self.refused(3, fb_boat.spend, fb_common.load())
+        self.add_tasks("a")
+        with fb_common.change() as state:
+            state["boats"] = []
+            state["settings"]["size"] = "giant"
+        self.refused(3, fb_boat.start_boat, "a")
+        self.assertEqual([], self.calls("new"))
+
+    def test_program_is_looked_for_and_never_skipped(self):
+        os.environ["BOAT_BIN"] = self.path("missing")
+        code, out = self.cli("sync")
+        self.assertEqual(0, code, "nothing in the ledger needs no boat program")
+        self.ledger({})
+        code, out = self.cli("sync")
+        self.assertEqual(2, code)
+        self.assertIn(self.path("missing"), out["error"])
+        os.environ.update(BOAT_BIN="", PATH=self.root)
+        message = self.refused(2, fb_boat.Client)
+        self.assertIn(os.path.join(".ascii", "bin", "boat"), message)
+        with fb_common.change() as state:
+            state["settings"]["boat"] = FAKE
+        self.assertEqual([sys.executable, FAKE], fb_boat.Client().command)
+
+    def program(self, body):
+        path = self.path("odd.py")
+        self.write(path, "import sys, time, json\n" + body)
+        return fb_boat.Client(path)
+
+    def test_client_survives_strange_output(self):
+        self.refused(5, self.program("print('<html>')").list)
+        self.refused(5, self.program("pass").list)
+        for answer in ('{"boxes": []}', '{"sandboxes": null}', '{"sandboxes": [3]}', '{"sandboxes": [{"id": "bx_1"}]}',
+                       '{"sandboxes": [], "pageInfo": {"hasMore": true}}', '[]', '{"event":"error","status":401,"error":"no login"}'):
+            self.refused(5, self.program("print(%r)" % answer).list)
+        rows = self.program("print('note'); print('{\"event\": \"x\"}'); print(json.dumps({'sandboxes': "
+                            "[{'id': 'bx_1', 'state': 'archived'}, {'id': 'bx_2', 'state': 'new-word'}]}, indent=2))").list()
+        self.assertEqual(["stopped", "unknown"], [row["state"] for row in rows])
+        self.assertEqual([], self.program("print('{\"sandboxes\": []}')").list())
+
+    def test_label_filter_is_checked_here_too(self):
+        other = "print(json.dumps({'sandboxes': [{'id': 'bx_1', 'state': 'ready', 'labels': {'firstboat': 'zz'}}]}))"
+        self.assertEqual([], self.program(other).list("aa"))
+        self.refused(5, self.program("print(json.dumps({'sandboxes': [{'id': 'bx_1', 'state': 'ready'}]}))").list, "aa")
+
+    def test_timeout_kills_the_program(self):
+        pid = self.path("pid")
+        client = self.program("import os\nopen(%r, 'w').write(str(os.getpid()))\ntime.sleep(60)" % pid)
+        began = time.time()
+        with mock.patch.object(fb_boat, "LIST_TIMEOUT", 1):
+            self.refused(5, client.list)
+        self.assertLess(time.time() - began, 10)
+        if os.name == "posix":
+            with open(pid, encoding="utf-8") as handle:
+                self.assertRaises(ProcessLookupError, os.kill, int(handle.read()), 0)
+
+    def test_errors_are_scrubbed_and_short(self):
+        key = "sk-" + "a" * 40
+        message = self.refused(5, self.program("print(json.dumps({'event': 'error', 'error': %r + ' x' * 999}))" % key).list)
+        self.assertNotIn(key, message)
+        self.assertLess(len(message), 500)
+
+    def test_an_error_after_an_id_is_not_a_clear_no(self):
+        client = self.program("print('{\"event\":\"created\",\"id\":\"bx_1\"}'); print('{\"event\":\"error\",\"status\":400,\"code\":\"x\"}')")
+        self.refused(5, client.new, "boat-1", "aa", "small", 600, "firstboat")
+
+    def test_only_ids_reach_the_boat_program(self):
+        client = fb_boat.Client()
+        for ident in ("current", "self", "boat-1", "--yes", "", None):
+            for call in (client.stop, client.delete, client.desktop, lambda i: client.exec(i, "true"), lambda i: client.resume(i, 600)):
+                self.refused(3, call, ident)
+        self.assertFalse(os.path.exists(os.path.join(self.fake, "calls.jsonl")))
+
+
+class Projects(Case):
+    def setUp(self):
+        super().setUp()
+        with fb_common.change() as state:
+            state["projects"] = {}
+        self.repo = self.path("My Repo")
+        os.makedirs(self.repo)
+        self.git("init", "-q", "-b", "main")
+        for name in ("a.txt", ".env.local", "keys/server.pem", "keys/Credentials-x.json", "src/key.py"):
+            self.write(os.path.join(self.repo, *name.split("/")), "x")
+        self.write(os.path.join(self.repo, "untracked.key"), "x")
+        self.git("add", "a.txt", ".env.local", "keys", "src")
+        self.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x")
+
+    def git(self, *args):
+        fb_common.git(self.repo, *args)
+
+    def test_allow_a_worktree_stores_the_main_checkout(self):
+        tree = self.path("tree")
+        self.git("worktree", "add", "-q", tree)
+        code, out = self.cli("allow", "--repo", tree, "--words", "yes, take it")
+        self.assertEqual((0, "my-repo", self.repo), (code, out["name"], out["path"]))
+        self.assertEqual({".env.local", "keys/server.pem", "keys/Credentials-x.json"}, set(out["look_at"]))
+        row = fb_boat.allowed_project(fb_common.load(), "my-repo")
+        self.assertEqual("yes, take it", row["words"])
+        self.refused(3, fb_boat.allow, self.repo, "again", "other-name")
+        self.assertEqual(0, self.cli("disallow", "--name", "my-repo")[0])
+        self.refused(3, fb_boat.allowed_project, fb_common.load(), "my-repo")
+
+    def test_allow_refuses(self):
+        self.refused(2, fb_boat.allow, self.repo, "  ")
+        self.refused(2, fb_boat.allow, self.path("none"), "yes")
+        self.refused(2, fb_boat.allow, self.path("user") if os.path.isdir(self.path("user")) else self.fake, "yes")
+        self.refused(2, fb_boat.allow, os.path.join(self.repo, "src"), "yes")
+        self.assertEqual({}, fb_common.load()["projects"])
+
+    @unittest.skipUnless(os.name == "posix", "needs symlinks")
+    def test_paths_are_compared_by_their_real_place(self):
+        link = self.path("link")
+        os.symlink(self.repo, link)
+        self.assertEqual(self.repo, fb_boat.allow(link, "yes", "one")["path"])
+        self.refused(3, fb_boat.allow, self.repo, "yes", "two")
+        os.rename(self.repo, self.path("moved"))
+        os.symlink(self.fake, self.repo)
+        self.refused(3, fb_boat.allowed_project, fb_common.load(), "one")
+
+
+# ---------------------------------------------------------------- starting
+
+@needs_bash
+class Start(Case):
+    def test_start_makes_one_labelled_copy(self):
+        self.add_tasks("a")
+        code, out = self.cli("start", "--task", "a")
+        self.assertEqual(0, code, out)
+        row = self.row()
+        self.assertEqual(("boat-1", "running", "a", "p", True), (row["name"], row["state"], row["task"], row["project"], row["checked"]))
+        self.assertNotIn(row["token"], json.dumps(out))
+        argv = self.calls("new")[0]
+        self.assertEqual(["new", "--type", "large", "--name", "boat-1", "--from", "firstboat", "--ttl", "7200", "--label",
+                          "firstboat=" + row["token"], "--json"], argv)
+        self.assertEqual(7200, row["runs"][0]["deadline"] - row["runs"][0]["from"])
+        self.assertEqual("waiting", fb_common.load()["tasks"][0]["state"])
+
+    def test_the_reservation_is_saved_before_the_call(self):
+        self.add_tasks("a")
+        seen = []
+
+        def new(client, name, token, size, ttl, template=None):
+            seen.extend(fb_common.load()["boats"])
+            raise fb_boat.Declined("no", 403)
+        with mock.patch.object(fb_boat.Client, "new", new):
+            self.refused(3, fb_boat.start_boat, "a")
+        self.assertEqual([("starting", None, 1)], [(row["state"], row["id"], len(row["runs"])) for row in seen])
+        self.assertGreater(len(seen[0]["token"]), 20)
+
+    def test_a_boat_needs_a_free_task(self):
+        self.add_tasks("a", "wip")
+        self.add_tasks("later", waits_on=["a"])
+        self.add_tasks("lost", waits_on=["nobody"])
+        self.add_tasks("foreign", project="q")
+        with fb_common.change() as state:
+            fb_common.find_task(state, "wip")["state"] = "working"
+        self.refused(2, fb_boat.start_boat, "none")
+        for slug in ("wip", "later", "lost", "foreign"):
+            self.refused(3, fb_boat.start_boat, slug)
+        self.assertEqual([], self.calls("new") + self.calls("list"))
+        fb_boat.start_boat("a")
+        self.refused(3, fb_boat.start_boat, "a")
+        with fb_common.change() as state:
+            fb_common.find_task(state, "a")["state"] = "landed"
+        self.assertEqual("boat-2", fb_boat.start_boat("later")["name"])
+
+    def test_lowest_free_number_skips_the_owners_boats(self):
+        self.put_json("boats.json", {"bx_mine": {"id": "bx_mine", "name": "boat-1", "state": "stopped", "labels": {}, "size": "small", "deadline": 0}})
+        self.add_tasks("a", "b", "c")
+        self.assertEqual("boat-2", fb_boat.start_boat("a")["name"])
+        self.assertEqual("boat-3", fb_boat.start_boat("b")["name"])
+        fb_boat.delete_boat("boat-2")
+        self.assertEqual("boat-2", fb_boat.start_boat("c")["name"])
+        self.assertEqual("stopped", self.boxes()["bx_mine"]["state"])
+
+    def test_an_unreadable_list_starts_nothing(self):
+        self.add_tasks("a")
+        for kind in ("cut", "garbage", "plan"):
+            self.fault("list", kind)
+            self.refused(5, fb_boat.start_boat, "a")
+        self.assertEqual(([], []), (self.calls("new"), fb_common.load()["boats"]))
+
+    def test_every_counted_state_takes_a_place_and_stopped_does_not(self):
+        self.add_tasks("a")
+        fb_boat.save_settings({"max": "1"})
+        for state_name in ("starting", "running", "stopping", "unknown", "error"):
+            with fb_common.change() as state:
+                state["boats"] = []
+            self.ledger({"state": state_name, "runs": []})
+            self.refused(8, fb_boat.start_boat, "a")
+        self.assertEqual([], self.calls("new"))
+        self.edit("boat-50", state="stopped")
+        fb_boat.start_boat("a")
+
+    def race(self, maximum, starters):
+        slugs = ["t%d" % number for number in range(starters)]
+        self.add_tasks(*slugs)
+        fb_boat.save_settings({"max": str(maximum)})
+        running = [subprocess.Popen([sys.executable, SCRIPT, "start", "--task", slug], stdout=subprocess.PIPE, stderr=subprocess.PIPE) for slug in slugs]
+        for child in running:
+            child.communicate(timeout=60)
+        self.assertEqual([0] * maximum + [8] * (starters - maximum), sorted(child.returncode for child in running))
+        self.assertEqual((maximum, maximum), (len(self.calls("new")), len(self.live())))
+        names = [box["name"] for box in self.live()]
+        self.assertEqual(["boat-%d" % number for number in range(1, maximum + 1)], sorted(names))
+
+    def test_two_starts_at_once_with_max_1(self):
+        self.race(1, 2)
+
+    def test_five_starts_at_once_with_max_2(self):
+        self.race(2, 5)
+
+    def test_two_starts_at_once_for_the_same_task(self):
+        self.add_tasks("a")
+        running = [subprocess.Popen([sys.executable, SCRIPT, "start", "--task", "a"], stdout=subprocess.PIPE) for _ in range(3)]
+        for child in running:
+            child.communicate(timeout=60)
+        self.assertEqual([0, 3, 3], sorted(child.returncode for child in running))
+        self.assertEqual(1, len(self.live()))
+
+    def test_spending_limit_counts_reservations(self):
+        self.add_tasks("a", "b")
+        fb_boat.save_settings({"limit": "0.2"})   # one large boat for two hours is 0.144
+        fb_boat.start_boat("a")
+        self.assertEqual(9, self.cli("start", "--task", "b")[0])
+        self.assertEqual((1, 1), (len(self.calls("new")), len(fb_common.load()["boats"])))
+
+    def test_429_then_success_is_one_boat(self):
+        self.add_tasks("a")
+        self.fault("new", "429", 2)
+        self.assertEqual("running", fb_boat.start_boat("a")["state"])
+        self.assertEqual((3, 1), (len(self.calls("new")), len(self.live())))
+        order = [argv[0] for argv in self.everything() if argv[0] in ("new", "list")]
+        self.assertEqual(["list", "new", "list", "new", "list", "new"], order)
+
+    def everything(self):
+        with open(os.path.join(self.fake, "calls.jsonl"), encoding="utf-8") as handle:
+            return [json.loads(line) for line in handle]
+
+    def test_429_until_the_wait_runs_out(self):
+        self.add_tasks("a")
+        self.fault("new", "429", 99)
+        code, out = self.cli("start", "--task", "a", "--wait", "3")
+        self.assertEqual(7, code, out)
+        row = self.row()
+        self.assertEqual(("gone", 4), (row["state"], len(self.calls("new"))))
+        self.assertEqual(0, fb_boat.spend(fb_common.load())["committed"])
+
+    def test_429_and_then_an_unreadable_list_buys_nothing(self):
+        self.add_tasks("a")
+        with mock.patch.object(fb_boat, "_look", return_value=(False, [])):
+            self.fault("new", "429")
+            self.refused(5, fb_boat.start_boat, "a")
+        self.assertEqual((1, "unknown"), (len(self.calls("new")), self.row()["state"]))
+
+    def test_429_finds_a_boat_with_the_token_and_adopts_it(self):
+        self.add_tasks("a")
+        real = fb_boat.Client.new
+
+        def new(client, *args):
+            real(client, *args)
+            raise fb_boat.RateLimited("full", 429, "rate_limited", 1)
+        with mock.patch.object(fb_boat.Client, "new", new):
+            self.assertEqual("running", fb_boat.start_boat("a")["state"])
+        self.assertEqual(1, len(self.calls("new")))
+
+    def test_clear_refusals_are_not_tried_again(self):
+        for number, kind in enumerate(("limit", "plan")):
+            slug = "t%d" % number
+            self.add_tasks(slug)
+            self.fault("new", kind, 5)
+            code, out = self.cli("start", "--task", slug)
+            self.assertEqual((3, number + 1, "gone"), (code, len(self.calls("new")), self.row()["state"]), out)
+            self.assertIn("limit_reached" if kind == "limit" else "plan", out["error"])
+        self.assertEqual(0, fb_boat.spend(fb_common.load())["committed"])
+
+    def test_a_lost_answer_is_one_boat(self):
+        for number, kind in enumerate(("lost", "garbage"), 1):
+            self.add_tasks(kind)
+            self.fault("new", kind)
+            self.assertEqual("running", fb_boat.start_boat(kind)["state"])
+            self.assertEqual((number, number), (len(self.calls("new")), len(self.live())))
+
+    def test_a_hanging_start_is_one_boat(self):
+        self.add_tasks("a")
+        self.fault("new", "hang")
+        with mock.patch.object(fb_boat, "NEW_TIMEOUT", 1):
+            self.assertEqual("running", fb_boat.start_boat("a")["state"])
+        self.assertEqual((1, 1), (len(self.calls("new")), len(self.live())))
+
+    def test_a_cut_call_stays_unknown_until_sync_may_close_it(self):
+        self.add_tasks("a")
+        self.fault("new", "cut")
+        code, out = self.cli("start", "--task", "a")
+        self.assertEqual(5, code)
+        self.assertIn("sync", out["error"])
+        self.assertEqual((1, "unknown"), (len(self.calls("new")), self.row()["state"]))
+        self.assertAlmostEqual(0.144, fb_boat.spend(fb_common.load())["committed"], 3)
+        self.refused(3, fb_boat.start_boat, "a")
+        self.assertEqual([], fb_boat.sync())
+        self.age(601)
+        self.fault("list", "garbage")
+        self.refused(5, fb_boat.sync)
+        self.assertEqual("unknown", self.row()["state"])
+        self.assertEqual(["gone"], [row["state"] for row in fb_boat.sync()])
+        self.assertEqual("boat-1", fb_boat.start_boat("a")["name"])
+
+    def test_sync_adopts_a_lost_boat_and_checks_it(self):
+        self.add_tasks("a")
+        self.faults(("new", "lost", 1), ("list", "ok", 1), ("list", "cut", 4))   # "ok" is no fault: the list before the start works
+        self.refused(5, fb_boat.start_boat, "a")
+        self.assertEqual("unknown", self.row()["state"])
+        code, out = self.cli("sync")
+        self.assertEqual((0, "running"), (code, out["changed"][0]["state"]), out)
+        self.assertTrue(self.row()["checked"])
+        self.assertEqual(1, len(self.calls("new")))
+
+    def test_two_boats_with_one_token_are_reported(self):
+        self.add_tasks("a")
+        real = fb_boat.Client.new
+
+        def twice(client, *args):
+            real(client, *args)
+            real(client, *args)
+            raise fb_boat.Unreachable("lost")
+        with mock.patch.object(fb_boat.Client, "new", twice):
+            row = fb_boat.start_boat("a")
+        other = [box["id"] for box in self.live() if box["id"] != row["id"]]
+        self.assertEqual(1, len(other))
+        self.assertIn(other[0], row["note"])
+
+    def test_a_template_with_a_github_login_is_refused(self):
+        self.add_tasks("a")
+        self.write(self.path("template", ".ssh", "id_ed25519"), "SECRET-KEY-TEXT")
+        code, out = self.cli("start", "--task", "a")
+        self.assertEqual(3, code)
+        self.assertIn("the template holds a GitHub login", out["error"])
+        self.assertIn("template-make", out["error"])
+        self.assertNotIn("SECRET-KEY-TEXT", json.dumps(out))
+        self.assertEqual(([], "deleted"), (self.live(), self.row()["state"]))
+
+    def test_a_copy_without_the_claude_login_is_stopped(self):
+        self.add_tasks("a")
+        os.remove(self.path("template", ".claude", ".credentials.json"))
+        code, out = self.cli("start", "--task", "a")
+        self.assertEqual(3, code)
+        self.assertIn("lost its Claude login", out["error"])
+        self.assertEqual(("stopped", "stopped"), (self.live()[0]["state"], self.row()["state"]))
+
+    def test_a_boat_that_does_not_answer_stays_counted_and_is_checked_later(self):
+        self.add_tasks("a")
+        self.fault("exec", "cut", len(fb_boat.ANSWER_PAUSES))
+        self.refused(5, fb_boat.start_boat, "a")
+        self.assertEqual(("running", False), (self.row()["state"], self.row()["checked"]))
+        self.assertEqual([], fb_boat.sync())
+        self.age(601)
+        fb_boat.sync()
+        self.assertTrue(self.row()["checked"])
+
+
+# ---------------------------------------------------------------- a boat with work
+
+@needs_bash
+class Work(Case):
+    def setUp(self):
+        super().setUp()
+        self.add_tasks("a")
+        self.boat = fb_boat.start_boat("a")
+        self.box = os.path.join(self.fake, "boxes", self.boat["id"], "home")
+        self.work = os.path.join(self.box, "work", "p")
+        os.makedirs(self.work)
+        fb_common.git(self.work, "init", "-q", "-b", "fb/a")
+        self.base = self.commit("one")
+        self.report = os.path.join(self.box, "firstboat", "report.md")
+        self.edit(work={"dir": "/home/user/work/p", "base": "main", "base_commit": self.base, "branch": "fb/a",
+                        "fetched_head": None, "fetched_report": None, "fetched_at": None})
+
+    def commit(self, text):
+        self.write(os.path.join(self.work, "f.txt"), text)
+        fb_common.git(self.work, "add", "f.txt")
+        fb_common.git(self.work, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", text)
+        return fb_common.git(self.work, "rev-parse", "HEAD")
+
+    def fetched(self, text="done"):
+        self.write(self.report, text)
+        with fb_common.change() as state:
+            state["boats"][-1]["work"].update(fetched_head=fb_common.git(self.work, "rev-parse", "HEAD"), fetched_at=int(time.time()),
+                                              fetched_report=hashlib.sha256(text.encode("utf-8")).hexdigest())
+
+    def kept(self, code=3):
+        message = self.refused(code, fb_boat.delete_boat, "boat-1")
+        self.assertEqual(([], 1), (self.calls("delete"), len(self.live())))
+        return message
+
+    def clock(self, seconds):
+        self.write(os.path.join(self.fake, "clock"), str(seconds))
+
+    # ---- probe
+    def test_probe_tells_what_is_there(self):
+        self.write(self.report, "r")
+        self.write(os.path.join(self.work, "new.txt"), "x")
+        seen = fb_boat.probe(fb_boat.Client(), self.row())
+        self.assertEqual((self.base, 1, hashlib.sha256(b"r").hexdigest(), None, False, True, "none"),
+                         tuple(seen[key] for key in ("head", "dirty", "report", "question", "github", "claude_login", "session")))
+
+    def test_probe_never_calls_a_broken_folder_clean(self):
+        shutil.rmtree(os.path.join(self.work, ".git"))
+        seen = fb_boat.probe(fb_boat.Client(), self.row())
+        self.assertEqual((None, -1), (seen["head"], seen["dirty"]))
+        self.fault("exec", "garbage")
+        self.refused(5, fb_boat.probe, fb_boat.Client(), self.row())
+
+    @needs_tmux
+    def test_probe_reads_the_screen_scrubbed(self):
+        client = fb_boat.Client()
+        key = "sk-" + "b" * 100   # longer than the pane is wide
+        client.exec(self.boat["id"], "tmux new-session -d -x 80 -y 20 -s boat-1 'echo %s; echo über; sleep 50'" % key)
+        for _ in range(50):
+            seen = fb_boat.probe(client, self.row())
+            if "ber" in seen["pane"]:
+                break
+            time.sleep(0.05)
+        self.assertEqual("alive", seen["session"])
+        self.assertEqual("[hidden]\nüber", seen["pane"])
+        self.assertEqual(hashlib.sha256(seen["pane"].encode("utf-8")).hexdigest(), seen["pane_hash"])
+
+    @needs_tmux
+    def test_probe_sees_a_dead_program(self):
+        client = fb_boat.Client()
+        client.exec(self.boat["id"], "tmux new-session -d -s boat-1 'sleep 0.2' \\; set-option -t boat-1 remain-on-exit on")
+        for _ in range(50):
+            seen = fb_boat.probe(client, self.row())
+            if seen["session"] != "alive":
+                break
+            time.sleep(0.05)
+        self.assertEqual("dead", seen["session"])
+
+    # ---- delete
+    def test_unfetched_work_is_not_deleted(self):
+        self.assertIn("never fetched", self.kept())
+
+    def test_later_changes_are_not_deleted(self):
+        self.fetched()
+        self.write(os.path.join(self.work, "new.txt"), "x")
+        self.kept()
+        os.remove(os.path.join(self.work, "new.txt"))
+        self.write(self.report, "more")
+        self.kept()
+        self.write(self.report, "done")
+        self.commit("two")
+        self.kept()
+
+    def test_a_probe_that_fails_is_a_refusal(self):
+        self.fetched()
+        self.fault("exec", "cut")
+        self.assertIn("does not answer", self.kept())
+
+    @needs_tmux
+    def test_delete_ends_the_session_and_looks_again(self):
+        self.fetched()
+        client = fb_boat.Client()
+        # the crewmate writes something at the moment its session ends
+        client.exec(self.boat["id"], "tmux new-session -d -s boat-1 \"trap 'echo x > /home/user/work/p/late.txt; exit' HUP TERM; while :; do sleep 0.05; done\"")
+        time.sleep(0.3)
+        real = fb_boat.probe
+
+        def slow(*args):
+            time.sleep(0.4)
+            return real(*args)
+        with mock.patch.object(fb_boat, "probe", slow):
+            self.kept()
+        self.assertEqual("none", fb_boat.probe(client, self.row())["session"])
+
+    def test_fetched_work_is_deleted_after_the_list_confirms_it(self):
+        self.fetched()
+        code, out = self.cli("delete", "--boat", "boat-1")
+        self.assertEqual((0, "deleted"), (code, out["boat"]["state"]), out)
+        self.assertEqual([], self.live())
+        self.assertIsNotNone(self.row()["runs"][-1]["until"])
+        self.assertIn("deleted", fb_common.load()["tasks"][0]["history"][-1])
+
+    def test_discard_needs_and_keeps_the_words(self):
+        self.refused(2, fb_boat.delete_boat, "boat-1", " ")
+        code, out = self.cli("delete", "--boat", "boat-1", "--discard", "throw it away")
+        self.assertEqual(0, code, out)
+        self.assertIn("throw it away", self.row()["note"])
+        with open(os.path.join(self.home, "events.log"), encoding="utf-8") as handle:
+            self.assertIn("throw it away", handle.read())
+
+    def test_a_lost_delete_is_confirmed_by_the_list(self):
+        self.fetched()
+        self.fault("delete", "lost")
+        self.assertEqual("deleted", fb_boat.delete_boat("boat-1")["state"])
+
+    def test_a_cut_delete_is_unknown_not_deleted(self):
+        self.fetched()
+        self.fault("delete", "cut")
+        self.refused(5, fb_boat.delete_boat, "boat-1")
+        self.assertEqual("unknown", self.row()["state"])
+        fb_boat.sync()
+        self.assertEqual("running", self.row()["state"])
+        self.assertEqual("deleted", fb_boat.delete_boat("boat-1")["state"])
+
+    def test_a_delete_that_cannot_be_confirmed_is_settled_by_sync(self):
+        self.fetched()
+        self.faults(("list", "ok", 1), ("list", "cut", len(fb_boat.DELETE_PAUSES)))
+        self.refused(5, fb_boat.delete_boat, "boat-1")
+        self.assertEqual("unknown", self.row()["state"])
+        code, out = self.cli("sync")
+        self.assertEqual(("deleted", []), (out["changed"][0]["state"], out["lost_work"]))
+
+    def test_a_refused_delete_changes_nothing(self):
+        self.fetched()
+        self.fault("delete", "plan")
+        self.refused(3, fb_boat.delete_boat, "boat-1")
+        self.assertEqual(("running", None), (self.row()["state"], self.row()["call"]))
+
+    # ---- stop and resume
+    def test_stop_with_fetched_work_allows_the_delete(self):
+        self.fetched()
+        self.assertEqual("stopped", fb_boat.stop_boat("boat-1")["state"])
+        row = self.row()
+        self.assertTrue(row["work"]["clean_at_stop"])
+        self.assertIsNotNone(row["runs"][-1]["until"])
+        self.assertEqual("deleted", fb_boat.delete_boat("boat-1")["state"])
+
+    def test_stop_with_changes_keeps_the_boat(self):
+        self.fetched()
+        self.commit("two")
+        fb_boat.stop_boat("boat-1")
+        self.assertIs(False, self.row()["work"]["clean_at_stop"])
+        self.assertIn("without a proof", self.kept())
+
+    def test_a_boat_that_stopped_by_itself_must_be_resumed_first(self):
+        self.fetched()
+        self.clock(7300)
+        self.assertEqual(["stopped"], [row["state"] for row in fb_boat.sync()])
+        self.assertLessEqual(self.row()["runs"][-1]["until"], self.row()["runs"][-1]["deadline"])
+        self.kept()
+        self.assertEqual("running", fb_boat.resume_boat("boat-1")["state"])
+        self.assertEqual("deleted", fb_boat.delete_boat("boat-1")["state"])
+
+    def test_the_proof_of_a_stop_ends_with_a_resume(self):
+        self.fetched()
+        fb_boat.stop_boat("boat-1")
+        fb_boat.resume_boat("boat-1")
+        self.assertEqual(2, len(self.row()["runs"]))
+        self.clock(7300)
+        fb_boat.sync()
+        self.kept()
+
+    def test_a_slow_stop_stays_stopping_and_counted(self):
+        with mock.patch.object(fb_boat.Client, "stop", lambda client, ident: None):
+            self.assertEqual("stopping", fb_boat.stop_boat("boat-1")["state"])
+        self.assertIsNone(self.row()["runs"][-1]["until"])
+        self.assertEqual([], fb_boat.sync())
+        subprocess.run([sys.executable, FAKE, "stop", self.boat["id"]], stdout=subprocess.DEVNULL)
+        self.assertEqual(["stopped"], [row["state"] for row in fb_boat.sync()])
+        self.assertIsNotNone(self.row()["runs"][-1]["until"])
+
+    def test_a_second_stop_call_keeps_the_proof(self):
+        self.fetched()
+        with mock.patch.object(fb_boat.Client, "stop", lambda client, ident: None):
+            fb_boat.stop_boat("boat-1")
+        boxes = self.boxes()
+        boxes[self.boat["id"]]["state"] = "archiving"
+        self.put_json("boats.json", boxes)
+        fb_boat.stop_boat("boat-1")
+        self.assertTrue(self.row()["work"]["clean_at_stop"])
+
+    def test_a_stop_that_never_happens_loses_its_proof(self):
+        self.fetched()
+        with mock.patch.object(fb_boat.Client, "stop", lambda client, ident: None):
+            fb_boat.stop_boat("boat-1")
+        self.age(601)
+        self.assertEqual(["running"], [row["state"] for row in fb_boat.sync()])
+        self.assertIs(False, self.row()["work"]["clean_at_stop"])
+
+    def test_a_failed_stop_says_so(self):
+        self.fetched()
+        self.fault("stop", "plan")
+        self.refused(3, fb_boat.stop_boat, "boat-1")
+        self.assertEqual(("running", False), (self.row()["state"], self.row()["work"]["clean_at_stop"]))
+        self.fault("stop", "lost")
+        self.assertEqual("stopped", fb_boat.stop_boat("boat-1")["state"])
+
+    def test_resume_takes_a_place_and_money(self):
+        self.refused(3, fb_boat.resume_boat, "boat-1")
+        fb_boat.stop_boat("boat-1")
+        self.add_tasks("b")
+        fb_boat.save_settings({"max": "1"})
+        fb_boat.start_boat("b")
+        self.refused(8, fb_boat.resume_boat, "boat-1")
+        fb_boat.save_settings({"max": "2", "limit": "0.2"})
+        self.refused(9, fb_boat.resume_boat, "boat-1")
+        self.assertEqual(([], 1), (self.calls("resume"), len(self.row()["runs"])))
+        fb_boat.save_settings({"limit": "5"})
+        self.assertEqual(0, self.cli("resume", "--boat", "boat-1")[0])
+        self.assertEqual([["resume", self.boat["id"], "--ttl", "7200", "--json"]], self.calls("resume"))
+
+    def test_resume_survives_429_and_a_lost_answer(self):
+        fb_boat.stop_boat("boat-1")
+        self.fault("resume", "429")
+        self.assertEqual("running", fb_boat.resume_boat("boat-1")["state"])
+        self.assertEqual(2, len(self.calls("resume")))
+        fb_boat.stop_boat("boat-1")
+        self.fault("resume", "lost")
+        self.assertEqual("running", fb_boat.resume_boat("boat-1")["state"])
+        self.assertEqual(3, len(self.calls("resume")))
+
+    def test_resume_refused_or_cut(self):
+        fb_boat.stop_boat("boat-1")
+        before = fb_boat.spend(fb_common.load())["committed"]
+        self.fault("resume", "plan")
+        self.refused(3, fb_boat.resume_boat, "boat-1")
+        self.assertEqual("stopped", self.row()["state"])
+        self.assertAlmostEqual(before, fb_boat.spend(fb_common.load())["committed"])
+        self.fault("resume", "cut")
+        self.refused(5, fb_boat.resume_boat, "boat-1")
+        self.assertEqual(("unknown", 3), (self.row()["state"], len(self.calls("resume")) + 1))
+        self.assertEqual([], fb_boat.sync())
+        self.age(601)
+        self.assertEqual(["stopped"], [row["state"] for row in fb_boat.sync()])
+
+    def test_a_resumed_boat_with_a_github_login_is_not_deleted(self):
+        fb_boat.stop_boat("boat-1")
+        self.write(os.path.join(self.box, ".git-credentials"), "x")
+        self.assertIn("GitHub", fb_boat.resume_boat("boat-1")["note"])
+        self.assertEqual(1, len(self.live()))
+
+    # ---- extend
+    def test_extend_sets_the_timer_from_now(self):
+        self.edit(runs=[{"from": int(time.time()) - 3600, "until": None, "deadline": int(time.time()) + 60}])
+        row = fb_boat.extend_boat("boat-1")
+        self.assertAlmostEqual(time.time() + 7200, row["runs"][-1]["deadline"], delta=5)
+        self.assertEqual([["extend", self.boat["id"], "--ttl", "7200", "--json"]], self.calls("extend"))
+
+    def test_extend_is_refused_over_the_limit(self):
+        now = int(time.time())
+        self.edit(runs=[{"from": now - 7200, "until": None, "deadline": now + 60}])
+        fb_boat.save_settings({"limit": "0.28"})   # four hours are 0.288
+        self.refused(9, fb_boat.extend_boat, "boat-1")
+        self.assertEqual(([], now + 60), (self.calls("extend"), self.row()["runs"][-1]["deadline"]))
+
+    def test_extend_failures(self):
+        now = int(time.time())
+        self.edit(runs=[{"from": now, "until": None, "deadline": now + 60}])
+        self.fault("extend", "plan")
+        self.refused(3, fb_boat.extend_boat, "boat-1")
+        self.assertEqual(now + 60, self.row()["runs"][-1]["deadline"])
+        self.fault("extend", "lost")
+        self.refused(5, fb_boat.extend_boat, "boat-1")
+        self.assertGreater(self.row()["runs"][-1]["deadline"], now + 7000)
+        fb_boat.stop_boat("boat-1")
+        self.refused(3, fb_boat.extend_boat, "boat-1")
+
+    # ---- ownership
+    def test_only_boats_of_this_skill_are_touched(self):
+        boxes = self.boxes()
+        boxes[self.boat["id"]]["labels"] = {"firstboat": "somebody-else"}
+        boxes["bx_mine"] = {"id": "bx_mine", "name": "mine", "state": "ready", "labels": {}, "size": "small", "deadline": 9e12}
+        self.put_json("boats.json", boxes)
+        for name in ("boat-1", "mine", "bx_mine", "current", "self", self.boat["id"]):
+            for call in (fb_boat.stop_boat, fb_boat.extend_boat, fb_boat.view_boat, lambda n: fb_boat.delete_boat(n, "yes")):
+                self.assertIn("left alone", self.refused(3, call, name))
+        fb_boat.sync()
+        self.assertEqual("running", self.row()["state"])
+        self.assertEqual([], self.calls("stop") + self.calls("delete") + self.calls("extend") + self.calls("desktop"))
+        boxes[self.boat["id"]]["state"] = "stopped"
+        self.put_json("boats.json", boxes)
+        self.edit(state="stopped")
+        self.assertIn("left alone", self.refused(3, fb_boat.resume_boat, "boat-1"))
+        self.assertEqual([], self.calls("resume"))
+
+    # ---- sync
+    def vanish(self):
+        self.put_json("boats.json", {})
+
+    def test_a_vanished_boat_reports_lost_work(self):
+        self.vanish()
+        code, out = self.cli("sync")
+        self.assertEqual((0, "gone", 1), (code, out["changed"][0]["state"], len(out["lost_work"])))
+        task = fb_common.load()["tasks"][0]
+        self.assertIn("lost", task["history"][-1])
+        self.assertEqual("waiting", task["state"])
+        self.assertEqual([], fb_boat.sync())
+
+    def test_a_vanished_boat_with_proved_work_lost_nothing(self):
+        self.fetched()
+        fb_boat.stop_boat("boat-1")
+        self.vanish()
+        self.assertEqual([], self.cli("sync")[1]["lost_work"])
+
+    def test_a_bad_list_is_not_an_empty_one(self):
+        for kind in ("cut", "garbage", "error"):
+            self.fault("list", kind)
+            self.assertEqual(5, self.cli("sync")[0])
+        self.assertEqual("running", self.row()["state"])
+
+    def test_an_error_state_stays_counted(self):
+        boxes = self.boxes()
+        boxes[self.boat["id"]]["state"] = "error"
+        self.put_json("boats.json", boxes)
+        self.assertEqual(["error"], [row["state"] for row in fb_boat.sync()])
+        self.assertEqual(1, self.cli("list")[1]["running"])
+        self.assertIsNone(self.row()["runs"][-1]["until"])
+
+    def test_a_boat_resumed_by_hand_counts_again(self):
+        fb_boat.stop_boat("boat-1")
+        subprocess.run([sys.executable, FAKE, "resume", self.boat["id"]], stdout=subprocess.DEVNULL)
+        self.assertEqual(["running"], [row["state"] for row in fb_boat.sync()])
+        self.assertIsNone(self.row()["runs"][-1]["until"])
+
+    def test_sync_leaves_a_row_that_changed_meanwhile(self):
+        real = fb_boat.Client.list
+
+        def slow(client, token=None):
+            rows = real(client, token)
+            self.edit(note="another process was here")
+            return []
+        with mock.patch.object(fb_boat.Client, "list", slow):
+            self.assertEqual([], fb_boat.sync())
+        self.assertEqual("running", self.row()["state"])
+
+
+# ---------------------------------------------------------------- the desktop and the template
+
+@needs_bash
+class Desktop(Case):
+    def in_process(self, *argv, browser=lambda url: True):
+        """Run the command line here, with the browser replaced. (exit code, everything printed)"""
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(fb_boat.webbrowser, "open", browser), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = fb_common.run_main(fb_boat.main, list(argv))
+        return code, out.getvalue() + err.getvalue()
+
+    def assert_no_secret(self, *texts):
+        for text in texts:
+            self.assertNotIn(DESKTOP_SECRET, text)
+        for folder, _, names in os.walk(self.home):
+            for name in names:
+                with open(os.path.join(folder, name), encoding="utf-8") as handle:
+                    self.assertNotIn(DESKTOP_SECRET, handle.read(), name)
+
+    def test_view_opens_the_desktop_and_never_shows_the_address(self):
+        self.add_tasks("a")
+        fb_boat.start_boat("a")
+        opened = []
+
+        def broken(url):
+            raise RuntimeError("cannot open " + url)
+        code, text = self.in_process("view", "--boat", "boat-1", browser=lambda url: opened.append(url) or True)
+        self.assertEqual((0, 1), (code, len(opened)), text)
+        self.assertIn(DESKTOP_SECRET, opened[0])
+        self.assertIn("DISPLAY=:0", self.calls("exec")[-1][-1])
+        self.assertIn("gnome-terminal --maximize -- tmux attach -t boat-1", self.calls("exec")[-1][-1])
+        failed = [self.in_process("view", "--boat", "boat-1", browser=browser) for browser in (broken, lambda url: False)]
+        self.fault("desktop", "garbage")
+        failed.append(self.in_process("view", "--boat", "boat-1"))
+        self.assertEqual([5, 5, 5], [code for code, _ in failed])
+        self.assert_no_secret(text, *[text for _, text in failed])
+
+    def test_a_desktop_answer_is_never_quoted(self):
+        path = self.path("odd.py")
+        for body in ("print('open %s now')", "print('{\"event\":\"error\",\"error\":\"open %s now\"}')", "print('{\"url\":\"%s\"}')"):
+            self.write(path, body % DESKTOP_SECRET)
+            self.assertNotIn(DESKTOP_SECRET, self.refused(5, fb_boat.Client(path).desktop, "bx_1"))
+
+    def test_the_template_from_start_to_end(self):
+        self.put_json("snapshots.json", {})
+        code, text = self.in_process("template-make")
+        self.assertEqual(0, code, text)
+        argv = self.calls("new")[0]
+        self.assertIn("--no-env", argv)
+        self.assertNotIn("--from", argv)
+        row = self.row("firstboat-template")
+        self.assertEqual(("template", "running", None), (row["kind"], row["state"], row["task"]))
+        self.assertGreater(fb_boat.spend(fb_common.load())["committed"], 0.1)
+        self.assertEqual(3, self.in_process("template-make")[0])
+        self.assertEqual(3, self.cli("template-save")[0], "Claude is not logged in yet")
+        home = os.path.join(self.fake, "boxes", row["id"], "home")
+        self.write(os.path.join(home, ".claude", ".credentials.json"), "{}")
+        self.write(os.path.join(home, ".git-credentials"), "x")
+        self.assertEqual(3, self.cli("template-save")[0], "a GitHub login is there")
+        os.remove(os.path.join(home, ".git-credentials"))
+        self.fault("snapshot", "cut")
+        self.assertEqual(5, self.cli("template-save")[0])
+        self.assertEqual(1, len(self.live()), "kept until the snapshot is confirmed")
+        code, out = self.cli("template-save")
+        self.assertEqual((0, "firstboat", "deleted"), (code, out["template"], out["boat"]["state"]), out)
+        self.assertEqual([], self.live())
+        self.add_tasks("a")
+        self.assertEqual("boat-1", fb_boat.start_boat("a")["name"])
+        for argv in self.calls("new"):
+            self.assertFalse("--no-env" in argv and "--from" in argv)
+        self.assert_no_secret(text)
+
+    def test_the_template_boat_counts_for_the_maximum_and_the_money(self):
+        fb_boat.save_settings({"max": "1"})
+        self.ledger({"state": "running"})
+        self.assertEqual(8, self.in_process("template-make")[0])
+        with fb_common.change() as state:
+            state["boats"] = []
+        fb_boat.save_settings({"limit": "0.1"})
+        self.assertEqual(9, self.in_process("template-make")[0])
+        self.assertEqual([], self.calls("new"))
+
+
+def run_side_by_side():
+    """Every class in a process of its own at the same time: the fake boat starts Python for each call, which is slow."""
+    classes = [Pure, Projects, Start, Work, Desktop]
+    children = [subprocess.Popen([sys.executable, os.path.abspath(__file__), "-v", case.__name__], stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT) for case in classes]
+    began, failed, count, skipped = time.time(), False, 0, 0
+    for case, child in zip(classes, children):
+        text = child.communicate()[0].decode("utf-8", "replace")
+        ran = re.search(r"^Ran (\d+) test", text, re.M)
+        count += int(ran.group(1)) if ran else 0
+        reasons = re.findall(r"^.*\.\.\. skipped .*$", text, re.M)
+        skipped += len(reasons)
+        good = child.returncode == 0 and ran is not None
+        failed = failed or not good
+        print("%s: %s" % (case.__name__, "ok" if good else "failed\n" + text), flush=True)
+        if reasons:
+            print("\n".join(reasons), flush=True)
+    print("Ran %d tests in %.3fs\n\n%s%s" % (count, time.time() - began, "FAILED" if failed else "OK", " (skipped=%d)" % skipped if skipped else ""))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        unittest.main()
+    sys.exit(run_side_by_side())

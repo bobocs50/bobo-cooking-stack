@@ -1,0 +1,580 @@
+#!/usr/bin/env python3
+"""Tests of fb_crew.py through the fake boat, with real bash, tmux and git and the fake claude. python test_fb_crew.py"""
+
+import contextlib
+import glob
+import io
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import fb_boat  # noqa: E402
+import fb_common  # noqa: E402
+import fb_crew  # noqa: E402
+import fb_fake_claude  # noqa: E402
+import fb_task  # noqa: E402
+
+FAKE = os.path.join(HERE, "fb_fake_boat.py")
+MISSING = [tool for tool in ("bash", "tmux", "git") if not shutil.which(tool)]
+SECRET = "ghp_" + "a1B2c3D4" * 4
+
+
+class Case(unittest.TestCase):
+    """One laptop (state, project demo on branch main) and one fake boat service whose template holds the fake claude."""
+
+    def setUp(self):
+        if MISSING or os.name == "nt":
+            self.skipTest("needs bash, tmux and git on a Unix system; missing: %s" % (", ".join(MISSING) or "Unix"))
+        self.root = os.path.realpath(tempfile.mkdtemp(prefix="fbcrew"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.fake, self.repo = os.path.join(self.root, "fake"), os.path.join(self.root, "demo")
+        template = os.path.join(self.root, "template")
+        os.makedirs(self.fake)
+        fb_fake_claude.install(template)
+        os.makedirs(os.path.join(template, ".claude"))
+        self.put(os.path.join(template, ".claude", ".credentials.json"), "{}")    # the probe only asks whether it is there
+        with open(os.path.join(self.fake, "snapshots.json"), "w") as handle:
+            json.dump({"firstboat": template}, handle)
+        new = {"FIRSTBOAT_HOME": os.path.join(self.root, "state"), "FAKE_BOAT_DIR": self.fake, "BOAT_BIN": FAKE, "FIRSTBOAT_PAUSE": "0",
+               "GIT_CONFIG_GLOBAL": os.path.join(self.root, "gitconfig")}
+        old = {name: os.environ.get(name) for name in new}
+        os.environ.update(new)
+        self.addCleanup(lambda: [os.environ.pop(k, None) if v is None else os.environ.__setitem__(k, v) for k, v in old.items()])
+        self.addCleanup(self.end_boats)
+        with open(new["GIT_CONFIG_GLOBAL"], "w") as handle:
+            handle.write("[user]\n name = Owner\n email = owner@example.invalid\n")
+        os.makedirs(self.repo)
+        self.git("init", "-q", "-b", "main")
+        self.commit("a.txt", "one\n")
+        self.add_task("fix")
+        waits = fb_crew.START_WAIT, fb_crew.POLL
+        fb_crew.START_WAIT, fb_crew.POLL = 15.0, 0.1
+        self.addCleanup(lambda: (setattr(fb_crew, "START_WAIT", waits[0]), setattr(fb_crew, "POLL", waits[1])))
+
+    def end_boats(self):
+        for ident, box in self.boats().items():
+            if not ident.startswith("deleted-"):
+                subprocess.run([sys.executable, FAKE, "delete", ident, "--yes", "--json"], stdout=subprocess.DEVNULL)
+
+    # small helpers
+    def git(self, *args, cwd=None):
+        return subprocess.run(["git"] + list(args), cwd=cwd or self.repo, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, encoding="utf-8").stdout.strip()
+
+    def commit(self, name, text):
+        self.put(os.path.join(self.repo, name), text)
+        self.git("add", name)
+        self.git("commit", "-q", "-m", "add " + name)
+        return self.git("rev-parse", "HEAD")
+
+    def put(self, path, text):
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(text)
+
+    def add_task(self, slug, kind="ship"):
+        with fb_common.change() as state:
+            state["projects"]["demo"] = {"path": self.repo, "allowed": fb_common.stamp(), "words": "yes, demo may go"}
+            state["settings"].update(boat=FAKE, limit=1000.0)
+            state["tasks"].append({"slug": slug, "kind": kind, "project": "demo", "state": "waiting", "ask": "x", "steps": ["x"],
+                                   "out_of_scope": [], "done_when": "x", "proof": "true", "waits_on": [], "boat": None, "commit": None,
+                                   "history": [], "created": fb_common.stamp()})
+        fb_common.write_text(fb_task.brief_path(slug), "the brief of %s\n" % slug)
+
+    def boats(self):
+        try:
+            with open(os.path.join(self.fake, "boats.json"), encoding="utf-8") as handle:
+                return json.load(handle)
+        except FileNotFoundError:
+            return {}
+
+    def calls(self, *start):
+        with open(os.path.join(self.fake, "calls.jsonl"), encoding="utf-8") as handle:
+            rows = [[word for word in json.loads(line) if word not in ("--json", "--no-update")] for line in handle]
+        return [row for row in rows if row[:len(start)] == list(start)]
+
+    def fault(self, command, kind, times=1):
+        self.put(os.path.join(self.fake, "faults.json"), json.dumps([{"on": command, "kind": kind, "times": times}]))
+
+    def home(self, *parts):
+        return os.path.join(self.fake, "boxes", self.boat()["id"], "home", *parts)
+
+    def work(self):
+        return self.home("work", "demo")
+
+    def boat(self):
+        return fb_common.load()["boats"][0]
+
+    def task(self, slug="fix"):
+        return fb_common.find_task(fb_common.load(), slug)
+
+    def log(self, event):
+        with open(self.home("claude.log"), encoding="utf-8") as handle:
+            return [row for row in map(json.loads, handle) if row["event"] == event]
+
+    def until(self, check, what):
+        end = time.time() + 10
+        while time.time() < end:
+            with contextlib.suppress(OSError, ValueError):
+                if check():
+                    return
+            time.sleep(0.05)
+        self.fail("did not happen: " + what)
+
+    def say(self, *lines):
+        """Lines typed straight into the fake claude; returns when all were handled."""
+        target, want = "tmux send-keys -t =boat-1: ", len(self.log("done")) + len(lines)
+        fb_boat.Client().exec(self.boat()["id"], "; ".join("%s -l -- %s; %s Enter" % (target, shlex.quote(line), target) for line in lines))
+        self.until(lambda: len(self.log("done")) == want, lines[-1])
+
+    def refused(self, code, function, *args, **kw):
+        with self.assertRaises(fb_common.FirstboatError) as caught:
+            function(*args, **kw)
+        self.assertEqual(caught.exception.code, code, caught.exception)
+        return caught.exception
+
+    def start(self, slug="fix"):
+        return fb_crew.dispatch(slug)
+
+    def finish(self):
+        self.say("commit new.txt", "write-report Outcome: fine")
+
+    def swap_bundle(self, make):
+        """The boat hands out another result.bundle than the one it built: make(path) rewrites it on the way."""
+        client = fb_boat.Client()
+        real = client.get
+
+        def get(ident, remote, local):
+            real(ident, remote, local)
+            if remote.endswith("result.bundle"):
+                make(local)
+        client.get = get
+        return client
+
+
+class Screen(unittest.TestCase):
+    TRUST = "Accessing workspace:\n\n /home/user/work/demo\n\n %s No, exit\n %s Yes, I trust this folder\n\n enter to confirm · esc to cancel\n"
+    BOX = "─" * 60 + "\n❯ %s\n" + "─" * 60 + "\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"
+
+    def test_what_a_screen_shows(self):
+        for pane, kind in ((self.TRUST % ("❯", " "), ("trust", False)), (self.TRUST % (" ", "❯"), ("trust", True)),
+                           ("WARNING: Bypass Permissions mode\n ❯ 1. No, exit\n   2. Yes, I accept\n Enter to confirm", ("bypass", False)),
+                           ("WARNING: Bypass Permissions mode\n   1. No, exit\n ❯ 2. Yes, I accept\n Enter to confirm", ("bypass", True)),
+                           (" Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel", ("other", False)),
+                           ("Select login method:\n ❯ 1. Claude account\n   2. Console", ("other", False)),
+                           ("Accessing workspace:\n ❯ 1. Yes\n   2. No\n esc to cancel", ("other", False)),
+                           (self.BOX % "", ("ready", False)), (self.BOX % "1. Yes", ("ready", False)),
+                           ("I said: enter to confirm\n" + self.BOX % "", ("ready", False)),
+                           ("", ("", False)), ("Starting ...", ("", False))):
+            self.assertEqual(fb_crew.screen(pane), kind, pane)
+
+
+class Send(Case):
+    def test_a_project_that_is_not_allowed_sends_nothing(self):
+        fb_boat.start_boat("fix", fb_boat.Client())
+        before = len(self.calls("exec"))
+        with fb_common.change() as state:
+            del state["projects"]["demo"]
+        for command in ("send", "dispatch"):
+            done = subprocess.run([sys.executable, os.path.join(HERE, "fb_crew.py"), command, "--task", "fix"],
+                                  stdout=subprocess.PIPE, encoding="utf-8")
+            self.assertEqual(done.returncode, 3, done.stdout)
+            self.assertFalse(json.loads(done.stdout)["ok"])
+        self.assertEqual(self.calls("files", "put"), [])
+        self.assertEqual(len(self.calls("exec")), before)
+
+    def test_only_the_committed_base_branch_goes_to_the_boat(self):
+        self.git("tag", "v1")
+        self.git("branch", "private")
+        self.put(os.path.join(self.repo, "a.txt"), "uncommitted-words\n")
+        self.git("stash")
+        self.put(os.path.join(self.repo, "a.txt"), "uncommitted-words\n")
+        self.put(os.path.join(self.repo, "notes.env"), "untracked-words\n")
+        base = self.git("rev-parse", "main")
+        fb_boat.start_boat("fix", fb_boat.Client())
+        result = fb_crew.send("fix")
+        self.assertEqual((result["sent"], result["not_sent"]), (True, 2))
+        self.assertEqual(self.git("rev-parse", "HEAD", cwd=self.work()), base)
+        self.assertEqual(self.git("symbolic-ref", "--short", "HEAD", cwd=self.work()), "fb/fix")
+        self.assertEqual(self.git("remote", cwd=self.work()), "")
+        self.assertEqual(sorted(self.git("for-each-ref", "--format=%(refname)", cwd=self.work()).split()), ["refs/heads/fb/fix", "refs/heads/main"])
+        self.assertEqual(self.git("status", "--porcelain", cwd=self.work()), "")
+        self.assertFalse(os.path.exists(os.path.join(self.work(), "notes.env")))
+        with open(os.path.join(self.work(), "a.txt")) as handle:
+            self.assertEqual(handle.read(), "one\n")
+        found = subprocess.run(["grep", "-rE", "uncommitted-words|untracked-words", self.home()], stdout=subprocess.PIPE)
+        self.assertEqual(found.stdout, b"")
+        self.assertEqual(self.boat()["work"]["base_commit"], base)
+        self.assertEqual(self.git("config", "--local", "user.email", cwd=self.work()), "boat-1@firstboat.invalid")
+        self.assertEqual(glob.glob(os.path.join(fb_common.home(), "bundles", "*")), [])
+
+    def test_a_second_send_keeps_the_crewmates_work(self):
+        fb_boat.start_boat("fix", fb_boat.Client())
+        fb_crew.send("fix")
+        self.put(os.path.join(self.work(), "a.txt"), "half done\n")
+        self.commit("b.txt", "newer base\n")
+        fb_common.write_text(fb_task.brief_path("fix"), "a longer brief\n")
+        before = self.boat()["work"]
+        self.assertFalse(fb_crew.send("fix")["sent"])
+        with open(os.path.join(self.work(), "a.txt")) as handle:
+            self.assertEqual(handle.read(), "half done\n")
+        with open(self.home("firstboat", "brief.md")) as handle:
+            self.assertEqual(handle.read(), "a longer brief\n")
+        with fb_common.change() as state:
+            state["boats"][0]["work"] = None    # the answer of the first send was lost
+        fb_crew.send("fix")
+        self.assertEqual(self.boat()["work"], before)
+
+    def test_a_detached_head_and_a_foreign_folder_are_refused(self):
+        fb_boat.start_boat("fix", fb_boat.Client())
+        os.makedirs(self.work())
+        self.refused(3, fb_crew.send, "fix")
+        os.rmdir(self.work())
+        self.git("checkout", "-q", "--detach")
+        self.refused(3, fb_crew.send, "fix")
+        self.assertEqual(self.calls("files", "put"), [])
+
+
+class Claude(Case):
+    def test_dispatch_starts_claude_and_answers_the_trust_question_with_yes(self):
+        result = self.start()
+        self.assertEqual(result["confirmed"], ["trust"])
+        self.assertEqual([row["answer"] for row in self.log("dialog")], ["Yes, I trust this folder"])
+        start = self.log("start")
+        self.assertEqual(start[0]["argv"][:4], ["--permission-mode", "auto", "--name", "boat-1"])
+        self.assertIn("/firstboat/brief.md", start[0]["argv"][4])
+        self.assertEqual(start[0]["cwd"], os.path.realpath(self.work()))
+        self.assertEqual((self.task()["state"], self.task()["boat"]), ("sent", "boat-1"))
+        self.assertEqual(self.boat()["claude"]["restarts"], 0)
+        again = self.start()
+        self.assertFalse(again["started"])
+        self.assertEqual((len(self.log("start")), len(self.calls("new"))), (1, 1))
+
+    def test_the_bypass_warning_is_accepted(self):
+        with fb_common.change() as state:
+            state["settings"]["mode"] = "bypassPermissions"
+        self.assertEqual(self.start()["confirmed"], ["trust", "bypass"])
+        self.assertEqual([row["answer"] for row in self.log("dialog")], ["Yes, I trust this folder", "2. Yes, I accept"])
+
+    def test_an_unknown_question_is_reported_and_not_answered(self):
+        fb_boat.start_boat("fix", fb_boat.Client())
+        os.makedirs(self.home(".fake_claude"))
+        self.put(self.home(".fake_claude", "start-dialog"), "")
+        error = self.refused(5, self.start)
+        self.assertTrue(error.extra["dialog"])
+        self.assertIn("rm -rf build", error.extra["pane"])
+        self.assertEqual([row["dialog"] for row in self.log("dialog")], ["trust"])
+        self.assertEqual((self.task()["state"], self.boat()["claude"]), ("waiting", None))
+        self.assertTrue(self.refused(3, fb_crew.tell, "boat-1", "hello").extra["dialog"])
+        self.assertEqual([row["dialog"] for row in self.log("dialog")], ["trust"])
+
+    def test_a_claude_that_ends_at_once_is_a_failure_and_dispatch_continues(self):
+        fb_boat.start_boat("fix", fb_boat.Client())
+        os.makedirs(self.home(".fake_claude"))
+        self.put(self.home(".fake_claude", "start-exit"), "3")
+        self.assertIn("cannot start", self.refused(5, self.start).extra["pane"])
+        os.remove(self.home(".fake_claude", "start-exit"))
+        self.assertTrue(self.start()["started"])
+        self.assertEqual(len(self.calls("new")), 1)
+
+    def test_dispatch_continues_after_a_failure_in_the_middle(self):
+        for command in ("files put", "exec"):
+            self.fault(command, "cut")
+            self.refused(5, self.start)
+        self.start()
+        self.assertEqual((len(self.calls("new")), self.task()["state"]), (1, "sent"))
+
+    def test_awkward_text_arrives_unchanged(self):
+        self.start()
+        texts = ["it's \"quoted\" $(touch /tmp/no) `id` $HOME \\ #{pane_id} #S %1", "-l starts with a dash", "Enter", "C-c", "ends with ;",
+                 "ends with \\;", "a; b ; tmux kill-server ;;", "ümläute ß €", "* ? ~ ! & | < > {a,b}"]
+        for text in texts:
+            fb_crew.tell("boat-1", text)
+        fb_crew.tell("boat-1", "two\r\nlines\tand \x1b[A keys")
+        texts.append("two lines and  [A keys")
+        self.until(lambda: len(self.log("line")) == len(texts), "all lines")
+        self.assertEqual([row["text"] for row in self.log("line")], texts)
+        self.refused(2, fb_crew.tell, "boat-1", " \n ")
+
+    def test_stop_resume_restart_continues_the_conversation(self):
+        self.start()
+        self.assertFalse(fb_crew.restart("boat-1")["restarted"])
+        fb_boat.stop_boat("boat-1")
+        self.refused(3, fb_crew.tell, "boat-1", "hello")
+        fb_boat.resume_boat("boat-1")
+        self.refused(3, fb_crew.tell, "boat-1", "hello")
+        result = fb_crew.restart("boat-1")
+        self.assertEqual((result["continued"], result["restarts"]), (True, 1))
+        self.assertEqual(self.log("start")[-1]["argv"][0], "--continue")
+        self.assertIn("was restarted", self.log("start")[-1]["argv"][-1])
+
+    def test_restart_without_a_conversation_starts_fresh_and_keeps_the_note(self):
+        self.start()
+        fb_crew.tell("boat-1", "die 4")
+        self.until(lambda: fb_boat.probe(fb_boat.Client(), self.boat())["session"] == "dead", "claude is dead")
+        os.remove(self.home(".fake_claude", "sessions.json"))
+        result = fb_crew.restart("boat-1", "-x look at $(id) first;")
+        self.assertEqual((result["restarted"], result["continued"]), (True, False))
+        last = self.log("start")[-1]["argv"]
+        self.assertNotIn("--continue", last)
+        self.assertIn("/firstboat/brief.md", last[-1])
+        self.assertTrue(last[-1].endswith("-x look at $(id) first;"))
+
+    def test_read_hides_logins(self):
+        self.start()
+        self.say("say key " + SECRET, "ready")
+        out = subprocess.run([sys.executable, os.path.join(HERE, "fb_crew.py"), "read", "--boat", "boat-1"], stdout=subprocess.PIPE, encoding="utf-8")
+        self.assertEqual(out.returncode, 0)
+        self.assertIn("key [hidden]", out.stdout)
+        self.assertNotIn(SECRET, out.stdout)
+        self.assertNotIn(SECRET, json.dumps(fb_crew.look("boat-1")))
+
+
+class Answer(Case):
+    def ask(self):
+        self.start()
+        self.say("ask Red or blue?")
+
+    def question_is_open(self):
+        return os.path.isfile(self.home("firstboat", "question.md")) and not os.path.exists(self.home("firstboat", "question-1.md"))
+
+    def test_an_answer_reaches_a_running_claude(self):
+        self.ask()
+        self.assertEqual(fb_crew.answer("fix", "Blue,\nbecause $(it) is über")["question"], "question-1.md")
+        with open(self.home("firstboat", "answer.md"), encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "Blue,\nbecause $(it) is über\n")
+        self.until(lambda: "answer.md. Read it" in self.log("line")[-1]["text"], "told")
+        self.assertFalse(os.path.exists(self.home("firstboat", "question.md")))
+        self.assertEqual(self.task()["state"], "working")
+        self.say("ask And the size?")
+        self.assertEqual(fb_crew.answer("fix", "Big")["question"], "question-2.md")
+
+    def test_an_answer_to_a_stopped_boat_resumes_it_and_restarts_claude(self):
+        self.ask()
+        fb_boat.stop_boat("boat-1")
+        self.assertTrue(fb_crew.answer("fix", "Blue")["restarted"])
+        argv = self.log("start")[-1]["argv"]
+        self.assertEqual(argv[0], "--continue")
+        self.assertTrue(argv[-1].endswith("answer.md. Read it and continue."))
+        self.assertEqual((self.task()["state"], self.boat()["state"], len(self.calls("new"))), ("working", "running", 1))
+
+    def test_a_failure_in_the_middle_leaves_the_question_open(self):
+        self.ask()
+        self.fault("files put", "cut")
+        self.refused(5, fb_crew.answer, "fix", "Blue")
+        self.assertTrue(self.question_is_open())
+        fb_crew.tell("boat-1", "dialog")
+        self.until(lambda: "Do you want to proceed" in fb_crew.read("boat-1"), "dialog")
+        self.refused(3, fb_crew.answer, "fix", "Blue")
+        self.assertTrue(self.question_is_open())
+        self.assertEqual(self.task()["state"], "question")
+        self.assertEqual([row["dialog"] for row in self.log("dialog")], ["trust"])
+
+
+class Fetch(Case):
+    """The crewmate's hands without Claude's screen: faster, with the same git on the same boat."""
+
+    def start(self, slug="fix"):
+        fb_boat.start_boat(slug, fb_boat.Client())
+        fb_crew.send(slug)
+        with fb_common.change() as state:
+            fb_task.set_state(state, slug, "sent")
+
+    def say(self, *lines):
+        code = "import sys; sys.path.insert(0, sys.argv[1]); import fb_fake_claude as fake; [fake.obey(line, None) for line in sys.argv[2:]]"
+        subprocess.run([sys.executable, "-c", code, HERE] + list(lines), cwd=self.work(), env=dict(os.environ, HOME=self.home()), check=True)
+
+    def fetched(self):
+        return self.boat()["work"]["fetched_at"]
+
+    def test_the_work_comes_back_checked(self):
+        self.start()
+        self.refused(3, fb_crew.fetch, "fix")    # no report
+        self.say("commit new.txt", "write-report token: " + SECRET)
+        head = self.git("rev-parse", "HEAD", cwd=self.work())
+        before = self.git("status", "--porcelain"), self.git("rev-parse", "HEAD")
+        result = fb_crew.fetch("fix")
+        self.assertEqual((result["commits"], result["commit"]), (1, head))
+        self.assertEqual(self.git("rev-parse", "refs/heads/fb/fix"), head)
+        self.assertEqual((self.git("status", "--porcelain"), self.git("rev-parse", "HEAD")), before)
+        self.assertEqual(self.git("symbolic-ref", "--short", "HEAD"), "main")
+        with open(result["report"], encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), "token: [hidden]\n")
+        for folder, _, names in os.walk(fb_common.home()):
+            for name in names:
+                with open(os.path.join(folder, name), "rb") as handle:
+                    self.assertNotIn(SECRET.encode(), handle.read(), name)
+        row, seen = self.boat()["work"], fb_boat.probe(fb_boat.Client(), self.boat())
+        self.assertEqual((row["fetched_head"], row["fetched_report"]), (head, seen["report"]))
+        self.assertIsNotNone(row["fetched_at"])
+        self.assertEqual((self.task()["state"], self.task()["commit"]), ("reported", head))
+        # a fix after the check: everything is updated
+        with fb_common.change() as state:
+            fb_task.set_state(state, "fix", "checked")
+        fb_crew.fetch("fix")
+        self.assertEqual(self.task()["state"], "checked")
+        self.say("commit more.txt", "write-report Outcome: better")
+        second = fb_crew.fetch("fix")
+        self.assertNotEqual(second["commit"], head)
+        self.assertEqual(self.git("rev-parse", "fb/fix"), second["commit"])
+        self.assertEqual((self.task()["state"], self.task()["commit"]), ("reported", second["commit"]))
+
+    def test_an_uncommitted_tree_is_refused(self):
+        self.start()
+        self.finish()
+        os.makedirs(os.path.join(self.work(), "__pycache__"))
+        for name in ("a.pyc", "b.pyc"):
+            self.put(os.path.join(self.work(), "__pycache__", name), "x")
+        self.assertEqual(self.refused(3, fb_crew.fetch, "fix").extra["dirty"], 2)
+        self.assertIsNone(self.fetched())
+        self.put(os.path.join(self.work(), ".git", "info", "exclude"), "__pycache__/\n")
+        fb_crew.fetch("fix")
+
+    def test_no_commit_is_refused_for_a_ship_and_fine_for_a_scout(self):
+        self.start()
+        self.say("write-report I looked")
+        self.refused(3, fb_crew.fetch, "fix")
+        with fb_common.change() as state:
+            fb_common.find_task(state, "fix")["kind"] = "scout"
+        result = fb_crew.fetch("fix")
+        self.assertEqual((result["commits"], result["commit"]), (0, None))
+        self.assertIsNotNone(self.fetched())
+        self.assertEqual(self.task()["state"], "reported")
+        self.assertEqual(self.git("branch", "--list", "fb/*"), "")
+
+    def nothing_counts(self):
+        self.assertIsNone(self.fetched())
+        self.assertNotEqual(self.task()["state"], "reported")
+        self.assertEqual(self.git("branch", "--list", "fb/*"), "")
+        self.assertEqual(os.listdir(os.path.join(fb_common.home(), "bundles")), [])
+        self.assertFalse(os.path.exists(os.path.join(fb_common.home(), "reports", "fix.md")))
+
+    def test_a_damaged_or_swapped_bundle_is_refused(self):
+        self.start()
+        self.finish()
+
+        def damage(path):
+            with open(path, "r+b") as handle:
+                handle.seek(-30, os.SEEK_END)
+                handle.write(b"\0" * 10)
+
+        def cut(path):
+            with open(path, "r+b") as handle:
+                handle.truncate(20)
+
+        def other_ref(path):
+            self.git("bundle", "create", path, "main")
+
+        def other_commit(path):
+            work = self.work()
+            self.git("checkout", "-q", "-b", "side", cwd=work)
+            self.git("commit", "-q", "--allow-empty", "-m", "swapped", cwd=work)
+            self.git("branch", "-f", "fb/fix", "side", cwd=work)
+            self.git("bundle", "create", path, "main..fb/fix", cwd=work)
+            self.git("branch", "-f", "fb/fix", "side~1", cwd=work)
+            self.git("checkout", "-q", "fb/fix", cwd=work)
+            self.git("branch", "-D", "side", cwd=work)
+
+        def two_refs(path):
+            self.git("branch", "extra", cwd=self.work())
+            self.git("bundle", "create", path, "main..fb/fix", "extra", cwd=self.work())
+
+        for make in (damage, cut, other_ref, other_commit, two_refs):
+            with self.subTest(make.__name__):
+                self.refused(3, fb_crew.fetch, "fix", client=self.swap_bundle(make))
+                self.nothing_counts()
+        fb_crew.fetch("fix")
+
+    def test_a_lost_connection_counts_as_nothing_fetched(self):
+        self.start()
+        self.finish()
+        self.fault("files get", "cut")
+        self.refused(5, fb_crew.fetch, "fix")
+        self.nothing_counts()
+        fb_crew.fetch("fix")
+
+    def test_the_owners_branch_is_never_overwritten(self):
+        self.start()
+        self.finish()
+        fb_crew.fetch("fix")
+        tree = os.path.join(self.root, "tree")
+        self.git("worktree", "add", "-q", tree, "fb/fix")
+        self.say("commit more.txt", "write-report Outcome: more")
+        first = self.git("rev-parse", "fb/fix")
+        self.refused(3, fb_crew.fetch, "fix")    # checked out in a worktree
+        self.git("commit", "-q", "--allow-empty", "-m", "the owner's own", cwd=tree)
+        own = self.git("rev-parse", "fb/fix")
+        self.git("worktree", "remove", tree)
+        self.refused(3, fb_crew.fetch, "fix")    # changed by the owner
+        self.assertEqual((self.git("rev-parse", "fb/fix"), self.boat()["work"]["fetched_head"]), (own, first))
+
+    def test_rewritten_history_is_refused(self):
+        self.start()
+        self.say("sh git checkout -q --orphan x && git commit -q -m new && git branch -M fb/fix", "write-report Outcome: odd")
+        self.refused(3, fb_crew.fetch, "fix")
+        self.nothing_counts()
+
+
+class Base(Case):
+    def test_the_newest_base_is_merged_on_the_boat_and_comes_back(self):
+        self.start()
+        self.assertFalse(fb_crew.base("fix")["sent"])
+        self.finish()
+        fb_crew.fetch("fix")
+        old = self.boat()["work"]["base_commit"]
+        newest = self.commit("b.txt", "base two\n")
+        self.assertEqual(fb_crew.base("fix")["base"], newest)
+        self.assertEqual(self.git("rev-parse", "laptop/main", cwd=self.work()), newest)
+        self.until(lambda: "git merge laptop/main" in self.log("line")[-1]["text"], "told")
+        self.assertEqual((self.task()["state"], self.boat()["work"]["base_commit"]), ("working", old))
+        self.say("sh git merge -q laptop/main && echo merged", "write-report Outcome: merged")
+        head = fb_crew.fetch("fix")["commit"]
+        self.git("merge-base", "--is-ancestor", newest, head)
+        self.assertEqual(self.git("rev-parse", "fb/fix"), head)
+
+    def test_a_project_no_longer_allowed_gets_no_base(self):
+        self.start()
+        self.commit("b.txt", "base two\n")
+        with fb_common.change() as state:
+            del state["projects"]["demo"]
+        before = len(self.calls("files", "put"))
+        self.refused(3, fb_crew.base, "fix")
+        self.assertEqual(len(self.calls("files", "put")), before)
+
+
+def names():
+    return [test.id().replace("__main__.", "") for suite in unittest.defaultTestLoader.loadTestsFromModule(sys.modules["__main__"])
+            for test in suite]
+
+
+def in_parts(parts=4):
+    """All tests, in a few processes at once: every test has its own laptop and boats, and most of the time is spent waiting."""
+    started = time.time()
+    every = names()
+    running = [subprocess.Popen([sys.executable, os.path.abspath(__file__)] + every[part::parts], stdin=subprocess.DEVNULL,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace") for part in range(parts)]
+    ran, good = 0, True
+    for child in running:
+        out = child.communicate()[0]
+        count = re.search(r"^Ran (\d+) tests? in", out, re.M)
+        ran += int(count.group(1)) if count else 0
+        if child.returncode != 0:
+            good = False
+            print(out)
+    good = good and ran == len(every)
+    print("Ran %d tests in %.3fs\n\n%s" % (ran, time.time() - started, "OK" if good else "FAILED"))
+    return 0 if good else 1
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 or MISSING or os.name == "nt":
+        unittest.main()
+    sys.exit(in_parts())

@@ -1,0 +1,491 @@
+#!/usr/bin/env python3
+"""fb_watch.py - sleeps on the crew's boats without a model call and ends when the first mate is needed.
+
+Usage, as a background command whose end wakes the first mate:
+  python fb_watch.py [--interval 30] [--stall 15] [--max-minutes 120] [--takeover]
+  python fb_watch.py --once      one sample as JSON; no lock, no renewal, nothing is changed
+
+It prints one JSON line {"ok": true, "event", "boats", "evidence": {boat: {...}}, "other": [...]} and appends
+it to events.log. Several events in one sample: the most urgent is "event", the rest are under "other".
+
+Exit codes: 10 report, 11 question, 12 gone (the boat vanished or is broken, or Claude ended without a report),
+13 stopped (by itself: the files are safe, resume it), 14 stalled, 15 unreachable (5 samples in a row),
+16 limit (a renewal was refused for money), 17 timeout, 18 nothing to watch. Others: 0 --once, 2 bad input,
+3 another watcher runs, 4 the state cannot be read, 5 another watcher took over.
+
+What counts as a change (it restarts the quiet clock): the branch head, the number of uncommitted files, or the
+text on Claude's screen WITHOUT spinner lines ("esc to interrupt"), tips, the leading bullet, clock times,
+durations and token counts. So a long command that shows only a running clock does stall, and the pane lines in
+the evidence tell which it is. A commit is a change, never an event.
+
+It is also the heartbeat of the boats: while a task is sent or working, the automatic stop of its boat is renewed
+when less than half of the setting ttl is left. A boat that waited for someone for 10 minutes (question,
+reported) is not renewed; it stops by itself and keeps its files.
+
+<home>/watch.json holds what was already reported, so a restarted watcher repeats nothing. The line goes to
+events.log before watch.json is saved: a watcher killed between the two repeats an event, and never loses one.
+Python 3, standard library only.
+"""
+
+import argparse
+import concurrent.futures
+import contextlib
+import json
+import os
+import re
+import signal
+import sys
+import time
+
+import fb_boat
+import fb_common
+import fb_task
+from fb_common import FirstboatError
+
+EXIT = {"report": 10, "question": 11, "gone": 12, "stopped": 13, "stalled": 14, "unreachable": 15, "limit": 16,
+        "timeout": 17, "nothing": 18}
+URGENCY = ("gone", "question", "limit", "stopped", "report", "stalled", "unreachable")
+BUSY = ("sent", "working")
+WAITING = ("question", "reported")
+ENDED = ("stopped", "gone", "error")   # boat states
+MISSES = 5               # samples in a row without an answer
+WAIT_RENEWED = 600       # seconds a waiting boat is still renewed
+JUMP = 300               # seconds between two samples, at least, that mean the laptop slept
+SUPERSEDED = 5
+STATE_TRIES = 3
+
+# ---------------------------------------------------------------- what is on the screen
+
+NOISE_LINE = re.compile(r"(?i)esc to interrupt|^\W*tip:|^\s*[^\w\s]\s*\w+(?:…|\.\.\.)\s*(?:\(.*)?$")
+NOISE_PART = re.compile(r"(?i)\b\d{1,2}:\d\d(?::\d\d)?(?:\s?[ap]m)?\b|\b\d+(?:\.\d+)?\s?(?:ms|s|sec|m|min|h)\b"
+                        r"|\b\d+(?:\.\d+)?k?\s+tokens\b|[⠀-⣿]")
+
+
+def screen(pane):
+    """The lines of the pane that count as a change when they differ."""
+    lines = []
+    for line in pane.splitlines():
+        if not NOISE_LINE.search(line):
+            text = " ".join(re.sub(r"^[^\w\s]\s+", "", NOISE_PART.sub("", line).strip()).split())
+            if text:
+                lines.append(text)
+    return lines
+
+
+def mark(look):
+    pane = look.get("pane")
+    return [screen(pane) if pane else look.get("pane_hash"), look.get("head"), look.get("dirty")]
+
+
+def last_lines(look, count=15):
+    return [fb_common.scrub(line.rstrip()) for line in (look.get("pane") or "").splitlines() if line.strip()][-count:]
+
+
+# ---------------------------------------------------------------- what was already reported
+
+FRESH = {"task": "", "reported": {}, "seen": {}, "mark": None, "changed": 0.0, "quiet": 0.0, "stalls": 0,
+         "misses": 0, "dead": "", "over": "", "waits": 0.0, "refused": 0.0}
+
+
+def fresh(task, now):
+    return dict(FRESH, reported={}, seen={}, task=task, changed=now, quiet=now)
+
+
+def sane(entry):
+    """Every field there and of its kind; a damaged entry is dropped, so that boat starts over."""
+    if not isinstance(entry, dict) or set(entry) != set(FRESH):
+        return False
+    return all(value is None or isinstance(value, list) if key == "mark"
+               else isinstance(value, (int, float)) if isinstance(FRESH[key], float)
+               else isinstance(value, type(FRESH[key])) for key, value in entry.items())
+
+
+def memory_path():
+    return os.path.join(fb_common.home(), "watch.json")
+
+
+def read_memory():
+    """(seconds of the last sample, {boat id: entry}); a missing or damaged file is an empty one."""
+    try:
+        data = json.loads(fb_common.retry_permission(lambda: fb_common.read_text(memory_path())))
+        return float(data["last"]), {key: entry for key, entry in data["boats"].items() if sane(entry)}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return 0.0, {}
+
+
+# ---------------------------------------------------------------- one watcher at a time
+
+class Lock:
+    """<home>/watch.lock: {"pid", "token", "interval", "beat"}. Dead when its beat is old; pids are never asked."""
+
+    def __init__(self, interval):
+        self.path = os.path.join(fb_common.home(), "watch.lock")
+        self.mine = {"pid": os.getpid(), "token": "%d-%d" % (os.getpid(), time.time_ns()), "interval": interval}
+
+    def read(self):
+        try:
+            row = json.loads(fb_common.retry_permission(lambda: fb_common.read_text(self.path)))
+            float(row["beat"]), float(row["interval"]), row["token"]
+            return row
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def write(self):
+        fb_common.write_text(self.path, json.dumps(dict(self.mine, beat=time.time())) + "\n")
+
+    def holder(self):
+        """The row of a living watcher, or None."""
+        row = self.read()
+        if row and abs(time.time() - float(row["beat"])) <= max(120, 3 * float(row["interval"])):
+            return row
+        return None
+
+    def take(self, takeover):
+        with fb_common.locked(self.path):
+            row = self.holder()
+            if row and not takeover:
+                raise FirstboatError(fb_common.REFUSED, "a watcher runs already; do nothing, or use --takeover",
+                                     pid=row.get("pid"))
+            self.write()
+
+    def beat(self):
+        """Say that this watcher lives; ends it when another one took the lock."""
+        try:
+            with fb_common.locked(self.path, wait=5):
+                row = self.read()
+                if row and row["token"] != self.mine["token"]:
+                    raise FirstboatError(SUPERSEDED, "another watcher took over; this one ends")
+                self.write()
+        except OSError:
+            pass  # the next beat tries again
+        except FirstboatError as error:
+            if error.code != fb_common.LOCK_BUSY:
+                raise
+
+    def drop(self):
+        with contextlib.suppress(OSError, FirstboatError):
+            with fb_common.locked(self.path, wait=5):
+                row = self.read()
+                if row and row["token"] == self.mine["token"]:
+                    fb_common.retry_permission(lambda: os.remove(self.path))
+
+
+# ---------------------------------------------------------------- the state
+
+def steady(action, pause=1.0):
+    """A state that is locked or damaged gets a few tries, then exit 4."""
+    for attempt in range(STATE_TRIES):
+        try:
+            return action()
+        except (FirstboatError, OSError) as error:
+            if isinstance(error, FirstboatError) and error.code not in (fb_common.BAD_STATE, fb_common.LOCK_BUSY):
+                raise
+            if attempt == STATE_TRIES - 1:
+                raise FirstboatError(fb_common.BAD_STATE, "the state cannot be used after %d tries: %s" % (STATE_TRIES, error))
+            time.sleep(pause)
+
+
+def crew(state):
+    """[(task, its newest boat)] for every open task; a boat deleted on purpose is not watched."""
+    pairs = []
+    for task in state["tasks"]:
+        if task["state"] in BUSY + WAITING:
+            rows = [boat for boat in state["boats"] if boat.get("task") == task["slug"] and boat.get("kind") != "template"]
+            if rows and rows[-1]["state"] != "deleted" and rows[-1].get("id"):
+                pairs.append((task, rows[-1]))
+    return pairs
+
+
+def deadline(boat):
+    runs = boat.get("runs") or []
+    return runs[-1].get("deadline") if runs else None
+
+
+def together(jobs, beat=lambda: None):
+    """{key: what its function returned, or the error it raised}; all at the same time, so a slow boat holds no other."""
+    answers = {}
+    if not jobs:
+        return answers
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(32, len(jobs))) as pool:
+        waiting = {pool.submit(job): key for key, job in jobs.items()}
+        while waiting:
+            for future in concurrent.futures.wait(waiting, timeout=10, return_when=concurrent.futures.FIRST_COMPLETED)[0]:
+                key = waiting.pop(future)
+                try:
+                    answers[key] = future.result()
+                except (FirstboatError, OSError) as error:
+                    answers[key] = error
+            beat()
+    return answers
+
+
+def ask(boats, client, beat=lambda: None):
+    return together({boat["id"]: (lambda boat=boat: fb_boat.probe(client, boat)) for boat in boats}, beat)
+
+
+def about_money(error):
+    """Our own spending limit, or a payment or plan limit of the boat service."""
+    return error.code == fb_common.LIMIT_REACHED or getattr(error, "status", None) == 402 or getattr(error, "reason", "") == "limit_reached"
+
+
+# ---------------------------------------------------------------- the watcher
+
+class Watcher:
+    def __init__(self, interval, stall, client=None, beat=lambda: None, clock=time.time):
+        self.interval, self.stall, self.beat, self.clock = interval, stall * 60, beat, clock
+        self.client = client or fb_boat.Client()
+        self.last, self.boats = read_memory()
+        self.first = True
+        self.events = {}
+
+    def add(self, event, boat, **evidence):
+        self.events.setdefault(event, {})[boat["name"]] = evidence
+
+    def save(self):
+        fb_common.write_text(memory_path(), json.dumps({"last": self.last, "boats": self.boats}, indent=1) + "\n")
+
+    def skip_gap(self, now):
+        """Time nobody watched is not quiet time: after a sleep the clocks start again, between two watchers they pause."""
+        gap = now - self.last
+        if self.last and not 0 <= gap <= max(JUMP, 10 * self.interval):
+            for entry in self.boats.values():
+                entry.update(changed=now, quiet=now)
+        elif self.last and self.first:
+            for entry in self.boats.values():
+                entry.update(changed=min(now, entry["changed"] + gap), quiet=min(now, entry["quiet"] + gap))
+        self.last, self.first = now, False
+
+    def entry(self, task, boat, now):
+        entry = self.boats.get(boat["id"])
+        if not entry or entry["task"] != task["slug"]:
+            entry = self.boats[boat["id"]] = fresh(task["slug"], now)
+        if task["state"] not in WAITING:
+            entry["waits"] = 0.0
+        elif not entry["waits"]:
+            entry["waits"] = now
+        return entry
+
+    def sample(self):
+        """One look at everything. Returns {event: {boat: evidence}} and the number of boats still to be watched."""
+        now = self.clock()
+        self.events = {}
+        self.skip_gap(now)
+        listed, fell = self.sync()
+        state = steady(fb_common.load)
+        rows = [(task, boat, self.entry(task, boat, now)) for task, boat in crew(state)]
+        running = [row for row in rows if row[1]["state"] == "running"]
+        self.renew(running, float(state["settings"]["ttl"]), now)
+        looks = ask([boat for _, boat, _ in running], self.client, self.beat)
+        self.beat()
+        for task, boat, entry in rows:
+            if boat["state"] == "running":
+                self.judge(task, boat, entry, looks[boat["id"]], now)
+            elif boat["state"] in ENDED:
+                self.ended(task, boat, entry, boat["id"] in fell)
+        if running and all(isinstance(look, Exception) for look in looks.values()):
+            for evidence in self.events.get("unreachable", {}).values():
+                evidence.update(network=True, list_answered=listed)
+        # kept while the boat is there, also when its task is checked: it may be sent back
+        there = {boat.get("id") for boat in state["boats"] if boat["state"] != "deleted"}
+        self.boats = {ident: entry for ident, entry in self.boats.items() if ident in there}
+        return self.events, len([1 for _, boat, _ in rows if boat["state"] not in ENDED])
+
+    def sync(self):
+        """(the list of boats answered, ids of the boats that ran until now and are stopped)."""
+        ran = {boat["id"] for boat in steady(fb_common.load)["boats"] if boat["state"] == "running"}
+        changed = together({"sync": lambda: steady(lambda: fb_boat.sync(self.client))}, self.beat)["sync"]
+        if isinstance(changed, FirstboatError) and changed.code not in (fb_common.BAD_STATE, fb_common.BAD_INPUT):
+            return False, set()   # the network or the service is away; the probes count it per boat
+        if isinstance(changed, Exception):
+            raise changed
+        return True, {boat["id"] for boat in changed if boat["state"] == "stopped" and boat["id"] in ran}
+
+    def renew(self, running, ttl, now):
+        due = {}
+        for task, boat, entry in running:
+            until = deadline(boat)
+            waited = task["state"] in WAITING and now - entry["waits"] > WAIT_RENEWED
+            if until is not None and until - now < ttl / 2 and not waited and now - entry["refused"] >= ttl / 10:
+                due[boat["name"]] = (task, boat, entry, until)
+        answers = together({name: (lambda name=name: fb_boat.extend_boat(name, self.client)) for name in due}, self.beat)
+        for name, (task, boat, entry, until) in due.items():
+            error = answers[name]
+            if not isinstance(error, Exception):
+                entry["refused"] = 0.0
+            elif isinstance(error, FirstboatError) and about_money(error):
+                if not entry["refused"]:
+                    self.add("limit", boat, task=task["slug"], error=str(error), stops_at=fb_common.stamp(until),
+                             minutes_left=round((until - now) / 60))
+                entry["refused"] = now   # asked again now and then, told once
+            # any other failure: the next sample tries again
+
+    def ended(self, task, boat, entry, fell):
+        """The boat does not run. Each end of a run is told once. A stop on purpose is not told: it is a stop by itself
+        when this watcher saw a running boat fall, or when the run lasted to its deadline."""
+        run = "%s %d" % (boat["state"], len(boat.get("runs") or []))
+        if entry["over"] == run:
+            return
+        entry["over"] = run
+        if boat["state"] != "stopped":
+            self.add("gone", boat, task=task["slug"], why="the boat is %s" % boat["state"], note=boat.get("note", ""))
+        elif fell or run_is_full(boat):
+            self.add("stopped", boat, task=task["slug"], task_state=task["state"], note=boat.get("note", ""))
+
+    def judge(self, task, boat, entry, look, now):
+        if isinstance(look, Exception):
+            entry["misses"] += 1
+            if entry["misses"] == MISSES:
+                self.add("unreachable", boat, task=task["slug"], samples=MISSES, error=str(look))
+            return
+        entry["misses"] = 0
+        alive = look["session"] == "alive"
+        writing = False
+        for name in ("report", "question"):
+            writing = self.file(name, task, boat, entry, look, alive) or writing
+        seen = mark(look)
+        if seen[2] == -1 and entry["mark"]:
+            seen[2] = entry["mark"][2]   # git could not say
+        if entry["mark"] != seen:
+            changed = entry["mark"] is not None
+            entry.update(mark=seen, changed=now, quiet=now, stalls=0)
+            if changed and alive and task["state"] == "sent":
+                self.move(task, "working")
+        self.session(task, boat, entry, look, alive, writing)
+        if alive and task["state"] in BUSY and not writing and now - entry["quiet"] >= self.stall:
+            entry["stalls"] += 1
+            entry["quiet"] = now
+            self.add("stalled", boat, task=task["slug"], repeat=entry["stalls"], head=look.get("head"), dirty=look.get("dirty"),
+                     minutes_quiet=round((now - entry["changed"]) / 60), pane=last_lines(look))
+
+    def file(self, name, task, boat, entry, look, alive):
+        """Tell a new report or question once it is whole. Returns True while a new one is there."""
+        digest = look.get(name)
+        if not digest:
+            entry["reported"].pop(name, None)   # taken away: the same text later is a new one
+            entry["seen"].pop(name, None)
+            return False
+        if digest == "unreadable" or entry["reported"].get(name) == digest:
+            return False
+        if name == "report" and task["state"] == "reported" and digest == (boat.get("work") or {}).get("fetched_report"):
+            entry["reported"][name] = digest    # the first mate has it already
+            return False
+        if alive and entry["seen"].get(name) != digest:
+            entry["seen"][name] = digest        # perhaps half written: the next sample decides
+            return True
+        entry["reported"][name] = digest
+        self.move(task, "working")
+        if name == "question":
+            self.move(task, "question")
+        self.add(name, boat, task=task["slug"], task_state=task["state"], sha256=digest, head=look.get("head"), dirty=look.get("dirty"), session=look["session"])
+        return True
+
+    def session(self, task, boat, entry, look, alive, writing):
+        claude = boat.get("claude")
+        if alive:
+            entry["dead"] = ""
+        elif claude and task["state"] in BUSY and not writing:
+            run = "%s %s %d" % (claude.get("started"), claude.get("restarts"), len(boat.get("runs") or []))
+            if entry["dead"] != run:
+                entry["dead"] = run
+                self.add("gone", boat, task=task["slug"], why="Claude's session is %s, the boat runs" % look["session"],
+                         head=look.get("head"), dirty=look.get("dirty"), pane=last_lines(look))
+
+    def move(self, task, to):
+        """sent -> working -> question. Another script may have moved the task meanwhile: then its move wins."""
+        def step():
+            with fb_common.change() as state:
+                now_in = fb_common.find_task(state, task["slug"])["state"]
+                if now_in == task["state"] and to in fb_task.NEXT.get(now_in, ()):
+                    fb_task.set_state(state, task["slug"], to, "seen by the watcher")
+                    return to
+                return now_in
+        if task["state"] == "sent" or to == "question":
+            task["state"] = steady(step)
+
+
+def run_is_full(boat):
+    run = (boat.get("runs") or [{}])[-1]
+    return run.get("until") is not None and run["until"] == run.get("deadline")
+
+
+def speak(events, beat=lambda: None, save=lambda: None):
+    """Log, remember, print: in this order, so a crash repeats an event and never loses it."""
+    names = [name for name in URGENCY if name in events] or list(events)
+    parts = [{"event": name, "boats": sorted(events[name]), "evidence": events[name]} for name in names]
+    line = dict({"ok": True}, **parts[0])
+    if parts[1:]:
+        line["other"] = parts[1:]
+    beat()
+    fb_common.log_event(line)
+    save()
+    fb_common.emit(line)
+    return EXIT[names[0]]
+
+
+def watch(args):
+    lock = Lock(args.interval)
+    lock.take(args.takeover)
+    try:
+        watcher = Watcher(args.interval, args.stall, beat=lock.beat)
+        end = time.time() + args.max_minutes * 60
+        while True:
+            lock.beat()
+            events, left = watcher.sample()
+            if not events and not left:
+                events = {"nothing": {}}
+            if not events and time.time() >= end:
+                events = {"timeout": {}}
+            if events:
+                return speak(events, lock.beat, watcher.save)
+            watcher.save()
+            time.sleep(args.interval)
+    finally:
+        lock.drop()
+
+
+def once(args):
+    state = steady(fb_common.load)
+    _, memory = read_memory()
+    pairs = crew(state)
+    looks = ask([boat for _, boat in pairs if boat["state"] == "running"], fb_boat.Client())
+    rows = []
+    for task, boat in pairs:
+        row = {"boat": boat["name"], "state": boat["state"], "task": task["slug"], "task_state": task["state"]}
+        if deadline(boat) and boat["state"] == "running":
+            row["minutes_left"] = round((deadline(boat) - time.time()) / 60)
+        look, entry = looks.get(boat["id"]), memory.get(boat["id"])
+        if isinstance(look, Exception):
+            row["error"] = str(look)
+        elif look:
+            row.update({key: value for key, value in look.items() if key != "pane"}, pane=last_lines(look))
+        if entry and entry["task"] == task["slug"]:
+            row["minutes_quiet"] = round((time.time() - entry["changed"]) / 60)
+        rows.append(row)
+    holder = Lock(args.interval).holder()
+    fb_common.emit({"ok": True, "once": True, "watcher": holder and holder.get("pid"), "boats": rows})
+    return 0
+
+
+def positive(text):
+    value = float(text)
+    if not 0 < value < 1e6:
+        raise argparse.ArgumentTypeError("a number above 0 is needed")
+    return value
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Watch the crew's boats; end when the first mate is needed.")
+    parser.add_argument("--interval", type=positive, default=30, help="seconds between two samples")
+    parser.add_argument("--stall", type=positive, default=15, help="quiet minutes until a task counts as stalled")
+    parser.add_argument("--max-minutes", type=positive, default=120)
+    parser.add_argument("--once", action="store_true", help="one sample, nothing is changed")
+    parser.add_argument("--takeover", action="store_true", help="replace a running watcher")
+    args = parser.parse_args(argv)
+    if args.once:
+        return once(args)
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))   # so that the lock goes away
+    return watch(args)
+
+
+if __name__ == "__main__":
+    sys.exit(fb_common.run_main(main))

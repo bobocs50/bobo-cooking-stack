@@ -61,7 +61,7 @@ class Pages(unittest.TestCase):
             self.assertIn("https://github.com/kunchenguid/firstmate", read(os.path.join(SKILL, name)))
             self.assertIn("MIT", read(os.path.join(SKILL, name)))
         for path in PAGES + glob.glob(os.path.join(HERE, "*.py")):
-            self.assertNotRegex(read(path), "[–—]", path)
+            self.assertFalse(set(map(chr, (0x2013, 0x2014))) & set(read(path)), path)
 
 
 if __name__ == "__main__":

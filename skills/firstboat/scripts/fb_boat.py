@@ -1,0 +1,1166 @@
+#!/usr/bin/env python3
+"""fb_boat.py - start, stop, renew and delete the rented boats. The only script that runs the `boat` program.
+
+  order --max N [--limit D]          the most boats at once (1 to 30), dollars in any 24 hours
+  set <key> <value> | settings       one setting (boat max limit ttl size template mode) | show them
+  allow --repo P --words W [--name N] | disallow --name N | projects
+  start --task S [--wait SECONDS]    one new boat for one waiting task, copied from the template
+  list [--all] | sync                the ledger | compare the ledger with the real boats
+  stop|resume|extend --boat B        resume takes --wait too
+  delete --boat B [--discard W]      only when the work was fetched, or with the owner's words
+  view --boat B                      open the boat's desktop in the browser, with its terminal in front
+  spend                              dollars spent, and the worst case
+  template-make | template-save      make the snapshot every boat is copied from
+
+Money and work are guarded here: a place and the worst-case cost are reserved under the state's lock before
+anything is paid for; a lost answer never leads to a second paid boat; only a boat that is in the ledger AND
+carries its label in the live list is ever touched; unfetched work is never deleted without the owner's words.
+
+Extra keys in a boat's row: since (epoch of the last change of state), call (the call that is under way, or whose
+answer was lost), checked (the copy has its Claude login and no GitHub login), lost_work (text, when it vanished).
+FIRSTBOAT_PAUSE is a factor for all waiting times (the tests set it near 0).
+"""
+
+import argparse
+import base64
+import contextlib
+import fnmatch
+import hashlib
+import json
+import os
+import re
+import secrets
+import shlex
+import shutil
+import signal
+import subprocess
+import sys
+import time
+import webbrowser
+
+import fb_common
+from fb_common import (BAD_INPUT, LIMIT_REACHED, MAX_REACHED, RATE_LIMITED, REFUSED, UNREACHABLE,
+                       FirstboatError, find_boat, find_task)
+
+REMOTE_HOME = "/home/user"
+REMOTE = "/home/user/firstboat"
+
+PRICES = {"small": 0.018, "default": 0.036, "large": 0.072, "xlarge": 0.20}   # dollars an hour
+OVER = ("deleted", "gone")
+COUNTED = ("starting", "running", "stopping", "unknown", "error")
+WINDOW = 24 * 3600
+LABEL = "firstboat"
+TEMPLATE_BOAT = "firstboat-template"
+MAX_BOATS, MAX_LIMIT, MIN_TTL, MAX_TTL = 30, 100.0, 600, 86400
+
+NEW_TIMEOUT, LIST_TIMEOUT, SNAPSHOT_TIMEOUT, CALL_TIMEOUT = 300, 30, 1800, 120
+SETTLE_AGE = 600             # seconds before a reservation without an answer may be closed
+DEFAULT_WAIT = 180           # seconds to wait in total when the start limit is full
+RETRY_DEFAULT, RETRY_CAP = 15, 60
+SETTLE_PAUSES = (1, 3, 5, 8)                       # looking for a boat whose answer was lost
+RETRY_PAUSES = (0, 1, 3)                           # reading the list before another try
+ANSWER_PAUSES = (0, 2, 3, 5, 5, 10, 10, 10, 10)    # a new boat that does not answer yet
+STOP_PAUSES = (0, 1, 2, 3, 4, 5, 5, 5)
+DELETE_PAUSES = (0, 1, 2, 4, 8)
+
+LIVE_STATES = {"stopping": "stopping", "archiving": "stopping", "stopped": "stopped", "archived": "stopped", "error": "error"}
+LIVE_STATES.update(dict.fromkeys(("ready", "idle", "running", "cloning", "init", "provisioning", "provisioned"), "running"))
+BOAT_ID = re.compile(r"bx_[A-Za-z0-9_-]{1,80}")
+PLAIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")
+LOGIN_FILES = (".env*", "*.pem", "id_rsa*", "*.key", "credentials*.json", "*.pfx")
+
+
+def pause(seconds):
+    time.sleep(seconds * float(os.environ.get("FIRSTBOAT_PAUSE") or 1))
+
+
+def now_epoch():
+    return int(time.time())
+
+
+# ---------------------------------------------------------------- the boat program
+
+class BoatError(FirstboatError):
+    """The boat program said no, or said nothing. status and reason come from its error line."""
+
+    def __init__(self, message, status=None, reason="", retry_after=None, records=()):
+        super().__init__(self.exit_code, message)
+        self.status, self.reason, self.retry_after, self.records = status, reason, retry_after, records
+
+
+class Unreachable(BoatError):
+    """No usable answer: the call may or may not have been carried out."""
+    exit_code = UNREACHABLE
+
+
+class Declined(BoatError):
+    """A clear no (4xx): nothing was done, and trying again does not help."""
+    exit_code = REFUSED
+
+
+class RateLimited(BoatError):
+    """The start limit is full: nothing was done, and trying later helps."""
+    exit_code = RATE_LIMITED
+
+
+def find_program(wanted=None):
+    """The path of the boat program. A place that was named and is empty is an error, never skipped."""
+    for source, path in (("the caller", wanted), ("the setting boat", None if wanted else fb_common.load()["settings"]["boat"]),
+                         ("BOAT_BIN", os.environ.get("BOAT_BIN"))):
+        if path:
+            path = os.path.expanduser(path)
+            if os.path.isfile(path):
+                return os.path.abspath(path)
+            raise FirstboatError(BAD_INPUT, "the boat program is not at %s (named by %s)" % (path, source))
+    found = shutil.which("boat")
+    if found:
+        return found
+    folder = os.path.join(os.path.expanduser("~"), ".ascii")
+    places = [os.path.join(folder, *parts) for parts in (("bin", "boat"), ("bin", "boat.exe"), ("boat",), ("boat.exe",))]
+    for path in places:
+        if os.path.isfile(path):
+            return path
+    raise FirstboatError(BAD_INPUT, "the boat program was not found. Looked in: the setting boat, BOAT_BIN, PATH, %s" % ", ".join(places))
+
+
+def read_records(text):
+    """Every JSON object that starts a line of text, in order. Other output between them is skipped."""
+    records, decoder, at = [], json.JSONDecoder(), 0
+    while at < len(text):
+        end = text.find("\n", at)
+        end = len(text) if end < 0 else end
+        start = at + len(text[at:end]) - len(text[at:end].lstrip())
+        if text[start:start + 1] == "{":
+            with contextlib.suppress(ValueError):
+                value, stop = decoder.raw_decode(text, start)
+                records.append(value)
+                at = stop
+                continue
+        at = end + 1
+    return records
+
+
+def short(text, size=300):
+    return fb_common.scrub(" ".join(text.split()))[:size]
+
+
+def check_id(ident):
+    """Only a real id reaches the boat program: never a name, `current` or `self`."""
+    if not isinstance(ident, str) or not BOAT_ID.fullmatch(ident):
+        raise FirstboatError(REFUSED, "this is not the id of a boat: %r" % (ident,))
+    return ident
+
+
+def kill_tree(child):
+    """Stop the boat program and what it started; never wait for a pipe that somebody else holds."""
+    with contextlib.suppress(OSError):
+        if os.name == "posix":
+            os.killpg(child.pid, signal.SIGKILL)
+        else:
+            child.kill()
+    try:
+        return child.communicate(timeout=5)
+    except (subprocess.TimeoutExpired, ValueError):
+        return b"", b""
+
+
+class Client:
+    def __init__(self, program=None):
+        self.program = find_program(program)
+        self.command = [sys.executable, self.program] if self.program.lower().endswith(".py") else [self.program]
+
+    def _call(self, argv, timeout=CALL_TIMEOUT, secret=False):
+        """Run one command and return its JSON records; the last one is the result. secret: never quote the output."""
+        what = "boat " + " ".join(argv[:2] if argv[0] == "files" else argv[:1])
+        env = dict(os.environ, BOAT_NO_UPDATE="1", MSYS_NO_PATHCONV="1")
+        try:
+            child = subprocess.Popen(self.command + argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, env=env, start_new_session=os.name == "posix")
+        except OSError as error:
+            raise FirstboatError(BAD_INPUT, "%s cannot be started: %s" % (self.program, error.strerror or type(error).__name__))
+        late = False
+        try:
+            out, err = child.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            late = True
+            out, err = kill_tree(child)
+        except BaseException:
+            kill_tree(child)
+            raise
+        out, err = out.decode("utf-8", "replace"), err.decode("utf-8", "replace")
+        records = read_records(out)
+        if late:
+            raise Unreachable("%s did not answer within %d s" % (what, timeout), records=records)
+        last = records[-1] if records else {}
+        if last.get("event") == "error" or (last.get("ok") is False and "exitCode" not in last):
+            raise self._error(what, last, records, secret)
+        if not records or (child.returncode != 0 and "exitCode" not in last):
+            said = "" if secret else ": " + short(err.strip() or out.strip() or "nothing")
+            raise Unreachable("%s gave no readable answer (exit code %s)%s" % (what, child.returncode, said), records=records)
+        return records
+
+    @staticmethod
+    def _error(what, last, records, secret):
+        inner = last["error"] if isinstance(last.get("error"), dict) else {}
+        status, reason = last.get("status", inner.get("status")), str(last.get("code") or inner.get("code") or "")
+        text = last.get("message") or (last["error"] if isinstance(last.get("error"), str) else inner.get("message")) or ""
+        said = " ".join(str(part) for part in (status, reason) if part)
+        message = "%s failed%s%s" % (what, " (%s)" % short(said, 80) if said else "", "" if secret else ": " + short(str(text)))
+        kind = Unreachable
+        # a refusal after an id was given is no proof that nothing was made
+        named = any(record.get("id") for record in records[:-1])
+        if isinstance(status, int) and 400 <= status < 500 and status != 408 and not named:
+            kind = RateLimited if status == 429 and reason in ("rate_limited", "IP_RATE_LIMIT_EXCEEDED") else Declined
+        after = last.get("retryAfterSeconds", last.get("retryAfter"))
+        return kind(message, status, reason, after if isinstance(after, (int, float)) and not isinstance(after, bool) else None, records)
+
+    def exec(self, ident, command, timeout=60):
+        """(exit code, stdout, stderr) of one shell line on the boat. A bad exit code is a result, not an error."""
+        timeout = max(1, min(int(timeout), 600))   # above 600 the program streams and gives no single answer
+        argv = ["exec", check_id(ident), "--json", "--timeout", str(timeout), "--", "bash -lc " + shlex.quote(command)]
+        try:
+            last = self._call(argv, timeout + 90)[-1]   # a boat that is still starting may take 60 s more
+        except (Declined, RateLimited) as error:
+            raise Unreachable(str(error), error.status, error.reason, error.retry_after)
+        if not isinstance(last.get("exitCode"), int):
+            raise Unreachable("boat exec answered without an exit code")
+        return last["exitCode"], str(last.get("stdout") or ""), str(last.get("stderr") or "")
+
+    def put(self, ident, local, remote):
+        self._call(["files", "put", check_id(ident), os.path.abspath(local), remote, "--json"], 600)
+
+    def get(self, ident, remote, local):
+        self._call(["files", "get", check_id(ident), remote, os.path.abspath(local), "--json"], 600)
+
+    def list(self, token=None):
+        """[{id, name, state, labels}] of all boats of the account, or of those with our label. state is one of
+        running, stopping, stopped, error, unknown. An answer that is not understood is an error, never "no boats"."""
+        which = ["--label", "%s=%s" % (LABEL, token)] if token else ["--all"]
+        try:
+            last = self._call(["list"] + which + ["--json"], LIST_TIMEOUT)[-1]
+        except (Declined, RateLimited) as error:
+            raise Unreachable(str(error), error.status, error.reason, error.retry_after)
+        rows, page = last.get("sandboxes"), last.get("pageInfo")
+        good = isinstance(rows, list) and not (isinstance(page, dict) and page.get("hasMore")) and not last.get("hasMore")
+        found = []
+        for row in rows if good else ():
+            labels = row.get("labels") if isinstance(row, dict) else None
+            if (not isinstance(row, dict) or not isinstance(row.get("id"), str) or not isinstance(row.get("state"), str)
+                    or not isinstance(labels, dict if token else (dict, type(None)))):
+                good = False
+                break
+            if not token or labels.get(LABEL) == token:
+                found.append({"id": row["id"], "name": str(row.get("name") or ""), "labels": labels or {},
+                              "state": LIVE_STATES.get(row["state"], "unknown")})
+        if not good:
+            raise Unreachable("the answer of boat list was not understood or not complete; it does not count as \"no boats\"")
+        return found
+
+    def new(self, name, token, size, ttl, template=None):
+        """Create one boat and return its id."""
+        argv = ["new", "--type", size, "--name", name]
+        # Never --no-env together with --from: boat then deletes the login files of the copy, Claude's too
+        # (docs: environments/access, "Protect an existing sandbox"). It is not needed either: the template is saved
+        # from a --no-env boat, and a snapshot of such a boat stays no-env by itself (docs: cli-reference, boat new).
+        argv += ["--from", template] if template else ["--no-env"]
+        records = self._call(argv + ["--ttl", str(ttl), "--label", "%s=%s" % (LABEL, token), "--json"], NEW_TIMEOUT)
+        last = records[-1]
+        if last.get("event") != "ready" or not BOAT_ID.fullmatch(str(last.get("id"))):
+            raise Unreachable("boat new ended without saying that the boat is ready", records=records)
+        return last["id"]
+
+    def resume(self, ident, ttl):
+        last = self._call(["resume", check_id(ident), "--ttl", str(ttl), "--json"], NEW_TIMEOUT)[-1]
+        if last.get("event") != "ready":
+            raise Unreachable("boat resume ended without saying that the boat is ready")
+
+    def stop(self, ident):
+        self._call(["stop", check_id(ident), "--json"])
+
+    def extend(self, ident, ttl):
+        self._call(["extend", check_id(ident), "--ttl", str(ttl), "--json"])
+
+    def delete(self, ident):
+        self._call(["delete", check_id(ident), "--yes", "--json"])
+
+    def snapshot(self, ident, name):
+        """Save the boat's disk under a name; returns only when the answer says it is ready."""
+        last = self._call(["snapshot", check_id(ident), name, "--json"], SNAPSHOT_TIMEOUT)[-1]
+        parts = [last] + [value for value in last.values() if isinstance(value, dict)]
+        if not any(part.get("status") == "ready" or part.get("state") == "ready" for part in parts):
+            raise Unreachable("boat snapshot did not say that the snapshot is ready")
+
+    def desktop(self, ident):
+        """The desktop's address. It is a login: never print, log or store it."""
+        url = self._call(["desktop", check_id(ident), "--json"], secret=True)[-1].get("viewerUrl")
+        if not isinstance(url, str) or not url.startswith("https://"):
+            raise Unreachable("boat desktop answered without an address")
+        return url
+
+
+# ---------------------------------------------------------------- what is on a boat
+
+# Login files are only tested for being there; nothing here reads or prints one.
+PROBE = r"""
+S=@NAME@; D=@DIR@; R=@REMOTE@/
+say() { printf 'fb:%s %s\n' "$1" "$2"; }
+sum() { if [ -e "$R$1" ]; then s=$(sha256sum < "$R$1") && say "$1" "${s%% *}" || say "$1" unreadable; fi; }
+if ! tmux has-session -t "=$S" 2>/dev/null; then say session none
+else
+  case "$(tmux list-panes -t "=$S:" -F '#{pane_dead}' 2>/dev/null)" in *0*) say session alive;; *) say session dead;; esac
+  say pane "$(tmux -u capture-pane -p -J -S -200 -t "=$S:" 2>/dev/null | base64 | tr -d '\n')"
+fi
+if [ -n "$D" ]; then
+  say head "$(git -C "$D" rev-parse --verify -q HEAD 2>/dev/null)"
+  if changes=$(git --no-optional-locks -C "$D" status --porcelain 2>/dev/null); then
+    say dirty "$(printf '%s' "$changes" | grep -c '')"
+  else say dirty -1; fi
+else say dirty 0; fi
+sum report.md; sum question.md
+g=0
+for f in "$HOME/.config/gh/hosts.yml" "$HOME/.git-credentials" "$HOME"/.ssh/id_*; do if [ -e "$f" ]; then g=1; fi; done
+if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then g=1; fi
+c=0
+if [ -e "$HOME/.claude/.credentials.json" ] || [ -n "${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}" ]; then c=1; fi
+say github $g; say claude $c; say end ok
+"""
+
+
+def probe(client, boat):
+    """What one boat looks like now, in one call. dirty is -1 when git could not say. session: alive, dead (the
+    program in the pane has ended and tmux kept the pane) or none. Raises Unreachable."""
+    work = boat.get("work") or {}
+    script = PROBE
+    for key, value in (("@NAME@", boat["name"]), ("@DIR@", work.get("dir") or ""), ("@REMOTE@", REMOTE)):
+        script = script.replace(key, shlex.quote(value))
+    _, out, _ = client.exec(boat["id"], script)
+    seen = dict(line[3:].partition(" ")[::2] for line in out.splitlines() if line.startswith("fb:"))
+    if seen.get("end") != "ok":
+        raise Unreachable("%s did not answer the probe completely" % boat["name"])
+    try:
+        pane = base64.b64decode(seen.get("pane", "")).decode("utf-8", "replace")
+        dirty = int(seen["dirty"])
+    except (KeyError, ValueError):
+        raise Unreachable("%s gave a probe answer that cannot be read" % boat["name"])
+    # scrub before the cut, so that a key that starts above the last 60 lines is still recognised
+    pane = "\n".join(line.rstrip() for line in fb_common.scrub(pane).rstrip().splitlines()[-60:])
+    return {"session": seen["session"], "head": seen.get("head") or None, "dirty": dirty,
+            "report": seen.get("report.md"), "question": seen.get("question.md"), "pane": pane,
+            "pane_hash": hashlib.sha256(pane.encode("utf-8")).hexdigest(),
+            "github": seen["github"] != "0", "claude_login": seen["claude"] == "1"}
+
+
+# ---------------------------------------------------------------- money and places
+
+def price(size):
+    if size not in PRICES:
+        raise FirstboatError(REFUSED, "the price of the size %r is not known, so it is not used (known: %s)" % (size, ", ".join(PRICES)))
+    return PRICES[size]
+
+
+def _cost(state, start, end_of_open):
+    """Dollars of all runs after `start`; end_of_open(run) says when an open run ends."""
+    total = 0.0
+    for boat in state["boats"]:
+        for run in boat["runs"]:
+            until = run["until"] if run["until"] is not None else end_of_open(run)
+            total += max(0, until - max(run["from"], start)) / 3600.0 * price(boat["size"])
+    return total
+
+
+def _worst(state, now):
+    """Every run of the last 24 hours plus every open run to its deadline. Each 24 hour window that is not over yet
+    lies inside this span, so this is never less than what any of them can cost."""
+    return _cost(state, now - WINDOW, lambda run: max(run["deadline"], now))
+
+
+def spend(state, now=None):
+    now = time.time() if now is None else now
+    return {"spent": round(_cost(state, now - WINDOW, lambda run: max(now, run["from"])), 4), "committed": round(_worst(state, now), 4),
+            "limit": state["settings"]["limit"], "window_hours": 24}
+
+
+def _check_money(state, now):
+    """Refuse when the state, with the new time already in it, can pass the limit."""
+    if _worst(state, now) > state["settings"]["limit"] + 1e-9:
+        raise FirstboatError(LIMIT_REACHED, "the spending limit of $%.2f in 24 hours would be passed (worst case $%.2f); nothing was started or "
+                             "renewed. Stop a boat, or the owner raises the limit (set limit)" % (state["settings"]["limit"], _worst(state, now)))
+
+
+def _check_place(state):
+    running = [boat["name"] for boat in state["boats"] if boat["state"] in COUNTED]
+    if len(running) >= state["settings"]["max"]:
+        raise FirstboatError(MAX_REACHED, "the maximum of %d boats is reached (%s); nothing was started" % (state["settings"]["max"], ", ".join(running)))
+
+
+# ---------------------------------------------------------------- the ledger
+
+def _row(state, token):
+    for row in state["boats"]:
+        if row["token"] == token:
+            return row
+    raise FirstboatError(fb_common.BAD_STATE, "a boat's row is gone from the ledger")
+
+
+def _update(token, clean=None, **fields):
+    """Set fields of one row under the lock (a new state also sets since); clean sets work.clean_at_stop."""
+    with fb_common.change() as state:
+        row = _row(state, token)
+        _put(row, clean, **fields)
+    return row
+
+
+def _put(row, clean=None, **fields):
+    if "state" in fields and fields["state"] != row["state"]:
+        row["since"] = now_epoch()
+    row.update(fields)
+    if clean is not None and row.get("work"):
+        row["work"]["clean_at_stop"] = clean
+
+
+def _new_run(now, ttl):
+    return {"from": now, "until": None, "deadline": now + ttl}
+
+
+def _close(row, now):
+    run = row["runs"][-1]
+    if run["until"] is None:
+        run["until"] = max(run["from"], min(now, run["deadline"]))
+
+
+def _settle(row, live, now, ttl):
+    """Bring a row to the state that the live list shows, with its run open exactly when it can cost money."""
+    if live["state"] == "stopped":
+        _close(row, now)
+    elif row["runs"][-1]["until"] is not None:
+        row["runs"].append(_new_run(now, ttl))   # somebody started it outside this skill
+        _put(row, clean=False)
+    _put(row, state=live["state"], id=live["id"], call=None)
+
+
+def _finish(state, row, how, note):
+    """The boat does not exist any more."""
+    _close(row, now_epoch())
+    _put(row, state=how, call=None, note=note)
+    _history(state, row, "%s %s: %s" % (row["name"], how, note))
+
+
+def _history(state, row, line):
+    for task in state["tasks"]:
+        if task["slug"] == row.get("task"):
+            fb_common.add_history(task, line)
+
+
+def shown(row):
+    """A row for the output: without its token, which nobody needs to see."""
+    return {key: value for key, value in row.items() if key != "token"}
+
+
+# ---------------------------------------------------------------- starting
+
+def _is_over(task):
+    return task["state"] in ("landed", "dropped") or (task["kind"] == "scout" and task["state"] == "checked")
+
+
+def _check_task(state, slug):
+    task = find_task(state, slug)
+    if task["state"] != "waiting":
+        raise FirstboatError(REFUSED, "the task %s is %s, not waiting; no boat is started for it" % (slug, task["state"]))
+    by_slug = {other["slug"]: other for other in state["tasks"]}
+    open_ones = [name for name in task.get("waits_on") or [] if name not in by_slug or not _is_over(by_slug[name])]
+    if open_ones:
+        raise FirstboatError(REFUSED, "the task %s waits for %s" % (slug, ", ".join(open_ones)))
+    boat = fb_common.task_boat(state, slug)
+    if boat:
+        raise FirstboatError(REFUSED, "the task %s has a boat already: %s (%s)" % (slug, boat["name"], boat["state"]))
+    if task.get("project") is not None:
+        allowed_project(state, task["project"])
+    return task
+
+
+def _look(client, token, pauses, pick, settle):
+    """(read, found): the boats with this token that pick() accepts. With settle, "none" counts only after the last look."""
+    read = False
+    for seconds in pauses:
+        pause(seconds)
+        try:
+            found = pick(client.list(token))
+        except BoatError:
+            read = False
+            continue
+        read = True
+        if found or not settle:
+            return True, found
+    return read, []
+
+
+def _launch(client, token, send, pick, wait):
+    """Make one paid call and return the live rows it led to. A second call is made only after a clear "nothing was
+    done" AND a look that shows no such boat. Raises Unreachable when it is not known what happened."""
+    waited = 0
+    while True:
+        with fb_common.change() as state:   # the reservation moves with the try, so its worst case stays true
+            row = _row(state, token)
+            run, now = row["runs"][-1], now_epoch()
+            run["from"], run["deadline"], row["since"] = now, now + run["deadline"] - run["from"], now
+        try:
+            return [{"id": send(), "state": "running"}]
+        except RateLimited as error:
+            rest = max(1, min(error.retry_after or RETRY_DEFAULT, RETRY_CAP))
+            over = waited + rest > wait
+            if not over:
+                pause(rest)
+                waited += rest
+            read, found = _look(client, token, RETRY_PAUSES, pick, settle=False)
+            if found:
+                return found
+            if not read:
+                raise Unreachable("the start limit was full and the list of boats cannot be read")
+            if over:
+                raise RateLimited("the start limit is full and the wait of %d s ran out; nothing was started: %s" % (wait, error))
+        except Declined:
+            found = _look(client, token, (0,), pick, settle=False)[1]
+            if found:
+                return found
+            raise
+        except Unreachable as error:
+            found = _look(client, token, SETTLE_PAUSES, pick, settle=True)[1]
+            if found:
+                return found
+            raise Unreachable("the answer was lost and no such boat is to be seen: %s" % error)
+
+
+def _landed(token, found):
+    """Write down the boat that a launch led to."""
+    found = sorted(found, key=lambda live: live["state"] != "running")
+    with fb_common.change() as state:
+        row = _row(state, token)
+        _settle(row, found[0], now_epoch(), state["settings"]["ttl"])
+        row["checked"] = row["kind"] == "template"
+        if len(found) > 1:
+            row["note"] = "MORE THAN ONE boat carries this label; not touched, look at: " + ", ".join(live["id"] for live in found[1:])
+    if row["state"] != "running":
+        raise FirstboatError(UNREACHABLE, "%s was found, but it is %s" % (row["name"], row["state"]), boat=shown(row))
+    return row
+
+
+def _lost(token, name, error):
+    _update(token, state="unknown", note=short(str(error)))
+    return FirstboatError(UNREACHABLE, "it is not known whether %s runs: %s. No second one was started; it counts as running until "
+                          "`fb_boat.py sync` settles it (10 minutes after the start at the earliest)" % (name, error), boat_name=name)
+
+
+def _start(kind, slug, client, wait):
+    template = kind == "template"
+
+    def check(state):
+        return None if template else _check_task(state, slug)
+
+    check(fb_common.load())
+    client = client or Client()
+    taken = {live["name"] for live in client.list()}
+    token = secrets.token_hex(16)
+    with fb_common.change() as state:
+        task, settings = check(state), state["settings"]
+        _check_place(state)
+        held = taken | {boat["name"] for boat in state["boats"] if boat["state"] not in OVER}
+        if template:
+            number, name = None, TEMPLATE_BOAT
+            if name in held:
+                raise FirstboatError(REFUSED, "a boat named %s is there already; save or delete it first" % name)
+        else:
+            number = next(n for n in range(1, len(held) + 2) if "boat-%d" % n not in held)
+            name = "boat-%d" % number
+        price(settings["size"])
+        now, size, ttl, source = now_epoch(), settings["size"], settings["ttl"], None if template else settings["template"]
+        state["boats"].append({
+            "name": name, "number": number, "id": None, "token": token, "kind": kind, "state": "starting", "size": size,
+            "task": slug, "project": task.get("project") if task else None, "runs": [_new_run(now, ttl)],
+            "created": fb_common.stamp(now), "note": "", "work": None, "claude": None, "since": now, "call": "new", "checked": template})
+        _check_money(state, now)
+    try:
+        found = _launch(client, token, lambda: client.new(name, token, size, ttl, source), lambda rows: rows, wait)
+    except (RateLimited, Declined) as error:
+        with fb_common.change() as state:
+            row = _row(state, token)
+            row["runs"][-1]["until"] = row["runs"][-1]["from"]
+            _put(row, state="gone", call=None, note="nothing was created: %s" % short(str(error)))
+        raise
+    except Unreachable as error:
+        raise _lost(token, name, error)
+    row = _landed(token, found)
+    fb_common.log_event({"event": "boat started", "boat": name, "id": row["id"], "task": slug})
+    return row
+
+
+def start_boat(slug, client=None, wait=DEFAULT_WAIT):
+    """Reserve a place and the money, create one boat for a waiting task, check the copy. Returns its row."""
+    client = client or Client()
+    return _check_copy(client, _start("crew", slug, client, wait))
+
+
+def _check_copy(client, row):
+    """The check of the template, on a boat that just started: no GitHub login, and Claude is logged in."""
+    for number, seconds in enumerate(ANSWER_PAUSES, 1):
+        pause(seconds)
+        try:
+            seen = probe(client, row)
+            break
+        except Unreachable as error:
+            if number == len(ANSWER_PAUSES):
+                raise FirstboatError(UNREACHABLE, "%s runs and counts, but it does not answer yet: %s. `fb_boat.py sync` checks it again"
+                                     % (row["name"], error), boat=shown(row))
+    advice = "Make a good template with `fb_boat.py template-make`, log Claude in there, then `fb_boat.py template-save`"
+    if seen["github"]:
+        if row["work"] is None and len(row["runs"]) == 1:
+            reason = "the template holds a GitHub login"
+            _delete_now(client, row, reason)
+            raise FirstboatError(REFUSED, "%s; %s was deleted again. %s" % (reason, row["name"], advice))
+        row = _update(row["token"], note="a GitHub login is on this boat; it did not come from this skill")
+    if row["kind"] == "crew" and not seen["claude_login"]:
+        stopped = _stop_now(client, row, clean=False)
+        raise FirstboatError(REFUSED, "%s lost its Claude login, so it is %s. %s. Then delete %s and start again"
+                             % (row["name"], stopped["state"], advice, row["name"]), boat=shown(stopped))
+    return _update(row["token"], checked=True)
+
+
+def check_boat(name, client=None):
+    """The check of the copy for a boat whose start could not finish it (row.checked is false). Returns the row."""
+    row = find_boat(fb_common.load(), name)
+    return row if row.get("checked", True) else _check_copy(client or Client(), row)
+
+
+def resume_boat(name, client=None, wait=DEFAULT_WAIT):
+    """Start a stopped boat again with its files. Its programs are gone; Claude has to be started again."""
+    row = find_boat(fb_common.load(), name)
+    if row["state"] != "stopped":
+        raise FirstboatError(REFUSED, "%s is %s, not stopped; nothing was resumed" % (name, row["state"]))
+    client = client or Client()
+    live = _owned(client, row)
+    if live["state"] != "stopped":
+        raise FirstboatError(REFUSED, "the ledger says %s is stopped, but it is %s; run `fb_boat.py sync`" % (name, live["state"]))
+    token, ident = row["token"], row["id"]
+    with fb_common.change() as state:
+        row = _row(state, token)
+        if row["state"] != "stopped":
+            raise FirstboatError(REFUSED, "%s is %s now; nothing was resumed" % (name, row["state"]))
+        _check_place(state)
+        now, ttl = now_epoch(), state["settings"]["ttl"]
+        was_clean = (row["work"] or {}).get("clean_at_stop")
+        row["runs"].append(_new_run(now, ttl))
+        _put(row, clean=False, state="starting", call="resume")
+        _check_money(state, now)
+
+    def send():
+        client.resume(ident, ttl)   # never with --no-env: that would delete the Claude login on the boat
+        return ident
+
+    try:
+        found = _launch(client, token, send, lambda rows: [r for r in rows if r["id"] == ident and r["state"] not in ("stopped", "stopping")], wait)
+    except (RateLimited, Declined) as error:
+        with fb_common.change() as state:
+            row = _row(state, token)
+            row["runs"][-1]["until"] = row["runs"][-1]["from"]
+            _put(row, clean=bool(was_clean), state="stopped", call=None, note="not resumed: %s" % short(str(error)))
+        raise
+    except Unreachable as error:
+        raise _lost(token, name, error)
+    return _check_copy(client, _landed(token, found))
+
+
+# ---------------------------------------------------------------- stopping, renewing, deleting
+
+def _owned(client, row):
+    """The live row of this boat, after the live list showed its id with our label."""
+    if row["id"] is None or (row["state"] == "starting" and now_epoch() - row.get("since", 0) < SETTLE_AGE):
+        raise FirstboatError(REFUSED, "%s is %s and cannot be touched yet; run `fb_boat.py sync`" % (row["name"], row["state"]))
+    live = next((live for live in client.list() if live["id"] == row["id"]), None)
+    if live is None:
+        raise FirstboatError(REFUSED, "%s is not in the list of real boats any more; run `fb_boat.py sync`" % row["name"])
+    if live["labels"].get(LABEL) != row["token"]:
+        raise FirstboatError(REFUSED, "the boat with the id of %s does not carry this skill's label; it is left alone" % row["name"])
+    return live
+
+
+def _unchanged(client, row):
+    """True when everything on the running boat is what was fetched. It ends the tmux session and looks again, so
+    that nothing can be written between the look and what follows. Raises Unreachable."""
+    work = row["work"]
+
+    def same():
+        seen = probe(client, row)
+        return (bool(seen["head"]) and seen["head"] == work.get("fetched_head") and seen["dirty"] == 0
+                and seen["report"] == work.get("fetched_report"))
+
+    if not work or not work.get("fetched_at") or not same():
+        return False
+    client.exec(row["id"], "tmux kill-session -t %s 2>/dev/null; true" % shlex.quote("=" + row["name"]))
+    return same()
+
+
+def stop_boat(name, client=None):
+    """Save what was unchanged since the fetch, stop the boat and wait a moment. Its files stay."""
+    row = find_boat(fb_common.load(), name)
+    if row["state"] == "stopped":
+        return row
+    client = client or Client()
+    live = _owned(client, row)
+    if live["state"] == "stopped":
+        return _stopped(row["token"])
+    clean = None if live["state"] == "stopping" else False   # a stop under way keeps the proof it began with
+    if live["state"] == "running":
+        with contextlib.suppress(Unreachable):
+            clean = _unchanged(client, row)
+    return _stop_now(client, row, clean)
+
+
+def _stopped(token):
+    with fb_common.change() as state:
+        row = _row(state, token)
+        _close(row, now_epoch())
+        _put(row, state="stopped", call=None)
+    return row
+
+
+def _stop_now(client, row, clean):
+    token, ident = row["token"], row["id"]
+    _update(token, clean, state="stopping", call="stop")
+    error = None
+    try:
+        client.stop(ident)
+    except BoatError as failure:
+        error = failure
+    state, read = None, False
+    for seconds in STOP_PAUSES:
+        pause(seconds)
+        try:
+            live = next((live for live in client.list(token) if live["id"] == ident), None)
+        except BoatError:
+            read = False
+            continue
+        read, state = True, live["state"] if live else None
+        if state == "stopped":
+            return _stopped(token)
+        if error and state == "running" and isinstance(error, Declined):
+            break
+    if error and read and state == "running":
+        _update(token, False, state="running", call=None, note="the stop failed: %s" % short(str(error)))
+        raise FirstboatError(error.code, "%s was not stopped and still runs: %s" % (row["name"], error))
+    if error and not read:
+        _update(token, False, state="unknown")
+        raise FirstboatError(UNREACHABLE, "it is not known whether %s stopped: %s; run `fb_boat.py sync`" % (row["name"], error))
+    return _update(token)   # still stopping: the run stays open until sync sees it stopped
+
+
+def extend_boat(name, client=None):
+    """Set the automatic stop to ttl seconds from now."""
+    row = find_boat(fb_common.load(), name)
+    if row["state"] != "running":
+        raise FirstboatError(REFUSED, "%s is %s, not running; nothing was renewed" % (name, row["state"]))
+    client = client or Client()
+    if _owned(client, row)["state"] != "running":
+        raise FirstboatError(REFUSED, "%s does not run any more; run `fb_boat.py sync`" % name)
+    token = row["token"]
+    with fb_common.change() as state:
+        row = _row(state, token)
+        if row["state"] != "running":
+            raise FirstboatError(REFUSED, "%s is %s now; nothing was renewed" % (name, row["state"]))
+        run, ttl, now = row["runs"][-1], state["settings"]["ttl"], now_epoch()
+        old, new = run["deadline"], now + ttl
+        run["deadline"] = new
+        _check_money(state, now)
+        run["deadline"] = max(old, new)   # until the answer is there, the later one counts
+
+    def deadline(value):
+        with fb_common.change() as state:
+            row = _row(state, token)
+            if row["runs"][-1]["until"] is None:
+                row["runs"][-1]["deadline"] = value
+        return row
+
+    try:
+        client.extend(row["id"], ttl)
+    except (Declined, RateLimited):
+        deadline(old)
+        raise
+    return deadline(new)
+
+
+def delete_boat(name, discard=None, client=None):
+    """Delete a boat for good. Without the owner's words only when nothing on it is missing here."""
+    if discard is not None and not discard.strip():
+        raise FirstboatError(BAD_INPUT, "--discard needs the owner's words")
+    row = find_boat(fb_common.load(), name)
+    client = client or Client()
+    live = _owned(client, row)
+    if row["kind"] == "template":
+        reason = "the template's boat"
+    elif row["work"] is None:
+        reason = "nothing was sent to it"
+    elif discard is not None:
+        reason = "unfetched work discarded, the owner's words: %s" % fb_common.scrub(discard.strip())
+    else:
+        _check_fetched(client, row, live)
+        reason = "its work was fetched"
+    return _delete_now(client, row, reason)
+
+
+def _check_fetched(client, row, live):
+    name, work = row["name"], row["work"]
+    ways = "Fetch it first (fb_crew.py fetch), or pass --discard with the owner's words"
+    if not work.get("fetched_at"):
+        raise FirstboatError(REFUSED, "the work on %s was never fetched; it is not deleted. %s" % (name, ways))
+    if live["state"] == "running":
+        try:
+            same = _unchanged(client, row)
+        except Unreachable as error:
+            raise FirstboatError(REFUSED, "%s does not answer, so it is not sure that its work is here; it is not deleted: %s" % (name, error))
+        if not same:
+            raise FirstboatError(REFUSED, "%s has changes that were not fetched; it is not deleted. %s" % (name, ways))
+    elif live["state"] != "stopped":
+        raise FirstboatError(REFUSED, "%s is %s; it is not deleted. Run `fb_boat.py sync` and try again" % (name, live["state"]))
+    elif row["state"] != "stopped" or work.get("clean_at_stop") is not True:
+        raise FirstboatError(REFUSED, "%s stopped without a proof that all its work was fetched; it is not deleted. Resume it, fetch, "
+                             "then delete, or pass --discard with the owner's words" % name)
+
+
+def _delete_now(client, row, reason):
+    """Delete, and write `deleted` only after a good list does not show the id any more."""
+    token, name, ident = row["token"], row["name"], row["id"]
+    _update(token, call="delete", note=reason)
+    fb_common.log_event({"event": "delete", "boat": name, "id": ident, "task": row.get("task"), "why": reason})
+    error, there = None, None
+    try:
+        client.delete(ident)
+    except BoatError as failure:
+        error = failure
+    for seconds in DELETE_PAUSES:
+        pause(seconds)
+        try:
+            there = any(live["id"] == ident for live in client.list())
+        except BoatError:
+            there = None
+            continue
+        if not there or isinstance(error, Declined):
+            break
+    if there is False:
+        with fb_common.change() as state:
+            row = _row(state, token)
+            _finish(state, row, "deleted", reason)
+        return row
+    if there and isinstance(error, Declined):
+        _update(token, call=None, note="not deleted: %s" % short(str(error)))
+        raise FirstboatError(REFUSED, "%s was not deleted: %s" % (name, error))
+    _update(token, state="unknown")
+    raise FirstboatError(UNREACHABLE, "it is not known whether %s is deleted%s; it counts until `fb_boat.py sync` settles it"
+                         % (name, ": %s" % error if error else ""), boat_name=name)
+
+
+# ---------------------------------------------------------------- comparing with the real boats
+
+def sync(client=None):
+    """Compare the ledger with one good live list. Returns the rows that changed; a vanished boat with work that
+    was not fetched has the key lost_work."""
+    before = {boat["token"]: boat for boat in fb_common.load()["boats"] if boat["state"] not in OVER}
+    if not before:
+        return []
+    client = client or Client()
+    lives = client.list()
+    changed, unchecked = [], []
+    with fb_common.change() as state:
+        now = now_epoch()
+        for row in state["boats"]:
+            # a row that another process changed since the list was asked for is judged by the next sync
+            if before.get(row["token"]) != row:
+                continue
+            old = json.dumps(row, sort_keys=True)
+            adopted = _compare(state, row, lives, now)
+            if json.dumps(row, sort_keys=True) != old:
+                changed.append(row["token"])
+            if row["state"] == "running" and row.get("checked") is False and (adopted or now - row.get("since", 0) >= SETTLE_AGE):
+                unchecked.append(dict(row))
+    for row in unchecked:
+        try:
+            _check_copy(client, row)
+        except FirstboatError as error:
+            _update(row["token"], note=short(str(error)))
+        changed.append(row["token"])
+    return [row for row in fb_common.load()["boats"] if row["token"] in changed]
+
+
+def _compare(state, row, lives, now):
+    """Settle one row against the live list. True when a lost boat was found again."""
+    age, was, call = now - row.get("since", 0), row["state"], row.get("call")
+    if was == "starting" and age < SETTLE_AGE:
+        return False   # its start is still under way
+    mine = [live for live in lives if live["id"] == row["id"]] if row["id"] else [live for live in lives if live["labels"].get(LABEL) == row["token"]]
+    if not mine:
+        if row["id"] is None:
+            # the reservation's time, not the state's: the boat may show up late
+            if now - row["runs"][-1]["from"] >= SETTLE_AGE:
+                _finish(state, row, "gone", "the lost start made no boat that can be seen")
+        elif call == "delete":
+            _finish(state, row, "deleted", row["note"])
+        else:
+            _vanished(state, row)
+        return False
+    live = mine[0]
+    if live["labels"].get(LABEL) != row["token"]:
+        row["note"] = "its label is gone or changed; it is counted but not touched"
+        return False
+    if len(mine) > 1:
+        row["note"] = "MORE THAN ONE boat carries this label; not touched, look at: " + ", ".join(other["id"] for other in mine[1:])
+    if live["state"] == "stopped" and call == "resume" and now - row["runs"][-1]["from"] < SETTLE_AGE:
+        return False   # the lost resume may still take effect
+    if was == "stopping" and live["state"] == "running":
+        if age < SETTLE_AGE:
+            return False
+        _put(row, clean=False, note="the stop did not happen; it still runs")
+    if live["state"] != was or row["id"] is None:
+        _settle(row, live, now, state["settings"]["ttl"])
+    return was in ("starting", "unknown") and row["state"] == "running" and call in ("new", "resume")
+
+
+def _vanished(state, row):
+    work, note = row["work"], "it is not in the list of real boats any more"
+    if work and not work.get("fetched_at"):
+        row["lost_work"] = "%s: the work of %s was never fetched and is lost" % (row["name"], row["task"])
+    elif work and not (row["state"] == "stopped" and work.get("clean_at_stop")):
+        row["lost_work"] = "%s: what %s changed after the fetch of %s, if anything, is lost" % (
+            row["name"], row["task"], fb_common.stamp(work["fetched_at"]))
+    _finish(state, row, "gone", row.get("lost_work") or note)
+
+
+# ---------------------------------------------------------------- projects
+
+def _same_path(one, two):
+    return os.path.normcase(os.path.realpath(one)) == os.path.normcase(os.path.realpath(two))
+
+
+def main_checkout(repo):
+    """The real path of the main checkout of the git repo at `repo` (the top folder of a checkout or worktree)."""
+    if not os.path.isdir(repo):
+        raise FirstboatError(BAD_INPUT, "no such folder: %s" % repo)
+    top = fb_common.git(repo, "rev-parse", "--show-toplevel")
+    if not top or not _same_path(top, repo):
+        raise FirstboatError(BAD_INPUT, "%s is not the top folder of a git checkout (that is %s)" % (repo, top or "missing: a bare repo"))
+    first = fb_common.git(repo, "worktree", "list", "--porcelain").splitlines()[0]
+    path = os.path.realpath(first[len("worktree "):])
+    if not os.path.isdir(path) or not _same_path(fb_common.git(path, "rev-parse", "--show-toplevel") or os.devnull, path):
+        raise FirstboatError(BAD_INPUT, "%s has no main checkout that can be used" % repo)
+    return path
+
+
+def allowed_project(state, name):
+    """The row of a project whose files may go to a boat. Everything else is refused."""
+    row = state["projects"].get(name)
+    if not isinstance(row, dict) or not row.get("path") or not str(row.get("words") or "").strip():
+        raise FirstboatError(REFUSED, "the project %s is not allowed: none of its files go to a boat before the owner says so (fb_boat.py allow)" % name)
+    if not os.path.isdir(row["path"]) or os.path.normcase(os.path.realpath(row["path"])) != os.path.normcase(row["path"]):
+        raise FirstboatError(REFUSED, "the folder of the project %s is gone or leads somewhere else now; allow it again" % name)
+    return row
+
+
+def allow(repo, words, name=None):
+    if not words.strip():
+        raise FirstboatError(BAD_INPUT, "--words needs the owner's words that allow this project")
+    path = main_checkout(repo)
+    if name is None:
+        name = re.sub(r"[^a-z0-9]+", "-", os.path.basename(path).lower()).strip("-")[:40]
+    fb_common.check_slug(name)
+    with fb_common.change() as state:
+        for other, row in state["projects"].items():
+            if (other == name) != _same_path(row["path"], path):
+                raise FirstboatError(REFUSED, "%s is already allowed as %s; pass another --name or disallow it first" % (row["path"], other))
+        state["projects"][name] = {"path": path, "allowed": fb_common.stamp(), "words": fb_common.scrub(words.strip())}
+    tracked = [item for item in fb_common.git(path, "ls-files", "-z").split("\0") if item]
+    look_at = [item for item in tracked if any(fnmatch.fnmatch(item.rsplit("/", 1)[-1].lower(), like) for like in LOGIN_FILES)]
+    return {"name": name, "path": path, "look_at": look_at}
+
+
+# ---------------------------------------------------------------- settings
+
+def _number(kind, text, good, rule):
+    try:
+        value = kind(text)
+    except ValueError:
+        value = None
+    if value is None or not good(value):
+        raise FirstboatError(BAD_INPUT, "%s, not %r" % (rule, text))
+    return value
+
+
+def _one_of(text, values, key):
+    if text not in values:
+        raise FirstboatError(BAD_INPUT, "%s is one of %s, not %r" % (key, ", ".join(values), text))
+    return text
+
+
+def check_setting(key, text):
+    if key == "max":
+        return _number(int, text, lambda n: 1 <= n <= MAX_BOATS, "max is a whole number from 1 to %d" % MAX_BOATS)
+    if key == "limit":
+        return _number(float, text, lambda n: 0 < n <= MAX_LIMIT, "limit is dollars in 24 hours, more than 0 and at most %d" % MAX_LIMIT)
+    if key == "ttl":
+        return _number(int, text, lambda n: MIN_TTL <= n <= MAX_TTL, "ttl is seconds from %d to %d" % (MIN_TTL, MAX_TTL))
+    if key == "size":
+        return _one_of(text, tuple(PRICES), key)
+    if key == "mode":
+        return _one_of(text, ("auto", "bypassPermissions"), key)
+    if key == "template":
+        if not PLAIN_NAME.fullmatch(text):
+            raise FirstboatError(BAD_INPUT, "template is a plain name of letters, digits and -, not %r" % text)
+        return text
+    if key == "boat":
+        if not os.path.isfile(text):
+            raise FirstboatError(BAD_INPUT, "boat is the path of the boat program; no such file: %s" % text)
+        return os.path.abspath(text)
+    raise FirstboatError(BAD_INPUT, "no such setting: %s (one of %s)" % (key, ", ".join(fb_common.DEFAULT_SETTINGS)))
+
+
+def save_settings(values):
+    checked = {key: check_setting(key, text) for key, text in values.items()}
+    with fb_common.change() as state:
+        state["settings"].update(checked)
+    return state
+
+
+# ---------------------------------------------------------------- looking in, and the template
+
+def view_boat(name, client=None):
+    """Put a terminal on the boat's screen and open its desktop here."""
+    row = find_boat(fb_common.load(), name)
+    if row["state"] != "running":
+        raise FirstboatError(REFUSED, "%s is %s; only a running boat can be looked into" % (name, row["state"]))
+    client = client or Client()
+    _owned(client, row)
+    inside = " -- tmux attach -t %s" % shlex.quote(name) if row["kind"] == "crew" else ""
+    code, _, _ = client.exec(row["id"], "DISPLAY=:0 setsid nohup gnome-terminal --maximize%s >/dev/null 2>&1 </dev/null &" % inside)
+    _open_secret(client.desktop(row["id"]), name)
+    return {"boat": name, "opened": True, "terminal": code == 0}
+
+
+def _open_secret(url, name):
+    opened = False
+    with contextlib.suppress(Exception):   # an error text could hold the address
+        opened = webbrowser.open(url)
+    if not opened:
+        raise FirstboatError(UNREACHABLE, "no browser could be opened for the desktop of %s; the address is a login and is not shown" % name)
+
+
+def template_make(client=None):
+    client = client or Client()
+    row = _start("template", None, client, DEFAULT_WAIT)
+    try:
+        view_boat(row["name"], client)
+    except FirstboatError as error:
+        raise FirstboatError(error.code, "%s runs, but its desktop was not opened: %s. Try `fb_boat.py view --boat %s`"
+                             % (row["name"], error, row["name"]), boat=shown(row))
+    return row
+
+
+def template_save(client=None):
+    state = fb_common.load()
+    row, name = find_boat(state, TEMPLATE_BOAT), state["settings"]["template"]
+    client = client or Client()
+    if _owned(client, row)["state"] != "running":
+        raise FirstboatError(REFUSED, "%s does not run; resume it first" % TEMPLATE_BOAT)
+    seen = probe(client, row)
+    if seen["github"]:
+        raise FirstboatError(REFUSED, "the template's boat holds a GitHub login; remove it there, then save again")
+    if not seen["claude_login"]:
+        raise FirstboatError(REFUSED, "Claude is not logged in on the template's boat yet; log in there (view --boat %s), then save again" % TEMPLATE_BOAT)
+    try:
+        client.snapshot(row["id"], name)
+    except BoatError as error:
+        raise FirstboatError(error.code, "the snapshot %s is not confirmed, so the template's boat was kept: %s. Run template-save again" % (name, error))
+    fb_common.log_event({"event": "template saved", "template": name})
+    return {"template": name, "boat": shown(_delete_now(client, row, "saved as the template %s" % name))}
+
+
+# ---------------------------------------------------------------- command line
+
+def build_parser():
+    parser = argparse.ArgumentParser(prog="fb_boat.py", description="Start, stop, renew and delete the boats of firstboat.")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    def add(name, *flags, optional=()):
+        sub = commands.add_parser(name)
+        for flag in flags:
+            sub.add_argument(flag, required=True)
+        for flag in optional:
+            sub.add_argument(flag)
+        return sub
+
+    add("order", "--max", optional=("--limit",))
+    sub = add("set")
+    sub.add_argument("key")
+    sub.add_argument("value")
+    for name in ("settings", "projects", "sync", "spend", "template-make", "template-save"):
+        add(name)
+    add("allow", "--repo", "--words", optional=("--name",))
+    add("disallow", "--name")
+    add("start", "--task").add_argument("--wait", type=int, default=DEFAULT_WAIT)
+    add("resume", "--boat").add_argument("--wait", type=int, default=DEFAULT_WAIT)
+    add("list").add_argument("--all", action="store_true")
+    for name in ("stop", "extend", "view"):
+        add(name, "--boat")
+    add("delete", "--boat", optional=("--discard",))
+    return parser
+
+
+def run(args):
+    """The record of one command."""
+    command = args.command
+    if command == "order":
+        values = {"max": args.max}
+        if args.limit is not None:
+            values["limit"] = args.limit
+        state = save_settings(values)
+        running = sum(boat["state"] in COUNTED for boat in state["boats"])
+        return {"max": state["settings"]["max"], "limit": state["settings"]["limit"], "running": running}
+    if command == "set":
+        return {"settings": save_settings({args.key: args.value})["settings"]}
+    if command == "settings":
+        return {"settings": fb_common.load()["settings"]}
+    if command == "projects":
+        return {"projects": fb_common.load()["projects"]}
+    if command == "allow":
+        return allow(args.repo, args.words, args.name)
+    if command == "disallow":
+        with fb_common.change() as state:
+            if state["projects"].pop(args.name, None) is None:
+                raise FirstboatError(BAD_INPUT, "no allowed project named %s" % args.name)
+        return {"disallowed": args.name}
+    if command == "start":
+        return {"boat": shown(start_boat(args.task, wait=args.wait))}
+    if command == "resume":
+        return {"boat": shown(resume_boat(args.boat, wait=args.wait))}
+    if command == "list":
+        state = fb_common.load()
+        return {"max": state["settings"]["max"], "running": sum(boat["state"] in COUNTED for boat in state["boats"]),
+                "boats": [shown(boat) for boat in state["boats"] if args.all or boat["state"] not in OVER]}
+    if command == "sync":
+        rows = sync()
+        return {"changed": [shown(row) for row in rows], "lost_work": [row["lost_work"] for row in rows if row.get("lost_work")]}
+    if command == "spend":
+        return spend(fb_common.load())
+    if command == "view":
+        return view_boat(args.boat)
+    if command == "template-make":
+        return {"boat": shown(template_make()), "next": "log Claude in on the desktop that opened, then run template-save"}
+    if command == "template-save":
+        return template_save()
+    if command == "delete":
+        return {"boat": shown(delete_boat(args.boat, args.discard))}
+    return {"boat": shown({"stop": stop_boat, "extend": extend_boat}[command](args.boat))}
+
+
+def main(argv=None):
+    args = build_parser().parse_args(argv)
+    fb_common.emit(dict({"ok": True}, **run(args)))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(fb_common.run_main(main))
