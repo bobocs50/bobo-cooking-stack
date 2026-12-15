@@ -65,6 +65,32 @@ def new_ship(repo, slug, *extra):
                "--proof", "python test_dates.py", "--worktree", repo + "-fc-" + slug, *extra)
 
 
+def check_swarm(kind, text):
+    """The swarm is the default, limited by memory, and the report shows it; both kinds of brief carry it."""
+    rules, _, report = text.partition("## Report")
+    for label, words in (
+        ("the default, one agent per independent piece, checkers too", "A swarm is the default: before you start, split the task into independent pieces and run one subagent per piece at once, checkers in parallel too, whenever that gives a better or faster result."),
+        ("working alone needs a reason", "Working alone needs a one-line reason in the report"),
+        ("independent pieces, one writer per file", "Independent pieces only, one writer per file"),
+        ("free memory is checked before a heavy step, which queues", "browsers, builds and test runs are not: check free memory before each one"),
+        ("the old optional wording is gone", None),
+    ):
+        ok = "whenever the task needs it" not in rules if words is None else words in rules
+        check("swarm rule (%s): %s" % (kind, label), ok, rules)
+    check("swarm line (%s): the Report block asks for it, with both forms" % kind,
+          "`Swarm: <n> agents, <what each did>` or `Swarm: none, <why>`" in report, report)
+
+
+def skill_says_swarm():
+    skill = read(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "SKILL.md"))
+    step4 = skill.split("## Step 4", 1)[-1].split("## Step 5", 1)[0]
+    step6 = skill.split("## Step 6", 1)[-1].split("## Step 7", 1)[0]
+    check("SKILL.md: a swarm is the default inside a crew terminal, never one of the first mate's own",
+          "runs a swarm by default" in skill and "no hidden subagents of your own" in skill)
+    check("SKILL.md step 4: a brief names the pieces that can run in parallel", "name the pieces that can run in parallel" in step4)
+    check("SKILL.md step 6.4: the first mate reads the report's Swarm line", "Read its `Swarm:` line" in step6)
+
+
 def spaced_names(base):
     """--report-to takes the first mate's name as ListAgents shows it; | , a line break and Git Bash's path form are refused."""
     name = "/firstclaude crew orchestration"
@@ -85,6 +111,7 @@ def spaced_names(base):
 
 
 def main():
+    skill_says_swarm()
     with tempfile.TemporaryDirectory() as tmp:
         # --- new, plain ship, no config.md
         repo = make_repo(tmp, "plain")
@@ -130,9 +157,7 @@ def main():
         check("dialog rule: the dialog line is one of the messages a crewmate sends",
               'Send four kinds of message only: "started", a question, a dialog line, the final report.' in text, text)
         check("a subagent of the crewmate is told the brief's limits word for word in its own prompt", "word for word into its own prompt" in text, text)
-        check("swarm rule: the crewmate runs its own subagents whenever the task needs it or it gets done faster",
-              "Run your own subagents (a swarm) whenever the task needs it or it gets done faster: independent pieces only" in text
-              and "within this machine's limit" in text, text)
+        check_swarm("ship", text)
         check("memory rule: the crewmate follows the user's memory index while it works",
               "Follow the user's memory while you work: the MEMORY.md index" in text, text)
         check("ambition rule: the bold version, proven by a free check; no check, no claim; beyond scope is a proposal",
@@ -161,6 +186,7 @@ def main():
                          "--done-when", "the report lists the files", "--proof", "type report")
         text = read(brief_file(repo, "tz"))
         check("scout: exit 0 and passes check", code == 0 and data.get("check", {}).get("ok"), data)
+        check_swarm("scout", text)
         check("scout: worktree none, read only in the repo", "Worktree: none, read only in %s" % repo in text)
         check("scout: branch -", "Branch: -\n" in text)
         check("scout: report file defaults under reports/", "Report file: %s/.firstclaude/reports/tz.md" % repo in text)
