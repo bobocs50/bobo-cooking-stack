@@ -1,0 +1,451 @@
+#!/usr/bin/env python3
+"""Tests for fb_task.py: run `python test_fb_task.py` (exit 0 or 1). No boat, no bash and no tmux is needed."""
+
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import types
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+
+import fb_common  # noqa: E402
+import fb_task  # noqa: E402
+
+SCRIPT = os.path.join(HERE, "fb_task.py")
+ALL_STATES = ("waiting", "sent", "working", "question", "reported", "checked", "landed", "dropped")
+# Written out here on purpose, not read from fb_task.NEXT.
+ALLOWED = {
+    "waiting": {"sent", "dropped"},
+    "sent": {"working", "question", "reported", "dropped", "waiting"},
+    "working": {"question", "reported", "dropped", "waiting"},
+    "question": {"working", "reported", "dropped"},
+    "reported": {"checked", "working", "dropped"},
+    "checked": {"landed", "working", "dropped"},
+    "landed": set(),
+    "dropped": set(),
+}
+
+
+def boat(number, state="running", task=None, deadline=None):
+    now = time.time()
+    return {"name": "boat-%d" % number, "number": number, "id": "bx_%d" % number, "token": "00", "kind": "crew", "state": state,
+            "size": "large", "task": task, "project": "demo", "created": "x", "note": "", "work": None, "claude": None,
+            "runs": [{"from": now, "until": None, "deadline": deadline or now + 3600}]}
+
+
+class Case(unittest.TestCase):
+    def setUp(self):
+        self.home = tempfile.mkdtemp(prefix="fb-task-")
+        self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
+        self.env = dict(os.environ, FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.home)
+        patch = mock.patch.dict(os.environ, FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.home)
+        patch.start()
+        self.addCleanup(patch.stop)
+        with fb_common.change() as state:
+            state["projects"]["demo"] = {"path": self.home, "allowed": "x", "words": "yes"}
+
+    def raw(self, *args, **env):
+        return subprocess.run([sys.executable, SCRIPT] + list(args), stdin=subprocess.DEVNULL, capture_output=True,
+                              timeout=30, env=dict(self.env, **env))
+
+    def run_task(self, *args, code=0):
+        done = self.raw(*args)
+        self.assertEqual(done.returncode, code, (args, done.stdout, done.stderr))
+        self.assertEqual(done.stderr, b"")
+        lines = done.stdout.decode("ascii").splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        record = json.loads(lines[0])
+        self.assertEqual(record["ok"], code == 0)
+        return record
+
+    def add_args(self, slug, *more, kind="ship", ask="Do it."):
+        return ["add", "--task", slug, "--project", "demo", "--kind", kind, "--ask", ask, "--step", "look",
+                "--done-when", "it works", "--proof", "python test.py"] + list(more)
+
+    def add(self, slug, *more, code=0, **options):
+        return self.run_task(*self.add_args(slug, *more, **options), code=code)
+
+    def put(self, slug, to):
+        """Set a state directly, past the rules."""
+        with fb_common.change() as state:
+            fb_common.find_task(state, slug)["state"] = to
+
+    def put_boats(self, *boats, **settings):
+        with fb_common.change() as state:
+            state["boats"] = list(boats)
+            state["settings"].update(settings)
+
+    def task(self, slug):
+        return fb_common.find_task(fb_common.load(), slug)
+
+    def brief(self, slug):
+        with open(fb_task.brief_path(slug), encoding="utf-8", newline="") as handle:
+            return handle.read()
+
+
+class Add(Case):
+    def test_row_and_brief(self):
+        answer = self.add("one", "--step", "build", "--out-of-scope", "the server", "the docs")
+        self.assertEqual(answer["brief"], os.path.join(self.home, "briefs", "one.md"))
+        row = self.task("one")
+        self.assertEqual((row["state"], row["kind"], row["project"], row["boat"], row["commit"]), ("waiting", "ship", "demo", None, None))
+        self.assertEqual((row["steps"], row["out_of_scope"], row["waits_on"]), (["look", "build"], ["the server", "the docs"], []))
+        text = self.brief("one")
+        for part in ("# one\n", "Kind: ship", "Branch: fb/one", "Work folder: /home/user/work/demo\n", "1. look\n2. build\n",
+                     "- the server\n- the docs\n", "it works", "Proof: python test.py"):
+            self.assertIn(part, text)
+
+    def test_owner_text_stays_unchanged(self):
+        ask = "Zeile 1: Größe ändern, {slug} | {ask} {nope} {{x}}\n\n  %s \\1 | a | b |\n?ship not a marker\n\"quotes\" `ticks`"
+        self.add("one", ask=ask)
+        self.assertEqual(self.task("one")["ask"], ask)
+        self.assertIn("\n\n%s\n\n## Steps" % ask, self.brief("one"))
+
+    def test_braces_in_the_other_fields(self):
+        self.run_task("add", "--task", "one", "--project", "demo", "--kind", "ship", "--ask", "x", "--step", "use {ask}",
+                      "--out-of-scope", "{slug}", "--done-when", "{proof}", "--proof", "echo ${kind}")
+        text = self.brief("one")
+        for part in ("1. use {ask}\n", "- {slug}\n", "{proof}\n", "Proof: echo ${kind}\n"):
+            self.assertIn(part, text)
+
+    def test_ask_file(self):
+        path = os.path.join(self.home, "ask.txt")
+        args = ["add", "--task", "one", "--project", "demo", "--kind", "scout", "--ask-file", path, "--step", "s",
+                "--done-when", "d", "--proof", "p"]
+        self.run_task(*args, code=2)
+        with open(path, "wb") as handle:
+            handle.write(b"\xff\xfe\xfa")
+        self.run_task(*args, code=2)
+        ask = "Prüfe das.\n" + "lang " * 20000 + "\nEnde\n"
+        with open(path, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(ask)
+        self.run_task(*args)
+        self.assertEqual(self.task("one")["ask"], ask)
+        self.assertIn(ask, self.brief("one"))
+        self.run_task(*args, "--ask", "both", code=2)
+
+    def test_required_parts(self):
+        full = self.add_args("one")
+        for flag in ("--task", "--project", "--kind", "--ask", "--step", "--done-when", "--proof"):
+            at = full.index(flag)
+            self.run_task(*(full[:at] + full[at + 2:]), code=2)
+            if flag not in ("--project",):
+                self.run_task(*(full[:at + 1] + [" "] + full[at + 2:]), code=2)
+        self.assertEqual(fb_common.load()["tasks"], [])
+        self.assertFalse(os.path.exists(fb_task.brief_path("one")))
+
+    def test_bad_slug(self):
+        for slug in ("../x", "Big", "a b", "a" * 41):
+            self.add(slug, code=2)
+
+    def test_project_not_allowed(self):
+        args = self.add_args("one")
+        args[args.index("demo")] = "other"
+        self.assertIn("not allowed", self.run_task(*args, code=3)["error"])
+        self.assertEqual(fb_common.load()["tasks"], [])
+        self.assertFalse(os.path.exists(fb_task.brief_path("one")))
+
+    def test_duplicate_is_refused_also_when_over(self):
+        self.add("one", ask="first")
+        before = self.brief("one")
+        self.add("one", ask="second", code=3)
+        self.put("one", "dropped")
+        self.add("one", ask="third", code=3)
+        self.assertEqual(self.brief("one"), before)
+        self.assertEqual(len(fb_common.load()["tasks"]), 1)
+
+    def test_waits_on(self):
+        self.add("one")
+        self.add("two", "--waits-on", "one", "one")
+        self.assertEqual(self.task("two")["waits_on"], ["one"])
+        self.add("three", "--waits-on", "nobody", code=2)
+        self.assertIn("itself", self.add("three", "--waits-on", "three", code=2)["error"])
+        self.assertEqual(len(fb_common.load()["tasks"]), 2)
+
+    def test_brief_that_cannot_be_written_leaves_no_row(self):
+        with open(os.path.join(self.home, "briefs"), "w", encoding="utf-8") as handle:
+            handle.write("a file where the folder should be")
+        self.add("one", code=4)
+        self.assertEqual(fb_common.load()["tasks"], [])
+
+    def test_two_at_once(self):
+        running = [subprocess.Popen([sys.executable, SCRIPT] + self.add_args(slug), env=self.env,
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                   for slug in ("one", "two")]
+        for process in running:
+            out, err = process.communicate(timeout=30)
+            self.assertEqual(process.returncode, 0, (out, err))
+        self.assertEqual({row["slug"] for row in fb_common.load()["tasks"]}, {"one", "two"})
+        self.assertTrue(self.brief("one") and self.brief("two"))
+
+    def test_login_in_the_ask_is_named_but_not_printed(self):
+        login = "sk-" + "a1" * 12
+        done = self.raw(*self.add_args("one", ask="use " + login))
+        self.assertIn("warning", json.loads(done.stdout))
+        self.assertNotIn(login.encode(), done.stdout + self.raw("list").stdout + self.raw("board").stdout)
+
+
+class Template(Case):
+    def test_rules_of_a_ship(self):
+        self.add("one")
+        text = self.brief("one")
+        self.assertNotRegex(text, r"(?m)^\?|\{[a-z_]+\}")
+        self.assertNotRegex(text, "[\u2013\u2014]")
+        for part in ("AGENTS.md and CLAUDE.md", "Commit on the branch fb/one", "Never push", "never log in to GitHub", "credential file",
+                     "A swarm is the default", "free -g", "4 GB", "word for word", "AskUserQuestion", "question.md", "answer.md",
+                     "do everything else first", "Do not stop, delete or resize this boat", "start no other boats",
+                     "Never change its automatic stop", "git status", "git log", "Open no public port", "muted", "does not prove",
+                     "report.md.tmp", "Swarm:", "exit code", "Proposals"):
+            self.assertIn(part, text)
+        self.assertNotIn("You are a scout", text)
+
+    def test_rules_of_a_scout(self):
+        self.add("one", kind="scout")
+        text = self.brief("one")
+        self.assertIn("change no project file and commit nothing", text)
+        self.assertNotIn("Commit on the branch", text)
+        self.assertNotIn("commit everything", text)
+
+
+class Append(Case):
+    def test_keeps_everything_above(self):
+        self.add("one")
+        before = self.brief("one")
+        text = "Nicht {slug}, sondern:\n- größer | kleiner"
+        self.run_task("append", "--task", "one", "--heading", "Fix 1", "--text", text)
+        after = self.brief("one")
+        self.assertTrue(after.startswith(before))
+        self.assertRegex(after[len(before):], r"\A\n## Fix 1 \(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\)\n\n")
+        self.assertTrue(after.endswith("\n\n" + text + "\n"))
+        self.run_task("append", "--task", "one", "--heading", "Fix 2", "--text", "more")
+        self.assertTrue(self.brief("one").startswith(after))
+
+    def test_refusals(self):
+        self.run_task("append", "--task", "none", "--heading", "h", "--text", "t", code=2)
+        self.add("one")
+        self.run_task("append", "--task", "one", "--heading", "h", "--text", " ", code=2)
+        self.put("one", "landed")
+        self.run_task("append", "--task", "one", "--heading", "h", "--text", "t", code=3)
+        self.put("one", "working")
+        os.remove(fb_task.brief_path("one"))
+        self.run_task("append", "--task", "one", "--heading", "h", "--text", "t", code=4)
+
+
+class Moves(Case):
+    def test_every_move(self):
+        self.assertEqual({key: set(value) for key, value in fb_task.NEXT.items()}, ALLOWED)
+        for kind in ("ship", "scout"):
+            for old in ALL_STATES:
+                for new in ALL_STATES:
+                    with self.subTest(kind=kind, old=old, new=new):
+                        row = {"slug": "one", "kind": kind, "state": old, "history": []}
+                        state = {"tasks": [row]}
+                        if old == new:
+                            self.assertFalse(fb_task.set_state(state, row, new))
+                            self.assertEqual(row["history"], [])
+                        elif new in ALLOWED[old] and not (kind == "scout" and new == "landed"):
+                            self.assertTrue(fb_task.set_state(state, "one", new, "why"))
+                            self.assertEqual(row["state"], new)
+                            self.assertRegex(row["history"][0], r" %s -> %s; why$" % (old, new))
+                        else:
+                            with self.assertRaises(fb_common.FirstboatError) as caught:
+                                fb_task.set_state(state, row, new)
+                            self.assertEqual(caught.exception.code, 3)
+                            self.assertEqual((row["state"], row["history"]), (old, []))
+
+    def test_command_line(self):
+        self.add("one")
+        self.assertTrue(self.run_task("state", "--task", "one", "--to", "sent", "--note", "to boat-1")["changed"])
+        self.assertFalse(self.run_task("state", "--task", "one", "--to", "sent")["changed"])
+        self.run_task("state", "--task", "one", "--to", "landed", code=3)
+        self.run_task("state", "--task", "one", "--to", "nonsense", code=2)
+        self.run_task("state", "--task", "none", "--to", "sent", code=2)
+        self.run_task("note", "--task", "one", "--text", "line 1\nline 2")
+        history = self.task("one")["history"]
+        self.assertEqual(len(history), 3)
+        self.assertTrue(history[1].endswith("waiting -> sent; to boat-1"))
+        self.assertTrue(history[2].endswith("line 1 line 2"))
+
+    def test_is_over(self):
+        for kind, over in (("ship", {"landed", "dropped"}), ("scout", {"landed", "dropped", "checked"})):
+            found = {name for name in ALL_STATES if fb_task.is_over({"kind": kind, "state": name})}
+            self.assertEqual(found, over)
+
+
+class Next(Case):
+    def test_free_places(self):
+        self.put_boats(*[boat(number, name) for number, name in enumerate(
+            ("starting", "running", "stopping", "unknown", "error", "stopped", "deleted", "gone"), 1)], max=7)
+        self.assertEqual(fb_task.free_places(fb_common.load()), 2)
+        self.put_boats(boat(1), boat(2), max=1)
+        self.assertEqual(fb_task.free_places(fb_common.load()), 0)
+
+    def test_oldest_first_and_at_most_the_free_places(self):
+        for slug in ("e", "d", "c", "b", "a"):
+            self.add(slug)
+        self.put("e", "working")
+        self.put_boats(boat(1, task="e"), max=3)
+        answer = self.run_task("next")
+        self.assertEqual((answer["next"], answer["waiting_for_place"], answer["free_places"]), (["d", "c"], 2, 2))
+
+    def test_no_more_than_there_are_tasks(self):
+        self.add("a")
+        self.put_boats(max=5)
+        answer = self.run_task("next")
+        self.assertEqual((answer["next"], answer["waiting_for_place"]), (["a"], 0))
+
+    def test_waits_until_the_other_succeeded(self):
+        self.add("ship")
+        self.add("look", kind="scout")
+        self.add("last", "--waits-on", "ship", "look")
+        for ship, look, on in (("checked", "reported", ["ship", "look"]), ("landed", "reported", ["look"]), ("checked", "checked", ["ship"])):
+            self.put("ship", ship)
+            self.put("look", look)
+            answer = self.run_task("next")
+            self.assertEqual((answer["next"], answer["waiting"]), ([], [{"task": "last", "on": on}]))
+        self.put("ship", "landed")
+        self.assertEqual(self.run_task("next")["next"], ["last"])
+
+    def test_a_dropped_one_blocks(self):
+        self.add("one")
+        self.add("two", "--waits-on", "one")
+        self.put("one", "dropped")
+        answer = self.run_task("next")
+        self.assertEqual((answer["next"], answer["blocked"]), ([], [{"task": "two", "dropped": ["one"]}]))
+
+    def test_a_broken_off_start_needs_no_second_place(self):
+        self.add("one")
+        self.add("two")
+        self.put_boats(boat(1, task="one"), max=1)
+        answer = self.run_task("next")
+        self.assertEqual((answer["continue"], answer["next"], answer["waiting_for_place"]), (["one"], [], 1))
+
+
+class Decisions(Case):
+    def test_numbers_and_answers(self):
+        self.add("one")
+        self.assertEqual(self.run_task("ask", "--question", "Blau oder grün?", "--task", "one", "--recommendation", "blau")["id"], "D1")
+        self.assertEqual(self.run_task("ask", "--question", "blau  oder GRÜN?", "--task", "one", code=3)["id"], "D1")
+        self.assertEqual(self.run_task("ask", "--question", "Other?")["id"], "D2")
+        words = "Grün!\nUnd {slug} | größer"
+        self.assertEqual(self.run_task("answer", "--id", "D1", "--text", words)["task"], "one")
+        self.run_task("answer", "--id", "D1", "--text", "again", code=3)
+        self.run_task("answer", "--id", "D9", "--text", "x", code=2)
+        self.assertEqual(self.run_task("ask", "--question", "Blau oder grün?", "--task", "one")["id"], "D3")
+        first = fb_common.load()["decisions"][0]
+        self.assertEqual((first["state"], first["answer"]), ("answered", words))
+        self.assertTrue(first["answered"])
+
+    def test_unknown_task(self):
+        self.run_task("ask", "--question", "x?", "--task", "none", code=2)
+        self.assertEqual(fb_common.load()["decisions"], [])
+
+
+class Board(Case):
+    def test_empty(self):
+        done = self.raw("board")
+        self.assertEqual((done.returncode, done.stdout.decode().splitlines()), (0, ["No boat, no task and no open question."]))
+
+    def fill(self):
+        for slug, to in (("run", "working"), ("rep", "reported"), ("chk", "checked"), ("fin", "landed"), ("gone", "dropped"), ("free", "waiting")):
+            self.add(slug, ask="Größe von %s → ändern\nzweite Zeile \x1b[31m" % slug)
+            self.put(slug, to)
+        self.add("later", "--waits-on", "run")
+        self.add("stuck", "--waits-on", "gone")
+        self.add("seen", kind="scout")
+        self.put("seen", "checked")
+        self.run_task("ask", "--question", "Blau | grün?", "--task", "run", "--recommendation", "blau")
+        now = time.time()
+        self.put_boats(boat(1, task="run", deadline=now + 5430), boat(2, "stopped", task="rep"), boat(3, "deleted", task="fin"),
+                       boat(4, "unknown", deadline=now - 630))
+
+    def sections(self, text):
+        found, title = {}, None
+        for line in text.splitlines():
+            if line.startswith("  "):
+                found[title].append(line)
+            else:
+                title = line.split(" (")[0].split(":")[0]
+                found[title] = []
+        return found
+
+    def test_every_part(self):
+        self.fill()
+        for encoding in ("cp1252", "ascii", "utf-8"):
+            done = self.raw("board", PYTHONIOENCODING=encoding)
+            self.assertEqual((done.returncode, done.stderr), (0, b""))
+        text = done.stdout.decode("utf-8")
+        parts = self.sections(text)
+        slugs = {title: [line.split()[0] for line in lines] for title, lines in parts.items()}
+        self.assertEqual(slugs["Boats"], ["boat-1", "boat-2", "boat-4"])
+        self.assertIn("stops in 1 h 30 min", parts["Boats"][0])
+        self.assertTrue(parts["Boats"][1].endswith("-"))
+        self.assertIn("stop was due", parts["Boats"][2])
+        self.assertEqual(slugs["Needs the owner"], ["D1", "land?"])
+        self.assertIn("chk", parts["Needs the owner"][1])
+        self.assertEqual(slugs["Running"], ["run", "rep"])
+        self.assertEqual(slugs["Waiting"], ["free", "later", "stuck"])
+        self.assertIn("free to go", parts["Waiting"][0])
+        self.assertIn("waits on run", parts["Waiting"][1])
+        self.assertIn("blocked: gone was dropped", parts["Waiting"][2])
+        self.assertEqual(slugs["Done"], ["fin", "gone", "seen"])
+        self.assertIn("Größe von run", text)
+        self.assertNotIn("\x1b", text)
+        asks = [line.index("Größe") for line in parts["Running"]]
+        self.assertEqual(len(set(asks)), 1, "the columns are aligned")
+
+    def test_money_line(self):
+        self.fill()
+        state = fb_common.load()
+        fake = types.SimpleNamespace(spend=lambda state: {"spent": 0.5, "committed": 1.25, "limit": 5.0, "window_hours": 24})
+        with mock.patch.dict(sys.modules, fb_boat=fake):
+            self.assertIn("$0.50 spent in the last 24 hours, $1.25", fb_task.board_lines(state, time.time())[-1])
+        with mock.patch.dict(sys.modules, fb_boat=None):
+            self.assertNotIn("Money", "\n".join(fb_task.board_lines(state, time.time())))
+
+    def test_long_done_list_is_cut(self):
+        for number in range(7):
+            self.add("t%d" % number)
+            self.put("t%d" % number, "landed")
+        lines = self.sections(self.raw("board").stdout.decode("utf-8"))["Done"]
+        self.assertEqual([line.split()[0] for line in lines[:5]], ["t2", "t3", "t4", "t5", "t6"])
+        self.assertIn("2 older", lines[5])
+
+
+class Damaged(Case):
+    def test_exit_4_and_nothing_changed(self):
+        path = fb_common.state_path()
+        for content in (b'{"version": 1, "tasks": [', b"[]", b"", b"\xff\xfe"):
+            with open(path, "wb") as handle:
+                handle.write(content)
+            for args in (self.add_args("one"), ["state", "--task", "one", "--to", "sent"], ["note", "--task", "one", "--text", "x"],
+                         ["next"], ["list"], ["board"], ["ask", "--question", "x?"], ["answer", "--id", "D1", "--text", "x"],
+                         ["append", "--task", "one", "--heading", "h", "--text", "t"]):
+                self.run_task(*args, code=4)
+            with open(path, "rb") as handle:
+                self.assertEqual(handle.read(), content)
+            self.assertFalse(os.path.exists(fb_task.brief_path("one")))
+
+
+class CommandLine(Case):
+    def test_bad_use_is_one_json_line(self):
+        for args in ([], ["nonsense"], ["next", "--what"], ["state", "--task", "one"]):
+            self.run_task(*args, code=2)
+
+    def test_list(self):
+        self.add("one", ask="Größe")
+        self.run_task("ask", "--question", "x?")
+        answer = self.run_task("list")
+        self.assertEqual((answer["tasks"][0]["ask"], answer["tasks"][0]["over"]), ("Größe", False))
+        self.assertEqual(answer["decisions"][0]["id"], "D1")
+
+
+if __name__ == "__main__":
+    unittest.main()
