@@ -20,10 +20,28 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import fb_common  # noqa: E402
 import fb_land  # noqa: E402
+import run_tests  # noqa: E402
 
 SCRIPT = os.path.join(HERE, "fb_land.py")
 PASS = 'python -c "print(1)"'
 WINDOWS = os.name == "nt"
+
+
+# Runs a command in a console of its own, waits for the note, and presses Ctrl-C (0) or Ctrl-Break (1) there.
+OWN_CONSOLE = """
+import ctypes, os, signal, subprocess, sys, time
+console = ctypes.WinDLL("kernel32", use_last_error=True)
+console.SetConsoleCtrlHandler(None, False)
+child = subprocess.Popen(sys.argv[3:])
+for number in (signal.SIGINT, signal.SIGBREAK):
+    signal.signal(number, lambda *_: None)
+end = time.time() + 20
+while not (os.path.exists(sys.argv[1]) and os.path.getsize(sys.argv[1])) and time.time() < end:
+    time.sleep(0.05)
+if not console.GenerateConsoleCtrlEvent(int(sys.argv[2]), 0):
+    raise ctypes.WinError(ctypes.get_last_error())
+sys.exit(child.wait())
+"""
 
 
 def code(text):
@@ -44,7 +62,7 @@ class Case(unittest.TestCase):
         config = os.path.join(self.root, "gitconfig")
         # settings an owner may have, which must not change or stop a merge
         fb_common.write_text(config, "[user]\n\tname = Owner\n\temail = owner@example.com\n[commit]\n\tgpgSign = true\n"
-                                     "[merge]\n\tff = only\n[core]\n\tautocrlf = false\n[gpg]\n\tprogram = no-such-gpg\n")
+                                     "[merge]\n\tff = only\n[core]\n\tautocrlf = false\n\texcludesFile = no-such-file\n[gpg]\n\tprogram = no-such-gpg\n")
         env = {"FIRSTBOAT_HOME": os.path.join(self.root, "home"), "FAKE_BOAT_DIR": os.path.join(self.root, "fake"),
                "GIT_CONFIG_GLOBAL": config, "GIT_CONFIG_NOSYSTEM": "1", "TMPDIR": self.temp, "TEMP": self.temp, "TMP": self.temp}
         patch = mock.patch.dict(os.environ, env)
@@ -71,6 +89,13 @@ class Case(unittest.TestCase):
         self.git("add", "-A")
         self.git("commit", "-q", "-m", message)
         return self.git("rev-parse", "HEAD")
+
+    def add_symlink(self, name, target):
+        """A symlink that the next commit() takes. On Windows as git has it there: a plain file that the index calls a link."""
+        if not WINDOWS:
+            return os.symlink(target, os.path.join(self.repo, name))
+        self.write(name, target)
+        self.git("update-index", "--add", "--cacheinfo", "120000,%s,%s" % (self.git("hash-object", "-w", "--", name), name))
 
     def task(self, slug, files, kind="ship", state="reported", extra=None):
         """A fetched task: branch fb/<slug> cut from the first commit, its boat row and its task row."""
@@ -108,7 +133,11 @@ class Case(unittest.TestCase):
     def assert_clean(self):
         """No temporary worktree is left, in git's list or on the disk."""
         self.assertEqual(os.listdir(self.temp), [])
-        self.assertNotIn("fb-land-", self.git("worktree", "list", "--porcelain").replace(self.root, ""))
+        self.assertEqual(self.copies(), 0)
+
+    def copies(self):
+        """How many temporary worktrees git lists. Git prints / on every system."""
+        return self.git("worktree", "list", "--porcelain").replace(self.root.replace("\\", "/"), "").count("fb-land-")
 
     def row(self, slug):
         return fb_common.find_task(fb_common.load(), slug)
@@ -377,17 +406,21 @@ class Proof(Case):
             self.assertLess(time.time() - started, 30)
             self.assert_child_dead()
 
-    @unittest.skipIf(WINDOWS, "Windows cannot send SIGTERM or Ctrl-C to one process from here")
     def test_stopped_by_hand(self):
+        """Ctrl-C and SIGTERM; on Windows Ctrl-C and Ctrl-Break, which go to every process of a console."""
         self.task("one", {"b.txt": "b\n"})
-        for number in (signal.SIGINT, signal.SIGTERM):
+        for number in (signal.SIGINT, signal.SIGBREAK if WINDOWS else signal.SIGTERM):
             with self.unchanged("one"):
-                process = subprocess.Popen([sys.executable, SCRIPT, "land", "--task", "one", "--words", "yes", "--proof", self.child_proof(False)],
-                                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+                command = [sys.executable, SCRIPT, "land", "--task", "one", "--words", "yes", "--proof", self.child_proof(False)]
+                if WINDOWS:
+                    command = [sys.executable, "-c", OWN_CONSOLE, self.note, str(int(number == signal.SIGBREAK))] + command
+                process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                           creationflags=subprocess.CREATE_NO_WINDOW if WINDOWS else 0)
                 deadline = time.time() + 20
                 while not (os.path.exists(self.note) and os.path.getsize(self.note)) and time.time() < deadline:
                     time.sleep(0.05)
-                process.send_signal(number)
+                if not WINDOWS:
+                    process.send_signal(number)
                 out = json.loads(process.communicate(timeout=30)[0].decode("ascii"))
             self.assertEqual((process.returncode, out["ok"]), (3, False))
             self.assert_child_dead()
@@ -440,13 +473,12 @@ class Proof(Case):
             self.assertEqual(out["files"], ["the index"])
         self.assertEqual(self.land("one", proof=code(git + "g('status')"))[0], 0)
 
-    @unittest.skipIf(WINDOWS, "the filter is a sh script started by its #! line")
     def test_a_filter_sees_no_login(self):
         seen = os.path.join(self.root, "seen.txt")
         self.git("config", "filter.fmt.smudge", "./tools/fmt.sh")
         self.git("config", "filter.fmt.clean", "cat")
         self.task("one", {".gitattributes": "*.zz filter=fmt\n", "z.zz": "q\n",
-                          "tools/fmt.sh": "#!/bin/sh\necho \"login=$GITHUB_TOKEN\" >> '%s'\ncat\n" % seen},
+                          "tools/fmt.sh": "#!/bin/sh\necho \"login=$GITHUB_TOKEN\" >> '%s'\ncat\n" % seen.replace("\\", "/")},
                   extra=lambda: os.chmod(os.path.join(self.repo, "tools", "fmt.sh"), 0o755))
         with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "made-up"}):
             exit_code, out = self.land("one")
@@ -591,7 +623,7 @@ class Links(Case):
             self.assertEqual((done.returncode, done.stderr), (0, b""))
             self.assertFalse(os.path.lexists(os.path.dirname(dead)))
             self.assertTrue(os.path.exists(os.path.join(live, "node_modules", "pkg", "index.js")))
-            self.assertEqual(self.git("worktree", "list", "--porcelain").count("fb-land-"), 1 + 2 * self.root.count("fb-land-"))
+            self.assertEqual(self.copies(), 1)
             self.assertEqual(self.owners(), before)
         finally:
             os.kill(proofs[1][0], signal.SIGTERM)   # the live one then ends with a failed proof and cleans up
@@ -604,12 +636,10 @@ class Links(Case):
         self.task("one", {"b.txt": "b\n"})
         os.chmod(os.path.join(self.repo, "node_modules", "pkg", "index.js"), 0o400)
         before = self.owners()
-        proof = code("import os; os.symlink('%s', 'again')" % os.path.join(self.repo, "node_modules").replace("\\", "/"))
-        if WINDOWS:
-            self.skipTest("a symlink needs a right that a Windows user may not have")
-        self.assertEqual(self.check("one", proof=proof)[0], 0)
+        link = "import _winapi; _winapi.CreateJunction('%s', 'again')" if WINDOWS else "import os; os.symlink('%s', 'again')"
+        self.assertEqual(self.check("one", proof=code(link % os.path.join(self.repo, "node_modules").replace("\\", "/")))[0], 0)
         self.assertEqual(self.owners(), before)
-        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.repo, "node_modules", "pkg", "index.js")).st_mode), 0o400)
+        self.assertEqual(stat.S_IMODE(os.stat(os.path.join(self.repo, "node_modules", "pkg", "index.js")).st_mode), 0o444 if WINDOWS else 0o400)
 
     def test_refused_links(self):
         self.task("one", {"src/b.txt": "b\n"})
@@ -619,18 +649,22 @@ class Links(Case):
         for proof in ("npm ci", "npm install", "yarn"):
             self.assertIn("installed packages", self.check("one", "--link", "node_modules", proof=proof)[1]["error"])
 
-    @unittest.skipIf(WINDOWS, "a symlink needs a right that a Windows user may not have")
     def test_the_branch_cannot_lead_the_link_elsewhere(self):
         outside = os.path.join(self.root, "outside")
         os.makedirs(outside)
 
         def swap():
             shutil.move(os.path.join(self.repo, "web"), os.path.join(self.root, "web-kept"))
-            os.symlink(outside, os.path.join(self.repo, "web"))
+            self.add_symlink("web", outside)
         self.task("one", {"b.txt": "b\n"}, extra=swap)
         shutil.move(os.path.join(self.root, "web-kept"), os.path.join(self.repo, "web"))
         self.assertEqual(self.check("one", "--link", "web/node_modules")[0], 3)
         self.assertEqual(os.listdir(outside), [])
+
+
+class OddFolder(Links):
+    """A folder name that cmd.exe would take apart."""
+    folder = "R&D%TEMP%"
 
 
 class Umlaut(Case):
@@ -656,23 +690,21 @@ class LookAt(Case):
 
         def more():
             self.git("update-index", "--add", "--cacheinfo", "160000,%s,module" % self.first)
-            if not WINDOWS:
-                os.symlink("/etc/passwd", os.path.join(self.repo, "link"))
+            self.add_symlink("link", "/etc/passwd")
         # commit() runs git add -A, which would drop a submodule without a folder
         self.task("one", files, extra=lambda: (os.makedirs(os.path.join(self.repo, "module")), more()))
         with self.unchanged("one"):
             exit_code, early = self.run_land("files", "--task", "one")
         self.assertEqual(exit_code, 0)
-        self.assertEqual(sorted(row["path"] for row in early["files"]), sorted(list(files) + ["module"] + ([] if WINDOWS else ["link"])))
+        self.assertEqual(sorted(row["path"] for row in early["files"]), sorted(list(files) + ["module", "link"]))
         exit_code, out = self.check("one")
         self.assertEqual(exit_code, 0)
         self.assertEqual(early["look_at"], out["look_at"])
         found = {row["path"]: row["why"] for row in out["look_at"]}
-        expected = wanted + ["package.json", "module"] + ([] if WINDOWS else ["link"])
+        expected = wanted + ["package.json", "module", "link"]
         self.assertEqual(sorted(found), sorted(expected))
         self.assertEqual(found["module"], "submodule")
-        if not WINDOWS:
-            self.assertEqual(found["link"], "symlink to /etc/passwd")
+        self.assertEqual(found["link"], "symlink to /etc/passwd")
 
     def test_a_package_json_that_cannot_be_read(self):
         for slug, text in (("deep", "[" * 200000), ("nested", '{"scripts": %s1%s}' % ('{"a": ' * 3000, "}" * 3000)),
@@ -691,4 +723,6 @@ class LookAt(Case):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) > 1:
+        unittest.main()
+    sys.exit(run_tests.in_parts(8))

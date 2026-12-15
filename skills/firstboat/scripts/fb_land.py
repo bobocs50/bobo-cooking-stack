@@ -299,16 +299,20 @@ def check_installs(proofs, links):
 
 def make_link(project, tree, name):
     source, target = os.path.join(project, *name.split("/")), os.path.join(tree, *name.split("/"))
-    parent = os.path.dirname(target)
+    parent, own = os.path.dirname(target), "--link %s: the branch has something of its own at that place" % name
     # the branch may hold a link where a folder was: never create anything outside the worktree
     if os.path.normcase(os.path.realpath(parent)) != os.path.normcase(parent) or os.path.lexists(target):
-        refuse("--link %s: the branch has something of its own at that place" % name)
-    os.makedirs(parent, exist_ok=True)
+        refuse(own)
+    try:
+        os.makedirs(parent, exist_ok=True)
+    except (FileExistsError, NotADirectoryError):   # a file, which is also what a link of the branch is on Windows
+        refuse(own)
     if WINDOWS:
-        done = subprocess.run(["cmd", "/c", "mklink", "/J", target, source], stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=30)
-        if done.returncode != 0:
-            refuse("--link %s: mklink failed: %s" % (name, done.stdout.decode("utf-8", "replace").strip()))
+        import _winapi   # not `cmd /c mklink`: cmd.exe acts on & and % in a folder's name
+        try:
+            _winapi.CreateJunction(source, target)
+        except OSError as error:
+            refuse("--link %s: Windows made no junction: %s" % (name, error))
     else:
         os.symlink(source, target, target_is_directory=True)
 
@@ -768,7 +772,9 @@ def main(argv=None):
     for line in args.proof:
         split_proof(line)
     check_installs(args.proof, args.link)
-    signal.signal(signal.SIGTERM, stopped)   # so that the temporary worktree is removed then too
+    for name in ("SIGTERM", "SIGBREAK"):   # so that the temporary worktree is removed then too; SIGBREAK: Ctrl-Break on Windows
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), stopped)
     try:
         if args.command == "check":
             record = check(args.task, args.proof, args.link, args.timeout)
