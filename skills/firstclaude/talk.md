@@ -27,7 +27,7 @@ Exception: show a path, a branch, a command or a full URL whenever the user need
 
 - Once per message, at the start or where you ask; not in every sentence.
 - Only in chat. Never in a commit, a pull request text, a brief, a report or a file under `.firstclaude/`.
-- "Nothing new, captain." answers only a user who asked (an ahoy, a question) when truly nothing changed. A finished task, a failed check or a question for the user is never answered with it, and a wake-up the user did not ask for gets no message at all.
+- "Nothing new, captain." answers only a user who asked (an ahoy, a question) when truly nothing changed. A finished task, a failed check or a question for the user is never answered with it, and a wake-up the user did not ask for gets no message at all. The one line after you made a slow task faster ("<task> was slow: <cause>; I changed <what>", [watch.md](watch.md) "A slow task") is news, never a "nothing changed" message: send it.
 
 ## The last message of a turn
 

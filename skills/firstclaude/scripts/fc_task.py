@@ -8,7 +8,9 @@ refuses and changes nothing.
 
   python fc_task.py add     --repo <root> --slug <slug> --kind ship|scout --crewmate <name>
                             [--worktree <path>] [--branch <branch>] [--from-backlog <item>]
-      a new Tasks row in state sent, and the History line "sent to <crewmate>".
+      a new Tasks row in state sent, and the History line "sent to <crewmate>",
+      with "; expected <n> min" when the task's brief has the header line
+      "Expected minutes: <n>" (fc_brief.py new --expect-minutes).
       Worktree and Branch default to "-" (a scout). --from-backlog <item> (the
       Item text or its 1-based number) also takes that Backlog row out; it must
       wait on nothing.
@@ -423,6 +425,22 @@ def task_record(cells):
     return dict(zip([c.lower() for c in TASK_COLUMNS], cells))
 
 
+def expected_minutes(repo, slug):
+    """The header line `Expected minutes: <n>` of the task's brief, or None."""
+    try:
+        with open(os.path.join(repo, ".firstclaude", "briefs", slug + ".md"), "rb") as handle:
+            lines = handle.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return None
+    for line in lines:
+        if line.startswith("## "):
+            break
+        found = re.match(r"Expected minutes: ([0-9]{1,4})(?![0-9])", line)
+        if found:
+            return int(found.group(1))
+    return None
+
+
 def add(repo, slug, kind, crewmate, worktree, branch, from_backlog, stamp, note=None):
     check_slug(slug)
     check_kind(kind)
@@ -442,6 +460,9 @@ def add(repo, slug, kind, crewmate, worktree, branch, from_backlog, stamp, note=
     cells = [slug, kind, crewmate, worktree, branch, "sent", stamp, ""]
     crew.add_task(cells)
     line = "- %s sent to %s" % (stamp, crewmate)
+    expected = expected_minutes(repo, slug)
+    if expected:
+        line += "; expected %d min" % expected
     if taken is not None:
         line += "; from the Backlog: %s" % taken[0]
     if note:

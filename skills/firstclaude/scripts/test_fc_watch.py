@@ -328,6 +328,80 @@ def case_long_running():
     check("a declared wait holds long-running off (timeout)", code == 15, (code, data))
 
 
+def case_slow_task():
+    print("\n[slow task] stalled, long-running and timeout say what a slow task is judged by, and the skill says what to do (2026-12-15)")
+    here = os.path.dirname(HERE)
+    skill, watch, talk = (open(os.path.join(here, name), encoding="utf-8").read() for name in ("SKILL.md", "watch.md", "talk.md"))
+    step6 = skill.split("## Step 6", 1)[-1].split("## Step 7", 1)[0]
+    rule = watch.split("## A slow task", 1)[-1].split("\n## ", 1)[0] if "## A slow task" in watch else ""
+    check("SKILL.md step 6: a slow task is the first mate's to make faster, unasked, and a restart is not an answer",
+          "is yours to make faster, unasked; restarting the watcher is not an answer" in step6, step6[:200])
+    check("SKILL.md step 6: the History line and the one line to the user",
+          "`slow: <cause>; changed: <what>`" in step6 and "tell the user in one line what was slow and what changed" in step6)
+    check("SKILL.md step 6 and watch.md: never a dropped check or limit for speed",
+          "Never drop a check, or a limit the user or the machine sets, to gain speed." in step6
+          and "Never drop a check, or a limit the user or the machine sets, to gain speed." in rule)
+    for cause in ("a queue for one browser or server", "a limit you set that no longer holds: measure it", "a rebuild per look",
+                  "a loop on one detail", "more rounds than the ask needs", "a wait on you or the user"):
+        check("watch.md A slow task names the bottleneck: %s" % cause, cause in rule, rule[:200])
+    check("watch.md A slow task: what the first mate removes itself",
+          "lift the limit after measuring, settle the detail, ask for an interim result, hand an independent piece to an idle crewmate" in rule)
+    check("watch.md: the stalled, long-running and timeout rows all point to A slow task",
+          all('"A slow task" below' in row for row in watch.splitlines() if row.startswith(("| `stalled`", "| `long-running`", "| `timeout`")))
+          and len([row for row in watch.splitlines() if row.startswith(("| `stalled`", "| `long-running`", "| `timeout`"))]) == 3)
+    check("talk.md: the line about a slow task made faster is news, not a nothing-changed message",
+          'is news, never a "nothing changed" message' in talk and "A slow task" in talk)
+    sys.path.insert(0, HERE)
+    import fc_watch  # type: ignore[import-not-found]
+
+    check("the watcher's check hint names the section, and the section exists", 'watch.md "A slow task"' in fc_watch.SLOW_CHECK and bool(rule))
+
+    def dispatched(repo, slug, when, expected=None):
+        with open(fc(repo, "crew.md"), "a", encoding="utf-8") as fh:
+            fh.write("\n# History\n\n## other\n- 2020-01-01 10:00 sent to one\n\n## %s\n- %s sent to one%s\n- %s sent -> working\n"
+                     % (slug, time.strftime("%Y-%m-%d %H:%M", time.localtime(when)), "; expected %d min" % expected if expected else "",
+                        time.strftime("%Y-%m-%d %H:%M", time.localtime(when + 60))))
+        if expected:
+            os.makedirs(fc(repo, "briefs"), exist_ok=True)
+            with open(fc(repo, "briefs", slug + ".md"), "w", encoding="utf-8") as fh:
+                fh.write("# %s\n\nKind: ship\nBrief: x\nExpected minutes: %d\n\n## The ask\nExpected minutes: 999\n" % (slug, expected))
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    cfg, env = life_env("slow")
+    put_session(cfg, "one", "sid-2", [{"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "text", "text": "Waiting for the one browser slot; two agents are ahead of me."}]}}])
+    t0 = time.time()
+    dispatched(repo, "alpha", t0 - 50 * 60, expected=30)
+    code, data, _ = run_env(repo, env, t0, "--max-minutes", "2", "--interval", "60", "--long-running", "5")
+    ev = data.get("evidence", {})
+    check("timeout: names the task past the time said at dispatch, with the check hint",
+          code == 15 and ev.get("past_expected") == ["alpha"] and ev.get("check") == fc_watch.SLOW_CHECK, (code, data))
+    touch_in(repo, "alpha")
+    code, data, _ = run_env(repo, env, t0 + 3 * 60, "--max-minutes", "5", "--interval", "60", "--long-running", "5")
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("long-running: carries the check hint", code == 18 and ev.get("check") == fc_watch.SLOW_CHECK, (code, data))
+    check("long-running: minutes since the dispatch, from the task's first History line", 50 <= ev.get("minutes_since_dispatch", 0) <= 62, ev)
+    check("long-running: the time said at dispatch, from the brief's header only, and past it",
+          ev.get("expected_minutes") == 30 and ev.get("past_expected") is True, ev)
+
+    repo = make_repo([("beta", "ship", "working", True)])
+    t0 = time.time()
+    dispatched(repo, "beta", t0 - 10 * 60)
+    # The clock starts 20 minutes on: every sign of life is older than the stall limit, so the first sample fires.
+    code, data, _ = run_env(repo, env, t0 + 20 * 60, "--interval", "300", "--long-running", "0")
+    ev = data.get("evidence", {}).get("beta", {})
+    check("stalled: carries the check hint and the crewmate's newest log lines",
+          code == 11 and ev.get("check") == fc_watch.SLOW_CHECK and any("one browser slot" in line for line in ev.get("log", [])), (code, data))
+    check("stalled: minutes since the dispatch; no expected time said, so none claimed",
+          25 <= ev.get("minutes_since_dispatch", 0) <= 40 and "expected_minutes" not in ev and "past_expected" not in ev, ev)
+
+    repo = make_repo([("gamma", "ship", "working", True)])
+    t0 = time.time()
+    dispatched(repo, "gamma", t0 - 10 * 60, expected=240)
+    code, data, _ = run_env(repo, env, t0, "--max-minutes", "2", "--interval", "60", "--long-running", "0")
+    check("timeout: a task inside its expected time is not named", code == 15 and "past_expected" not in data.get("evidence", {}) and "check" not in data.get("evidence", {}), (code, data))
+
+
 def case_report_file():
     print("\n[report] a scout without a worktree writes its report file")
     repo = make_repo([("gamma", "scout", "working", False)])
@@ -1570,6 +1644,7 @@ def main():
         case_report_before_first_watch()
         case_late_task_base()
         case_long_running()
+        case_slow_task()
         case_report_file()
         case_sheet()
         case_sheet_quoted()
