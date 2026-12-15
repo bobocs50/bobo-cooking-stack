@@ -259,6 +259,13 @@ class Watcher:
         self.first = True
         self.events = {}
 
+    def tell_again(self):
+        """After a takeover the first mate may have lost what the last watcher told: every report that was not fetched,
+        every open question and every end is told once more."""
+        fetched = {boat.get("id"): (boat.get("work") or {}).get("fetched_report") for boat in steady(fb_common.load)["boats"]}
+        for ident, entry in self.boats.items():
+            entry.update(reported={"report": fetched[ident]} if fetched.get(ident) else {}, seen={}, dead="", over="", misses=0)
+
     def add(self, event, boat, **evidence):
         self.events.setdefault(event, {})[boat["name"]] = evidence
 
@@ -270,7 +277,7 @@ class Watcher:
         gap = now - self.last
         if self.last and not 0 <= gap <= max(JUMP, 10 * self.interval):
             for entry in self.boats.values():
-                entry.update(changed=now, quiet=now)
+                entry.update(changed=min(now, entry["changed"]), quiet=now)   # not changed: a gap is no sign of work
         elif self.last and self.first:
             for entry in self.boats.values():
                 entry.update(changed=min(now, entry["changed"] + gap), quiet=min(now, entry["quiet"] + gap))
@@ -443,6 +450,8 @@ def watch(args):
     lock.take(args.takeover)
     try:
         watcher = Watcher(args.interval, args.stall, beat=lock.beat)
+        if args.takeover:
+            watcher.tell_again()
         end = time.time() + args.max_minutes * 60
         while True:
             lock.beat()
@@ -497,7 +506,7 @@ def main(argv=None):
     parser.add_argument("--stall", type=positive, default=15, help="quiet minutes until a task counts as stalled")
     parser.add_argument("--max-minutes", type=positive, default=120)
     parser.add_argument("--once", action="store_true", help="one sample, nothing is changed")
-    parser.add_argument("--takeover", action="store_true", help="replace a running watcher")
+    parser.add_argument("--takeover", action="store_true", help="replace a running watcher, and tell again what was not handled")
     args = parser.parse_args(argv)
     if args.once:
         return once(args)

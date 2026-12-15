@@ -376,6 +376,14 @@ class Heartbeat(StandIn):
         self.quiet(50, pane=IDLE)
         self.assertEqual(self.extended, [])
 
+    def test_a_gap_in_the_watch_is_no_sign_of_work(self):
+        self.quiet(31, pane=IDLE.replace("(shift+tab to cycle)", "· 1 shell · ↓ to manage"))
+        self.left_over(600)
+        self.extended = []
+        self.see(seconds=600)
+        self.see()
+        self.assertEqual(self.extended, [])
+
     def test_a_finished_or_asking_boat_is_never_renewed(self):
         for changes in ({"report": "r"}, {"question": "q"}, {"session": "dead"}, {"session": "none"}):
             self.assertEqual(self.renewed(**dict({"report": None, "question": None, "session": "alive"}, **changes)), [], changes)
@@ -424,6 +432,30 @@ class Heartbeat(StandIn):
         self.refuse = FirstboatError(5, "no answer")
         self.assertEqual([self.see(), self.see()], [{}, {}])
         self.assertEqual(len(self.extended), 2)
+
+
+class TellAgain(StandIn):
+    def again(self):
+        self.restart()
+        self.watcher.tell_again()
+
+    def test_a_report_that_was_not_fetched(self):
+        self.see(report="r")
+        self.assertEqual(self.see()["event"], "report")
+        self.restart()
+        self.assertEqual([self.see(), self.see()], [{}, {}], "a plain start tells nothing twice")
+        self.again()
+        self.assertEqual([self.see(), self.see().get("event"), self.see()], [{}, "report", {}])
+        self.change_boat(work={"fetched_report": "r"})
+        self.again()
+        self.assertEqual([self.see(), self.see()], [{}, {}], "it is fetched")
+
+    def test_an_open_question(self):
+        self.see(question="q")
+        self.assertEqual(self.see()["event"], "question")
+        self.again()
+        self.see()
+        self.assertEqual(self.see()["event"], "question")
 
 
 class OneWatcher(Home):

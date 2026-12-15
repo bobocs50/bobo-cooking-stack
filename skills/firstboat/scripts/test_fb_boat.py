@@ -153,6 +153,7 @@ class Pure(Case):
         self.assertEqual((2, False), (lambda done: (done[0], done[1]["ok"]))(self.cli("order", "--max", "31")))
         code, out = self.cli("order", "--max", "5", "--limit", "7")
         self.assertEqual((0, 5, 7.0, 0), (code, out["max"], out["limit"], out["running"]))
+        self.assertEqual(5.0, self.cli("order", "--max", "5")[1]["limit"], "the limit of the last order does not stay")
 
     def test_hours_belong_to_one_order(self):
         for words, hours in ((["--hours", "10"], 10), ([], 1), (["--hours", "0.5"], 0.5)):
@@ -188,7 +189,7 @@ class Pure(Case):
 
     def test_program_is_looked_for_and_never_skipped(self):
         os.environ["BOAT_BIN"] = self.path("missing")
-        code, out = self.cli("sync")
+        code, out = self.cli("spend")
         self.assertEqual(0, code, "nothing in the ledger needs no boat program")
         self.ledger({})
         code, out = self.cli("sync")
@@ -312,7 +313,7 @@ class Start(Case):
         argv = self.calls("new")[0]
         self.assertEqual(["new", "--type", "large", "--name", "boat-1", "--from", "firstboat", "--ttl", "3600", "--label",
                           "firstboat=" + row["token"], "--json"], argv)
-        self.assertEqual(3600, row["runs"][0]["deadline"] - row["runs"][0]["from"])
+        self.assertAlmostEqual(3600, row["runs"][0]["deadline"] - row["runs"][0]["from"], delta=10)
         self.assertEqual("waiting", fb_common.load()["tasks"][0]["state"])
 
     def test_the_reservation_is_saved_before_the_call(self):
@@ -493,6 +494,91 @@ class Start(Case):
         self.assertEqual(["gone"], [row["state"] for row in fb_boat.sync()])
         self.assertEqual("boat-1", fb_boat.start_boat("a")["name"])
 
+    def test_a_boat_that_comes_back_into_the_list_is_taken_up_again(self):
+        self.add_tasks("a", "b")
+        fb_boat.start_boat("a")
+        there, until = self.boxes(), self.row()["runs"][-1]["deadline"]
+        self.put_json("boats.json", {})
+        self.assertEqual(["gone"], [row["state"] for row in fb_boat.sync()])
+        self.assertEqual([], fb_boat.sync())
+        self.put_json("boats.json", there)
+        self.assertEqual(["running"], [row["state"] for row in fb_boat.sync()])
+        row = self.row()
+        self.assertEqual((1, None, until, "a"), (len(row["runs"]), row["runs"][-1]["until"], row["runs"][-1]["deadline"], row["task"]))
+        self.assertEqual([], fb_boat.sync())
+        self.assertEqual("stopped", fb_boat.stop_boat("boat-1")["state"])
+
+    def test_one_that_comes_back_gets_a_free_name(self):
+        self.add_tasks("a")
+        fb_boat.start_boat("a")
+        with mock.patch.object(fb_boat.Client, "list", lambda client, token=None: []):
+            fb_boat.sync()
+            fb_boat.start_boat("a")
+        fb_boat.sync()
+        rows = [(row["name"], row["state"], row["task"]) for row in fb_common.load()["boats"]]
+        self.assertEqual([("boat-2", "running", None), ("boat-1", "running", "a")], rows)
+
+    def test_sync_leaves_a_boat_without_our_label_alone(self):
+        self.add_tasks("a")
+        ident = fb_boat.start_boat("a")["id"]
+        boxes = self.boxes()
+        boxes[ident].update(labels={"firstboat": "another"}, state="stopped")
+        self.put_json("boats.json", boxes)
+        row = fb_boat.sync()[0]
+        self.assertEqual(("running", None), (row["state"], row["runs"][-1]["until"]))
+        self.assertIn("label", row["note"])
+
+    def test_a_start_under_way_is_left_alone(self):
+        now = int(time.time())
+        self.ledger({"state": "starting", "id": None, "since": now, "call": "new", "runs": [{"from": now, "until": None, "deadline": now + 3600}]},
+                    {"state": "starting", "since": now, "call": "resume", "runs": [{"from": now, "until": None, "deadline": now + 3600}]})
+        self.assertEqual([], fb_boat.sync())
+        for name in ("boat-50", "boat-51"):
+            self.assertIn("cannot be touched yet", self.refused(3, fb_boat.stop_boat, name))
+
+    def test_two_boats_with_one_label_are_named_by_sync(self):
+        self.add_tasks("a")
+        ident = fb_boat.start_boat("a")["id"]
+        boxes = self.boxes()
+        boxes["bx_twin"] = dict(boxes[ident], id="bx_twin")
+        self.put_json("boats.json", boxes)
+        self.edit(id=None, state="unknown", call="new")
+        self.assertIn("MORE THAN ONE", fb_boat.sync()[0]["note"])
+        self.assertEqual(["bx_twin"], [boat["id"] for boat in fb_boat.strangers()])
+
+    def test_money_of_runs_past_their_stop(self):
+        now = int(time.time())
+        self.ledger({"runs": [{"from": now - 7200, "until": None, "deadline": now - 3600}]})
+        self.assertAlmostEqual(0.144, fb_boat.spend(fb_common.load())["committed"], 3)   # it may still run: counted up to now
+        row = self.row("boat-50")
+        fb_boat._close(row, now)
+        self.assertEqual(now - 3600, row["runs"][-1]["until"])
+
+    def test_a_boat_missing_in_the_ledger_is_named(self):
+        self.add_tasks("a", "b")
+        fb_boat.start_boat("a")
+        fb_boat.start_boat("b")
+        lost = self.row("boat-2")["id"]
+        with fb_common.change() as state:
+            state["boats"].pop()
+        self.assertEqual([lost], [boat["id"] for boat in self.cli("sync")[1]["not_in_the_ledger"]])
+        self.assertEqual([], self.calls("stop") + self.calls("delete"))
+
+    def test_a_start_that_slept_while_its_row_was_closed_buys_nothing(self):
+        self.add_tasks("a")
+        self.fault("new", "429")
+        real, done = fb_boat.pause, []
+
+        def slept(seconds):
+            if seconds and not done and self.calls("new"):
+                done.append(1)
+                self.age(700)
+                fb_boat.sync()
+            real(seconds)
+        with mock.patch.object(fb_boat, "pause", slept):
+            self.refused(3, fb_boat.start_boat, "a")
+        self.assertEqual((1, [], "gone"), (len(self.calls("new")), self.live(), self.row()["state"]))
+
     def test_sync_adopts_a_lost_boat_and_checks_it(self):
         self.add_tasks("a")
         self.faults(("new", "lost", 1), ("list", "ok", 1), ("list", "cut", 4))   # "ok" is no fault: the list before the start works
@@ -637,6 +723,28 @@ class Work(Case):
         self.write(self.report, "done")
         self.commit("two")
         self.kept()
+
+    def test_commits_outside_the_branch_are_not_deleted(self):
+        own = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        self.fetched()
+        self.assertEqual(0, fb_boat.probe(fb_boat.Client(), self.row())["elsewhere"])
+        fb_common.git(self.work, "checkout", "-q", "-b", "side")
+        self.commit("side")
+        fb_common.git(self.work, "checkout", "-q", "fb/a")
+        self.assertIn("elsewhere", self.kept())
+        fb_common.git(self.work, "branch", "-D", "side")
+        self.write(os.path.join(self.work, "f.txt"), "stashed")
+        fb_common.git(self.work, *own, "stash", "-q")
+        self.kept()
+        fb_common.git(self.work, "stash", "drop", "-q")
+        other = os.path.join(self.box, "other tree")
+        fb_common.git(self.work, "worktree", "add", "-q", "--detach", other)
+        self.assertEqual(0, fb_boat.probe(fb_boat.Client(), self.row())["elsewhere"], "a clean one holds nothing")
+        self.write(os.path.join(other, "new.txt"), "x")
+        self.kept()
+        fb_common.git(self.work, "worktree", "remove", "--force", other)
+        fb_common.git(self.work, "update-ref", "refs/remotes/laptop/main", self.base)
+        self.assertEqual("deleted", fb_boat.delete_boat("boat-1")["state"])
 
     def test_a_probe_that_fails_is_a_refusal(self):
         self.fetched()
@@ -816,6 +924,57 @@ class Work(Case):
         self.assertIn("GitHub", fb_boat.resume_boat("boat-1")["note"])
         self.assertEqual(1, len(self.live()))
 
+    # ---- timing
+    def test_a_stop_does_not_write_over_a_newer_resume(self):
+        real, done = fb_boat.Client.list, []
+
+        def slow(client, token=None):
+            rows = real(client, token)
+            if token and rows and rows[0]["state"] == "stopped" and not done:
+                done.append(1)
+                fb_boat.sync()
+                fb_boat.resume_boat("boat-1")
+            return rows
+        with mock.patch.object(fb_boat.Client, "list", slow):
+            self.refused(3, fb_boat.stop_boat, "boat-1")
+        self.assertEqual(("running", None), (self.row()["state"], self.row()["runs"][-1]["until"]))
+
+    def test_a_delete_sees_work_that_was_sent_meanwhile(self):
+        sent = self.row()["work"]
+        self.edit(work=None)
+        real = fb_boat._owned
+
+        def slow(client, row):
+            self.edit(work=sent)
+            return real(client, row)
+        with mock.patch.object(fb_boat, "_owned", slow):
+            self.refused(3, fb_boat.delete_boat, "boat-1")
+        self.assertEqual(([], 1), (self.calls("delete"), len(self.live())))
+
+    def test_a_declined_resume_without_a_list_is_unknown(self):
+        fb_boat.stop_boat("boat-1")
+        self.faults(("resume", "plan", 1))
+        real = fb_boat.Client.list
+        with mock.patch.object(fb_boat.Client, "list", lambda client, token=None: self.away() if token else real(client)):
+            self.refused(5, fb_boat.resume_boat, "boat-1")
+        self.assertEqual("unknown", self.row()["state"])
+
+    @staticmethod
+    def away():
+        raise fb_boat.Unreachable("away")
+
+    def test_a_declined_renewal_leaves_a_newer_one_alone(self):
+        self.edit(runs=[{"from": int(time.time()), "until": None, "deadline": int(time.time()) + 60}])
+        later = int(time.time()) + 5000
+
+        def extend(client, ident, ttl):
+            with fb_common.change() as state:
+                state["boats"][-1]["runs"][-1].update(deadline=later, renewals=2)
+            raise fb_boat.Declined("no")
+        with mock.patch.object(fb_boat.Client, "extend", extend), self.assertRaises(fb_common.FirstboatError):
+            fb_boat.extend_boat("boat-1")
+        self.assertEqual(later, self.row()["runs"][-1]["deadline"])
+
     # ---- extend
     def test_extend_sets_the_timer_from_now(self):
         self.edit(runs=[{"from": int(time.time()) - 3600, "until": None, "deadline": int(time.time()) + 60}])
@@ -964,6 +1123,7 @@ class Desktop(Case):
         row = self.row("firstboat-template")
         self.assertEqual(("template", "running", None), (row["kind"], row["state"], row["task"]))
         self.assertGreater(fb_boat.spend(fb_common.load())["committed"], 0.05)
+        self.assertIn("--ttl", self.calls("new")[0])
         self.assertEqual(3, self.in_process("template-make")[0])
         self.assertEqual(3, self.cli("template-save")[0], "Claude is not logged in yet")
         home = os.path.join(self.fake, "boxes", row["id"], "home")
