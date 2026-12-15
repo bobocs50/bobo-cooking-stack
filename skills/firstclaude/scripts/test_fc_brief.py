@@ -132,6 +132,15 @@ def main():
         code, data = run("check", "--repo", repo, "--slug", "dates")
         check("check on it: exit 0, nothing missing", code == 0 and data.get("missing") == [], data)
 
+        check("without --expect-minutes: no Expected minutes line", "Expected minutes" not in text and "expect_minutes" not in data, text[:300])
+        code, data = new_ship(repo, "timed", "--expect-minutes", "45")
+        timed = read(brief_file(repo, "timed")) if os.path.isfile(brief_file(repo, "timed")) else ""
+        check("--expect-minutes 45: the header line Expected minutes: 45, above The ask, returned in the JSON, and the brief passes its check",
+              code == 0 and "\nExpected minutes: 45\n" in timed.split("## The ask", 1)[0] and data.get("expect_minutes") == 45 and data.get("check", {}).get("ok") is True, data)
+        for bad in ("0", "-5", "10000"):
+            code, data = new_ship(repo, "timed-bad", "--expect-minutes=" + bad)
+            check("--expect-minutes %s: exit 2, no brief" % bad, code == 2 and not os.path.exists(brief_file(repo, "timed-bad")), data)
+
         # --- new never overwrites
         before = read(brief_file(repo, "dates"))
         code, data = new_ship(repo, "dates")

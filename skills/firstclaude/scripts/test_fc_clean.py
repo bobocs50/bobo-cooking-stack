@@ -226,6 +226,14 @@ def case_never_keep(world):
         world.ports = ports
         set_keep(world.repo, "port 5180", keep)
         stays(world, label, "keep list")
+    world.ports = {}
+    for folder in (world.wt.replace("\\", "/"), world.wt.replace("/", "\\") + "\\" if os.name == "nt" else world.wt + "/"):
+        set_keep(world.repo, folder)
+        stays(world, "a kept folder, written as %s" % ("C:/..." if "/" in folder else "C:\\..."), "keep list")
+    world.add(proc(30, 20, "bash.exe", "bash -c 'cd %s && npx next'" % world.wt, 400))
+    world.add(proc(31, 30, "node.exe", "node node_modules/next/dist/bin/next start", 300))
+    stays(world, "a program started with a relative path in a kept folder", "keep list")
+    world.reset()
     world.ports = {30: {3100}}
     set_keep(world.repo, "port 3100")
     stays(world, "started by a program on the keep list", "keep list")
@@ -279,6 +287,19 @@ def case_never_unassigned(world):
     world.reset()
     world.add(proc(30, 20, "Code.exe", "Code.exe", 0))
     check("a parent younger than its child is a reused pid, not its parent", world.stops() == [31], world.programs())
+
+
+def case_skill_text():
+    print("\n[skill] SKILL.md step 6.10 says what to do when memory is low")
+    with open(os.path.join(os.path.dirname(HERE), "SKILL.md"), encoding="utf-8") as fh:
+        step6 = fh.read().split("## Step 6", 1)[-1].split("## Step 7", 1)[0]
+    rule = step6.split("\n10. ", 1)[-1] if "\n10. " in step6 else ""
+    for label, text in (("on low-memory, list comes first and changes nothing", "fc_clean.py list --repo \"<repo root>\"` first, which changes nothing"),
+                        ("stop ends only what is left over from the crew's own finished tasks", "left over from the crew's own finished tasks"),
+                        ("one line to the user", "tell the user in one line what was stopped"),
+                        ("no other program is ended by hand", "Never end any other program by hand"),
+                        ("the keep row is asked for once and written with fc_config.py", "fc_config.py add keep")):
+        check(label, text in rule, rule[:120])
 
 
 def case_kinds(clean):
@@ -519,6 +540,7 @@ def main():
 
         for case in (case_qualifies, case_sessions, case_tasks, case_never_programs, case_never_keep, case_never_foreign, case_never_unassigned, case_stop_rereads):
             case(World(fc_clean, os.path.join(base, case.__name__)))
+        case_skill_text()
         case_kinds(fc_clean)
         case_worktrees(fc_clean, base)
         if "--no-real" not in sys.argv:

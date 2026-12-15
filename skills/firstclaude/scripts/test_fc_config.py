@@ -52,7 +52,7 @@ def main():
         code, data, out, err = run("list", "--repo", repo)
         print(out)
         check("list: exit 0, every known key with its value or default", code == 0 and err == "" and data["config"]["mode"] == "local-only" and data["config"]["fresh-at"] == "60" and data["config"]["wait-cap"] == "60" and data["config"]["long-running"] == "20" and data["config"]["validate"] == [] and data["config"]["ship-command"] is None, out)
-        check("list names the keys without a row", data.get("unset") == ["launch-mode", "fresh-at", "fresh-hard", "wait-cap", "long-running", "validate", "ship-command"], str(data.get("unset")))
+        check("list names the keys without a row", data.get("unset") == ["launch-mode", "fresh-at", "fresh-hard", "wait-cap", "long-running", "low-memory", "validate", "ship-command", "keep"], str(data.get("unset")))
         check("a table under a later heading is not the Config table", data["config"]["mode"] == "local-only")
         code, _, out, _ = run("get", "base", "--repo", repo)
         check("get base: the bare value, exit 0", code == 0 and out == "main", out)
@@ -77,6 +77,12 @@ def main():
                ("branch-prefix", "fc"), ("branch-prefix", "my prefix/"), ("branch-prefix", "../x/"), ("base", "-main"), ("base", "ma..in"), ("base", "main/"),
                ("ship-command", "python ship.py | tee log"), ("ship-command", "python ship.py && echo done"), ("ship-command", "python 'open"), ("ship-command", ""),
                ("colour", "blue"), ("validate", "python -m pytest"))
+        for value, want in (("6", 0), ("0", 0), ("-1", 2), ("1025", 2), ("4.5", 2)):
+            code, data, out, _ = run("set", "low-memory", value, "--repo", repo)
+            check("set low-memory %s: exit %d" % (value, want), code == want, out)
+        run("unset", "low-memory", "--repo", repo)
+        code, _, out, _ = run("get", "low-memory", "--repo", repo)
+        check("get low-memory without a row: 4", code == 0 and out == "4", out)
         code, data, out, _ = run("set", "long-running", "30", "--repo", repo)
         check("set long-running 30 succeeds", code == 0 and data.get("value") == "30", out)
         code, data, out, err = run("get", "long-running", "--repo", repo)
@@ -93,6 +99,30 @@ def main():
         check("set base release/2.0", code == 0 and "| base | release/2.0 |" in text(), out)
         run("set", "base", "main", "--repo", repo)
         run("set", "branch-prefix", "fc/", "--repo", repo)
+
+        print("-- keep rows: what fc_clean.py never stops")
+        import fc_clean  # type: ignore[import-not-found]
+
+        entries, problem = fc_clean.keep_list(repo)
+        check("no keep row: fc_clean.py says so and has no list", entries is None and "no `keep` row" in str(problem), str(problem))
+        code, data, out, _ = run("add", "keep", "Port  5180", "--repo", repo)
+        code2, data2, out2, _ = run("add", "keep", "C:/work/demo site", "--repo", repo)
+        check("add keep twice: two rows, the port in its one spelling", code == 0 and code2 == 0 and data2["config"]["keep"] == ["port 5180", "C:/work/demo site"], out2)
+        check("fc_clean.py reads them: a port as a number, a folder as text", fc_clean.keep_list(repo) == ([5180, "C:/work/demo site"], None), str(fc_clean.keep_list(repo)))
+        code, data, out, _ = run("add", "keep", "port 5180", "--repo", repo)
+        check("add the same keep row: changed false", code == 0 and data.get("changed") is False, out)
+        before = text()
+        for bad in ("5180", "port", "port 70000", "port 5180, 5181", "ports 5180", "a | b", ""):
+            code, _, out, _ = run("add", "keep", bad, "--repo", repo)
+            check("add keep %r: exit 2, nothing written" % bad, code == 2 and text() == before, out)
+        code, _, out, _ = run("set", "keep", "none", "--repo", repo)
+        check("set keep is refused: use add and remove", code == 2 and text() == before, out)
+        run("remove", "keep", "port 5180", "--repo", repo)
+        code, data, out, _ = run("unset", "keep", "--repo", repo)
+        check("remove one, unset the rest: no keep row", code == 0 and data["config"]["keep"] == [], out)
+        run("add", "keep", "none", "--repo", repo)
+        check("keep none: an empty list, and no problem", fc_clean.keep_list(repo) == ([], None), str(fc_clean.keep_list(repo)))
+        run("unset", "keep", "--repo", repo)
 
         print("-- validate rows and ship-command")
         code, data, out, _ = run("add", "validate", "python -m pytest -q", "--repo", repo)

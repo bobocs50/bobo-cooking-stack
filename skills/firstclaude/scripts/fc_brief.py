@@ -13,7 +13,11 @@ and the briefs cannot drift apart.
                          --done-when <condition> --proof <command>
                          [--worktree <abs path>] [--branch <branch>]
                          [--model <model>] [--report-file <abs path>]
-      writes the brief. A ship needs --worktree; its branch defaults to
+                         [--expect-minutes <n>]
+      writes the brief. --expect-minutes, the time you say at dispatch, becomes the
+      header line "Expected minutes: <n>": fc_task.py add copies it into the
+      History line, and the watcher's stalled, long-running and timeout evidence
+      says when the task is past it (watch.md "A slow task"). A ship needs --worktree; its branch defaults to
       <branch-prefix><slug> from config.md (fc/ without one). A scout's worktree
       defaults to none (read only in the repo), its branch to "-", its report file
       to <repo>/.firstclaude/reports/<slug>.md. From config.md, when it names
@@ -96,7 +100,7 @@ EXIT_NOT_SET_UP = 6
 
 SAFE_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
-CONDITIONS = ("ship", "scout", "ship-command", "no-ship-command", "validate", "model")
+CONDITIONS = ("ship", "scout", "ship-command", "no-ship-command", "validate", "model", "expect")
 AGENTS_LINE = "Read AGENTS.md and CLAUDE.md in "
 REREAD_LINE = "read this brief again from the top"
 DIALOG_LINE = "only the user can answer"
@@ -291,6 +295,9 @@ def new(args):
     done_when = one_line("--done-when", args.done_when)
     proof = proof_value(args.proof)
     model = one_line("--model", args.model) if args.model else None
+    expect = args.expect_minutes
+    if expect is not None and not 1 <= expect <= 9999:
+        raise BriefError(EXIT_BAD_INPUT, "--expect-minutes must be 1 to 9999, got %r" % expect)
     worktree = absolute("--worktree", args.worktree)
     found, config_note = config_values(repo)
     if kind == "ship":
@@ -316,6 +323,8 @@ def new(args):
         conditions.add("validate")
     if model:
         conditions.add("model")
+    if expect:
+        conditions.add("expect")
     numbered = []
     for index, step in enumerate(steps, 1):
         numbered.append("%d. %s" % (index, step))
@@ -338,6 +347,7 @@ def new(args):
         "ship_command": ship_command or "",
         "validate": "; ".join("`%s`" % v for v in validate),
         "model": model or "",
+        "expect_minutes": str(expect or ""),
         "repo": repo,
         "skill": slash(SKILL_DIR),
     }
@@ -351,6 +361,8 @@ def new(args):
               "ship_command": bool(ship_command), "validate": len(validate) if kind == "ship" else 0}
     if config_note:
         record["config_note"] = config_note
+    if expect:
+        record["expect_minutes"] = expect
     record["read_back"] = read_back
     record["read_back_note"] = READ_BACK_NOTE
     record["check"] = check_text(text)
@@ -535,6 +547,7 @@ def main(argv=None):
     part.add_argument("--branch")
     part.add_argument("--model", help="the model the crewmate's agents use")
     part.add_argument("--report-file", help="absolute; a scout's report")
+    part.add_argument("--expect-minutes", type=int, help="the time said at dispatch, in minutes; the watcher says when the task is past it")
 
     part = sub.add_parser("check", help="which required part of a brief is missing")
     part.add_argument("--repo", default=".")

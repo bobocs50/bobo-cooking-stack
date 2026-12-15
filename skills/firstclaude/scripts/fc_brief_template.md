@@ -5,6 +5,7 @@ Report to: {report_to}
 Worktree: {worktree}
 Branch: {branch}
 Brief: {brief}
+?expect Expected minutes: {expect_minutes}
 ?scout Report file: {report_file}
 
 ## The ask

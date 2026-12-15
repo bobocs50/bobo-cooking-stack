@@ -4,8 +4,8 @@
   python fc_config.py list   [--repo <root>]
   python fc_config.py get    <key> [--repo <root>]
   python fc_config.py set    <key> <value> [--repo <root>]
-  python fc_config.py add    validate <command line> [--repo <root>]
-  python fc_config.py remove validate <command line> [--repo <root>]
+  python fc_config.py add    validate|keep <value> [--repo <root>]
+  python fc_config.py remove validate|keep <value> [--repo <root>]
   python fc_config.py unset  <key> [--repo <root>]
 
 --repo defaults to the current folder. The file is the Config table of
@@ -26,16 +26,21 @@ The keys, what a value must be, and the default a missing row stands for:
   long-running   minutes, a whole number 1..1440     20
                  (minutes a working task may run with no commit before the
                  watcher's long-running event)
+  low-memory     GB of free memory, a whole number 0..1024      4
+                 (below it the watcher's low-memory event; 0 = off)
   validate       a command line that runs without a shell (validate.md); one row
                  per command, kept in order: add and remove, never set
   ship-command   a command line that runs without a shell; optional
+  keep           what fc_clean.py never stops: "port <n>", a folder, a text found in
+                 the program's command line, or "none"; one row each: add and
+                 remove, never set. Without a row fc_clean.py stop refuses to run
 
 A command line may hold none of & | < > ^ % ; ` $ anywhere, inside a word or
 inside quotes, since a .bat or .cmd program would hand it to cmd.exe; whitespace
 inside it is kept as written. No value may hold a line break.
 
 set replaces the key's row, or adds it at the end of the table. unset takes the
-row out (every validate row with "unset validate"). An unknown key, a value of
+row out (every row of validate or keep). An unknown key, a value of
 the wrong kind, or a | in a value is refused and nothing is written. Every line
 the command does not change stays byte for byte, line endings included.
 
@@ -74,6 +79,7 @@ EXIT_NO_FILE = 4
 
 PREFIX_RE = re.compile(r"^[A-Za-z0-9._/-]{1,40}$")
 BRANCH_RE = re.compile(r"^(?!-)(?!.*\.\.)(?!.*//)[A-Za-z0-9._/-]{1,200}(?<![./])$")
+KEEP_PORT = re.compile(r"(?i)port\s+([0-9]{1,5})")
 SHELL_MARKS = ("&", "|", "<", ">", "^", "%", ";", "`", "$")
 LINE_BREAKS = ("\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", " ", " ")
 KEYS = {
@@ -87,10 +93,12 @@ KEYS = {
     "fresh-hard": {"kind": "number", "low": 1, "high": 100, "default": "85"},
     "wait-cap": {"kind": "number", "low": 1, "high": 1440, "default": "60"},
     "long-running": {"kind": "number", "low": 1, "high": 1440, "default": "20"},
+    "low-memory": {"kind": "number", "low": 0, "high": 1024, "default": "4"},
     "validate": {"kind": "command", "default": None, "many": True},
     "ship-command": {"kind": "command", "default": None},
+    "keep": {"kind": "keep", "default": None, "many": True},
 }
-ORDER = ("mode", "yolo", "branch-prefix", "base", "merge-method", "launch-mode", "fresh-at", "fresh-hard", "wait-cap", "long-running", "validate", "ship-command")
+ORDER = ("mode", "yolo", "branch-prefix", "base", "merge-method", "launch-mode", "fresh-at", "fresh-hard", "wait-cap", "long-running", "low-memory", "validate", "ship-command", "keep")
 
 
 class ConfigError(Exception):
@@ -129,6 +137,15 @@ def check_value(key, value):
     if kind == "branch":
         if not fc_text.whole(BRANCH_RE, value) or value.endswith(".lock"):
             raise ConfigError(EXIT_BAD_INPUT, "base is a branch name like main: not %r" % value)
+        return value
+    if kind == "keep":
+        if value.lower() == "none":
+            return "none"
+        port = KEEP_PORT.fullmatch(value)
+        if port and 1 <= int(port.group(1)) <= 65535:
+            return "port %d" % int(port.group(1))
+        if re.match(r"(?i)ports?\b", value) or re.fullmatch(r"[\d\s,:]+", value):
+            raise ConfigError(EXIT_BAD_INPUT, "a kept port is one row like: port 5180; not %r" % value)
         return value
     try:
         argv = shlex.split(value, posix=True)
@@ -251,7 +268,7 @@ def cross_check(found, key, value):
 
 def set_key(repo, key, value):
     if KEYS.get(key, {}).get("many"):
-        raise ConfigError(EXIT_BAD_INPUT, "%s holds one row per command: use add and remove" % key)
+        raise ConfigError(EXIT_BAD_INPUT, "%s holds one row per value: use add and remove" % key)
     value = check_value(key, value)
     path = config_path(repo)
     lines, doc, rows, last = load(path)
@@ -283,7 +300,7 @@ def words(command):
 
 def add_command(repo, key, value):
     if not KEYS.get(key, {}).get("many"):
-        raise ConfigError(EXIT_BAD_INPUT, "add is for validate; use set for %s" % key)
+        raise ConfigError(EXIT_BAD_INPUT, "add is for validate and keep; use set for %s" % key)
     value = check_value(key, value)
     path = config_path(repo)
     lines, doc, rows, last = load(path)
@@ -297,7 +314,7 @@ def add_command(repo, key, value):
 
 def remove_command(repo, key, value):
     if not KEYS.get(key, {}).get("many"):
-        raise ConfigError(EXIT_BAD_INPUT, "remove is for validate; use unset for %s" % key)
+        raise ConfigError(EXIT_BAD_INPUT, "remove is for validate and keep; use unset for %s" % key)
     value = str(value).strip()
     path = config_path(repo)
     lines, doc, rows, _ = load(path)
@@ -357,7 +374,7 @@ def main(argv=None):
     part.add_argument("key")
     part.add_argument("value")
     for name in ("add", "remove"):
-        part = sub.add_parser(name, help="a validate row")
+        part = sub.add_parser(name, help="a validate or keep row")
         part.add_argument("key")
         part.add_argument("value")
     part = sub.add_parser("unset")

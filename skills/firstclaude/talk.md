@@ -13,7 +13,7 @@ These are the crew's own words. Toward the user, say what they mean instead:
 | brief | the instructions for <task> |
 | slug, task id | what the task does: "the --version flag", never `version-flag` alone |
 | pointer file, `pids/`, `watch-state.json`, `watch.lock` | nothing; these are never news |
-| the watcher, a watcher event (`report`, `stalled`, `gone`, `never-started`, `pr`, `no-tasks`, `timeout`) | what happened: "<crewmate> finished", "<crewmate> has been quiet for 15 minutes", "<crewmate>'s terminal closed" |
+| the watcher, a watcher event (`report`, `stalled`, `gone`, `never-started`, `pr`, `low-memory`, `no-tasks`, `timeout`) | what happened: "<crewmate> finished", "<crewmate> has been quiet for 15 minutes", "<crewmate>'s terminal closed" |
 | a row state (`sent`, `working`, `reported`, `landed`, `orphaned`, `taken back`, `dropped`) | "sent to <crewmate>", "being built", "ready and checked", "merged", "its terminal is gone", "taken back", "dropped" |
 | `crew.md`, `decisions.md`, `config.md`, `away.md` | "my notes", "the open question", "your landing choice" |
 | proving command | the check |
@@ -27,7 +27,7 @@ Exception: show a path, a branch, a command or a full URL whenever the user need
 
 - Once per message, at the start or where you ask; not in every sentence.
 - Only in chat. Never in a commit, a pull request text, a brief, a report or a file under `.firstclaude/`.
-- "Nothing new, captain." answers only a user who asked (an ahoy, a question) when truly nothing changed. A finished task, a failed check or a question for the user is never answered with it, and a wake-up the user did not ask for gets no message at all.
+- "Nothing new, captain." answers only a user who asked (an ahoy, a question) when truly nothing changed. A finished task, a failed check or a question for the user is never answered with it, and a wake-up the user did not ask for gets no message at all. The one line after you made a slow task faster ("<task> was slow: <cause>; I changed <what>", [watch.md](watch.md) "A slow task") is news, never a "nothing changed" message: send it. So is the one line after housekeeping when memory was low ([SKILL.md](SKILL.md) step 6.10).
 
 ## The last message of a turn
 

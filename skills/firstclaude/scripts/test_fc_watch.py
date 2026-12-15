@@ -95,7 +95,8 @@ def commit_in(repo, slug, text):
 
 
 def start(repo, *extra, env=None):
-    cmd = [sys.executable, WATCH, "--repo", repo, "--interval", "0.2"] + list(extra)
+    # --low-memory 0: the machine's own memory must not wake a test; case_low_memory sets both.
+    cmd = [sys.executable, WATCH, "--repo", repo, "--interval", "0.2", "--low-memory", "0"] + list(extra)
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
 
 
@@ -308,7 +309,7 @@ def case_long_running():
 
     repo = make_repo([("quiet", "ship", "working", True)])
     t0 = time.time()
-    code, data, _ = run(repo, "--interval", "60", "--max-minutes", "40", clock=t0)
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "40", clock=t0)
     check("a task that changes nothing is stalled (11), never long-running", code == 11, (code, data))
 
     repo = make_repo([("short", "ship", "working", True)])
@@ -326,6 +327,135 @@ def case_long_running():
     touch_in(repo, "held")
     code, data, _ = run(repo, "--interval", "60", "--max-minutes", "10", "--long-running", "5", clock=t0 + 3 * 60)
     check("a declared wait holds long-running off (timeout)", code == 15, (code, data))
+
+
+def case_slow_task():
+    print("\n[slow task] stalled, long-running and timeout say what a slow task is judged by, and the skill says what to do (2026-12-15)")
+    here = os.path.dirname(HERE)
+    skill, watch, talk = (open(os.path.join(here, name), encoding="utf-8").read() for name in ("SKILL.md", "watch.md", "talk.md"))
+    step6 = skill.split("## Step 6", 1)[-1].split("## Step 7", 1)[0]
+    rule = watch.split("## A slow task", 1)[-1].split("\n## ", 1)[0] if "## A slow task" in watch else ""
+    check("SKILL.md step 6: a slow task is the first mate's to make faster, unasked, and a restart is not an answer",
+          "is yours to make faster, unasked; restarting the watcher is not an answer" in step6, step6[:200])
+    check("SKILL.md step 6: the History line and the one line to the user",
+          "`slow: <cause>; changed: <what>`" in step6 and "tell the user in one line what was slow and what changed" in step6)
+    check("SKILL.md step 6 and watch.md: never a dropped check or limit for speed",
+          "Never drop a check, or a limit the user or the machine sets, to gain speed." in step6
+          and "Never drop a check, or a limit the user or the machine sets, to gain speed." in rule)
+    for cause in ("a queue for one browser or server", "a limit you set that no longer holds: measure it", "a rebuild per look",
+                  "a loop on one detail", "more rounds than the ask needs", "a wait on you or the user"):
+        check("watch.md A slow task names the bottleneck: %s" % cause, cause in rule, rule[:200])
+    check("watch.md A slow task: what the first mate removes itself",
+          "lift the limit after measuring, settle the detail, ask for an interim result, hand an independent piece to an idle crewmate" in rule)
+    check("watch.md: the stalled, long-running and timeout rows all point to A slow task",
+          all('"A slow task" below' in row for row in watch.splitlines() if row.startswith(("| `stalled`", "| `long-running`", "| `timeout`")))
+          and len([row for row in watch.splitlines() if row.startswith(("| `stalled`", "| `long-running`", "| `timeout`"))]) == 3)
+    check("talk.md: the line about a slow task made faster is news, not a nothing-changed message",
+          'is news, never a "nothing changed" message' in talk and "A slow task" in talk)
+    sys.path.insert(0, HERE)
+    import fc_watch  # type: ignore[import-not-found]
+
+    check("the watcher's check hint names the section, and the section exists", 'watch.md "A slow task"' in fc_watch.SLOW_CHECK and bool(rule))
+
+    def dispatched(repo, slug, when, expected=None):
+        with open(fc(repo, "crew.md"), "a", encoding="utf-8") as fh:
+            fh.write("\n# History\n\n## other\n- 2020-01-01 10:00 sent to one\n\n## %s\n- %s sent to one%s\n- %s sent -> working\n"
+                     % (slug, time.strftime("%Y-%m-%d %H:%M", time.localtime(when)), "; expected %d min" % expected if expected else "",
+                        time.strftime("%Y-%m-%d %H:%M", time.localtime(when + 60))))
+        if expected:
+            os.makedirs(fc(repo, "briefs"), exist_ok=True)
+            with open(fc(repo, "briefs", slug + ".md"), "w", encoding="utf-8") as fh:
+                fh.write("# %s\n\nKind: ship\nBrief: x\nExpected minutes: %d\n\n## The ask\nExpected minutes: 999\n" % (slug, expected))
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    cfg, env = life_env("slow")
+    put_session(cfg, "one", "sid-2", [{"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "text", "text": "Waiting for the one browser slot; two agents are ahead of me."}]}}])
+    t0 = time.time()
+    dispatched(repo, "alpha", t0 - 50 * 60, expected=30)
+    code, data, _ = run_env(repo, env, t0, "--max-minutes", "2", "--interval", "60", "--long-running", "5")
+    ev = data.get("evidence", {})
+    check("timeout: names the task past the time said at dispatch, with the check hint",
+          code == 15 and ev.get("past_expected") == ["alpha"] and ev.get("check") == fc_watch.SLOW_CHECK, (code, data))
+    touch_in(repo, "alpha")
+    code, data, _ = run_env(repo, env, t0 + 3 * 60, "--max-minutes", "5", "--interval", "60", "--long-running", "5")
+    ev = data.get("evidence", {}).get("alpha", {})
+    check("long-running: carries the check hint", code == 18 and ev.get("check") == fc_watch.SLOW_CHECK, (code, data))
+    check("long-running: minutes since the dispatch, from the task's first History line", 50 <= ev.get("minutes_since_dispatch", 0) <= 62, ev)
+    check("long-running: the time said at dispatch, from the brief's header only, and past it",
+          ev.get("expected_minutes") == 30 and ev.get("past_expected") is True, ev)
+
+    repo = make_repo([("beta", "ship", "working", True)])
+    t0 = time.time()
+    dispatched(repo, "beta", t0 - 10 * 60)
+    # The clock starts 20 minutes on: every sign of life is older than the stall limit, so the first sample fires.
+    code, data, _ = run_env(repo, env, t0 + 20 * 60, "--interval", "300", "--long-running", "0")
+    ev = data.get("evidence", {}).get("beta", {})
+    check("stalled: carries the check hint and the crewmate's newest log lines",
+          code == 11 and ev.get("check") == fc_watch.SLOW_CHECK and any("one browser slot" in line for line in ev.get("log", [])), (code, data))
+    check("stalled: minutes since the dispatch; no expected time said, so none claimed",
+          25 <= ev.get("minutes_since_dispatch", 0) <= 40 and "expected_minutes" not in ev and "past_expected" not in ev, ev)
+
+    repo = make_repo([("gamma", "ship", "working", True)])
+    t0 = time.time()
+    dispatched(repo, "gamma", t0 - 10 * 60, expected=240)
+    code, data, _ = run_env(repo, env, t0, "--max-minutes", "2", "--interval", "60", "--long-running", "0")
+    check("timeout: a task inside its expected time is not named", code == 15 and "past_expected" not in data.get("evidence", {}) and "check" not in data.get("evidence", {}), (code, data))
+
+
+def case_low_memory():
+    print("\n[low-memory] one wake-up per drop of the free memory, with a threshold from config.md (made-up memory)")
+    sys.path.insert(0, HERE)
+    import fc_watch  # type: ignore[import-not-found]
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    t0 = time.time()
+    step = [0]
+
+    def at(free, *extra):
+        """The next minute of the clock with this much memory free, by the threshold of config.md or its default."""
+        step[0] += 1
+        cmd = [sys.executable, WATCH, "--repo", repo, "--interval", "60", "--max-minutes", "1", "--test-clock", repr(t0 + step[0] * 60), "--test-free-gb", str(free)]
+        return finish(subprocess.Popen(cmd + list(extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+
+    code, data, _ = at(4.0)
+    check("4.0 GB free, default threshold 4: timeout (15)", code == 15, (code, data))
+    code, data, _ = at(3.9)
+    check("3.9 GB free: exit 19, event low-memory, no slugs, free and threshold in the evidence",
+          code == 19 and data.get("event") == "low-memory" and data.get("slugs") == [] and data["evidence"].get("free_gb") == 3.9 and data["evidence"].get("threshold_gb") == 4.0, (code, data))
+    check("its check hint names the command and the step", "fc_clean.py list" in data.get("evidence", {}).get("check", "") and "SKILL.md step 6.10" in data["evidence"]["check"], data)
+    check("events.log has the line", [e["event"] for e in log_events(repo)].count("low-memory") == 1, log_events(repo))
+    code, data, _ = at(2.0)
+    check("still low after a restart, even lower: not again (15)", code == 15, (code, data))
+    at(4.5)
+    code, data, _ = at(3.9)
+    check("up to 4.5 and down again: the same drop, not again (15)", code == 15, (code, data))
+    at(5.0)
+    code, data, _ = at(3.9)
+    check("recovered to 5.0, then low: a new drop fires (19)", code == 19, (code, data))
+    write_config(repo, ("low-memory", "8"))
+    at(9.0)
+    code, data, _ = at(7.5)
+    check("config.md low-memory 8: 7.5 GB fires", code == 19 and data["evidence"].get("threshold_gb") == 8.0, (code, data))
+    write_config(repo, ("low-memory", "0"))
+    at(9.0)
+    code, data, _ = at(0.5)
+    check("config.md low-memory 0: switched off (15)", code == 15, (code, data))
+    write_config(repo, ("low-memory", "lots"))
+    check("a value that is no number: the default 4", fc_watch.low_memory_gb(fc(repo)) == 4.0)
+    commit_in(repo, "alpha", "work")
+    at(9.0)
+    commit_in(repo, "alpha", "more")
+    code, data, _ = at(1.0)
+    check("a report in the same sample comes first, low-memory under other",
+          code == 10 and [(o["event"], o["slugs"]) for o in data.get("other", [])] == [("low-memory", [])], (code, data))
+    check("memory that cannot be read never fires", fc_watch.low_memory({}, None, 4.0) is None)
+    check("a damaged memory entry counts as not low", fc_watch.low_memory({"_memory": "x"}, 1.0, 4.0) is not None)
+    free, total = fc_watch.free_memory_gb()
+    check("the real reading: free is more than 0 and less than the total (Windows and Linux)", sys.platform == "darwin" or 0 < (free or 0) < (total or 0), (free, total))
+    with open(os.path.join(os.path.dirname(HERE), "watch.md"), encoding="utf-8") as fh:
+        rows = [line for line in fh.read().splitlines() if line.startswith("| `low-memory` |")]
+    check("watch.md's event table has the row, pointing to SKILL.md step 6.10", len(rows) == 1 and "step 6.10" in rows[0] and "Once per drop" in rows[0], rows)
 
 
 def case_report_file():
@@ -1570,6 +1700,8 @@ def main():
         case_report_before_first_watch()
         case_late_task_base()
         case_long_running()
+        case_slow_task()
+        case_low_memory()
         case_report_file()
         case_sheet()
         case_sheet_quoted()

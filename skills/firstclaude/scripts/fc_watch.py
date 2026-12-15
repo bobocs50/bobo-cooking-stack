@@ -19,6 +19,11 @@ Exit codes:
   10  report         a report file appeared or a new commit is on the task branch
   11  stalled        a working task changed nothing for --stall minutes, outside a
                      wait it declared in .firstclaude/waits/<slug>.json
+                     (stalled and long-running carry what a slow task is judged by:
+                     minutes_since_dispatch from the task's first History line,
+                     expected_minutes and past_expected from the brief's "Expected
+                     minutes:" line, the crewmate's log lines and a fixed `check`
+                     hint; a timeout names the tasks past their time under past_expected)
   12  gone           the recorded pid is dead and there is no report file
   13  never-started  a sent task changed nothing for --start-grace minutes
   14  no-tasks       no task is in state sent or working
@@ -29,6 +34,10 @@ Exit codes:
                      run by Claude Code's Notification hook, wrote .firstclaude/dialogs/<slug>.json
   18  long-running   a working task changes files but made no commit or report for
                      --long-running minutes (default 20); evidence: changed files, session lines
+  19  low-memory     the machine has less free memory than the `low-memory` row of config.md
+                     (GB, default 4; 0 = off); once per drop: again only after it was
+                     LOW_MEMORY_REARM_GB above the threshold; no slugs; evidence: free_gb,
+                     threshold_gb and a fixed `check` hint. The watcher stops nothing itself
 
 The `pr` check runs `gh pr view <url> --json
 state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision` at most once every
@@ -93,11 +102,12 @@ EXIT = {
     "pr": 16,
     "dialog": 17,
     "long-running": 18,
+    "low-memory": 19,
 }
 EXIT_LOCKED = 3
 EXIT_ERROR = 4
 EXIT_SUPERSEDED = 5
-PRIORITY = ["dialog", "report", "gone", "pr", "never-started", "stalled", "long-running"]
+PRIORITY = ["dialog", "report", "gone", "pr", "never-started", "stalled", "long-running", "low-memory"]
 WATCHED_STATES = ("sent", "working")
 PR_STATE = "reported"
 PR_DONE = ("MERGED", "CLOSED")
@@ -134,6 +144,11 @@ WAIT_FUTURE_S = 300.0
 # The longest a declared wait holds off `stalled`, in minutes, unless config.md has
 # a `wait-cap` row. A longer wait is cut to it.
 WAIT_CAP_MIN = 60.0
+# GB of free memory below which low-memory fires (--low-memory, config.md), and how far
+# above it the memory must recover before the next drop counts as a new one.
+LOW_MEMORY_GB = 4.0
+LOW_MEMORY_REARM_GB = 1.0
+LOW_MEMORY_CHECK = "run fc_clean.py list, then stop what it names as left over from the crew's finished tasks (SKILL.md step 6.10)"
 # Minutes a busy working task may go without a commit or report (--long-running, config.md).
 LONG_RUNNING_MIN = 20.0
 
@@ -359,6 +374,49 @@ def config_minutes(fc_dir, key, default):
         return default
     value = float(cell)
     return value if math.isfinite(value) and value > 0 else default
+
+
+def low_memory_gb(fc_dir):
+    """The `low-memory` row of .firstclaude/config.md in GB, 0 for off, or the default."""
+    value = fc_text.number(config_cell(fc_dir, "low-memory") or "")
+    return float(value) if value is not None and value >= 0 else LOW_MEMORY_GB
+
+
+def free_memory_gb():
+    """(free, total) memory of the machine in GB, or (None, None) when it cannot be read (macOS)."""
+    if os.name == "nt":
+        import ctypes
+
+        class Status(ctypes.Structure):
+            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
+                (name, ctypes.c_ulonglong) for name in ("total", "free", "a", "b", "c", "d", "e")]
+
+        status = Status()
+        status.length = ctypes.sizeof(Status)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            return None, None
+        return round(status.free / 2.0**30, 1), round(status.total / 2.0**30, 1)
+    try:
+        with open("/proc/meminfo") as fh:
+            kb = {line.split(":")[0]: int(line.split()[1]) for line in fh}
+        return round(kb["MemAvailable"] / 2.0**20, 1), round(kb["MemTotal"] / 2.0**20, 1)
+    except (OSError, KeyError, ValueError):
+        return None, None
+
+
+def low_memory(state, free, threshold):
+    """The low-memory evidence on the first sample of a drop, else None. The drop is remembered
+    in watch-state.json under `_memory`, so a restarted watcher does not fire it again."""
+    book = state.get("_memory")
+    low = isinstance(book, dict) and book.get("low") is True
+    if threshold <= 0 or free is None:
+        return None
+    if free < threshold:
+        state["_memory"] = {"low": True}
+        return None if low else {"free_gb": free, "threshold_gb": threshold, "check": LOW_MEMORY_CHECK}
+    if free >= threshold + LOW_MEMORY_REARM_GB:
+        state["_memory"] = {"low": False}
+    return None
 
 
 def wait_cap_minutes(fc_dir):
@@ -905,7 +963,78 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S, 
     quiet_events = quiet_checks(sample, st, now, stall_s, grace_s, quiet, wait)
     if not quiet_events and long_s:
         quiet_events = long_running(sample, st, now, stall_s, long_s, wait)
+    for name, ev in quiet_events:
+        if name in SLOW_EVENTS:
+            ev.setdefault("log", crewmate_log(sample.get("crewmate", "")))
+            ev.update(slow_facts(fc_dir, sample["slug"], now))
     return events + quiet_events
+
+
+# What a slow task's wake-up tells the first mate to do (watch.md "A slow task").
+SLOW_EVENTS = ("stalled", "long-running")
+SLOW_CHECK = (
+    "slow task: read the worktree and the log, name the bottleneck and remove it if it is yours, "
+    'then restart the watcher (watch.md "A slow task")'
+)
+EXPECTED_RE = re.compile(r"Expected minutes: ([0-9]{1,4})(?![0-9])")
+HISTORY_TIME = re.compile(r"- ([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2})(?![0-9])")
+
+
+def read_lines(path):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return []
+
+
+def dispatched_at(fc_dir, slug):
+    """The time of the task's first History line in crew.md (its dispatch), or None."""
+    section = None
+    for line in read_lines(os.path.join(fc_dir, "crew.md")):
+        text = line.strip()
+        if text.startswith("# "):
+            section = "history" if text[2:].strip().lower() == "history" else None
+        elif section and text.startswith("## "):
+            section = "task" if text[3:].strip() == slug else "history"
+        elif section == "task":
+            found = HISTORY_TIME.match(text)
+            if found:
+                try:
+                    return time.mktime(time.strptime(found.group(1), "%Y-%m-%d %H:%M"))
+                except (ValueError, OverflowError):
+                    return None
+    return None
+
+
+def expected_minutes(fc_dir, slug):
+    """The brief's header line `Expected minutes: <n>` (fc_brief.py new --expect-minutes), or None."""
+    if not SAFE_SLUG.fullmatch(slug or ""):
+        return None
+    for line in read_lines(os.path.join(fc_dir, "briefs", slug + ".md")):
+        if line.startswith("## "):
+            break
+        found = EXPECTED_RE.match(line)
+        if found and int(found.group(1)) > 0:
+            return int(found.group(1))
+    return None
+
+
+def slow_facts(fc_dir, slug, now):
+    """What the first mate needs to judge slowness without another call: the fixed
+    check hint, the minutes since the dispatch, and the time said at dispatch."""
+    facts = {"check": SLOW_CHECK}
+    if not fc_dir:
+        return facts
+    sent = dispatched_at(fc_dir, slug)
+    if sent is not None and sent <= now:
+        facts["minutes_since_dispatch"] = minutes(now - sent)
+    expected = expected_minutes(fc_dir, slug)
+    if expected is not None:
+        facts["expected_minutes"] = expected
+        if "minutes_since_dispatch" in facts:
+            facts["past_expected"] = facts["minutes_since_dispatch"] > expected
+    return facts
 
 
 def quiet_checks(sample, st, now, stall_s, grace_s, quiet, wait):
@@ -1557,6 +1686,10 @@ def run_watch(args, repo, fc_dir, lock_path):
     settle_s = max(REPORT_SETTLE_S, args.interval)
     long_min = args.long_running if args.long_running is not None else config_minutes(fc_dir, "long-running", LONG_RUNNING_MIN)
     long_s = long_min * 60.0
+    low_gb = args.low_memory if args.low_memory is not None else low_memory_gb(fc_dir)
+
+    def slugs_of(name, found):
+        return [] if name == "low-memory" else sorted(found)
 
     def touch_lock():
         try:
@@ -1660,6 +1793,9 @@ def run_watch(args, repo, fc_dir, lock_path):
                             "watcher_pid": os.getpid(),
                         },
                     )
+                memory = low_memory(state, free_memory_gb()[0] if args.test_free_gb is None else args.test_free_gb, low_gb)
+                if memory:
+                    fired["low-memory"] = memory
                 if fired and not lock_is_mine(lock_path):
                     emit({"event": "superseded", "time": stamp(time.time())})
                     return EXIT_SUPERSEDED
@@ -1670,7 +1806,7 @@ def run_watch(args, repo, fc_dir, lock_path):
                             {
                                 "event": name,
                                 "time": stamp(now),
-                                "slugs": sorted(fired[name]),
+                                "slugs": slugs_of(name, fired[name]),
                                 "evidence": fired[name],
                                 "watcher_pid": os.getpid(),
                             },
@@ -1679,12 +1815,16 @@ def run_watch(args, repo, fc_dir, lock_path):
 
             if fired:
                 order = [n for n in PRIORITY if n in fired]
-                other = [{"event": n, "slugs": sorted(fired[n]), "evidence": fired[n]} for n in order[1:]]
-                return finish(now, order[0], sorted(fired[order[0]]), fired[order[0]], other)
+                other = [{"event": n, "slugs": slugs_of(n, fired[n]), "evidence": fired[n]} for n in order[1:]]
+                return finish(now, order[0], slugs_of(order[0], fired[order[0]]), fired[order[0]], other)
 
             if now - started >= max_s:
                 slugs = sorted(r["task"] for r in (watched or []) + open_prs)
                 evidence = {"minutes_watched": minutes(now - started)}
+                late = sorted(r["task"] for r in watched or [] if slow_facts(fc_dir, r["task"], now).get("past_expected"))
+                if late:
+                    evidence["past_expected"] = late
+                    evidence["check"] = SLOW_CHECK
                 rec = {"event": "timeout", "time": stamp(now), "slugs": slugs, "evidence": evidence}
                 rec["watcher_pid"] = os.getpid()
                 append_event(fc_dir, rec)
@@ -1704,7 +1844,7 @@ def main(argv=None):
         "line and a distinct exit code when a task needs the first mate.",
         epilog="Exit codes: 0 once, 3 locked, 4 no crew.md, 5 superseded, 10 report, "
         "11 stalled, 12 gone, 13 never-started, 14 no-tasks, 15 timeout, 16 pr (merged, closed, or open and red/conflict/changes-requested), "
-        "17 dialog, 18 long-running.",
+        "17 dialog, 18 long-running, 19 low-memory.",
     )
     parser.add_argument("--repo", default=os.getcwd(), help="repo that holds .firstclaude/ (default: cwd)")
     parser.add_argument("--interval", type=float, default=30.0, help="seconds between samples (default 30)")
@@ -1715,6 +1855,9 @@ def main(argv=None):
         default=None,
         help="minutes a busy working task may go without a commit or report (default: config.md long-running, else 20; 0 = off)",
     )
+    parser.add_argument("--low-memory", type=float, default=None,
+                        help="GB of free memory below which low-memory fires (default: config.md low-memory, else 4; 0 = off)")
+    parser.add_argument("--test-free-gb", type=float, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--start-grace", type=float, default=5.0, help="minutes without change on a sent task (default 5)")
     parser.add_argument("--max-minutes", type=float, default=120.0, help="exit with timeout after this long (default 120)")
     parser.add_argument(
