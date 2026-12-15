@@ -289,6 +289,19 @@ def case_never_unassigned(world):
     check("a parent younger than its child is a reused pid, not its parent", world.stops() == [31], world.programs())
 
 
+def case_skill_text():
+    print("\n[skill] SKILL.md step 6.10 says what to do when memory is low")
+    with open(os.path.join(os.path.dirname(HERE), "SKILL.md"), encoding="utf-8") as fh:
+        step6 = fh.read().split("## Step 6", 1)[-1].split("## Step 7", 1)[0]
+    rule = step6.split("\n10. ", 1)[-1] if "\n10. " in step6 else ""
+    for label, text in (("on low-memory, list comes first and changes nothing", "fc_clean.py list --repo \"<repo root>\"` first, which changes nothing"),
+                        ("stop ends only what is left over from the crew's own finished tasks", "left over from the crew's own finished tasks"),
+                        ("one line to the user", "tell the user in one line what was stopped"),
+                        ("no other program is ended by hand", "Never end any other program by hand"),
+                        ("the keep row is asked for once and written with fc_config.py", "fc_config.py add keep")):
+        check(label, text in rule, rule[:120])
+
+
 def case_kinds(clean):
     print("\n[kinds] the short allow list")
     for name, cmd, kind in (
@@ -527,6 +540,7 @@ def main():
 
         for case in (case_qualifies, case_sessions, case_tasks, case_never_programs, case_never_keep, case_never_foreign, case_never_unassigned, case_stop_rereads):
             case(World(fc_clean, os.path.join(base, case.__name__)))
+        case_skill_text()
         case_kinds(fc_clean)
         case_worktrees(fc_clean, base)
         if "--no-real" not in sys.argv:
