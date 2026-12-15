@@ -23,10 +23,10 @@
 ## Money
 
 - A `large` boat costs $0.072 an hour. The limit (default $5 in any 24 hours) counts the worst case: what was spent, plus every running boat up to its automatic stop. A start, a resume or a renewal that could pass the limit is refused.
-- `fb_boat.py spend` shows it. `fb_boat.py set limit <dollars>` changes it, only on the user's word.
+- `fb_boat.py spend` shows it. `fb_boat.py set limit <dollars>` changes it for this order, only on the user's word.
 - It is the skill's own sum from list prices. It does not know other boats of the user, saved snapshots, or Claude's own usage. The bill is in `boat billing status`.
 - The automatic stop is the guard if the laptop disappears: one hour after the start. While a boat works and the laptop is awake, the watcher moves it to one hour from now again. An idle boat, one that asked and one that is done are not renewed.
-- Another time for one order: `fb_boat.py order --max <N> --hours <n>` (0.25 to 24), for example 10 for a night with the laptop closed. The next order without `--hours` is back at 1. The limit counts all these hours before a start, so a long night needs room: 3 boats for 10 hours are $2.16. Given while boats run, it reaches a boat at its next renewal, so leave the laptop awake until `fb_boat.py list` shows the new time.
+- Another time for one order: `fb_boat.py order --max <N> --hours <n>` (0.25 to 24), for example 10 for a night with the laptop closed. The next order without `--hours` is back at 1, and one without `--limit` back at $5. The limit counts all these hours before a start, so a long night needs room: 3 boats for 10 hours are $2.16. Given while boats run, it reaches a boat at its next renewal, so leave the laptop awake until `fb_boat.py list` shows the new time.
 - The limit wins over the hours: a start or a renewal that does not fit is refused.
 
 ## The template
@@ -49,7 +49,10 @@ Why no copy is started with `--no-env`: Boat's docs say that flag removes Claude
 - `fb_boat.py resume --boat boat-2`, then `fb_crew.py restart --boat boat-2`: Claude goes on with its last conversation.
 - `fb_boat.py delete --boat boat-2` works only when the boat's work was fetched and nothing changed there since. Refused: fetch first. A boat that stopped by itself has to be resumed before it can be checked.
 - Work nobody wants: `--discard "<the user's words>"`, only after the user said so for this boat. It cannot be undone.
-- `fb_boat.py sync` compares the list with what Boat says. A boat that is gone is named there, with the task that lost its work.
+- "Changes that were not fetched" with everything committed: the crewmate left commits on another branch, in a stash or in another worktree (`elsewhere` in `fb_crew.py look`). Tell the crewmate to merge or remove them and to write a new report, then fetch again.
+- `fb_boat.py sync` compares the list with what Boat says. A boat that is gone is named there, with the task that lost its work. One that comes back into the list is taken up again.
+- `not_in_the_ledger` in its output: boats with this skill's label that this laptop does not know, for example after `state.json.bak` was copied back. They cost money and are not counted. Tell the user; they stop or delete them themselves (`boat list`).
+- A stopped boat is resumed only through the skill. If the user resumed one by hand, run `fb_boat.py sync` while it runs, so that its new work counts.
 - Never change the Boat account or organization (`boat org switch`) while boats are out: the list then shows other boats, and these look gone while they still cost money.
 
 ## Claude's permission mode on a boat

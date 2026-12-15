@@ -28,7 +28,7 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
 
 ## Step 1: Start
 
-1. `/firstboat max 5: <order>` means at most 5 boats at once. No number means 3. `fb_boat.py order --max <N>` with `--limit <dollars>` when the user names one ($5 in any 24 hours otherwise) and `--hours <n>` when they name a time ("for the night, 10 hours"). The hours are how long a boat runs on without the laptop: 1 unless named, for this order only.
+1. `/firstboat max 5: <order>` means at most 5 boats at once. No number means 3. `fb_boat.py order --max <N>` with `--limit <dollars>` when the user names one (otherwise $5 in any 24 hours) and `--hours <n>` when they name a time ("for the night, 10 hours"). The hours are how long a boat runs on without the laptop: 1 unless named. Limit and hours count for this order only; the next `order` starts from $5 and 1 hour.
 2. `fb_task.py board`. If earlier work is there, do Step 6 first.
 3. First use on this laptop: there must be a template ([boats.md](boats.md) "The template").
 4. The project: `fb_boat.py projects`. Not in it: ask, as above. Nothing is sent before the yes.
@@ -44,12 +44,14 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
      --step "<concrete, with paths>" ... --out-of-scope "<what not to touch>" ... --done-when "<condition>" --proof "<command>" [--waits-on <name> ...]
    ```
 
+   In Git Bash a text that starts with `/` is changed into a path on the way: put `MSYS_NO_PATHCONV=1` in front of the command and write every path as `C:/...`. The scripts refuse a text that was changed like this.
+
    The crewmate knows the brief and the project, nothing else. Put your own context into the steps, and name the pieces it can build in parallel. Two tasks that touch the same file: say so in both briefs; the one that lands second merges the first.
-4. The proof has to run on the laptop too ([landing.md](landing.md)): one plain command, no `&&`.
+4. The proof has to run on the laptop too ([landing.md](landing.md)): one plain command, no `&&`. For a scout it is a sentence that says how the report shows it is complete; nothing runs it.
 
 ## Step 3: Send
 
-1. `fb_task.py next` names the tasks that can go now; it never names more than there are free places. Those under `continue` have a boat already and were not finished starting: dispatch them too. For each: `fb_crew.py dispatch --task <name>`. It starts the boat, sends the project and the brief, and starts Claude. You may run several at once.
+1. `fb_task.py next` names the tasks that can go now; it never names more than there are free places. Those under `wake` come first: they were begun and their boat is stopped. A `question` gets its `fb_crew.py answer` (again, if the answer was refused for want of a place); any other `fb_boat.py resume`, then `fb_crew.py restart`. Those under `blocked` waited on a task that was dropped: ask the user, then drop them or add them under a new name. Those under `continue` have a boat already and were not finished starting: dispatch them too. For each: `fb_crew.py dispatch --task <name>`. It starts the boat, sends the project and the brief, and starts Claude. You may run several at once.
 2. `"ok": true` is the only proof of a start. After any failure, run the same `dispatch` again: it goes on where it stopped and never starts a second boat for the task. Exit 5 means an answer was lost: `fb_boat.py sync` first.
 3. Start the watcher in the background, once for all boats (Bash with `run_in_background: true`): `fb_watch.py`. While a boat works, it moves the automatic stop to one hour from now (or the hours of the order). Without it, every boat stops by itself one hour after its start.
 4. Tell the user in one message what is running on which boat, and end the turn.
@@ -57,7 +59,7 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
 ## Step 4: Supervise
 
 1. Do not poll. The watcher's exit wakes you; do what [watch.md](watch.md) says, then start it again while a task is open.
-2. **A question**: read it with `fb_crew.py question --task <name>`. Answer it yourself if the order or the project answers it: `fb_crew.py answer --task <name> --text "<answer>"`. Otherwise it is the user's: `fb_task.py ask ...`, stop the boat with `fb_boat.py stop --boat <boat>` (it costs nothing while it waits and keeps its files), and ask. On the answer: `fb_task.py answer --id D<n> --text "<their words>"`, then `fb_crew.py answer ...`, which wakes the boat and carries on the same conversation.
+2. **A question**: read it with `fb_crew.py question --task <name>`. Answer it yourself if the order or the project answers it: `fb_crew.py answer --task <name> --text "<answer>"`. Otherwise it is the user's: `fb_task.py ask ...`, stop the boat with `fb_boat.py stop --boat <boat>` (it costs nothing while it waits and keeps its files), and ask. On the answer: `fb_task.py answer --id D<n> --text "<their words>"`, then `fb_crew.py answer ...`, which wakes the boat and carries on the same conversation. Exit 8: no place is free, the answer was not sent; the task stands under `wake` in `fb_task.py next`, and the same call goes first when a place is free.
 3. **The user wants to look**: `fb_boat.py view --boat <boat>` opens the boat's desktop in their browser. To look yourself: `fb_crew.py read --boat <boat>`.
 4. **A word to a crewmate**: `fb_crew.py tell --boat <boat> --text "<text>"`. It clears what stands in the input line, types, and looks on the screen that the message arrived. Only `"told": true` means it did. After an error, `read` first, then tell again.
 5. **A free place is never left empty** while `fb_task.py next` names a task: send it without asking. New work that shows up becomes a task first.
@@ -68,7 +70,7 @@ Follow [landing.md](landing.md): `fb_crew.py fetch`, read the report and the dif
 
 ## Step 6: After a restart, a compaction or "ahoy"
 
-Everything is on disk. `fb_boat.py sync`, `fb_task.py board`, then go on with each task where it is: `reported` or `checked` at Step 5, a stopped boat with an open task at [watch.md](watch.md) "stopped". Start the watcher with `--takeover`. For "ahoy", show the board in plain words, then the open decisions one at a time, the one that blocks most first.
+Everything is on disk. `fb_boat.py sync`, `fb_task.py board`, then go on with each task where it is: `reported` or `checked` at Step 5, a stopped boat with an open task at [watch.md](watch.md) "stopped". Start the watcher with `--takeover`: it tells again every report that was not fetched and every open question. For "ahoy", show the board in plain words, then the open decisions one at a time, the one that blocks most first.
 
 ## What reaches the user
 

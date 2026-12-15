@@ -1,6 +1,6 @@
 # Watch
 
-`fb_watch.py` looks at every running boat twice a minute without a model call, moves the automatic stop of boats that work to one hour from now ([boats.md](boats.md) "Money"), and exits when you are needed. One watcher for all boats, in the background; a second one is refused (exit 3). Start it after each dispatch and after each wake-up while a task is open. After a restart of your own session: `--takeover`.
+`fb_watch.py` looks at every running boat twice a minute without a model call, moves the automatic stop of boats that work to one hour from now ([boats.md](boats.md) "Money"), and exits when you are needed. One watcher for all boats, in the background; a second one is refused (exit 3). Start it after each dispatch and after each wake-up while a task is open. After a restart of your own session: `--takeover`, which also tells again what was not handled.
 
 It prints one JSON line: `event`, `boats`, `evidence`, and under `other` what else holds at the same moment. Handle all of them. What it says happened may have changed since: look (`fb_crew.py look --boat <boat>`) before you act.
 
@@ -15,7 +15,9 @@ It prints one JSON line: `event`, `boats`, `evidence`, and under `other` what el
 | 16 | `limit`: a renewal was refused for money | Tell the user which boats stop and when, and ask for a new limit. Their files stay |
 | 17 | `timeout` | Start it again. No message |
 | 18 | `nothing` to watch | Go on with landing, or report |
-| 3, 4, 5 | another watcher runs; the state file cannot be read; another one took over | Nothing; [boats.md](boats.md) exit 4; nothing |
+| 3 | another watcher runs | Nothing if you know it runs. If you stopped it or lost it: `--takeover` |
+| 4 | the state file cannot be read | [boats.md](boats.md) exit 4 |
+| 5 | another watcher took over | Nothing |
 
 - Only a boat where Claude is seen at work is renewed: a running turn, or helpers in the background that still change something. One that is idle, asked or is done stops by itself within the hour and keeps its files. That is meant.
 - Waiting is silent: a timeout or a restart of the watcher is no message to the user.
