@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+"""fb_fake_boat.py - a stand-in for the `boat` program, for the tests. It starts nothing real and costs nothing.
+
+Usage: the setting "boat" (or BOAT_BIN) names this file; FAKE_BOAT_DIR names its folder:
+
+  boats.json     every fake boat: id, name, state, labels, size, from, deadline
+  calls.jsonl    one line per call: the argv, in order
+  faults.json    a list of faults, used up in order: {"on": "<command>", "kind": "<kind>", "times": 1}
+  clock          seconds added to the real clock (for the automatic stop)
+  snapshots.json saved names -> the folder copied into a new boat
+  boxes/<id>/    the boat's disk: /home/user on the boat is boxes/<id>/home
+
+Faults: 429 (rate_limited, nothing created), limit (429 limit_reached), lost (the command is done, its answer
+is lost: a connection error), cut (a connection error, nothing done), garbage (done, unreadable output),
+hang (done, then sleeps 60 s), plan (403), error (500, nothing done).
+
+`exec` runs the command with bash here, with HOME and /home/user pointing into the box, TMUX_TMPDIR inside it,
+and ~/bin (a fake `claude` can sit there) first on PATH. `stop` kills the box's tmux server, as a real stop does.
+Shapes follow docs.boat.dev and what was measured on 2026-12-15: JSON Lines for `new`, a last line with
+stdout/stderr/exitCode for `exec`, {"event":"error",...} and exit 1 for a failure.
+"""
+
+import contextlib
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = os.environ.get("FAKE_BOAT_DIR", "")
+
+
+def path(*parts):
+    return os.path.join(ROOT, *parts)
+
+
+def read(name, default):
+    try:
+        with open(path(name), encoding="utf-8") as handle:
+            return json.load(handle)
+    except FileNotFoundError:
+        return default
+
+
+def write(name, value):
+    tmp = path("%s.%d" % (name, os.getpid()))
+    with open(tmp, "w", encoding="utf-8") as handle:
+        json.dump(value, handle, indent=1)
+    os.replace(tmp, path(name))
+
+
+@contextlib.contextmanager
+def lock():
+    name = path("lock")
+    while True:
+        try:
+            os.close(os.open(name, os.O_CREAT | os.O_EXCL))
+            break
+        except (FileExistsError, PermissionError):
+            time.sleep(0.01)
+    try:
+        yield
+    finally:
+        os.remove(name)
+
+
+def now():
+    try:
+        with open(path("clock"), encoding="utf-8") as handle:
+            return time.time() + float(handle.read().strip() or 0)
+    except FileNotFoundError:
+        return time.time()
+
+
+def say(record):
+    print(json.dumps(record), flush=True)
+
+
+def fail(status, code, message, **extra):
+    say(dict({"event": "error", "error": message, "code": code, "status": status}, **extra))
+    sys.exit(1)
+
+
+def lost():
+    say({"event": "error", "error": "error sending request: connection reset by peer"})
+    sys.exit(1)
+
+
+def take_fault(command):
+    with lock():
+        faults = read("faults.json", [])
+        for fault in faults:
+            if fault["on"] == command and fault.get("times", 1) > 0:
+                fault["times"] = fault.get("times", 1) - 1
+                write("faults.json", faults)
+                return fault
+    return {}
+
+
+def kill_programs(box):
+    if shutil.which("tmux"):
+        subprocess.run(["tmux", "kill-server"], env=box_env(box), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def settle(boats):
+    """The automatic stop: a boat past its deadline is stopped."""
+    for box in boats.values():
+        if box["state"] == "ready" and box["deadline"] <= now():
+            kill_programs(box)
+            box["state"] = "stopped"
+
+
+def get_box(boats, ident):
+    if ident not in boats:
+        fail(404, "sandbox_not_found", "no such sandbox")
+    return boats[ident]
+
+
+def box_home(box):
+    return path("boxes", box["id"], "home")
+
+
+def socket_dir(box):
+    return os.path.join(tempfile.gettempdir(), "fb-%s-%s" % (hashlib.sha1(ROOT.encode("utf-8")).hexdigest()[:8], box["id"]))
+
+
+def box_env(box):
+    home = box_home(box)
+    env = {key: value for key, value in os.environ.items()
+           if key not in ("TMUX", "TMUX_PANE", "GH_TOKEN", "GITHUB_TOKEN", "CLAUDE_CONFIG_DIR", "ANTHROPIC_API_KEY",
+                          "CLAUDE_CODE_OAUTH_TOKEN", "FIRSTBOAT_HOME") and not key.startswith("GIT_")}
+    # a unix socket path may hold about 100 characters, so tmux's folder sits in the short system temp folder
+    sockets = socket_dir(box)
+    os.makedirs(sockets, mode=0o700, exist_ok=True)
+    env.update(HOME=home, TMUX_TMPDIR=sockets, PATH=os.path.join(home, "bin") + os.pathsep + env.get("PATH", ""))
+    return env
+
+
+def remote(box, name):
+    if not name.startswith("/home/user/"):
+        fail(400, "bad_path", "not an absolute path under /home/user: %s" % name)
+    return os.path.join(box_home(box), *name[len("/home/user/"):].split("/"))
+
+
+def options(argv, with_value):
+    """(positional, {flag: value or True or list}) of argv; everything after -- is positional."""
+    rest, found, index = [], {}, 0
+    while index < len(argv):
+        word = argv[index]
+        if word == "--":
+            rest += argv[index + 1:]
+            break
+        if word in with_value:
+            found.setdefault(word, []).append(argv[index + 1])
+            index += 1
+        elif word.startswith("--"):
+            found[word] = True
+        else:
+            rest.append(word)
+        index += 1
+    return rest, found
+
+
+def shown(box):
+    return {"id": box["id"], "name": box["name"], "state": box["state"], "labels": box["labels"], "type": box["size"],
+            "archiveAfter": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(box["deadline"]))}
+
+
+def create(opts):
+    with lock():
+        boats = read("boats.json", {})
+        ident = "bx_%08d" % (len(boats) + 1)
+        source = opts.get("--from", [None])[0]
+        snapshots = read("snapshots.json", {})
+        if source is not None and source not in snapshots:
+            fail(404, "snapshot_not_found", "no saved snapshot named %s" % source)
+        box = {"id": ident, "name": opts.get("--name", ["Box"])[0], "state": "ready", "size": opts.get("--type", ["default"])[0],
+               "from": source, "no_env": "--no-env" in opts, "labels": dict(item.split("=", 1) for item in opts.get("--label", [])),
+               "deadline": now() + int(opts.get("--ttl", ["3600"])[0])}
+        if source is not None and snapshots[source]:
+            shutil.copytree(snapshots[source], box_home(box), symlinks=True)
+        else:
+            os.makedirs(os.path.join(box_home(box), "bin"), exist_ok=True)
+        boats[ident] = box
+        write("boats.json", boats)
+    return box
+
+
+def main(argv):
+    value_flags = ("--type", "--ttl", "--name", "--from", "--label", "--timeout", "--filter", "--hours", "--cwd", "--org", "-e", "--env")
+    with lock():
+        with open(path("calls.jsonl"), "a", encoding="utf-8") as handle:
+            handle.write(json.dumps(argv) + "\n")
+    command = next((word for word in argv if not word.startswith("-")), "")
+    rest, opts = options(argv, value_flags)
+    rest = rest[1:]
+    if command == "files":
+        command, rest = "files " + rest[0], rest[1:]
+    fault = take_fault(command).get("kind")
+    if fault == "429":
+        fail(429, "rate_limited", "start limit is full", window="minute", retryAfterSeconds=1)
+    if fault == "limit":
+        fail(429, "limit_reached", "the plan's limit of sandboxes at once is full")
+    if fault == "plan":
+        fail(403, "machine_class_plan_required", "needs a bigger plan", requiredPlanDollars=100)
+    if fault == "error":
+        fail(500, "internal", "server error")
+    if fault == "cut":
+        lost()
+
+    with lock():
+        boats = read("boats.json", {})
+        settle(boats)
+        write("boats.json", boats)
+
+    def done(record, code=0):
+        if fault == "lost":
+            lost()
+        if fault == "hang":
+            time.sleep(60)
+        if fault == "garbage":
+            print("<html>502 Bad Gateway</html>")
+            sys.exit(1)
+        if record is not None:
+            say(record)
+        sys.exit(code)
+
+    if command == "new":
+        box = create(opts)
+        if not fault:
+            say({"event": "created", "id": box["id"], "state": "provisioning"})
+        done({"event": "ready", "id": box["id"], "name": box["name"], "state": "ready", "ip": "203.0.113.7"})
+    if command == "list":
+        want = dict(item.split("=", 1) for item in opts.get("--label", []))
+        rows = [shown(box) for box in boats.values()
+                if box["state"] != "deleted" and all(box["labels"].get(key) == value for key, value in want.items())
+                and (want or "--all" in opts or box["state"] == "ready")]
+        done({"sandboxes": rows})
+    if command in ("limits", "billing"):
+        done({"plan": {"dollars": 100}, "wallet": {"balanceDollars": 0}})
+
+    box = get_box(boats, rest[0] if rest else "")
+
+    def update(**changes):
+        with lock():
+            fresh = read("boats.json", {})
+            fresh[box["id"]].update(changes)
+            write("boats.json", fresh)
+
+    if command in ("exec", "files put", "files get", "desktop", "extend", "snapshot") and box["state"] != "ready":
+        fail(409, "sandbox_not_ready", "the sandbox is %s" % box["state"])
+    if command == "info":
+        done({"sandbox": shown(box)})
+    if command == "exec":
+        text = rest[1] if len(rest) == 2 else " ".join(rest[1:])
+        limit = int(opts.get("--timeout", ["30"])[0])
+        try:
+            ran = subprocess.run(["bash", "-c", text.replace("/home/user", box_home(box))], cwd=box_home(box), env=box_env(box),
+                                 stdin=subprocess.DEVNULL, capture_output=True, timeout=limit)
+            out, err, code = ran.stdout, ran.stderr, ran.returncode
+        except subprocess.TimeoutExpired as late:
+            out, err, code = late.stdout or b"", late.stderr or b"", 124
+        done({"stdout": out.decode("utf-8", "replace"), "stderr": err.decode("utf-8", "replace"), "exitCode": code}, code)
+    if command == "files put":
+        target = remote(box, rest[2])
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        shutil.copyfile(rest[1], target)
+        done({"ok": True, "path": rest[2]})
+    if command == "files get":
+        source = remote(box, rest[1])
+        if not os.path.isfile(source):
+            fail(404, "file_not_found", "no such file")
+        shutil.copyfile(source, rest[2])
+        done({"ok": True, "path": rest[2]})
+    if command == "desktop":
+        done({"viewerUrl": "https://desktop.example.invalid/view#token=FAKE-DESKTOP-SECRET-123456"})
+    if command == "extend":
+        update(deadline=now() + int(opts["--ttl"][0]))
+        done({"ok": True})
+    if command == "stop":
+        if box["state"] == "ready":
+            kill_programs(box)
+            update(state="stopped")
+        done({"id": box["id"], "state": "stopping", "operation": {"id": "stop_1"}})
+    if command == "resume":
+        if box["state"] == "ready":
+            fail(409, "sandbox_running", "the sandbox runs already")
+        update(state="ready", deadline=now() + int(opts.get("--ttl", ["3600"])[0]))
+        done({"event": "ready", "id": box["id"], "state": "ready"})
+    if command == "delete":
+        if "--yes" not in opts:
+            fail(400, "confirmation_required", "--yes is necessary")
+        kill_programs(box)
+        with lock():
+            fresh = read("boats.json", {})
+            fresh.pop(box["id"], None)
+            # the id stays used, so that a later boat never gets the same one
+            fresh["deleted-" + box["id"]] = dict(box, state="deleted", labels={}, name="(deleted)")
+            write("boats.json", fresh)
+        shutil.rmtree(path("boxes", box["id"]), ignore_errors=True)
+        shutil.rmtree(socket_dir(box), ignore_errors=True)
+        done({"operation": {"id": "bdop_1"}, "status": "completed"})
+    if command == "snapshot":
+        target = path("snapshots", rest[1])
+        shutil.rmtree(target, ignore_errors=True)
+        shutil.copytree(box_home(box), target, symlinks=True)
+        with lock():
+            saved = read("snapshots.json", {})
+            saved[rest[1]] = target
+            write("snapshots.json", saved)
+        done({"name": rest[1], "status": "ready"})
+    fail(400, "unknown_command", "the fake boat does not know: %s" % command)
+
+
+if __name__ == "__main__":
+    main(sys.argv[1:])
