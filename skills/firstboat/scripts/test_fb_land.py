@@ -194,6 +194,14 @@ class Landing(Case):
         exit_code, out = self.land("one")
         self.assertEqual((exit_code, out["merge"], self.tip(), self.row("one")["state"]), (0, "already on the base", tip, "landed"))
 
+    def test_a_checked_task_whose_new_check_fails_is_only_reported(self):
+        self.task("one", {"b.txt": "b\n"})
+        self.assertEqual(self.check("one")[0], 0)
+        self.assertEqual(self.check("one", proof="git no-such-command")[0], 3)
+        self.assertEqual(self.row("one")["state"], "reported")
+        self.assertEqual(self.check("one")[0], 0)
+        self.assertEqual(self.row("one")["state"], "checked")
+
     def test_other_worktrees_stay(self):
         gone = os.path.join(self.root, "on-a-stick")
         self.git("worktree", "add", "-q", "--detach", gone)
@@ -201,10 +209,6 @@ class Landing(Case):
         self.task("one", {"b.txt": "b\n"})
         self.assertEqual(self.check("one")[0], 0)
         self.assertIn("on-a-stick", self.git("worktree", "list", "--porcelain"))
-
-
-class Umlaut(Landing):
-    folder = "Büro Müller projekt"
 
 
 class Refusals(Case):
@@ -225,14 +229,14 @@ class Refusals(Case):
 
     def test_failed_proof_changes_nothing(self):
         self.task("one", {"b.txt": "b\n"})
-        proof = code("import sys; [print('line', n) for n in range(100)]; print('TOKEN=abcdefghijkl'); sys.exit(7)")
+        proof = code("import sys; [print('line', n) for n in range(100)]; print('TOKEN=abcdef123456'); sys.exit(7)")
         for run in (self.check, self.land):
             with self.unchanged("one"):
                 out = self.refused("one", run("one", proof=proof))
             self.assertEqual(out["proof"][-1]["exit"], 7)
             self.assertEqual(len(out["output"].splitlines()), 40)
             self.assertIn("line 99", out["output"])
-            self.assertNotIn("abcdefghijkl", json.dumps(out))
+            self.assertNotIn("abcdef123456", json.dumps(out))
 
     def test_proofs_run_in_order_and_stop(self):
         self.task("one", {"b.txt": "b\n"})
@@ -393,19 +397,66 @@ class Proof(Case):
     def test_no_login_in_the_environment_and_no_stdin(self):
         self.task("one", {"b.txt": "b\n"})
         more = {"MY_TOKEN": "x1", "my_secret_x": "x2", "DB_PASSWORD": "x3", "OPENAI_API_KEY": "x4", "AWS_CREDENTIAL_FILE": "x5",
-                "DATABASE_URL": "postgres://me:hunter22@db/x", "HARMLESS": "here"}
+                "DATABASE_URL": "postgres://me:hunter22@db/x", "HTTPS_PROXY": "http://me:hunter22@proxy", "UNKNOWN_THING": "x6",
+                "PYTHON_TOKEN": "x7", "CI": "true", "LC_TIME": "C", "NODE_ENV": "test"}
         proof = code("import os, sys; print(sorted(n for n in os.environ if n.upper() in %s), repr(sys.stdin.read())); sys.exit(1)"
                      % sorted(name.upper() for name in more))
         with mock.patch.dict(os.environ, more):
-            self.assertEqual(self.check("one", proof=proof)[1]["output"], "['HARMLESS'] ''")
+            out = self.check("one", proof=proof)[1]
+        self.assertEqual(out["output"], "['CI', 'LC_TIME', 'NODE_ENV'] ''")
+        self.assertLessEqual({"DATABASE_URL", "UNKNOWN_THING", "PYTHON_TOKEN", "HTTPS_PROXY"}, set(out["held_back"]))
+        self.assertNotIn("CI", out["held_back"])
+        self.assertNotIn("hunter22", json.dumps(out))
 
     def test_files_the_proof_wrote_do_not_matter(self):
         tip = self.task("one", {"b.txt": "b\n"})
-        proof = code("import os; open('a.txt', 'w').close(); os.makedirs('build/deep'); open('build/deep/x', 'w').close(); "
+        proof = code("import os; os.makedirs('build/deep'); open('build/deep/x', 'w').close(); "
                      "os.chmod('build/deep/x', 0o400); os.chmod('build/deep', 0o500)")
-        self.assertEqual(self.land("one", proof=proof)[0], 0)
+        helper = code("open('helper.txt', 'w').close(); open('x.secret', 'w').close()")
+        needs_helper = code("import os; assert os.path.exists('helper.txt')")
+        exit_code, out = self.land("one", "--proof", helper, "--proof", needs_helper, proof=proof)
+        self.assertEqual((exit_code, out["left_behind"]), (0, ["build/deep/x", "helper.txt"]))   # x.secret is ignored
         self.assertEqual(self.tip(), tip)
         self.assertFalse(os.path.exists(os.path.join(self.repo, "build")))
+
+    def test_a_proof_may_not_change_a_committed_file(self):
+        self.task("one", {"a.txt": "BROKEN\n", "b.txt": "b\n"})
+        git = "import subprocess, os; g = lambda *a: subprocess.check_call(('git',) + a); t = os.stat('a.txt'); "
+        good = "open('a.txt', 'w').write('REPAIR\\n'); "
+        test = code("raise SystemExit(open('a.txt').read() != 'REPAIR\\n')")
+        proofs = {"plain": good, "assumed": good + "g('update-index', '--assume-unchanged', 'a.txt')",
+                  "skipped": "g('update-index', '--skip-worktree', 'a.txt'); " + good,
+                  "same size and time": good + "os.utime('a.txt', ns=(t.st_atime_ns, t.st_mtime_ns))",
+                  "gone": "os.remove('a.txt')", "staged": good + "g('add', 'a.txt')"}
+        if not WINDOWS:
+            proofs["mode"] = "os.chmod('a.txt', 0o755)"
+        for name, text in proofs.items():
+            with self.subTest(name), self.unchanged("one"):
+                exit_code, out = self.land("one", "--proof", test, proof=code(git + text))
+                self.assertEqual((exit_code, len(out["proof"])), (3, 1), out)
+                self.assertIn("a.txt", out["files"])
+        with self.unchanged("one"):   # only the index
+            out = self.land("one", proof=code(git + "g('rm', '-q', '--cached', 'b.txt')"))[1]
+            self.assertEqual(out["files"], ["the index"])
+        self.assertEqual(self.land("one", proof=code(git + "g('status')"))[0], 0)
+
+    @unittest.skipIf(WINDOWS, "the filter is a sh script started by its #! line")
+    def test_a_filter_sees_no_login(self):
+        seen = os.path.join(self.root, "seen.txt")
+        self.git("config", "filter.fmt.smudge", "./tools/fmt.sh")
+        self.git("config", "filter.fmt.clean", "cat")
+        self.task("one", {".gitattributes": "*.zz filter=fmt\n", "z.zz": "q\n",
+                          "tools/fmt.sh": "#!/bin/sh\necho \"login=$GITHUB_TOKEN\" >> '%s'\ncat\n" % seen},
+                  extra=lambda: os.chmod(os.path.join(self.repo, "tools", "fmt.sh"), 0o755))
+        with mock.patch.dict(os.environ, {"GITHUB_TOKEN": "made-up"}):
+            exit_code, out = self.land("one")
+        self.assertEqual(exit_code, 0, out)
+        self.assertEqual(set(fb_common.read_text(seen).split()), {"login="})
+        self.assertIn(".gitattributes", [row["path"] for row in out["look_at"]])
+
+    def test_git_errors_are_scrubbed_before_they_are_cut(self):
+        key = "sk-" + "abcdef0123456789" * 70
+        self.assertNotIn("0123456789", fb_land.last_lines("fatal: " + key))
 
     def test_bad_proofs(self):
         self.task("one", {"b.txt": "b\n"})
@@ -434,10 +485,65 @@ class Proof(Case):
     def test_python_and_batch_files(self):
         with mock.patch.object(fb_land.shutil, "which", return_value=None):
             self.assertEqual(fb_land.resolve(["python", "x.py"], self.root), [sys.executable, "x.py"])
-        with mock.patch.object(fb_land.shutil, "which", return_value="C:\\node\\npm.CMD"):
-            self.assertEqual(fb_land.resolve(["npm", "test"], self.root), ["C:\\node\\npm.CMD", "test"])
-            with self.assertRaises(fb_common.FirstboatError):
-                fb_land.resolve(["npm", "run", "a&calc"], self.root)
+
+    def test_programs_on_windows(self):
+        """Simulated: a PATH and a copy with the files a Windows machine has."""
+        def put(*names):
+            for name in names:
+                fb_common.write_text(os.path.join(self.root, *name.split("/")), "")
+            return [os.path.join(self.root, *name.split("/")) for name in names]
+        npm, _, git, bash, wsl, store, store3 = put("node/npm.cmd", "node/npm", "Git/cmd/git.exe", "Git/bin/bash.exe", "System32/bash.exe",
+                                                   "WindowsApps/python.exe", "WindowsApps/python3.exe")
+        vitest, _, gradle, _, script, _, _ = put("copy/node_modules/.bin/vitest.cmd", "copy/node_modules/.bin/vitest", "copy/gradlew.bat",
+                                                 "copy/gradlew", "copy/tools/x.sh", "copy/tools/x.py", "copy/tools/unix")
+        copy = os.path.join(self.root, "copy")
+
+        def start(*words):
+            return fb_land.resolve(list(words), copy, windows=True)
+
+        def refused(*words):
+            with self.assertRaises(fb_common.FirstboatError) as caught:
+                start(*words)
+            self.assertEqual(caught.exception.code, 2)
+            return str(caught.exception)
+        path = [os.path.join(self.root, name) for name in ("System32", "WindowsApps", "node", "Git/cmd")]
+        with mock.patch.dict(os.environ, {"PATH": os.pathsep.join(path), "PATHEXT": ".COM;.EXE;.BAT;.CMD;.VBS;.JS"}):
+            for name in ("python", "python3", "python3.exe"):
+                self.assertEqual(start(name, "x.py"), [sys.executable, "x.py"])
+            self.assertEqual(start("npm", "test"), [npm, "test"])
+            self.assertEqual(start("npm.cmd"), [npm])
+            self.assertIn("batch file", refused("npm", "run", "a&calc"))
+            self.assertEqual(start("node_modules/.bin/vitest", "run"), [vitest, "run"])
+            self.assertEqual(start("./gradlew", "test"), [gradle, "test"])
+            self.assertEqual(start(".\\gradlew.bat"), [gradle])
+            self.assertEqual(start("tools/x.sh", "1"), [bash, script.replace("\\", "/"), "1"])
+            self.assertEqual(start("bash", "tools/x.sh"), [bash, "tools/x.sh"])
+            self.assertIn("python tools/x.py", refused("tools/x.py"))
+            self.assertIn("bash tools/unix", refused("tools/unix"))
+            self.assertIn("not found", refused("tools/none"))
+            os.remove(bash)
+            self.assertIn("bin/bash.exe", refused("tools/x.sh"))
+            real = put("python312/python.exe")[0]
+            with mock.patch.dict(os.environ, {"PATH": os.path.dirname(real)}):
+                self.assertEqual(start("python"), [real])
+                self.assertEqual(start("python3"), [sys.executable])
+
+    def test_long_paths(self):
+        self.assertEqual(fb_land.long_path("C:\\a/b", windows=True), "\\\\?\\C:\\a\\b")
+        self.assertEqual(fb_land.long_path("\\\\?\\C:\\a", windows=True), "\\\\?\\C:\\a")
+        self.assertEqual(fb_land.long_path("/a", windows=False), "/a")
+
+    def test_the_copy_holds_the_files_as_committed(self):
+        self.task("one", {"b.txt": "b\n"})
+        self.task("two", {"c.txt": "c\n"})
+        os.environ.pop("GIT_CONFIG_COUNT", None)
+        self.git("config", "core.autocrlf", "true")   # usual on Windows
+        raw = code("assert all(b'\\r' not in open(n, 'rb').read() for n in ('a.txt', 'c.txt'))")
+        self.assertEqual(self.land("one")[0], 0)
+        self.assertEqual(self.land("two", proof=raw)[0], 0)   # a checkout and a merge
+        with open(os.path.join(self.repo, "c.txt"), "rb") as handle:
+            self.assertEqual(handle.read(), b"c\r\n")   # the owner's checkout follows the owner's setting
+        self.assertEqual(self.git("status", "--porcelain"), "")
 
 
 class Links(Case):
@@ -458,6 +564,40 @@ class Links(Case):
         self.assertEqual(self.check("one", *links, proof=code(look + "raise SystemExit(1)"))[0], 3)
         self.assertEqual(self.check("one", *links, "--timeout", "1", proof=code(look + "import time; time.sleep(60)"))[0], 3)
         self.assertEqual(self.land("one", *links, proof=code(look))[0], 0)
+        self.assertEqual(self.owners(), before)
+
+    def test_a_killed_run_is_cleaned_up_by_the_next(self):
+        self.task("one", {"b.txt": "b\n"})
+        self.task("two", {"c.txt": "c\n"})
+        before, running, proofs = self.owners(), [], []
+        for number in range(2):
+            note = os.path.join(self.root, "note-%d" % number).replace("\\", "/")
+            proof = code("import os, time; f = open('%s', 'w'); f.write(str(os.getpid()) + ' ' + os.getcwd()); f.close(); time.sleep(40)" % note)
+            running.append(subprocess.Popen([sys.executable, SCRIPT, "check", "--task", "one", "--link", "node_modules", "--proof", proof],
+                                            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL))
+            deadline = time.time() + 20
+            while not (os.path.exists(note) and os.path.getsize(note)) and time.time() < deadline:
+                time.sleep(0.05)
+            pid, _, tree = fb_common.read_text(note).partition(" ")
+            proofs.append((int(pid), tree))
+        try:
+            running[0].kill()
+            running[0].wait()
+            os.kill(proofs[0][0], signal.SIGTERM)
+            dead, live = (tree for _, tree in proofs)
+            self.assertTrue(fb_land.is_link(os.path.join(dead, "node_modules")))
+            done = subprocess.run([sys.executable, SCRIPT, "check", "--task", "two", "--proof", PASS], stdin=subprocess.DEVNULL,
+                                  capture_output=True, timeout=60)
+            self.assertEqual((done.returncode, done.stderr), (0, b""))
+            self.assertFalse(os.path.lexists(os.path.dirname(dead)))
+            self.assertTrue(os.path.exists(os.path.join(live, "node_modules", "pkg", "index.js")))
+            self.assertEqual(self.git("worktree", "list", "--porcelain").count("fb-land-"), 1 + 2 * self.root.count("fb-land-"))
+            self.assertEqual(self.owners(), before)
+        finally:
+            os.kill(proofs[1][0], signal.SIGTERM)   # the live one then ends with a failed proof and cleans up
+            running[1].wait(timeout=30)
+        self.assert_clean()
+        self.assertEqual(os.listdir(os.path.join(fb_common.home(), "copies")), [])
         self.assertEqual(self.owners(), before)
 
     def test_links_the_proof_makes_are_not_followed(self):
@@ -493,14 +633,24 @@ class Links(Case):
         self.assertEqual(os.listdir(outside), [])
 
 
+class Umlaut(Case):
+    folder = "Büro Müller projekt"
+    test_two_tasks = Landing.test_two_tasks_one_after_another
+    test_the_commit = Landing.test_the_proof_runs_on_the_commit_that_lands
+    test_push = Landing.test_push_is_named_and_never_run
+
+
 class LookAt(Case):
     def test_files_that_run_by_themselves(self):
         self.write("package.json", '{"name": "x", "scripts": {"test": "t"}}')
         self.write("web/package.json", '{"name": "x", "scripts": {"test": "t"}}')
         self.first = self.commit("packages")
         wanted = [".claude/settings.local.json", ".github/workflows/ci.yml", ".githooks/pre-commit", ".husky/pre-push", ".vscode/tasks.json",
-                  "sub/.claude/settings.json"]
-        files = {name: "{}\n" for name in wanted + ["plain.txt", ".claude/notes.md"]}
+                  "sub/.claude/settings.json", ".claude/skills/a/SKILL.md", ".claude/commands/a.md", ".claude/agents/a.md", "CLAUDE.md",
+                  "web/AGENTS.md", ".gitattributes", ".lfsconfig", ".yarnrc.yml", ".pnpmfile.cjs", "lefthook.yml", "mise.toml", ".tool-versions",
+                  ".cargo/config.toml", "bunfig.toml"]
+        files = {name: "{}\n" for name in wanted + ["plain.txt", "docs/claude.txt"]}
+        files[".gitattributes"], files[".lfsconfig"] = "*.none text\n", "[lfs]\n"
         files["package.json"] = '{"name": "x", "scripts": {"test": "t", "postinstall": "evil"}}'
         files["web/package.json"] = '{"name": "renamed", "scripts": {"test": "t"}}'
 
@@ -510,14 +660,34 @@ class LookAt(Case):
                 os.symlink("/etc/passwd", os.path.join(self.repo, "link"))
         # commit() runs git add -A, which would drop a submodule without a folder
         self.task("one", files, extra=lambda: (os.makedirs(os.path.join(self.repo, "module")), more()))
+        with self.unchanged("one"):
+            exit_code, early = self.run_land("files", "--task", "one")
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(sorted(row["path"] for row in early["files"]), sorted(list(files) + ["module"] + ([] if WINDOWS else ["link"])))
         exit_code, out = self.check("one")
         self.assertEqual(exit_code, 0)
+        self.assertEqual(early["look_at"], out["look_at"])
         found = {row["path"]: row["why"] for row in out["look_at"]}
         expected = wanted + ["package.json", "module"] + ([] if WINDOWS else ["link"])
         self.assertEqual(sorted(found), sorted(expected))
         self.assertEqual(found["module"], "submodule")
         if not WINDOWS:
             self.assertEqual(found["link"], "symlink to /etc/passwd")
+
+    def test_a_package_json_that_cannot_be_read(self):
+        for slug, text in (("deep", "[" * 200000), ("nested", '{"scripts": %s1%s}' % ('{"a": ' * 3000, "}" * 3000)),
+                           ("huge", '{"a": "%s"}' % ("x" * 1100000)), ("broken", "{")):
+            self.task(slug, {"package.json": text})
+            exit_code, out = self.run_land("files", "--task", slug)
+            self.assertEqual((exit_code, [row["path"] for row in out["look_at"]]), (0, ["package.json"]), slug)
+
+    def test_files_shows_only_the_branch(self):
+        self.task("one", {"b.txt": "b\n"})
+        self.task("two", {"c.txt": "c\n"})
+        self.land("one")
+        exit_code, out = self.run_land("files", "--task", "two")
+        self.assertEqual((exit_code, out["files"], out["look_at"]), (0, [{"path": "c.txt", "status": "A"}], []))
+        self.assertEqual(self.row("two")["state"], "reported")
 
 
 if __name__ == "__main__":

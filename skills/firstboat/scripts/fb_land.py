@@ -3,7 +3,9 @@
 
   python fb_land.py check --task S --proof "<command>" [--proof ..] [--link <folder> ..] [--timeout <seconds>]
   python fb_land.py land  --task S --proof "<command>" --words "<the owner's yes>" [the same options]
+  python fb_land.py files --task S
 
+files lists what the branch changed and "look_at"; it runs and merges nothing. Read it before check.
 check merges fb/<slug> into the present base in a temporary worktree outside the project and runs the proof
 there. Passed: exit 0, the task is checked. A conflict or a failed proof: exit 3, the base stays as it is.
 land does the same again from the base as it is now, then fast-forwards the base in the main checkout to the
@@ -11,8 +13,13 @@ very commit the proof ran on. It never pushes: "push" in its output is the comma
 
 The proof is a program with arguments, run without a shell: no pipe, &&, ;, redirect, variable or wildcard.
 Give --proof several times instead; they run in order. --timeout (default 900) counts for each of them.
-A program with a slash in its name (tools/check.sh) is the file in the merged copy. The code comes from a
-boat, so variables that look like a login are taken out of its environment. It still runs as the owner.
+A program with a slash in its name (tools/check.sh) is the file in the merged copy. On Windows the .exe, .bat or
+.cmd of that name is taken (./gradlew is gradlew.bat), a .sh file and `bash` run in Git's bash, and any other
+file needs its program in front: "python tools/check.py". The code comes from a
+boat, so git and the proof see only the environment variables in KEEP; a failed proof names the others in
+"held_back". It is no sandbox: the proof still runs as the owner.
+A proof that changes a committed file is refused, because the changed file would not be what lands. New files
+may stay; "left_behind" names those git does not ignore, since a later proof may have passed only through them.
 
 --link node_modules: the temporary worktree has only committed files. This links an ignored folder of the main
 checkout into it. Only the link is removed afterwards. What the proof writes there, it writes in the owner's folder.
@@ -47,11 +54,24 @@ LOCK_STALE = 330.0   # longer than the 300 s one git call may take
 # the owner's git settings must not change what a merge here means, ask for a key, or start a cleanup of the repository
 PLAIN = ("-c", "commit.gpgSign=false", "-c", "rerere.enabled=false", "-c", "submodule.recurse=false", "-c", "gc.auto=0",
          "-c", "maintenance.auto=false")
-MERGE = PLAIN + ("merge", "--no-squash", "--no-verify-signatures", "--no-stat")
-LOGIN_NAME = re.compile(r"(?i)TOKEN|SECRET|PASSW|API_?KEY|CREDENTIAL|PRIVATE_?KEY|ACCESS_?KEY|SSH_AUTH_SOCK|ASKPASS|^GIT_")
-RUNS_BY_ITSELF = re.compile(
-    r"(^|/)(\.claude/(settings[^/]*\.json|hooks/.*)|\.mcp\.json|\.vscode/(tasks|settings|launch)\.json|\.githooks/.*|\.husky/.*"
-    r"|\.github/(workflows|actions)/.*|\.devcontainer/.*|\.devcontainer\.json|\.envrc|\.npmrc|\.pre-commit-config\.yaml|\.gitmodules)$")
+# only for the temporary worktree: every committed file, as it was committed, also with a long path
+TREE = PLAIN + ("-c", "core.sparseCheckout=false", "-c", "core.autocrlf=false", "-c", "core.longpaths=true", "-c", "core.fsmonitor=false")
+MERGE = ("merge", "--no-squash", "--no-verify-signatures", "--no-stat")
+# what git and the proof get to see of the owner's environment, if it does not look like a login
+KEEP = re.compile(
+    r"PATH|PATHEXT|HOME|HOMEDRIVE|HOMEPATH|USERPROFILE|SYSTEMROOT|SYSTEMDRIVE|WINDIR|COMSPEC|TEMP|TMP|TMPDIR|APPDATA|LOCALAPPDATA"
+    r"|PROGRAMDATA|ALLUSERSPROFILE|PUBLIC|(COMMON)?PROGRAM(FILES|W6432).*|COMMONPROGRAMW6432|NUMBER_OF_PROCESSORS|PROCESSOR_.*|OS|MSYSTEM"
+    r"|USER|USERNAME|LOGNAME|SHELL|LANG|LANGUAGE|LC_.*|TZ|TERM|COLORTERM|NO_COLOR|CI|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|XDG_.*"
+    r"|LD_LIBRARY_PATH|DYLD_.*|SSL_CERT_(FILE|DIR)|(HTTPS?|NO|ALL)_PROXY|VIRTUAL_ENV|CONDA_PREFIX|PYTHON.*|NODE_.*|NVM_.*|PNPM_HOME|VOLTA_HOME"
+    r"|PLAYWRIGHT_BROWSERS_PATH|JAVA_HOME|ANDROID_HOME|GO(PATH|ROOT|CACHE|MODCACHE)|CARGO_HOME|RUSTUP_HOME|DOTNET_ROOT"
+    r"|NODEFAULTCURRENTDIRECTORYINEXEPATH", re.I)
+LOGIN_NAME = re.compile(r"(?i)TOKEN|SECRET|PASSW|API_?KEY|CREDENTIAL|PRIVATE_?KEY|ACCESS_?KEY|AUTH$")
+OURS = ("FIRSTBOAT_HOME", "CLAUDE_CONFIG_DIR", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM")   # for git, not for the proof
+RUNS_BY_ITSELF = re.compile(   # compared in lower case
+    r"(^|/)(\.claude/.*|claude(\.local)?\.md|agents\.md|\.mcp\.json|\.vscode/(tasks|settings|launch)\.json|\.githooks/.*|\.husky/.*"
+    r"|\.github/(workflows|actions)/.*|\.devcontainer/.*|\.devcontainer\.json|\.envrc|\.npmrc|\.yarnrc(\.yml)?|\.pnpmfile\.c?js|bunfig\.toml"
+    r"|\.?lefthook(-local)?\.(yml|yaml|toml|json)|\.pre-commit-config\.yaml|\.?mise(\.local)?\.toml|\.tool-versions|\.cargo/config(\.toml)?"
+    r"|\.gitmodules|\.gitattributes|\.lfsconfig)$")
 IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_LOG")
 
 
@@ -99,26 +119,78 @@ def split_proof(line, windows=WINDOWS):
     return words
 
 
-def resolve(words, folder):
+def which_windows(name, folders):
+    """The file Windows can start for name. The extensions come first: beside npm.cmd lies npm, a Unix script."""
+    startable = [ext.lower() for ext in os.environ.get("PATHEXT", "").split(";") if ext.lower() in (".com", ".exe", ".bat", ".cmd")]
+    startable = startable or [".com", ".exe", ".bat", ".cmd"]
+    for folder in folders:
+        path = os.path.normpath(os.path.join(folder.strip('"'), name.replace("\\", "/")))
+        for ext in startable + ([""] if path.lower().endswith(tuple(startable)) else []):
+            if os.path.isfile(path + ext):
+                return path + ext
+    return None
+
+
+def git_bash(folders):
+    """The bash that came with Git. The one in System32 is another system (WSL)."""
+    folder = which_windows("git", folders)
+    for _ in range(3 if folder else 0):   # Git\\cmd\\git.exe, Git\\bin\\git.exe or Git\\mingw64\\bin\\git.exe
+        folder = os.path.dirname(folder)
+        bash = which_windows("bash", [os.path.join(os.path.dirname(folder), "bin")])
+        if bash:
+            return bash
+    raise FirstboatError(BAD_INPUT, "Git's bash was not found; write: --proof '\"<path of Git>/bin/bash.exe\" <script> <arguments>'")
+
+
+def program_windows(name, folder):
+    """The words that start the program name on Windows."""
+    slash = "/" in name or "\\" in name
+    folders = [folder] if slash else [item for item in os.environ.get("PATH", "").split(os.pathsep) if item]
+    if name.lower() in ("bash", "sh", "bash.exe", "sh.exe"):
+        return [git_bash(folders)]
+    found = which_windows(name, folders)
+    if name.lower() in ("python", "python3", "python.exe", "python3.exe") and (not found or "windowsapps" in found.lower()):
+        return [sys.executable]   # the file in WindowsApps may be only a hint to the Microsoft Store
+    file = os.path.join(folder, name.replace("\\", "/"))
+    if found or not slash or not os.path.isfile(file):
+        return [found]
+    if name.lower().endswith(".sh"):
+        return [git_bash(os.environ.get("PATH", "").split(os.pathsep)), file.replace("\\", "/")]
+    raise FirstboatError(BAD_INPUT, "Windows cannot start %s by itself; write its program in front, for example: --proof \"%s %s\""
+                         % (name, "python" if name.lower().endswith(".py") else "bash", name))
+
+
+def resolve(words, folder, windows=WINDOWS):
     """words with the program as a full path; a name with a slash is a file of the merged copy."""
     name = words[0]
-    if "/" in name or "\\" in name:
-        program = shutil.which(os.path.join(folder, name))
+    if windows:
+        start = program_windows(name, folder)
+    elif "/" in name:
+        start = [shutil.which(os.path.join(folder, name))]
     else:
-        program = shutil.which(name) or (sys.executable if name in ("python", "python3") else None)
-    if not program:
+        start = [shutil.which(name) or (sys.executable if name in ("python", "python3") else None)]
+    if not start[0]:
         raise FirstboatError(BAD_INPUT, "the proof's program was not found: %s" % name)
-    if program.lower().endswith((".cmd", ".bat")) and any(re.search(r"[&|<>^%!\"\r\n]", word) for word in words[1:]):
-        raise FirstboatError(BAD_INPUT, "%s is a batch file: cmd.exe would act on one of & | < > ^ %% ! \" in its arguments" % program)
-    return [program] + words[1:]
+    if start[0].lower().endswith((".cmd", ".bat")) and any(re.search(r"[&|<>^%!\"\r\n]", word) for word in words[1:]):
+        raise FirstboatError(BAD_INPUT, "%s is a batch file: cmd.exe would act on one of & | < > ^ %% ! \" in its arguments" % start[0])
+    return start + words[1:]
+
+
+def kept(name, value):
+    """May git and the proof see this variable? PATH is never judged by its value: nothing runs without it."""
+    return bool(KEEP.fullmatch(name)) and not LOGIN_NAME.search(name) and (name.upper() == "PATH" or fb_common.scrub(value) == value)
+
+
+def hold_back():
+    """Take every other variable out of this process, so no git call and no filter it starts sees one. Returns their names."""
+    names = sorted(name for name, value in os.environ.items() if name not in OURS and not kept(name, value))
+    for name in names:
+        del os.environ[name]
+    return names
 
 
 def proof_env():
-    """The environment without anything that looks like a login, by name or by value."""
-    env = {name: value for name, value in os.environ.items()
-           if not LOGIN_NAME.search(name) and fb_common.scrub(value) == value}
-    env["GIT_TERMINAL_PROMPT"] = "0"
-    return env
+    return dict({name: value for name, value in os.environ.items() if kept(name, value)}, GIT_TERMINAL_PROMPT="0")
 
 
 def descendants(pid):
@@ -163,7 +235,7 @@ def tail(path):
     with open(path, "rb") as handle:
         handle.seek(max(0, os.path.getsize(path) - 1000000))
         text = handle.read().decode("utf-8", "replace")
-    text = fb_common.scrub(re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text))
+    text = fb_common.scrub(fb_common.plain(text))
     return "\n".join(text.splitlines()[-TAIL_LINES:])[-TAIL_CHARS:]
 
 
@@ -243,6 +315,11 @@ def make_link(project, tree, name):
 
 # ---------------------------------------------------------------- the temporary worktree
 
+def long_path(path, windows=WINDOWS):
+    """The form of an absolute path that Windows takes when it is longer than 260 characters."""
+    return "\\\\?\\" + os.path.normpath(path).replace("/", "\\") if windows and not path.startswith("\\\\") else path
+
+
 def make_deletable(_function, path, _error):
     """For rmtree: lift a write protection, never through a link (its target is not ours). The next round deletes."""
     with contextlib.suppress(OSError):
@@ -254,6 +331,7 @@ def make_deletable(_function, path, _error):
 
 def remove_folder(path, seconds=10.0):
     """Delete path; a file that another program still holds is tried again for a while. True when it is gone."""
+    path = long_path(path)
     handler = {"onexc" if sys.version_info >= (3, 12) else "onerror": make_deletable}
     deadline, pause = time.monotonic() + seconds, 0.02
     while os.path.lexists(path):
@@ -280,36 +358,136 @@ def forget_worktree(project, tree):
         os.rmdir(folder)   # only when empty, as git does
 
 
-def clean_up(project, holder, tree, links):
-    for name in links:
-        path = os.path.join(tree, *name.split("/"))
+def clean_up(project, holder, links):
+    """Remove a temporary copy, its links first. True when it is gone."""
+    tree = os.path.join(holder, "tree")
+    paths = [os.path.join(tree, *name.split("/")) for name in links]
+    for path in paths:
         with contextlib.suppress(OSError):
             if is_link(path):
                 fb_common.retry_permission(lambda: os.rmdir(path) if WINDOWS else os.unlink(path), 10.0)
-    linked = any(is_link(os.path.join(tree, *name.split("/"))) for name in links)
-    if linked or not remove_folder(holder):
-        sys.stderr.write("a program still holds files in %s; delete that folder later\n" % holder)
+    gone = not any(is_link(path) for path in paths) and remove_folder(holder)
     forget_worktree(project, tree)
+    return gone
+
+
+def hold(handle):
+    """Lock an open file until it is closed or this process ends, however it ends. False: another process holds it."""
+    try:
+        if WINDOWS:
+            import msvcrt
+            handle.seek(1 << 20)   # far behind the text, which others may still read
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return True
+    except OSError:
+        return False
+
+
+def note_copy(project, holder, links):
+    """Write down a new copy in <home>/copies and hold its note. Returns (the open note, the copies whose process is gone)."""
+    folder, dead = fb_common.folder("copies"), []
+    with fb_common.locked(os.path.join(fb_common.home(), "copies")):
+        for name in os.listdir(folder):
+            with contextlib.suppress(OSError):
+                handle = open(os.path.join(folder, name), "r+b", buffering=0)
+                if not hold(handle):
+                    handle.close()
+                    continue
+                handle.seek(0)
+                try:
+                    old = json.loads(handle.read().decode("utf-8"))
+                except ValueError:
+                    old = {"project": project, "holder": "", "links": []}   # killed while it wrote the note: there was no copy yet
+                if old["project"] == project:
+                    dead.append((handle, old))
+                else:
+                    handle.close()
+        note = open(os.path.join(folder, os.path.basename(holder) + ".json"), "w+b", buffering=0)
+        note.write(json.dumps({"project": project, "holder": holder, "links": links}).encode("utf-8"))
+        hold(note)
+    return note, dead
+
+
+def drop_note(handle):
+    handle.close()
+    with contextlib.suppress(OSError):
+        fb_common.retry_permission(lambda: os.remove(handle.name))
 
 
 @contextlib.contextmanager
 def worktree(project, commit, links):
-    """A linked worktree at commit in the system's temp folder; removed whatever happens. Yields (tree, output file)."""
+    """A linked worktree at commit in the system's temp folder; removed whatever happens. Yields (tree, output file).
+    Copies of this project that a killed run left behind are removed first."""
     holder = os.path.realpath(tempfile.mkdtemp(prefix="fb-land-"))
-    tree = os.path.join(holder, "tree")
+    tree, note = os.path.join(holder, "tree"), None
     try:
-        done = git(project, *PLAIN, "worktree", "add", "--detach", tree, commit, check=False)
+        note, dead = note_copy(project, holder, links)
+        for handle, old in dead:
+            if not os.path.basename(old["holder"]).startswith("fb-land-") or clean_up(project, old["holder"], old["links"]):
+                drop_note(handle)
+            else:
+                handle.close()   # the next run tries again
+        done = git(project, *TREE, "worktree", "add", "--detach", tree, commit, check=False)
         if done.returncode != 0:
             refuse("git could not make the temporary worktree: %s" % last_lines(done.stderr))
         yield tree, os.path.join(holder, "output.txt")
     finally:
-        clean_up(project, holder, tree, links)
+        gone = clean_up(project, holder, links)
+        if not gone:
+            sys.stderr.write("a program still holds files in %s; the next check removes that folder\n" % holder)
+        if note:
+            drop_note(note) if gone else note.close()
+
+
+def picture(tree, commit):
+    """What a proof must leave as it is: HEAD, the index with its flags, and every committed file, read without git,
+    so that no flag, filter or attribute can hide a change."""
+    found = {"HEAD": git(tree, "rev-parse", "HEAD", check=False).stdout.strip(),
+             "the index": git(tree, "ls-files", "-s", "-v", "-z", check=False).stdout}
+    names = [row.partition("\t")[2] for row in git(tree, "ls-tree", "-r", "-z", "--full-tree", commit, check=False).stdout.split("\0")
+             if " blob " in row]
+    for name in names + [".git"]:
+        path = long_path(os.path.join(tree, *name.split("/")))
+        try:
+            if os.path.islink(path):
+                found[name] = os.readlink(path)
+                continue
+            digest = hashlib.sha256()
+            with open(path, "rb") as handle:
+                for block in iter(lambda: handle.read(1 << 20), b""):
+                    digest.update(block)
+            found[name] = (digest.hexdigest(), not WINDOWS and os.stat(path).st_mode & 0o100)
+        except OSError:
+            found[name] = None
+    return found
+
+
+def check_unchanged(tree, commit, before, line, record):
+    after = picture(tree, commit)
+    if after["HEAD"] != commit:
+        refuse("the proof moved the worktree to another commit, so it did not prove the merged one: %s" % line, **record)
+    files = [name for name in before if after.get(name) != before[name]]
+    unread = [name for name in before if before[name] is None]
+    if unread:
+        record["not_compared"] = unread[:50]   # a name that is not UTF-8
+    if files:
+        refuse("the proof changed committed files, so it did not prove what would land: %s" % line, files=files[:50], **record)
+
+
+def left_behind(tree, links):
+    """The new files the proofs wrote that git does not ignore."""
+    names = git(tree, "ls-files", "--others", "--exclude-standard", "-z", check=False).stdout.split("\0")
+    names = [name for name in names if name and name not in links]
+    return names[:50] + (["and %d more" % (len(names) - 50)] if len(names) > 50 else [])
 
 
 # ---------------------------------------------------------------- git questions
 
 def last_lines(text):
-    return fb_common.scrub(text.strip()[-1000:])
+    return fb_common.scrub(text.strip())[-1000:]
 
 
 def tip_of(project, branch):
@@ -346,13 +524,14 @@ def merge(job, tree, base_tip):
     if is_ancestor(project, tip, base_tip):
         return base_tip, "already on the base"   # an earlier land moved the base and was cut off before the state was written
     if is_ancestor(project, base_tip, tip):
-        how, done = "fast-forward", git(tree, *MERGE, "--ff-only", tip, check=False)
+        how, done = "fast-forward", git(tree, *TREE, *MERGE, "--ff-only", tip, check=False)
     else:
         for key in ("user.name", "user.email"):
             if not git(project, "config", "--get", key, check=False).stdout.strip():
                 refuse("git has no %s, and a merge commit needs one: the owner sets it with git config --global %s \"...\"" % (key, key))
         how = "merge commit"
-        done = git(tree, *MERGE, "--no-ff", "--no-edit", "--no-gpg-sign", "--no-signoff", "--no-log", "-m", message, tip, check=False)
+        done = git(tree, *TREE, *MERGE, "--no-ff", "--no-edit", "--no-gpg-sign", "--no-signoff", "--no-log", "-m", message, tip,
+                   check=False)
     if done.returncode != 0:
         files = git(tree, "diff", "--name-only", "--diff-filter=U", "-z", check=False).stdout.split("\0")
         files = [name for name in files if name]
@@ -363,36 +542,49 @@ def merge(job, tree, base_tip):
     return git(tree, "rev-parse", "HEAD"), how
 
 
-def scripts_in(project, commit, path):
-    """The scripts of a package.json; None when there is none; the text itself when it cannot be read."""
-    done = git(project, "show", "%s:%s" % (commit, path), check=False)
-    if done.returncode != 0:
-        return None
+def scripts_changed(project, old, new, path):
+    """Did the scripts of this changed package.json change? Yes also when it cannot be read: then somebody must look."""
+    scripts = []
+    for commit in (old, new):
+        name = "%s:%s" % (commit, path)
+        size = git(project, "cat-file", "-s", name, check=False)
+        if size.returncode != 0:
+            scripts.append(None)
+            continue
+        if int(size.stdout) > 1000000:
+            return True
+        try:
+            scripts.append(json.loads(git(project, "cat-file", "blob", name)).get("scripts") or None)
+        except (ValueError, AttributeError, RecursionError):
+            return True
     try:
-        return json.loads(done.stdout).get("scripts") or None
-    except (ValueError, AttributeError):
-        return done.stdout
+        return scripts[0] != scripts[1]
+    except RecursionError:
+        return True
 
 
-def look_at(project, old, new):
-    """The changed files the first mate reads before the owner says yes."""
-    fields = git(project, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--no-ext-diff", "--ignore-submodules=none",
-                 old, new, check=False)
-    if fields.returncode != 0:
-        refuse("git could not list what the branch changes: %s" % last_lines(fields.stderr))
-    fields, found = fields.stdout.split("\0"), []
+def changes(project, old, new):
+    """(the changed files, the ones among them that somebody must read before the owner says yes)"""
+    done = git(project, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--no-ext-diff", "--ignore-submodules=none",
+               old, new, check=False)
+    if done.returncode != 0:
+        refuse("git could not list what the branch changes: %s" % last_lines(done.stderr))
+    fields, files, found = done.stdout.split("\0"), [], []
     for info, path in zip(fields[0::2], fields[1::2]):
         _, mode, _, blob, status = info.split()
-        name = path.lower()
+        files.append({"path": path, "status": status})
+        name, why = path.lower(), None
         if mode == "120000":
-            found.append({"path": path, "why": "symlink to %s" % git(project, "cat-file", "blob", blob, check=False).stdout})
+            why = "symlink to %s" % fb_common.scrub(git(project, "cat-file", "blob", blob, check=False).stdout)[:300]
         elif mode == "160000":
-            found.append({"path": path, "why": "submodule"})
+            why = "submodule"
         elif RUNS_BY_ITSELF.search(name):
-            found.append({"path": path, "why": "can run something by itself" + (" (deleted)" if status == "D" else "")})
-        elif os.path.basename(name) == "package.json" and scripts_in(project, old, path) != scripts_in(project, new, path):
-            found.append({"path": path, "why": "its scripts changed"})
-    return found
+            why = "can run something by itself or steer a tool" + (" (deleted)" if status == "D" else "")
+        elif os.path.basename(name) == "package.json" and scripts_changed(project, old, new, path):
+            why = "its scripts changed, or it cannot be read"
+        if why:
+            found.append({"path": path, "why": why})
+    return files, found
 
 
 def push_command(project, base):
@@ -405,7 +597,7 @@ def push_command(project, base):
     return "git -C %s push %s %s" % (shlex.quote(project), shlex.quote(remote), shlex.quote(base))
 
 
-# ---------------------------------------------------------------- the two commands
+# ---------------------------------------------------------------- the three commands
 
 def read_task(state, slug):
     """What a check or land works on: {"task", "project", "base", "tip", "message"}; refuses a task that is not ready."""
@@ -437,17 +629,18 @@ def prove(job, proofs, links, timeout):
     with worktree(project, base_tip, links) as (tree, output):
         commit, how = merge(job, tree, base_tip)
         record = {"base": job["base"], "base_commit": base_tip, "commit": commit, "merge": how, "proof": [],
-                  "look_at": look_at(project, base_tip, commit)}
+                  "look_at": changes(project, base_tip, commit)[1]}
         for name in links:
             make_link(project, tree, name)
+        before = picture(tree, commit)
         for line in proofs:
             result = run_proof(line, tree, output, timeout)
             record["proof"].append(result)
             if result["exit"] != 0:
                 why = "ran longer than %g s and was stopped" % timeout if result["exit"] is None else "ended with exit code %d" % result["exit"]
                 refuse("the proof %s: %s; the base was not changed" % (why, line), output=tail(output), **record)
-            if git(tree, "rev-parse", "HEAD", check=False).stdout.strip() != commit:
-                refuse("the proof moved the worktree to another commit, so it did not prove the merged one: %s" % line, **record)
+            check_unchanged(tree, commit, before, line, record)
+        record["left_behind"] = left_behind(tree, links)
     return record
 
 
@@ -470,10 +663,33 @@ def write_state(slug, tip, to, note):
     return state
 
 
+def prove_again(slug, job, proofs, links, timeout):
+    """prove(); a task that was checked and fails now, because the base moved, is only reported again."""
+    try:
+        return prove(job, proofs, links, timeout)
+    except FirstboatError as error:
+        if error.code == fb_common.REFUSED:
+            with fb_common.change() as state:
+                task = fb_common.find_task(state, slug)
+                if task["state"] == "checked" and task.get("commit") == job["tip"]:
+                    fb_task.set_state(state, task, "reported", "a new check failed")
+        raise
+
+
+def files_of(slug):
+    """What the branch changed since it left the base. Runs nothing, merges nothing."""
+    job = read_task(fb_common.load(), slug)
+    fork = git(job["project"], "merge-base", tip_of(job["project"], job["base"]), job["tip"], check=False).stdout.strip()
+    if not fork:
+        refuse("the branch shares no history with %s" % job["base"])
+    files, found = changes(job["project"], fork, job["tip"])
+    return {"task": slug, "base": job["base"], "from": fork, "commit": job["tip"], "files": files, "look_at": found}
+
+
 def check(slug, proofs, links, timeout):
     job = read_task(fb_common.load(), slug)
     links = [check_link(job["project"], name) for name in links]
-    record = prove(job, proofs, links, timeout)
+    record = prove_again(slug, job, proofs, links, timeout)
     write_state(slug, job["tip"], "checked", proof_note(record))
     return dict({"task": slug, "state": "checked"}, **record)
 
@@ -490,7 +706,7 @@ def move_base(job, record):
     if tip_of(project, base) != record["base_commit"]:
         refuse("%s moved while the proof ran; nothing was changed, run land again" % base)
     check_main(project, base)
-    done = git(project, *MERGE, "--ff-only", "--no-overwrite-ignore", record["commit"], check=False)
+    done = git(project, *PLAIN, *MERGE, "--ff-only", "--no-overwrite-ignore", record["commit"], check=False)
     if done.returncode != 0:
         refuse("git did not move %s: %s" % (base, last_lines(done.stderr or done.stdout)))
     if tip_of(project, base) != record["commit"]:
@@ -503,7 +719,7 @@ def land(slug, proofs, links, timeout, words):
     job = read_task(fb_common.load(), slug)
     links = [check_link(job["project"], name) for name in links]
     check_main(job["project"], job["base"])   # before a long proof; looked at again before the base moves
-    record = prove(job, proofs, links, timeout)
+    record = prove_again(slug, job, proofs, links, timeout)
     with land_lock(job["project"]):
         if read_task(fb_common.load(), slug)["tip"] != job["tip"]:
             refuse("the task %s was fetched again while the proof ran; run land again" % slug)
@@ -533,6 +749,7 @@ def stopped(_number, _frame):
 def main(argv=None):
     parser = Parser(description="Prove a fetched task on the newest base, and land it.", epilog="More: the top of this file.")
     sub = parser.add_subparsers(dest="command", required=True)
+    sub.add_parser("files").add_argument("--task", required=True)
     for name in ("check", "land"):
         part = sub.add_parser(name)
         part.add_argument("--task", required=True)
@@ -542,6 +759,10 @@ def main(argv=None):
         if name == "land":
             part.add_argument("--words", required=True, help="the owner's yes, in the owner's words")
     args = parser.parse_args(argv)
+    held_back = hold_back()
+    if args.command == "files":
+        fb_common.emit(dict({"ok": True}, **files_of(args.task)))
+        return 0
     if not 0 < args.timeout < 1000000:
         raise FirstboatError(BAD_INPUT, "--timeout is a number of seconds above 0")
     for line in args.proof:
@@ -553,6 +774,10 @@ def main(argv=None):
             record = check(args.task, args.proof, args.link, args.timeout)
         else:
             record = land(args.task, args.proof, args.link, args.timeout, args.words)
+    except FirstboatError as error:
+        if "output" in error.extra and held_back:
+            error.extra["held_back"] = held_back
+        raise
     except KeyboardInterrupt:
         refuse("stopped before the end; run %s again" % args.command)
     fb_common.emit(dict({"ok": True}, **record))
