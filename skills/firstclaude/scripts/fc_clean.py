@@ -31,8 +31,9 @@ on the keep list, a worktree of a repo with another first mate, a program no tas
 can be named for. A tree that holds one of these, or hangs under a kept program,
 stays whole.
 
-The keep list is config.md's `keep` rows, one per entry: `port 5180`, or a text found
-in the command line. Without any `keep` row stop refuses (exit 4), so a forgotten list
+The keep list is config.md's `keep` rows, one per entry (fc_config.py add keep ...):
+`port 5180`, a folder, or a text found in the command line; / and \\ count as the same.
+A folder also keeps every program of a worktree in it. Without any `keep` row stop refuses (exit 4), so a forgotten list
 never costs the user's demo; `keep | none` says there is nothing to keep.
 
 Right before each stop the processes, crew.md and the keep list are read again. A pid
@@ -438,22 +439,26 @@ def keep_list(repo):
         rows = fc_config.load(fc_config.config_path(repo))[2]
     except fc_config.ConfigError as error:
         return None, error.message
+    kept = fc_config.values(rows).get("keep")
+    if not kept:
+        return None, "config.md has no `keep` row: fc_config.py add keep \"port <n>\" for each program of the user's, or add keep none"
     entries = []
-    found = False
-    for _, key, value in rows:
-        if key != "keep":
-            continue
-        found = True
-        port = re.fullmatch(r"port\s+(\d{1,5})", value, re.IGNORECASE)
+    for value in kept:
+        try:
+            value = fc_config.check_value("keep", value)
+        except fc_config.ConfigError as error:
+            return None, "config.md has a keep row that cannot be read: %s" % error.message
+        port = fc_config.KEEP_PORT.fullmatch(value)
         if port:
             entries.append(int(port.group(1)))
-        elif value.lower().startswith("port") or not value:
-            return None, "config.md has a keep row that cannot be read: %r (write: port 5180)" % value
-        elif value.lower() != "none":
+        elif value != "none":
             entries.append(value)
-    if not found:
-        return None, "config.md has no `keep` row: add `| keep | port <n> |` for each program of the user's, or `| keep | none |`"
     return entries, None
+
+
+def keeps(entry, text):
+    """True when a keep entry that is no port is found in a command line or folder."""
+    return not isinstance(entry, int) and plain(entry).lower().rstrip("/") in plain(text).lower()
 
 
 def read_state(repo, procs):
@@ -557,7 +562,7 @@ def protections(procs, ports, state, keep, own_pid):
         if keep is None:
             continue
         for entry in keep:
-            if entry in ports.get(pid, ()) if isinstance(entry, int) else entry.lower() in proc["cmd"].lower():
+            if entry in ports.get(pid, ()) or keeps(entry, proc["cmd"]) or keeps(entry, proc["cwd"] or ""):
                 why[pid] = "on the keep list: %s" % ("port %d" % entry if isinstance(entry, int) else entry)
                 for one in above:
                     if one["pid"] in claude:
@@ -636,6 +641,8 @@ def classify(procs, ports, state, keep, own_pid, now):
             reason = "started by pid %d, %s" % (kept_above[0]["pid"], why[kept_above[0]["pid"]])
         elif folder is None:
             reason = "names the worktrees of several tasks" if pid in owner else "no task of this crew can be named for it"
+        elif any(keeps(entry, folder["path"]) for entry in keep or []):
+            reason = "on the keep list: its worktree %s" % folder["path"]
         elif task_reason(folder, proc):
             reason = task_reason(folder, proc)
         elif not kinds[pid]:

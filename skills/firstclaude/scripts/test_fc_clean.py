@@ -226,6 +226,14 @@ def case_never_keep(world):
         world.ports = ports
         set_keep(world.repo, "port 5180", keep)
         stays(world, label, "keep list")
+    world.ports = {}
+    for folder in (world.wt.replace("\\", "/"), world.wt.replace("/", "\\") + "\\" if os.name == "nt" else world.wt + "/"):
+        set_keep(world.repo, folder)
+        stays(world, "a kept folder, written as %s" % ("C:/..." if "/" in folder else "C:\\..."), "keep list")
+    world.add(proc(30, 20, "bash.exe", "bash -c 'cd %s && npx next'" % world.wt, 400))
+    world.add(proc(31, 30, "node.exe", "node node_modules/next/dist/bin/next start", 300))
+    stays(world, "a program started with a relative path in a kept folder", "keep list")
+    world.reset()
     world.ports = {30: {3100}}
     set_keep(world.repo, "port 3100")
     stays(world, "started by a program on the keep list", "keep list")
