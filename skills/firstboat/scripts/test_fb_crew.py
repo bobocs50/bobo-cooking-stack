@@ -338,6 +338,90 @@ class Claude(Case):
         self.assertNotIn(SECRET, json.dumps(fb_crew.look("boat-1")))
 
 
+class Tell(Case):
+    """The message arrives alone and whole, or tell says that it did not."""
+
+    def setUp(self):
+        super().setUp()
+        tries = fb_crew.SEEN_TRIES
+        fb_crew.SEEN_TRIES = 2
+        self.addCleanup(setattr, fb_crew, "SEEN_TRIES", tries)
+        self.start()
+
+    def switch(self, name):
+        self.put(self.home(".fake_claude", name), "")
+
+    def type(self, *keys):
+        fb_boat.Client().exec(self.boat()["id"], "; ".join("tmux send-keys -t =boat-1: " + key for key in keys) + "; sleep 0.4")
+
+    def lines(self):
+        return [row["text"] for row in self.log("line")]
+
+    def test_left_text_is_cleared_first(self):
+        self.type("-l /login")
+        told = fb_crew.tell("boat-1", "say hello")
+        self.assertEqual((told["told"], told["removed"], self.lines()), (True, "/login", ["say hello"]))
+        self.assertNotIn("Unknown command", fb_crew.read("boat-1"))
+
+    def test_several_left_lines_are_cleared(self):
+        self.type("-l 'one two'", "M-Enter", "-l three", "M-Enter", "-l four")
+        fb_crew.tell("boat-1", "say hello")
+        self.assertEqual(self.lines(), ["say hello"])
+
+    def test_a_line_that_cannot_be_cleared_gets_no_text(self):
+        self.type("-l /login")
+        self.switch("stuck")
+        error = self.refused(5, fb_crew.tell, "boat-1", "say hello")
+        self.assertIn("/login", error.extra["pane"])
+        self.assertNotIn("hello", error.extra["pane"])
+        self.assertEqual(self.lines(), [])
+
+    def test_a_message_that_does_not_arrive_is_an_error(self):
+        self.switch("lost-enter")
+        error = self.refused(5, fb_crew.tell, "boat-1", "say hello")
+        self.assertEqual((error.extra["told"], self.lines()), (False, []))
+        os.remove(self.home(".fake_claude", "lost-enter"))
+        fb_crew.tell("boat-1", "say hello")
+        self.assertEqual(self.lines(), ["say hello"], "once, not glued to the first try")
+
+    def test_a_command_of_claude_is_no_message(self):
+        for text in ("/login", "  /clear", "!ls", "#note"):
+            self.refused(2, fb_crew.tell, "boat-1", text)
+        self.assertEqual(self.lines(), [])
+
+    def test_a_wrapped_message_and_a_long_one_arrive_whole(self):
+        text = "say " + " ".join("word%d" % n for n in range(50))
+        self.assertLess(len(text), fb_crew.TEXT_MAX)
+        fb_crew.tell("boat-1", text)
+        long = "first line\n" + "über " * 400
+        fb_crew.tell("boat-1", long)
+        self.assertEqual(self.lines()[0], text)
+        name = re.search(r"message-[0-9a-f]+\.md", self.lines()[1]).group(0)
+        with open(self.home("firstboat", name), encoding="utf-8") as handle:
+            self.assertEqual(handle.read(), long.rstrip() + "\n")
+
+
+class InputLine(unittest.TestCase):
+    """The real screen with its colours, seen on 2026-12-15 (Claude Code 2.1.347)."""
+    RULE = "\x1b[38;5;244m" + "─" * 60 + "\n"
+
+    def box(self, text):
+        return "talk\n" + self.RULE + "\x1b[39m❯\xa0" + text + "\n" + self.RULE + "\x1b[39m  \x1b[38;5;220m⏵⏵ auto mode on\x1b[39m\n"
+
+    def test_what_is_typed(self):
+        for shown, typed in (("\x1b[2mTry \"create a util...\"\x1b[0m", ""), ("", ""), ("/login", "/login"), ("\x1b[38;5;153m/login\x1b[39m", "/login"),
+                             ("one\n  two", "one\n  two"), ("\x1b[2mPress up to edit queued messages\x1b[22m", "")):
+            self.assertEqual(fb_crew.input_box(self.box(shown)), typed)
+        self.assertIsNone(fb_crew.input_box(" Accessing workspace:\n ❯ No, exit\n"))
+
+    def test_arrived(self):
+        sent = "\x1b[48;5;237m❯ \x1b[38;5;231msay hello and a\n  wrapped end\x1b[39m\n  ⎿  Queued\n"
+        self.assertTrue(fb_crew.arrived(sent + self.box(""), "say hello and a wrapped end"))
+        self.assertFalse(fb_crew.arrived(sent + self.box(""), "say something else"))
+        self.assertFalse(fb_crew.arrived(sent + self.box("say hello and a wrapped end"), "say hello and a wrapped end"))
+        self.assertFalse(fb_crew.arrived("❯ /loginsay hello\n" + self.box(""), "say hello"))
+
+
 class Answer(Case):
     def ask(self):
         self.start()
@@ -348,6 +432,7 @@ class Answer(Case):
 
     def test_an_answer_reaches_a_running_claude(self):
         self.ask()
+        self.assertEqual(fb_crew.question("fix"), "Red or blue?")
         self.assertEqual(fb_crew.answer("fix", "Blue,\nbecause $(it) is über")["question"], "question-1.md")
         with open(self.home("firstboat", "answer.md"), encoding="utf-8") as handle:
             self.assertEqual(handle.read(), "Blue,\nbecause $(it) is über\n")

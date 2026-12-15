@@ -154,6 +154,13 @@ class Pure(Case):
         code, out = self.cli("order", "--max", "5", "--limit", "7")
         self.assertEqual((0, 5, 7.0, 0), (code, out["max"], out["limit"], out["running"]))
 
+    def test_hours_belong_to_one_order(self):
+        for words, hours in ((["--hours", "10"], 10), ([], 1), (["--hours", "0.5"], 0.5)):
+            code, out = self.cli("order", "--max", "3", *words)
+            self.assertEqual((0, hours, hours * 3600), (code, out["hours"], fb_common.load()["settings"]["ttl"]))
+        for bad in ("0", "25", "-1", "nan", "ten", "0.1"):
+            self.assertEqual(2, self.cli("order", "--max", "3", "--hours", bad)[0], bad)
+
     def test_order_changes_nothing_when_one_value_is_bad(self):
         self.assertEqual(2, self.cli("order", "--max", "9", "--limit", "0")[0])
         self.assertEqual(3, fb_common.load()["settings"]["max"])
@@ -303,9 +310,9 @@ class Start(Case):
         self.assertEqual(("boat-1", "running", "a", "p", True), (row["name"], row["state"], row["task"], row["project"], row["checked"]))
         self.assertNotIn(row["token"], json.dumps(out))
         argv = self.calls("new")[0]
-        self.assertEqual(["new", "--type", "large", "--name", "boat-1", "--from", "firstboat", "--ttl", "7200", "--label",
+        self.assertEqual(["new", "--type", "large", "--name", "boat-1", "--from", "firstboat", "--ttl", "3600", "--label",
                           "firstboat=" + row["token"], "--json"], argv)
-        self.assertEqual(7200, row["runs"][0]["deadline"] - row["runs"][0]["from"])
+        self.assertEqual(3600, row["runs"][0]["deadline"] - row["runs"][0]["from"])
         self.assertEqual("waiting", fb_common.load()["tasks"][0]["state"])
 
     def test_the_reservation_is_saved_before_the_call(self):
@@ -393,10 +400,18 @@ class Start(Case):
 
     def test_spending_limit_counts_reservations(self):
         self.add_tasks("a", "b")
-        fb_boat.save_settings({"limit": "0.2"})   # one large boat for two hours is 0.144
+        fb_boat.save_settings({"limit": "0.1"})   # one large boat for an hour is 0.072
         fb_boat.start_boat("a")
         self.assertEqual(9, self.cli("start", "--task", "b")[0])
         self.assertEqual((1, 1), (len(self.calls("new")), len(fb_common.load()["boats"])))
+
+    def test_hours_that_cost_more_than_the_limit_start_nothing(self):
+        self.add_tasks("a")
+        self.assertEqual(0, self.cli("order", "--max", "3", "--hours", "10", "--limit", "0.7")[0])
+        self.assertEqual(9, self.cli("start", "--task", "a")[0])
+        self.assertEqual(0, self.cli("order", "--max", "3", "--hours", "9", "--limit", "0.7")[0])
+        self.assertEqual(0, self.cli("start", "--task", "a")[0])
+        self.assertIn("32400", [argv for argv in self.everything() if argv[0] == "new"][0])
 
     def test_429_then_success_is_one_boat(self):
         self.add_tasks("a")
@@ -468,7 +483,7 @@ class Start(Case):
         self.assertEqual(5, code)
         self.assertIn("sync", out["error"])
         self.assertEqual((1, "unknown"), (len(self.calls("new")), self.row()["state"]))
-        self.assertAlmostEqual(0.144, fb_boat.spend(fb_common.load())["committed"], 3)
+        self.assertAlmostEqual(0.072, fb_boat.spend(fb_common.load())["committed"], 3)
         self.refused(3, fb_boat.start_boat, "a")
         self.assertEqual([], fb_boat.sync())
         self.age(601)
@@ -764,12 +779,12 @@ class Work(Case):
         fb_boat.save_settings({"max": "1"})
         fb_boat.start_boat("b")
         self.refused(8, fb_boat.resume_boat, "boat-1")
-        fb_boat.save_settings({"max": "2", "limit": "0.2"})
+        fb_boat.save_settings({"max": "2", "limit": "0.1"})
         self.refused(9, fb_boat.resume_boat, "boat-1")
         self.assertEqual(([], 1), (self.calls("resume"), len(self.row()["runs"])))
         fb_boat.save_settings({"limit": "5"})
         self.assertEqual(0, self.cli("resume", "--boat", "boat-1")[0])
-        self.assertEqual([["resume", self.boat["id"], "--ttl", "7200", "--json"]], self.calls("resume"))
+        self.assertEqual([["resume", self.boat["id"], "--ttl", "3600", "--json"]], self.calls("resume"))
 
     def test_resume_survives_429_and_a_lost_answer(self):
         fb_boat.stop_boat("boat-1")
@@ -805,13 +820,13 @@ class Work(Case):
     def test_extend_sets_the_timer_from_now(self):
         self.edit(runs=[{"from": int(time.time()) - 3600, "until": None, "deadline": int(time.time()) + 60}])
         row = fb_boat.extend_boat("boat-1")
-        self.assertAlmostEqual(time.time() + 7200, row["runs"][-1]["deadline"], delta=5)
-        self.assertEqual([["extend", self.boat["id"], "--ttl", "7200", "--json"]], self.calls("extend"))
+        self.assertAlmostEqual(time.time() + 3600, row["runs"][-1]["deadline"], delta=5)
+        self.assertEqual([["extend", self.boat["id"], "--ttl", "3600", "--json"]], self.calls("extend"))
 
     def test_extend_is_refused_over_the_limit(self):
         now = int(time.time())
         self.edit(runs=[{"from": now - 7200, "until": None, "deadline": now + 60}])
-        fb_boat.save_settings({"limit": "0.28"})   # four hours are 0.288
+        fb_boat.save_settings({"limit": "0.21"})   # three hours are 0.216
         self.refused(9, fb_boat.extend_boat, "boat-1")
         self.assertEqual(([], now + 60), (self.calls("extend"), self.row()["runs"][-1]["deadline"]))
 
@@ -823,7 +838,7 @@ class Work(Case):
         self.assertEqual(now + 60, self.row()["runs"][-1]["deadline"])
         self.fault("extend", "lost")
         self.refused(5, fb_boat.extend_boat, "boat-1")
-        self.assertGreater(self.row()["runs"][-1]["deadline"], now + 7000)
+        self.assertGreater(self.row()["runs"][-1]["deadline"], now + 3500)
         fb_boat.stop_boat("boat-1")
         self.refused(3, fb_boat.extend_boat, "boat-1")
 
@@ -948,7 +963,7 @@ class Desktop(Case):
         self.assertNotIn("--from", argv)
         row = self.row("firstboat-template")
         self.assertEqual(("template", "running", None), (row["kind"], row["state"], row["task"]))
-        self.assertGreater(fb_boat.spend(fb_common.load())["committed"], 0.1)
+        self.assertGreater(fb_boat.spend(fb_common.load())["committed"], 0.05)
         self.assertEqual(3, self.in_process("template-make")[0])
         self.assertEqual(3, self.cli("template-save")[0], "Claude is not logged in yet")
         home = os.path.join(self.fake, "boxes", row["id"], "home")
@@ -974,7 +989,7 @@ class Desktop(Case):
         self.assertEqual(8, self.in_process("template-make")[0])
         with fb_common.change() as state:
             state["boats"] = []
-        fb_boat.save_settings({"limit": "0.1"})
+        fb_boat.save_settings({"limit": "0.05"})
         self.assertEqual(9, self.in_process("template-make")[0])
         self.assertEqual([], self.calls("new"))
 

@@ -18,9 +18,12 @@ text on Claude's screen WITHOUT spinner lines ("esc to interrupt"), tips, the le
 durations and token counts. So a long command that shows only a running clock does stall, and the pane lines in
 the evidence tell which it is. A commit is a change, never an event.
 
-It is also the heartbeat of the boats: while a task is sent or working, the automatic stop of its boat is renewed
-when less than half of the setting ttl is left. A boat that waited for someone for 10 minutes (question,
-reported) is not renewed; it stops by itself and keeps its files.
+It is also the heartbeat of the boats: while Claude works on a boat, its automatic stop is moved to ttl seconds
+from now (setting ttl, 1 hour unless the order named another time), at the latest when 10 minutes of it are used.
+Works means: the task is sent or working, no new report or question is there, and the screen shows a running turn
+("esc to interrupt") or helpers in the background that changed something in the last 30 minutes. A boat that is
+idle, asked, finished or does not answer is never renewed; it stops by itself and keeps its files. The spending
+limit comes first: fb_boat.extend_boat refuses, and that is the event limit.
 
 <home>/watch.json holds what was already reported, so a restarted watcher repeats nothing. The line goes to
 events.log before watch.json is saved: a watcher killed between the two repeats an event, and never loses one.
@@ -49,7 +52,8 @@ BUSY = ("sent", "working")
 WAITING = ("question", "reported")
 ENDED = ("stopped", "gone", "error")   # boat states
 MISSES = 5               # samples in a row without an answer
-WAIT_RENEWED = 600       # seconds a waiting boat is still renewed
+USED = 600               # seconds of the automatic stop that may be used up before it is renewed
+BACKGROUND = 1800        # seconds without any change after which programs in the background no longer count as work
 JUMP = 300               # seconds between two samples, at least, that mean the laptop slept
 SUPERSEDED = 5
 STATE_TRIES = 3
@@ -77,6 +81,23 @@ def mark(look):
     return [screen(pane) if pane else look.get("pane_hash"), look.get("head"), look.get("dirty")]
 
 
+RULE = re.compile("─{20,}")
+TURN = re.compile(r"(?i)\besc to interrupt\b")
+HELPERS = re.compile(r"(?i)[·•]\s*\d+ (?:[a-z]+ )?(?:shells?|agents?|tasks?|monitors?|teammates?|workflows?)\b")
+
+
+def works(task, boat, entry, look, now):
+    """True only when Claude is seen at work in this look: see the docstring of this file."""
+    if isinstance(look, Exception) or look["session"] != "alive" or task["state"] not in BUSY or look.get("question"):
+        return False
+    if look.get("report") and look["report"] != (boat.get("work") or {}).get("fetched_report"):
+        return False    # done; a report that was fetched before is an old one, the crewmate works on a fix
+    lines = [line for line in (look.get("pane") or "").splitlines() if line.strip()]
+    rules = [index for index, line in enumerate(lines) if RULE.search(line)]
+    footer = "\n".join(lines[rules[-1] + 1:] if rules else lines[-2:])    # below the input line, never the talk above it
+    return bool(TURN.search(footer) or HELPERS.search(footer) and now - entry["changed"] < BACKGROUND)
+
+
 def last_lines(look, count=15):
     return [fb_common.scrub(line.rstrip()) for line in (look.get("pane") or "").splitlines() if line.strip()][-count:]
 
@@ -84,7 +105,7 @@ def last_lines(look, count=15):
 # ---------------------------------------------------------------- what was already reported
 
 FRESH = {"task": "", "reported": {}, "seen": {}, "mark": None, "changed": 0.0, "quiet": 0.0, "stalls": 0,
-         "misses": 0, "dead": "", "over": "", "waits": 0.0, "refused": 0.0}
+         "misses": 0, "dead": "", "over": "", "refused": 0.0}
 
 
 def fresh(task, now):
@@ -259,10 +280,6 @@ class Watcher:
         entry = self.boats.get(boat["id"])
         if not entry or entry["task"] != task["slug"]:
             entry = self.boats[boat["id"]] = fresh(task["slug"], now)
-        if task["state"] not in WAITING:
-            entry["waits"] = 0.0
-        elif not entry["waits"]:
-            entry["waits"] = now
         return entry
 
     def sample(self):
@@ -274,7 +291,6 @@ class Watcher:
         state = steady(fb_common.load)
         rows = [(task, boat, self.entry(task, boat, now)) for task, boat in crew(state)]
         running = [row for row in rows if row[1]["state"] == "running"]
-        self.renew(running, float(state["settings"]["ttl"]), now)
         looks = ask([boat for _, boat, _ in running], self.client, self.beat)
         self.beat()
         for task, boat, entry in rows:
@@ -282,6 +298,7 @@ class Watcher:
                 self.judge(task, boat, entry, looks[boat["id"]], now)
             elif boat["state"] in ENDED:
                 self.ended(task, boat, entry, boat["id"] in fell)
+        self.renew([row for row in running if works(*row, looks[row[1]["id"]], now)], float(state["settings"]["ttl"]), now)
         if running and all(isinstance(look, Exception) for look in looks.values()):
             for evidence in self.events.get("unreachable", {}).values():
                 evidence.update(network=True, list_answered=listed)
@@ -300,12 +317,11 @@ class Watcher:
             raise changed
         return True, {boat["id"] for boat in changed if boat["state"] == "stopped" and boat["id"] in ran}
 
-    def renew(self, running, ttl, now):
+    def renew(self, working, ttl, now):
         due = {}
-        for task, boat, entry in running:
+        for task, boat, entry in working:
             until = deadline(boat)
-            waited = task["state"] in WAITING and now - entry["waits"] > WAIT_RENEWED
-            if until is not None and until - now < ttl / 2 and not waited and now - entry["refused"] >= ttl / 10:
+            if until is not None and until - now < max(ttl - USED, ttl / 2) and now - entry["refused"] >= ttl / 10:
                 due[boat["name"]] = (task, boat, entry, until)
         answers = together({name: (lambda name=name: fb_boat.extend_boat(name, self.client)) for name in due}, self.beat)
         for name, (task, boat, entry, until) in due.items():
@@ -460,6 +476,8 @@ def once(args):
             row.update({key: value for key, value in look.items() if key != "pane"}, pane=last_lines(look))
         if entry and entry["task"] == task["slug"]:
             row["minutes_quiet"] = round((time.time() - entry["changed"]) / 60)
+            if look:
+                row["works"] = works(task, boat, entry, look, time.time())
         rows.append(row)
     holder = Lock(args.interval).holder()
     fb_common.emit({"ok": True, "once": True, "watcher": holder and holder.get("pid"), "boats": rows})

@@ -5,14 +5,15 @@
   python fb_crew.py send --task S              the project's committed base branch and the brief, nothing else
   python fb_crew.py work --task S              start Claude in tmux and pass the folder-trust question
   python fb_crew.py restart --boat B [--note T]  start Claude again after a resume or a crash, in the same conversation
-  python fb_crew.py tell --boat B --text T     type one line to the running Claude
+  python fb_crew.py tell --boat B --text T     clear the input line, type one line, send it, see that it arrived
+  python fb_crew.py question --task S          the question it wrote, plain text, logins hidden
   python fb_crew.py answer --task S --text T   answer the crewmate's question (resumes the boat when it is stopped)
   python fb_crew.py read --boat B              the last lines of its screen, plain text, logins hidden
   python fb_crew.py look --boat B              what is true on the boat now (fb_boat.probe)
   python fb_crew.py fetch --task S             bring the report and the commits back, checked, as branch fb/S
   python fb_crew.py base --task S              send the project's newest base to the boat and ask for the merge
 
-Every command but read prints one JSON line. Exit codes are in fb_common.py: 3 refused by a rule, 5 the boat did
+Every command but read and question prints one JSON line. Exit codes are in fb_common.py: 3 refused by a rule, 5 the boat did
 not answer or Claude did not start ("pane" shows its screen, "dialog": true when it waits at an unknown question).
 Only the two start questions are ever answered (trust this folder, accept bypass mode), and Enter is pressed only
 while the mark stands on the Yes line. Nothing that comes from a boat is run or checked out on the laptop.
@@ -41,10 +42,12 @@ SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 MODES = ("auto", "bypassPermissions")
 START_WAIT = 90.0    # seconds until Claude must show its screen
 POLL = 0.7
-TEXT_MAX = 6000      # a command line on Windows ends at 32767 characters, and quoting makes it longer
+TEXT_MAX = 400       # a longer message goes as a file: Claude folds a long paste, so it could not be checked on the screen
+CLEAR_TRIES = 8
+SEEN_TRIES = 8       # looks for the message after Enter, each about a second
 BRIEF_PROMPT = "Read and follow %s/brief.md. It is your whole task. Start now." % REMOTE
 RESTART_PROMPT = ("The boat was restarted. Read %s/brief.md again, look at git status and git log, and continue." % REMOTE)
-ANSWER_PROMPT = "The answer is in %s/answer.md. Read it and continue." % REMOTE
+ANSWER_PROMPT = "The answer is in ~/firstboat/answer.md. Read it and continue."
 quote = shlex.quote
 
 
@@ -133,9 +136,6 @@ def one_line(text):
     text = "".join(" " if unicodedata.category(char) == "Cc" else char for char in text).strip()
     if not text:
         raise FirstboatError(BAD_INPUT, "the text is empty")
-    if len(text) > TEXT_MAX:
-        raise FirstboatError(BAD_INPUT, "the text has %d characters, more than %d; put it into the brief (fb_task.py append) "
-                             "and send that" % (len(text), TEXT_MAX))
     try:
         text.encode("utf-8")
     except UnicodeEncodeError:
@@ -146,6 +146,8 @@ def one_line(text):
 # ---------------------------------------------------------------- Claude's screen
 
 LINE = re.compile("─{20,}")
+STYLE = re.compile(r"\x1b\[[0-9;:?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[()][A-Z0-9]|[\x0e\x0f]")
+DIM = re.compile(r"\x1b\[(?:[0-9;]*;)?2m.*?(?=\x1b\[(?:0|22)?m|\n|\Z)")
 FOOTER = re.compile(r"(?i)\b(enter to (confirm|select)|esc to (cancel|exit))\b")
 MARKED = re.compile(r"^[\s│]*❯\s*(?:\d+[.)]\s|(?:Yes|No)\b)")
 OPTION = re.compile(r"^[\s│]*(❯)?\s*(?:\d+[.)]\s*)?((?:Yes|No)\b.*?)[\s│]*$")
@@ -409,8 +411,70 @@ def restart(name, note="", client=None):
     return {"boat": name, "restarted": True, "continued": continued, "confirmed": confirmed, "restarts": save_claude(boat, mode, True)}
 
 
+def input_box(styled):
+    """What stands typed in Claude's input line, from a screen read with its colours (capture-pane -e); None when no
+    input line is there. The grey suggestion of an empty line is dim on the screen and is not typed text."""
+    lines = [line for line in styled.splitlines() if plain(line).strip()]
+    rules = [index for index, line in enumerate(lines) if LINE.search(plain(line))]
+    if len(rules) < 2 or plain(lines[rules[-2] + 1]).lstrip(" │")[:1] not in ("❯", ">"):
+        return None
+    inside = "\n".join(lines[rules[-2] + 1:rules[-1]])
+    return plain(DIM.sub("", inside)).lstrip(" │")[1:].replace("\xa0", " ").strip(" │\n")
+
+
+def plain(styled):
+    return STYLE.sub("", styled)
+
+
+def squeezed(text):
+    """Without spaces and line breaks: the screen wraps a long line where it wants."""
+    return re.sub(r"[\s│]+", "", text)
+
+
+def styled_screen(client, boat, first=""):
+    target = quote("=%s:" % boat["name"])
+    return run(client, boat, "%stmux capture-pane -e -p -t %s" % (first, target), "reading the input line")
+
+
+def clear_input(client, boat):
+    """Empty Claude's input line and see that it is empty: a text left there would be glued to the message."""
+    keys = "tmux send-keys -t %s C-e; tmux send-keys -t %s -N 12 C-u; tmux send-keys -t %s -N 12 C-k; sleep 0.4; " % (
+        (quote("=%s:" % boat["name"]),) * 3)
+    styled = styled_screen(client, boat)
+    removed = input_box(styled)
+    for _ in range(CLEAR_TRIES):
+        typed = input_box(styled)
+        if typed == "":
+            return removed
+        if typed is None and screen(plain(styled))[0] in ("other",) + tuple(KNOWN):
+            break
+        styled = styled_screen(client, boat, keys if typed else "sleep 0.4; ")
+    raise FirstboatError(UNREACHABLE, "the input line on %s could not be cleared; nothing was typed or sent" % boat["name"], pane=shown(plain(styled)))
+
+
+def arrived(styled, text):
+    """The input line is empty again and the message stands above it, after Claude's mark for what the user said."""
+    if input_box(styled) != "":
+        return False
+    above = plain(styled)
+    above = above[:above.rindex("❯")]
+    return any(squeezed(part).startswith(squeezed(text)) for part in above.split("❯")[1:])
+
+
+def as_file(client, boat, text):
+    """Put a long message on the boat as a file. Returns the short line that points to it."""
+    name = "message-%s.md" % hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
+    with transit(boat["name"] + ".message") as path:
+        fb_common.write_text(path, text.rstrip() + "\n")
+        client.put(boat["id"], path, "%s/%s" % (REMOTE, name))
+    return "A message from the first mate is in ~/firstboat/%s. Read it and follow it." % name
+
+
 def tell(name, text, client=None):
-    text = one_line(text)
+    """Clear the input line, type, look that exactly this text stands there, press Enter, look that it arrived."""
+    line = one_line(text)
+    if line[0] in "/!#":
+        raise FirstboatError(BAD_INPUT, "a message that starts with %s would be a command of Claude Code, not a message" % line[0])
     boat = running(fb_common.find_boat(fb_common.load(), name))
     client = client or fb_boat.Client()
     session, pane = pane_of(client, boat)
@@ -418,14 +482,35 @@ def tell(name, text, client=None):
         raise FirstboatError(REFUSED, "Claude does not run on %s; run fb_crew.py restart --boat %s" % (name, name), session=session)
     if screen(pane)[0] in ("other",) + tuple(KNOWN):
         raise FirstboatError(REFUSED, "%s shows a question; the text would answer it, so it was not typed" % name, dialog=True, pane=shown(pane))
+    if len(line) > TEXT_MAX:
+        line = as_file(client, boat, text)
+    removed = clear_input(client, boat)
+    target = quote("=%s:" % name)
     # tmux takes a ; at the very end of a word as its own separator, also with -l
-    keys = text[:-1] + "\\;" if text.endswith(";") else text
-    run(client, boat, "tmux send-keys -t %s -l -- %s" % (quote("=%s:" % name), quote(keys)), "typing the text")
+    keys = line[:-1] + "\\;" if line.endswith(";") else line
+    styled = styled_screen(client, boat, "tmux send-keys -t %s -l -- %s; sleep 0.4; " % (target, quote(keys)))
+    if squeezed(input_box(styled) or "") != squeezed(line):
+        styled = styled_screen(client, boat, "sleep 1; ")
+    if squeezed(input_box(styled) or "") != squeezed(line):
+        with contextlib.suppress(FirstboatError):
+            clear_input(client, boat)
+        raise FirstboatError(UNREACHABLE, "the text does not stand in the input line on %s as it was typed; it was not sent" % name,
+                             told=False, pane=shown(plain(styled)))
     try:
-        press(client, boat, "Enter")
+        styled = styled_screen(client, boat, "tmux send-keys -t %s Enter; sleep 0.5; " % target)
+        result = {"boat": name, "told": True, "removed": fb_common.scrub(removed) or None}
+        for _ in range(SEEN_TRIES):
+            if arrived(styled, line):
+                return result
+            # the input line held exactly this text and Enter was pressed: a question or the end in its place means it was taken
+            session, pane = pane_of(client, boat)
+            if session != "alive" or screen(pane)[0] == "other":
+                return dict(result, now="a question is on the screen" if session == "alive" else "Claude ended", pane=shown(pane))
+            styled = styled_screen(client, boat, "sleep 0.7; ")
     except FirstboatError as error:
-        raise FirstboatError(error.code, "the text may stand typed but not sent on %s; look with read before you tell it again: %s" % (name, error))
-    return {"boat": name, "told": len(text)}
+        raise FirstboatError(error.code, "it is not known whether the message arrived on %s; look with read before you tell it again: %s" % (name, error))
+    raise FirstboatError(UNREACHABLE, "the message was not seen on the screen of %s after Enter; look with read before you tell it again" % name,
+                         told=False, pane=shown(plain(styled)))
 
 
 def tell_or_restart(client, boat, text):
@@ -467,6 +552,16 @@ def answer(slug, text, client=None):
         raise
     back_to_working(slug, "answered")
     return {"task": slug, "boat": boat["name"], "question": asked or None, "restarted": bool(told.get("restarted"))}
+
+
+def question(slug, client=None):
+    """The crewmate's open question as text, scrubbed."""
+    boat = running(boat_of(fb_common.load(), slug))
+    client = client or fb_boat.Client()
+    with transit(slug + ".question") as path:
+        client.get(boat["id"], REMOTE + "/question.md", path)
+        with open(path, "rb") as handle:
+            return fb_common.scrub(handle.read().decode("utf-8", "replace")).strip()
 
 
 def move_question(client, boat):
@@ -645,7 +740,7 @@ def dispatch(slug, client=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("dispatch", "send", "work", "answer", "fetch", "base"):
+    for name in ("dispatch", "send", "work", "question", "answer", "fetch", "base"):
         commands.add_parser(name).add_argument("--task", required=True)
     for name in ("restart", "tell", "read", "look"):
         commands.add_parser(name).add_argument("--boat", required=True)
@@ -655,6 +750,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.command == "read":
         sys.stdout.write(read(args.boat) + "\n")
+        return 0
+    if args.command == "question":
+        sys.stdout.write(question(args.task) + "\n")
         return 0
     if args.command in ("tell", "answer"):
         result = tell(args.boat, args.text) if args.command == "tell" else answer(args.task, args.text)

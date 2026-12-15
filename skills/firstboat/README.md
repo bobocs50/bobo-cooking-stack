@@ -10,7 +10,7 @@ Before the first use you need the `boat` program signed in, Boat's $100 plan (fo
 
 - Never more boats than your maximum, also when two starts happen at once, and only as many as there are tasks.
 - A spending limit that counts the worst case before a start: $5 in any 24 hours unless you name another.
-- Every boat stops by itself after two hours if your laptop is gone. Its files are kept.
+- Every boat stops by itself after one hour if your laptop is gone, or after the hours you name for the order. Its files are kept.
 - No project leaves the laptop before you allowed it. No boat gets a GitHub login. Nothing is pushed for you.
 - A boat is deleted only after its work was fetched and checked, and only if this skill started it.
 

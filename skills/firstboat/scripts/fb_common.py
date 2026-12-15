@@ -33,7 +33,7 @@ DEFAULT_SETTINGS = {
     "boat": "",              # path of the boat program; empty: BOAT_BIN, PATH, ~/.ascii/bin/boat(.exe)
     "max": 3,                # boats that may run at once
     "limit": 5.0,            # dollars in any 24 hours, worst case counted before a start
-    "ttl": 7200,             # seconds until a boat stops by itself; the watcher renews it
+    "ttl": 3600,             # seconds until a boat stops by itself; the watcher renews it while the boat works
     "size": "large",
     "template": "firstboat",  # the saved snapshot every boat is copied from
     "mode": "auto",          # Claude's permission mode on a boat: auto or bypassPermissions

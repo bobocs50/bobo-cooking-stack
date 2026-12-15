@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """fb_boat.py - start, stop, renew and delete the rented boats. The only script that runs the `boat` program.
 
-  order --max N [--limit D]          the most boats at once (1 to 30), dollars in any 24 hours
+  order --max N [--limit D] [--hours H]   the most boats at once (1 to 30), dollars in any 24 hours, hours until
+                                     a boat stops by itself (1 again when the order names none)
   set <key> <value> | settings       one setting (boat max limit ttl size template mode) | show them
   allow --repo P --words W [--name N] | disallow --name N | projects
   start --task S [--wait SECONDS]    one new boat for one waiting task, copied from the template
@@ -1018,6 +1019,11 @@ def check_setting(key, text):
     raise FirstboatError(BAD_INPUT, "no such setting: %s (one of %s)" % (key, ", ".join(fb_common.DEFAULT_SETTINGS)))
 
 
+def hours_to_ttl(text):
+    hours = _number(float, text, lambda n: 0.25 <= n <= MAX_TTL / 3600, "hours is a number from 0.25 to %d" % (MAX_TTL // 3600))
+    return str(round(hours * 3600))
+
+
 def save_settings(values):
     checked = {key: check_setting(key, text) for key, text in values.items()}
     with fb_common.change() as state:
@@ -1092,7 +1098,7 @@ def build_parser():
             sub.add_argument(flag)
         return sub
 
-    add("order", "--max", optional=("--limit",))
+    add("order", "--max", optional=("--limit", "--hours"))
     sub = add("set")
     sub.add_argument("key")
     sub.add_argument("value")
@@ -1116,9 +1122,11 @@ def run(args):
         values = {"max": args.max}
         if args.limit is not None:
             values["limit"] = args.limit
+        values["ttl"] = str(fb_common.DEFAULT_SETTINGS["ttl"]) if args.hours is None else hours_to_ttl(args.hours)
         state = save_settings(values)
         running = sum(boat["state"] in COUNTED for boat in state["boats"])
-        return {"max": state["settings"]["max"], "limit": state["settings"]["limit"], "running": running}
+        return {"max": state["settings"]["max"], "limit": state["settings"]["limit"],
+                "hours": round(state["settings"]["ttl"] / 3600, 2), "running": running}
     if command == "set":
         return {"settings": save_settings({args.key: args.value})["settings"]}
     if command == "settings":

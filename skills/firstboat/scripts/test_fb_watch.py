@@ -32,12 +32,19 @@ WATCH = os.path.join(HERE, "fb_watch.py")
 FAKE = os.path.join(HERE, "fb_fake_boat.py")
 
 
+# the last lines of the real screen, seen on 2026-12-15
+RULES = "─" * 60
+IDLE = "● Ready.\n✻ Cooked for 22s\n%s\n❯\xa0\n%s\n  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents" % (RULES, RULES)
+WORKING = "✢ Shimmying… (8s · ↓ 190 tokens)\n%s\n❯\xa0\n%s\n  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents" % (RULES, RULES)
+WORKING_ABOVE = "esc to interrupt\n" + IDLE
+
+
 def look(**changes):
     return dict({"session": "alive", "head": "a1", "dirty": 0, "report": None, "question": None, "pane": "Reading files",
                  "pane_hash": "x", "github": False, "claude_login": True}, **changes)
 
 
-def boat_row(name="boat-1", task="one", now=None, left=7200, **changes):
+def boat_row(name="boat-1", task="one", now=None, left=3600, **changes):
     now = now or time.time()
     return dict({"name": name, "number": int(name[5:]), "id": "bx_" + name, "token": "t", "kind": "crew", "state": "running",
                  "size": "large", "task": task, "project": "p", "runs": [{"from": now, "until": None, "deadline": now + left}],
@@ -343,49 +350,77 @@ class Heartbeat(StandIn):
     def left_over(self, seconds):
         self.change_boat(runs=[{"from": self.now, "until": None, "deadline": self.now + seconds}])
 
-    def test_renewed_below_half(self):
-        self.left_over(3700)
-        self.see()
-        self.assertEqual(self.extended, [])
-        self.see(seconds=90)
-        self.assertEqual(self.extended, ["boat-1"])
+    def renewed(self, pane=None, left=600, **changes):
+        self.left_over(left)
+        self.extended = []
+        self.see(**dict(changes, pane=WORKING if pane is None else pane))
+        return self.extended
 
-    def test_unreachable_boat_is_renewed_too(self):
+    def test_a_working_boat_is_moved_to_an_hour_from_now(self):
+        self.assertEqual(self.renewed(left=3600), [], "nothing is used up yet")
+        self.assertEqual(self.renewed(left=3040), [])
+        self.assertEqual(self.renewed(left=2990), ["boat-1"], "10 minutes are used up")
+        self.change_task("sent")
+        self.assertEqual(self.renewed(), ["boat-1"])
+
+    def test_the_hours_of_the_order_count(self):
+        with fb_common.change() as state:
+            state["settings"]["ttl"] = 10 * 3600
+        self.assertEqual(self.renewed(left=3600), ["boat-1"], "a night was ordered while the boat ran")
+        self.assertEqual(self.renewed(left=10 * 3600 - 300), [])
+
+    def test_an_idle_boat_is_never_renewed(self):
+        for pane in (IDLE, "", "Claude is gone", IDLE.replace("Ready.", "I was told: press esc to interrupt · 2 shells"), WORKING_ABOVE):
+            self.assertEqual(self.renewed(pane=pane), [], pane)
+        self.extended = []
+        self.quiet(50, pane=IDLE)
+        self.assertEqual(self.extended, [])
+
+    def test_a_finished_or_asking_boat_is_never_renewed(self):
+        for changes in ({"report": "r"}, {"question": "q"}, {"session": "dead"}, {"session": "none"}):
+            self.assertEqual(self.renewed(**dict({"report": None, "question": None, "session": "alive"}, **changes)), [], changes)
+        self.looks["boat-1"] = look()
+        for state in ("question", "reported", "checked"):
+            self.change_task(state)
+            self.assertEqual(self.renewed(), [], state)
+            self.assertEqual(self.renewed(), [], state)
+
+    def test_a_fix_after_a_fetched_report_is_work(self):
+        self.change_boat(work={"fetched_report": "r"})
+        self.assertEqual(self.renewed(report="r"), ["boat-1"])
+        self.assertEqual(self.renewed(report="r2"), [])
+
+    def test_a_boat_that_does_not_answer_is_not_renewed(self):
         self.left_over(600)
         self.looks["boat-1"] = FirstboatError(5, "slow")
         self.see()
-        self.assertEqual(self.extended, ["boat-1"])
+        self.assertEqual(self.extended, [])
 
-    def test_waiting_boat_is_renewed_for_ten_minutes_only(self):
-        for state in ("question", "reported"):
-            self.change_task("working")
-            self.left_over(7200)
-            self.see()
-            self.change_task(state)
-            self.see()
-            self.left_over(600)
-            self.extended = []
-            self.quiet(9)
-            self.assertTrue(self.extended)
-            self.quiet(2)
-            self.extended = []
-            self.quiet(5)
-            self.assertEqual(self.extended, [])
+    def test_helpers_in_the_background_count_while_something_changes(self):
+        for footer in ("1 shell", "3 local agents", "2 shells"):
+            self.assertEqual(self.renewed(pane=IDLE.replace("(shift+tab to cycle)", "· %s · ↓ to manage" % footer)), ["boat-1"], footer)
+        self.quiet(31)
+        self.left_over(600)
+        self.extended = []
+        self.see()
+        self.assertEqual(self.extended, [], "a server left running is no work")
 
     def test_refused_for_money_is_told_once(self):
-        self.left_over(3000)
+        self.left_over(2900)
+        self.looks["boat-1"] = look(pane=WORKING)
         self.refuse = FirstboatError(fb_common.LIMIT_REACHED, "the limit of $5 is reached")
         line = self.see()
         self.assertEqual((line["event"], self.code), ("limit", 16))
-        self.assertEqual(line["evidence"]["boat-1"]["minutes_left"], 50)
+        self.assertEqual(line["evidence"]["boat-1"]["minutes_left"], 48)
         self.restart()
         self.assertEqual([self.see(), self.see()], [{}, {}])
         self.assertEqual(len(self.extended), 1)
-        self.quiet(13)
+        self.quiet(7)
         self.assertEqual(len(self.extended), 2, "asked again later, without a second event")
 
     def test_other_failure_is_tried_again(self):
-        self.left_over(3000)
+        self.left_over(2900)
+        self.looks["boat-1"] = look(pane=WORKING)
         self.refuse = FirstboatError(5, "no answer")
         self.assertEqual([self.see(), self.see()], [{}, {}])
         self.assertEqual(len(self.extended), 2)
@@ -559,12 +594,20 @@ class Program(Home):
         def shorten():
             with fb_common.change() as state:
                 state["boats"][0]["runs"][-1]["deadline"] = int(time.time()) + 900
+
+        def ends():
+            return fb_common.load()["boats"][0]["runs"][-1]["deadline"] - time.time(), list(self.fakes().values())[0]["deadline"]
         shorten()
-        before = list(self.fakes().values())[0]["deadline"]
+        before = ends()
         time.sleep(1.1)
         self.assertEqual(self.watch("--max-minutes", "0.01")[0], 17)
-        self.assertGreater(list(self.fakes().values())[0]["deadline"], before)
-        self.assertGreater(fb_common.load()["boats"][0]["runs"][-1]["deadline"], time.time() + 7000)
+        self.assertEqual(ends()[1], before[1], "idle: the boat's stop stays where it was")
+        home = os.path.join(self.fake, "boxes", list(self.fakes())[0], "home")
+        fb_common.write_text(os.path.join(home, ".fake_claude", "busy"), "")
+        fb_crew.tell("boat-1", "say hello")
+        self.assertEqual(self.watch("--max-minutes", "0.01")[0], 17)
+        self.assertAlmostEqual(ends()[0], 3600, delta=30)
+        self.assertAlmostEqual(ends()[1] - time.time(), 3600, delta=30)
         shorten()
         with fb_common.change() as state:
             state["settings"]["limit"] = 0.03
