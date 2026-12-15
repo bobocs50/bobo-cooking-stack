@@ -6,6 +6,10 @@ You type `/firstboat max 5: <what should be done>`. The first mate splits the or
 
 Before the first use you need the `boat` program signed in, Boat's $100 plan (for saved snapshots and the size `large`), and a template with Claude logged in ([boats.md](boats.md)). Python 3.8 or newer and git; no other packages.
 
+**Never share the saved template.** It holds your Claude login: whoever can start a boat from it can use your Claude account.
+
+Tested on Windows 11 and on Boat's Ubuntu. macOS is not tested.
+
 ## What it guards
 
 - Never more boats than your maximum, also when two starts happen at once, and only as many as there are tasks.
@@ -20,7 +24,7 @@ Before the first use you need the `boat` program signed in, Boat's $100 plan (fo
 python scripts/run_tests.py
 ```
 
-They use a fake `boat` program, start nothing real and cost nothing. The tests that type into a boat need `bash` and `tmux` and say so when they are skipped.
+They use a fake `boat` program, start nothing real and cost nothing. The tests that type into a boat need `bash` and `tmux`; on Windows, which has no `tmux`, they are skipped and the run says so.
 
 ## What was taken from firstclaude, and what was not
 

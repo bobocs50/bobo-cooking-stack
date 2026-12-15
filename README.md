@@ -6,7 +6,7 @@
 
 **The only way to use agents.**
 
-Four Claude Code skills for building real software with AI agents.
+Five Claude Code skills for building real software with AI agents.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-orange.svg)](.claude-plugin/plugin.json)
 
@@ -45,6 +45,13 @@ Opens a hand-drawn board in your browser. You draw the structure, Claude reads i
 <code>/firstclaude</code>
 </td>
 </tr>
+<tr>
+<td colspan="2" align="center" valign="top">
+<h3><a href="skills/firstboat/README.md">firstboat</a></h3>
+<b>The crew on rented machines.</b> You name the maximum, and one session on your laptop starts that many Boat VMs at most, gives each one a task, checks what comes back and deletes them. Needs a Boat account on the $100 plan and a Claude plan. Each running boat costs about 7 cents an hour.<br><br>
+<code>/firstboat</code>
+</td>
+</tr>
 </table>
 
 ## Install
@@ -61,7 +68,7 @@ As a Claude Code plugin:
 Or as editable files, for any agent:
 
 ```bash
-npx skills@latest add bobocs50/bobo-cooking-stack                   # all four, with firstclaude's commands
+npx skills@latest add bobocs50/bobo-cooking-stack                   # all five, with firstclaude's commands
 npx skills@latest add bobocs50/bobo-cooking-stack --skill grilling  # just one
 ```
 
