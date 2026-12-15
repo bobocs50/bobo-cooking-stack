@@ -7,7 +7,6 @@ import json
 import os
 import re
 import shlex
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,6 +21,7 @@ import fb_common  # noqa: E402
 import fb_crew  # noqa: E402
 import fb_fake_boat  # noqa: E402
 import fb_fake_claude  # noqa: E402
+import fb_land  # noqa: E402
 import fb_task  # noqa: E402
 import run_tests  # noqa: E402
 
@@ -39,7 +39,7 @@ class Case(unittest.TestCase):
         if not fb_fake_boat.bash():
             self.skipTest("the fake boat needs bash to run commands (on Windows: Git's)")
         self.root = os.path.realpath(tempfile.mkdtemp(prefix="fbcrew"))
-        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.addCleanup(lambda: self.assertTrue(fb_land.remove_folder(self.root)))   # also git's write-protected files on Windows
         self.fake, self.repo = os.path.join(self.root, "fake"), os.path.join(self.root, "demo")
         template = os.path.join(self.root, "template")
         os.makedirs(self.fake)
