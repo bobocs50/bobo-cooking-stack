@@ -212,12 +212,49 @@ def descendants(pid):
     return found
 
 
+class Job:
+    """A Windows job object: every process of a proof is in it, and all of them end with close(), or when this process
+    ends in any way. Looking for children by their parent's number is not enough: Ctrl-C can end the parent first."""
+    SUSPENDED = 0x4   # CREATE_SUSPENDED: nothing of the proof runs before it is in the job
+
+    def __init__(self):
+        import ctypes
+        from ctypes import wintypes
+
+        class Limits(ctypes.Structure):   # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+            _fields_ = [("times", ctypes.c_int64 * 2), ("flags", wintypes.DWORD), ("sizes", ctypes.c_size_t * 2),
+                        ("count", wintypes.DWORD), ("affinity", ctypes.c_size_t), ("classes", wintypes.DWORD * 2),
+                        ("io", ctypes.c_uint64 * 6), ("memory", ctypes.c_size_t * 4)]
+        self.ctypes, self.kernel, self.nt = ctypes, ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("ntdll")
+        self.kernel.CreateJobObjectW.restype = wintypes.HANDLE
+        self.kernel.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+        self.kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+        self.kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+        self.kernel.CloseHandle.argtypes = self.nt.NtResumeProcess.argtypes = [wintypes.HANDLE]
+        self.handle = self.kernel.CreateJobObjectW(None, None)
+        limits = Limits(flags=0x2000)   # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        self.check(self.handle and self.kernel.SetInformationJobObject(self.handle, 9, ctypes.byref(limits), ctypes.sizeof(limits)))
+
+    def check(self, good):
+        if not good:
+            raise self.ctypes.WinError(self.ctypes.get_last_error())
+
+    def take(self, process):
+        """Put a process that was started SUSPENDED into the job and let it run."""
+        handle = int(process._handle)
+        self.check(self.kernel.AssignProcessToJobObject(self.handle, handle))
+        if self.nt.NtResumeProcess(handle) != 0:
+            raise OSError("Windows did not let the proof run")
+
+    def close(self):
+        if self.handle:
+            self.kernel.CloseHandle(self.handle)
+            self.handle = None
+
+
 def kill_tree(process):
-    if WINDOWS:
-        with contextlib.suppress(OSError, subprocess.SubprocessError):
-            subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
-    else:
+    """Where there is no job: the proof's group, and what left the group."""
+    if not WINDOWS:
         below = descendants(process.pid)
         with contextlib.suppress(OSError):
             os.killpg(process.pid, signal.SIGKILL)
@@ -239,24 +276,50 @@ def tail(path):
     return "\n".join(text.splitlines()[-TAIL_LINES:])[-TAIL_CHARS:]
 
 
+@contextlib.contextmanager
+def stop_later():
+    """A stop by hand that comes inside this block counts only at its end: a process that just starts is not lost."""
+    caught, before = [], {}
+    for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+        number = getattr(signal, name, None)
+        if number is not None and callable(signal.getsignal(number)):
+            before[number] = signal.signal(number, lambda *_: caught.append(1))
+    try:
+        yield
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
+    if caught:
+        raise KeyboardInterrupt
+
+
 def run_proof(line, folder, output, timeout):
     """Run one command in folder. Returns {"command", "exit", "seconds"}; exit is None after a timeout."""
     words = resolve(split_proof(line), folder)
-    started = time.monotonic()
+    started, job, process = time.monotonic(), None, None
     with open(output, "wb") as out:   # a file, not a pipe: a program left behind cannot keep us waiting
         try:
-            process = subprocess.Popen(words, cwd=folder, env=proof_env(), stdin=subprocess.DEVNULL, stdout=out,
-                                       stderr=subprocess.STDOUT, start_new_session=not WINDOWS)
-        except (OSError, ValueError) as error:
-            raise FirstboatError(BAD_INPUT, "the proof could not be started: %s" % error)
-        try:
+            try:
+                with stop_later():
+                    job = Job() if WINDOWS else None
+                    process = subprocess.Popen(words, cwd=folder, env=proof_env(), stdin=subprocess.DEVNULL, stdout=out,
+                                               stderr=subprocess.STDOUT, start_new_session=not WINDOWS, creationflags=Job.SUSPENDED if job else 0)
+                    if job:
+                        job.take(process)
+            except (OSError, ValueError) as error:
+                raise FirstboatError(BAD_INPUT, "the proof could not be started: %s" % error)
             code = process.wait(timeout=timeout)
-        except subprocess.TimeoutExpired:
-            kill_tree(process)
+        except BaseException as error:
+            if job:
+                job.close()
+            if process:
+                kill_tree(process)
+            if not isinstance(error, subprocess.TimeoutExpired):
+                raise
             code = None
-        except BaseException:
-            kill_tree(process)
-            raise
+        finally:
+            if job:
+                job.close()   # also what the proof left running in the background
     if not WINDOWS:
         with contextlib.suppress(OSError):
             os.killpg(process.pid, signal.SIGKILL)   # what the proof left running in the background

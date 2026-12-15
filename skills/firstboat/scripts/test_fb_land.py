@@ -90,6 +90,20 @@ class Case(unittest.TestCase):
         self.git("commit", "-q", "-m", message)
         return self.git("rev-parse", "HEAD")
 
+    def assert_dead(self, pid):
+        deadline = time.time() + 10
+        while time.time() < deadline:
+            if WINDOWS:
+                rows = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid], capture_output=True, timeout=30).stdout
+                alive = str(pid).encode() in rows
+            else:
+                rows = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, timeout=30).stdout.strip()
+                alive = bool(rows) and not rows.startswith(b"Z")
+            if not alive:
+                return
+            time.sleep(0.1)
+        self.fail("the child %d is still running" % pid)
+
     def add_symlink(self, name, target):
         """A symlink that the next commit() takes. On Windows as git has it there: a plain file that the index calls a link."""
         if not WINDOWS:
@@ -373,27 +387,30 @@ class Refusals(Case):
 
 
 class Proof(Case):
-    def child_proof(self, own_session):
-        """A proof that starts a child, notes the child's pid, and then waits for a minute."""
+    def child_proof(self, own_session, wait="time.sleep(60)"):
+        """A proof that starts a child, notes the child's pid, and then waits for a minute. own_session: the child is
+        out of reach of a signal to the group; on Windows it has no console, so no Ctrl-C reaches it."""
         self.note = os.path.join(self.root, "pid.txt").replace("\\", "/")
-        more = ", start_new_session=True" if own_session else ""
+        apart = ", creationflags=subprocess.DETACHED_PROCESS" if WINDOWS else ", start_new_session=True"
+        more = apart if own_session else ""
         return code("import subprocess, sys, time; p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)']%s); "
-                    "f = open('%s', 'w'); f.write(str(p.pid)); f.close(); time.sleep(60)" % (more, self.note))
+                    "f = open('%s', 'w'); f.write(str(p.pid)); f.close(); %s" % (more, self.note, wait))
 
     def assert_child_dead(self):
-        pid = int(fb_common.read_text(self.note))
-        deadline = time.time() + 10
-        while time.time() < deadline:
-            if WINDOWS:
-                rows = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid], capture_output=True, timeout=30).stdout
-                alive = str(pid).encode() in rows
-            else:
-                rows = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, timeout=30).stdout.strip()
-                alive = bool(rows) and not rows.startswith(b"Z")
-            if not alive:
-                return
-            time.sleep(0.1)
-        self.fail("the child %d is still running" % pid)
+        self.assert_dead(int(fb_common.read_text(self.note)))
+
+    def test_a_stop_while_the_proof_starts(self):
+        """The stop comes when the process is there and nobody holds it yet."""
+        started, real = [], subprocess.Popen
+
+        def popen(*args, **more):
+            started.append(real(*args, **more))
+            signal.raise_signal(signal.SIGINT)
+            return started[-1]
+        with mock.patch.object(fb_land.subprocess, "Popen", popen), self.assertRaises(KeyboardInterrupt):
+            fb_land.run_proof(code("import time; time.sleep(60)"), self.repo, os.path.join(self.root, "out.txt"), 30)
+        self.assertIsNotNone(started[0].poll())
+        self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
 
     def test_timeout_kills_the_whole_tree(self):
         self.task("one", {"b.txt": "b\n"})
@@ -406,12 +423,20 @@ class Proof(Case):
             self.assertLess(time.time() - started, 30)
             self.assert_child_dead()
 
+    def test_what_a_finished_proof_left_running_is_ended(self):
+        self.task("one", {"b.txt": "b\n"})
+        for own_session in (False, True) if WINDOWS else (False,):
+            with self.subTest(own_session=own_session):
+                self.assertEqual(self.check("one", proof=self.child_proof(own_session, wait="pass"))[0], 0)
+                self.assert_child_dead()
+
     def test_stopped_by_hand(self):
         """Ctrl-C and SIGTERM; on Windows Ctrl-C and Ctrl-Break, which go to every process of a console."""
         self.task("one", {"b.txt": "b\n"})
-        for number in (signal.SIGINT, signal.SIGBREAK if WINDOWS else signal.SIGTERM):
-            with self.unchanged("one"):
-                command = [sys.executable, SCRIPT, "land", "--task", "one", "--words", "yes", "--proof", self.child_proof(False)]
+        numbers = signal.SIGINT, signal.SIGBREAK if WINDOWS else signal.SIGTERM
+        for number, own_session in ((number, own_session) for number in numbers for own_session in (False, True)):
+            with self.subTest(number=number, own_session=own_session), self.unchanged("one"):
+                command = [sys.executable, SCRIPT, "land", "--task", "one", "--words", "yes", "--proof", self.child_proof(own_session)]
                 if WINDOWS:
                     command = [sys.executable, "-c", OWN_CONSOLE, self.note, str(int(number == signal.SIGBREAK))] + command
                 process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -615,7 +640,10 @@ class Links(Case):
         try:
             running[0].kill()
             running[0].wait()
-            os.kill(proofs[0][0], signal.SIGTERM)
+            if WINDOWS:   # the proof ended with the run that was killed
+                self.assert_dead(proofs[0][0])
+            else:
+                os.kill(proofs[0][0], signal.SIGTERM)
             dead, live = (tree for _, tree in proofs)
             self.assertTrue(fb_land.is_link(os.path.join(dead, "node_modules")))
             done = subprocess.run([sys.executable, SCRIPT, "check", "--task", "two", "--proof", PASS], stdin=subprocess.DEVNULL,
