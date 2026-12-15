@@ -31,7 +31,7 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
 1. `/firstboat max 5: <order>` means at most 5 boats at once. No number means 3. `fb_boat.py order --max <N>` with `--limit <dollars>` when the user names one (otherwise $5 in any 24 hours) and `--hours <n>` when they name a time ("for the night, 10 hours"). The hours are how long a boat runs on without the laptop: 1 unless named. Limit and hours count for this order only; the next `order` starts from $5 and 1 hour.
 2. `fb_task.py board`. If earlier work is there, do Step 6 first.
 3. First use on this laptop: there must be a template ([boats.md](boats.md) "The template").
-4. The project: `fb_boat.py projects`. Not in it: ask, as above. Nothing is sent before the yes.
+4. The project: `fb_boat.py projects`. Not in it: ask, as above. Nothing is sent before the yes. A boat gets the branch that the main checkout is on, never a worktree's: compare `base` and `commit` in the output of `allow` with what the order needs, and tell the user a `warning`.
 
 ## Step 2: Split the order
 

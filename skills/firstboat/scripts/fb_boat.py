@@ -1035,10 +1035,50 @@ def allowed_project(state, name):
     return row
 
 
+def _branch(folder):
+    """The branch a checkout is on, or None for a detached HEAD."""
+    head = fb_common.git(folder, "symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
+    return head[len("refs/heads/"):] if head.startswith("refs/heads/") else None
+
+
+def base_of(path):
+    """What a boat would get from this main checkout: {"base", "commit"}, and a "warning" when that may not be what is
+    wanted. Nothing is fetched here, so the remote branch is as old as the last git fetch."""
+    base = _branch(path)
+    found = {"base": base, "commit": fb_common.git(path, "rev-parse", "-q", "--verify", "HEAD", check=False).stdout.strip() or None}
+    if base is None:
+        found["warning"] = "%s is on no branch, so nothing can be sent: check out its base branch first" % path
+    elif found["commit"] is None:
+        found["warning"] = "%s has no commit on %s yet, so nothing can be sent" % (path, base)
+    else:
+        remote = fb_common.git(path, "for-each-ref", "--format=%(upstream)", "refs/heads/" + base)
+        remote = remote if remote.startswith("refs/remotes/") else "refs/remotes/origin/" + base
+        count = fb_common.git(path, "rev-list", "--count", "refs/heads/%s..%s" % (base, remote), check=False)
+        behind = int(count.stdout) if count.returncode == 0 else 0   # no such remote branch: nothing to compare with
+        if behind:
+            found["warning"] = "%s is %d commit%s behind %s, and a boat gets the local %s: pull it in %s before you send a task" % (
+                base, behind, "" if behind == 1 else "s", remote[len("refs/remotes/"):], base, path)
+    return found
+
+
+def check_worktree(repo, path, base):
+    """Refuse a worktree on another branch: the boat would get the main checkout's branch, without the work in the worktree."""
+    if _same_path(repo, path):
+        return
+    own = _branch(repo)
+    if own != base["base"]:
+        raise FirstboatError(REFUSED, "%s is a worktree of %s, and a boat would get %s at %s from there, not %s; to send that, pass --repo \"%s\", "
+                             "and to send the worktree's work, first merge %s into %s there" % (
+                                 repo, path, base["base"] or "a detached HEAD", (base["commit"] or "no commit")[:12], own or "a detached HEAD",
+                                 path, own or "it", base["base"] or "its base branch"))
+
+
 def allow(repo, words, name=None):
     if not words.strip():
         raise FirstboatError(BAD_INPUT, "--words needs the owner's words that allow this project")
     path = main_checkout(repo)
+    base = base_of(path)
+    check_worktree(repo, path, base)
     if name is None:
         name = re.sub(r"[^a-z0-9]+", "-", os.path.basename(path).lower()).strip("-")[:40]
     fb_common.check_slug(name)
@@ -1049,7 +1089,7 @@ def allow(repo, words, name=None):
         state["projects"][name] = {"path": path, "allowed": fb_common.stamp(), "words": fb_common.scrub(words.strip())}
     tracked = [item for item in fb_common.git(path, "ls-files", "-z").split("\0") if item]
     look_at = [item for item in tracked if any(fnmatch.fnmatch(item.rsplit("/", 1)[-1].lower(), like) for like in LOGIN_FILES)]
-    return {"name": name, "path": path, "look_at": look_at}
+    return dict({"name": name, "path": path, "look_at": look_at}, **base)
 
 
 # ---------------------------------------------------------------- settings

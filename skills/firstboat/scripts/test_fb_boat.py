@@ -270,11 +270,51 @@ class Projects(Case):
     def git(self, *args):
         fb_common.git(self.repo, *args)
 
-    def test_allow_a_worktree_stores_the_main_checkout(self):
+    def commit(self, text, *where):
+        self.git(*where, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", text)
+
+    def test_a_worktree_on_another_branch_is_refused(self):
         tree = self.path("tree")
-        self.git("worktree", "add", "-q", tree)
+        self.git("worktree", "add", "-q", "-b", "wanted", tree)
+        self.commit("the wanted work", "-C", tree)
+        code, out = self.cli("allow", "--repo", tree, "--words", "yes")
+        self.assertEqual((3, False), (code, out["ok"]))
+        for part in (self.repo, "would get main at ", "not wanted", "merge wanted into main"):
+            self.assertIn(part, out["error"])
+        self.git("-C", tree, "checkout", "-q", "--detach")
+        self.assertIn("not a detached HEAD", self.refused(3, fb_boat.allow, tree, "yes"))
+        self.assertEqual({}, fb_common.load()["projects"])
+
+    def test_allow_shows_the_base_and_warns_when_it_is_behind(self):
+        def allowed():
+            code, out = self.cli("allow", "--repo", self.repo, "--words", "yes")
+            self.assertEqual((0, fb_common.git(self.repo, "rev-parse", "HEAD")), (code, out["commit"]), out)
+            return out["base"], out.get("warning")
+        self.assertEqual(("main", None), allowed())
+        old = fb_common.git(self.repo, "rev-parse", "HEAD")
+        self.commit("two")
+        self.commit("three")
+        self.git("update-ref", "refs/remotes/origin/main", "HEAD")
+        self.assertEqual(("main", None), allowed())
+        self.git("reset", "-q", "--hard", old)
+        base, warning = allowed()
+        self.assertIn("main is 2 commits behind origin/main", warning)
+        self.git("update-ref", "refs/remotes/fork/trunk", "HEAD")   # the branch's own setting wins over origin
+        self.git("config", "remote.fork.url", "x")
+        self.git("config", "remote.fork.fetch", "+refs/heads/*:refs/remotes/fork/*")
+        self.git("config", "branch.main.remote", "fork")
+        self.git("config", "branch.main.merge", "refs/heads/trunk")
+        self.assertEqual(("main", None), allowed())
+        self.git("checkout", "-q", "--detach")
+        base, warning = allowed()
+        self.assertIsNone(base)
+        self.assertIn("on no branch", warning)
+
+    def test_allow_a_worktree_on_the_base_stores_the_main_checkout(self):
+        tree = self.path("tree")
+        self.git("worktree", "add", "-q", "--force", tree, "main")
         code, out = self.cli("allow", "--repo", tree, "--words", "yes, take it")
-        self.assertEqual((0, "my-repo", self.repo), (code, out["name"], out["path"]))
+        self.assertEqual((0, "my-repo", self.repo, "main"), (code, out["name"], out["path"], out["base"]))
         self.assertEqual({".env.local", "keys/server.pem", "keys/Credentials-x.json"}, set(out["look_at"]))
         row = fb_boat.allowed_project(fb_common.load(), "my-repo")
         self.assertEqual("yes, take it", row["words"])
