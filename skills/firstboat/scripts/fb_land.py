@@ -197,7 +197,7 @@ def descendants(pid):
     """Every process below pid, also one that has its own session (a browser started by a test)."""
     try:
         rows = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, timeout=20).stdout.decode("ascii", "replace").splitlines()
+                              stderr=subprocess.DEVNULL, timeout=20, start_new_session=True).stdout.decode("ascii", "replace").splitlines()
     except (OSError, subprocess.SubprocessError):
         return []
     children = {}
@@ -313,7 +313,8 @@ def run_proof(line, folder, output, timeout):
             if job:
                 job.close()
             if process:
-                kill_tree(process)
+                with stop_later():   # a second Ctrl-C must not end the killing half way
+                    kill_tree(process)
             if not isinstance(error, subprocess.TimeoutExpired):
                 raise
             code = None

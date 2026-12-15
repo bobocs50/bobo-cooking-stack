@@ -412,6 +412,22 @@ class Proof(Case):
         self.assertIsNotNone(started[0].poll())
         self.assertIs(signal.getsignal(signal.SIGINT), signal.default_int_handler)
 
+    def test_a_stop_while_the_proof_is_killed(self):
+        """Ctrl-C in a terminal reaches this process and all of its group, so also the ps that looks for the proof's children."""
+        started, real = [], subprocess.Popen
+
+        def popen(*args, **more):
+            started.append(real(*args, **more))
+            if len(started) > 1:   # the ps; Windows has a job and starts nothing here
+                if os.getpgid(started[-1].pid) == os.getpgid(0):
+                    started[-1].send_signal(signal.SIGINT)
+                signal.raise_signal(signal.SIGINT)
+            return started[-1]
+        with mock.patch.object(fb_land.subprocess, "Popen", popen), contextlib.nullcontext() if WINDOWS else self.assertRaises(KeyboardInterrupt):
+            fb_land.run_proof(self.child_proof(True), self.repo, os.path.join(self.root, "out.txt"), 2)
+        self.assertIsNotNone(started[0].poll())
+        self.assert_child_dead()
+
     def test_timeout_kills_the_whole_tree(self):
         self.task("one", {"b.txt": "b\n"})
         for own_session in (False, True):
