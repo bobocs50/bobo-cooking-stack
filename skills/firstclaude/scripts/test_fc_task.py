@@ -91,6 +91,17 @@ def main():
         os.makedirs(config)
         run = Runner(config)
 
+        # --- the time said at dispatch goes into the History line (fc_brief.py new --expect-minutes)
+        erepo = repo_with(tmp, "expect", "# Crew\n\nFirst mate: mate [r1]\n")
+        write(os.path.join(erepo, ".firstclaude", "briefs", "timed.md"), "# timed\n\nKind: ship\nExpected minutes: 45\n\n## The ask\nx\n")
+        write(os.path.join(erepo, ".firstclaude", "briefs", "plain.md"), "# plain\n\nKind: ship\n\n## The ask\nExpected minutes: 45\n")
+        code, data = run(erepo, "add", "--slug", "timed", "--kind", "ship", "--crewmate", "api", "--note", "first try")
+        check("add: a brief with Expected minutes: 45 gives the History line 'sent to api; expected 45 min; first try'",
+              code == 0 and data.get("history") == "- %s sent to api; expected 45 min; first try" % T1, data)
+        code, data = run(erepo, "add", "--slug", "plain", "--kind", "ship", "--crewmate", "api")
+        check("add: no Expected minutes line in the brief's header, the History line is as before",
+              code == 0 and data.get("history") == "- %s sent to api" % T1, data)
+
         # --- a ship reports with its sheet or says it has none
         srepo = repo_with(tmp, "sheet", "# Crew\n\nFirst mate: mate [r1]\n")
         sheet = os.path.join(tmp, "sheet.png")

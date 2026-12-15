@@ -19,6 +19,11 @@ Exit codes:
   10  report         a report file appeared or a new commit is on the task branch
   11  stalled        a working task changed nothing for --stall minutes, outside a
                      wait it declared in .firstclaude/waits/<slug>.json
+                     (stalled and long-running carry what a slow task is judged by:
+                     minutes_since_dispatch from the task's first History line,
+                     expected_minutes and past_expected from the brief's "Expected
+                     minutes:" line, the crewmate's log lines and a fixed `check`
+                     hint; a timeout names the tasks past their time under past_expected)
   12  gone           the recorded pid is dead and there is no report file
   13  never-started  a sent task changed nothing for --start-grace minutes
   14  no-tasks       no task is in state sent or working
@@ -905,7 +910,78 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S, 
     quiet_events = quiet_checks(sample, st, now, stall_s, grace_s, quiet, wait)
     if not quiet_events and long_s:
         quiet_events = long_running(sample, st, now, stall_s, long_s, wait)
+    for name, ev in quiet_events:
+        if name in SLOW_EVENTS:
+            ev.setdefault("log", crewmate_log(sample.get("crewmate", "")))
+            ev.update(slow_facts(fc_dir, sample["slug"], now))
     return events + quiet_events
+
+
+# What a slow task's wake-up tells the first mate to do (watch.md "A slow task").
+SLOW_EVENTS = ("stalled", "long-running")
+SLOW_CHECK = (
+    "slow task: read the worktree and the log, name the bottleneck and remove it if it is yours, "
+    'then restart the watcher (watch.md "A slow task")'
+)
+EXPECTED_RE = re.compile(r"Expected minutes: ([0-9]{1,4})(?![0-9])")
+HISTORY_TIME = re.compile(r"- ([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2})(?![0-9])")
+
+
+def read_lines(path):
+    try:
+        with open(path, "rb") as fh:
+            return fh.read().decode("utf-8", "replace").splitlines()
+    except OSError:
+        return []
+
+
+def dispatched_at(fc_dir, slug):
+    """The time of the task's first History line in crew.md (its dispatch), or None."""
+    section = None
+    for line in read_lines(os.path.join(fc_dir, "crew.md")):
+        text = line.strip()
+        if text.startswith("# "):
+            section = "history" if text[2:].strip().lower() == "history" else None
+        elif section and text.startswith("## "):
+            section = "task" if text[3:].strip() == slug else "history"
+        elif section == "task":
+            found = HISTORY_TIME.match(text)
+            if found:
+                try:
+                    return time.mktime(time.strptime(found.group(1), "%Y-%m-%d %H:%M"))
+                except (ValueError, OverflowError):
+                    return None
+    return None
+
+
+def expected_minutes(fc_dir, slug):
+    """The brief's header line `Expected minutes: <n>` (fc_brief.py new --expect-minutes), or None."""
+    if not SAFE_SLUG.fullmatch(slug or ""):
+        return None
+    for line in read_lines(os.path.join(fc_dir, "briefs", slug + ".md")):
+        if line.startswith("## "):
+            break
+        found = EXPECTED_RE.match(line)
+        if found and int(found.group(1)) > 0:
+            return int(found.group(1))
+    return None
+
+
+def slow_facts(fc_dir, slug, now):
+    """What the first mate needs to judge slowness without another call: the fixed
+    check hint, the minutes since the dispatch, and the time said at dispatch."""
+    facts = {"check": SLOW_CHECK}
+    if not fc_dir:
+        return facts
+    sent = dispatched_at(fc_dir, slug)
+    if sent is not None and sent <= now:
+        facts["minutes_since_dispatch"] = minutes(now - sent)
+    expected = expected_minutes(fc_dir, slug)
+    if expected is not None:
+        facts["expected_minutes"] = expected
+        if "minutes_since_dispatch" in facts:
+            facts["past_expected"] = facts["minutes_since_dispatch"] > expected
+    return facts
 
 
 def quiet_checks(sample, st, now, stall_s, grace_s, quiet, wait):
@@ -1685,6 +1761,10 @@ def run_watch(args, repo, fc_dir, lock_path):
             if now - started >= max_s:
                 slugs = sorted(r["task"] for r in (watched or []) + open_prs)
                 evidence = {"minutes_watched": minutes(now - started)}
+                late = sorted(r["task"] for r in watched or [] if slow_facts(fc_dir, r["task"], now).get("past_expected"))
+                if late:
+                    evidence["past_expected"] = late
+                    evidence["check"] = SLOW_CHECK
                 rec = {"event": "timeout", "time": stamp(now), "slugs": slugs, "evidence": evidence}
                 rec["watcher_pid"] = os.getpid()
                 append_event(fc_dir, rec)
