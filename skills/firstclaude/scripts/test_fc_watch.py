@@ -308,7 +308,7 @@ def case_long_running():
 
     repo = make_repo([("quiet", "ship", "working", True)])
     t0 = time.time()
-    code, data, _ = run(repo, "--interval", "60", "--max-minutes", "40", clock=t0)
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "40", clock=t0)
     check("a task that changes nothing is stalled (11), never long-running", code == 11, (code, data))
 
     repo = make_repo([("short", "ship", "working", True)])
