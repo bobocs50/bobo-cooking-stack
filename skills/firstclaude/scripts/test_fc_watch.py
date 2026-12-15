@@ -95,7 +95,8 @@ def commit_in(repo, slug, text):
 
 
 def start(repo, *extra, env=None):
-    cmd = [sys.executable, WATCH, "--repo", repo, "--interval", "0.2"] + list(extra)
+    # --low-memory 0: the machine's own memory must not wake a test; case_low_memory sets both.
+    cmd = [sys.executable, WATCH, "--repo", repo, "--interval", "0.2", "--low-memory", "0"] + list(extra)
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
 
 
@@ -400,6 +401,61 @@ def case_slow_task():
     dispatched(repo, "gamma", t0 - 10 * 60, expected=240)
     code, data, _ = run_env(repo, env, t0, "--max-minutes", "2", "--interval", "60", "--long-running", "0")
     check("timeout: a task inside its expected time is not named", code == 15 and "past_expected" not in data.get("evidence", {}) and "check" not in data.get("evidence", {}), (code, data))
+
+
+def case_low_memory():
+    print("\n[low-memory] one wake-up per drop of the free memory, with a threshold from config.md (made-up memory)")
+    sys.path.insert(0, HERE)
+    import fc_watch  # type: ignore[import-not-found]
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    t0 = time.time()
+    step = [0]
+
+    def at(free, *extra):
+        """The next minute of the clock with this much memory free, by the threshold of config.md or its default."""
+        step[0] += 1
+        cmd = [sys.executable, WATCH, "--repo", repo, "--interval", "60", "--max-minutes", "1", "--test-clock", repr(t0 + step[0] * 60), "--test-free-gb", str(free)]
+        return finish(subprocess.Popen(cmd + list(extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE))
+
+    code, data, _ = at(4.0)
+    check("4.0 GB free, default threshold 4: timeout (15)", code == 15, (code, data))
+    code, data, _ = at(3.9)
+    check("3.9 GB free: exit 19, event low-memory, no slugs, free and threshold in the evidence",
+          code == 19 and data.get("event") == "low-memory" and data.get("slugs") == [] and data["evidence"].get("free_gb") == 3.9 and data["evidence"].get("threshold_gb") == 4.0, (code, data))
+    check("its check hint names the command and the step", "fc_clean.py list" in data.get("evidence", {}).get("check", "") and "SKILL.md step 6.10" in data["evidence"]["check"], data)
+    check("events.log has the line", [e["event"] for e in log_events(repo)].count("low-memory") == 1, log_events(repo))
+    code, data, _ = at(2.0)
+    check("still low after a restart, even lower: not again (15)", code == 15, (code, data))
+    at(4.5)
+    code, data, _ = at(3.9)
+    check("up to 4.5 and down again: the same drop, not again (15)", code == 15, (code, data))
+    at(5.0)
+    code, data, _ = at(3.9)
+    check("recovered to 5.0, then low: a new drop fires (19)", code == 19, (code, data))
+    write_config(repo, ("low-memory", "8"))
+    at(9.0)
+    code, data, _ = at(7.5)
+    check("config.md low-memory 8: 7.5 GB fires", code == 19 and data["evidence"].get("threshold_gb") == 8.0, (code, data))
+    write_config(repo, ("low-memory", "0"))
+    at(9.0)
+    code, data, _ = at(0.5)
+    check("config.md low-memory 0: switched off (15)", code == 15, (code, data))
+    write_config(repo, ("low-memory", "lots"))
+    check("a value that is no number: the default 4", fc_watch.low_memory_gb(fc(repo)) == 4.0)
+    commit_in(repo, "alpha", "work")
+    at(9.0)
+    commit_in(repo, "alpha", "more")
+    code, data, _ = at(1.0)
+    check("a report in the same sample comes first, low-memory under other",
+          code == 10 and [(o["event"], o["slugs"]) for o in data.get("other", [])] == [("low-memory", [])], (code, data))
+    check("memory that cannot be read never fires", fc_watch.low_memory({}, None, 4.0) is None)
+    check("a damaged memory entry counts as not low", fc_watch.low_memory({"_memory": "x"}, 1.0, 4.0) is not None)
+    free, total = fc_watch.free_memory_gb()
+    check("the real reading: free is more than 0 and less than the total (Windows and Linux)", sys.platform == "darwin" or 0 < (free or 0) < (total or 0), (free, total))
+    with open(os.path.join(os.path.dirname(HERE), "watch.md"), encoding="utf-8") as fh:
+        rows = [line for line in fh.read().splitlines() if line.startswith("| `low-memory` |")]
+    check("watch.md's event table has the row, pointing to SKILL.md step 6.10", len(rows) == 1 and "step 6.10" in rows[0] and "Once per drop" in rows[0], rows)
 
 
 def case_report_file():
@@ -1645,6 +1701,7 @@ def main():
         case_late_task_base()
         case_long_running()
         case_slow_task()
+        case_low_memory()
         case_report_file()
         case_sheet()
         case_sheet_quoted()

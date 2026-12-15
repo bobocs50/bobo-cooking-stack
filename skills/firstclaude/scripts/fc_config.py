@@ -26,6 +26,8 @@ The keys, what a value must be, and the default a missing row stands for:
   long-running   minutes, a whole number 1..1440     20
                  (minutes a working task may run with no commit before the
                  watcher's long-running event)
+  low-memory     GB of free memory, a whole number 0..1024      4
+                 (below it the watcher's low-memory event; 0 = off)
   validate       a command line that runs without a shell (validate.md); one row
                  per command, kept in order: add and remove, never set
   ship-command   a command line that runs without a shell; optional
@@ -91,11 +93,12 @@ KEYS = {
     "fresh-hard": {"kind": "number", "low": 1, "high": 100, "default": "85"},
     "wait-cap": {"kind": "number", "low": 1, "high": 1440, "default": "60"},
     "long-running": {"kind": "number", "low": 1, "high": 1440, "default": "20"},
+    "low-memory": {"kind": "number", "low": 0, "high": 1024, "default": "4"},
     "validate": {"kind": "command", "default": None, "many": True},
     "ship-command": {"kind": "command", "default": None},
     "keep": {"kind": "keep", "default": None, "many": True},
 }
-ORDER = ("mode", "yolo", "branch-prefix", "base", "merge-method", "launch-mode", "fresh-at", "fresh-hard", "wait-cap", "long-running", "validate", "ship-command", "keep")
+ORDER = ("mode", "yolo", "branch-prefix", "base", "merge-method", "launch-mode", "fresh-at", "fresh-hard", "wait-cap", "long-running", "low-memory", "validate", "ship-command", "keep")
 
 
 class ConfigError(Exception):

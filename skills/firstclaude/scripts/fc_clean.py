@@ -179,27 +179,6 @@ def listening_ports():
     return found if text is not None else None
 
 
-def free_memory_gb():
-    if os.name == "nt":
-        import ctypes
-
-        class Status(ctypes.Structure):
-            _fields_ = [("length", ctypes.c_ulong), ("load", ctypes.c_ulong)] + [
-                (name, ctypes.c_ulonglong) for name in ("total", "free", "a", "b", "c", "d", "e")]
-
-        status = Status()
-        status.length = ctypes.sizeof(Status)
-        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
-            return None, None
-        return round(status.free / 2.0**30, 1), round(status.total / 2.0**30, 1)
-    try:
-        with open("/proc/meminfo") as fh:
-            kb = {line.split(":")[0]: int(line.split()[1]) for line in fh}
-        return round(kb["MemAvailable"] / 2.0**20, 1), round(kb["MemTotal"] / 2.0**20, 1)
-    except (OSError, KeyError, ValueError):
-        return None, None
-
-
 def processor_load(seconds=1.0):
     """Percent of the whole machine over a short sample, or None."""
     if os.name != "nt":
@@ -707,7 +686,7 @@ def users_by_kind(procs):
 
 def list_programs(repo):
     load = processor_load()
-    free, total = free_memory_gb()
+    free, total = fc_watch.free_memory_gb()
     procs, programs, problem = survey(repo)
     record = {"command": "list", "repo": repo, "free_gb": free, "total_gb": total, "processor_percent": load,
               "biggest": users_by_kind(procs), "programs": programs,
@@ -719,7 +698,7 @@ def list_programs(repo):
 
 def stop_programs(repo, before_stop=None):
     """Stop what qualifies. before_stop(pid) is the tests' hook between the choice and the second reading."""
-    free, _ = free_memory_gb()
+    free, _ = fc_watch.free_memory_gb()
     procs, programs, problem = survey(repo)
     if problem:
         raise CleanError(problem)
@@ -756,7 +735,7 @@ def stop_programs(repo, before_stop=None):
         done = dict(match[0], results=results)
         (failed if "failed" in results.values() or results[pid] == "changed" else stopped).append(done)
     record = {"command": "stop", "repo": repo, "stopped": stopped, "skipped": skipped, "failed": failed,
-              "left": [e for e in programs if not e["stop"]], "free_gb_before": free, "free_gb": free_memory_gb()[0]}
+              "left": [e for e in programs if not e["stop"]], "free_gb_before": free, "free_gb": fc_watch.free_memory_gb()[0]}
     return record, EXIT_NOT_ENDED if failed else EXIT_OK
 
 

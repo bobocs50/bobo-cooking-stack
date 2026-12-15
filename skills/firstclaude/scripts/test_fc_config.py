@@ -52,7 +52,7 @@ def main():
         code, data, out, err = run("list", "--repo", repo)
         print(out)
         check("list: exit 0, every known key with its value or default", code == 0 and err == "" and data["config"]["mode"] == "local-only" and data["config"]["fresh-at"] == "60" and data["config"]["wait-cap"] == "60" and data["config"]["long-running"] == "20" and data["config"]["validate"] == [] and data["config"]["ship-command"] is None, out)
-        check("list names the keys without a row", data.get("unset") == ["launch-mode", "fresh-at", "fresh-hard", "wait-cap", "long-running", "validate", "ship-command", "keep"], str(data.get("unset")))
+        check("list names the keys without a row", data.get("unset") == ["launch-mode", "fresh-at", "fresh-hard", "wait-cap", "long-running", "low-memory", "validate", "ship-command", "keep"], str(data.get("unset")))
         check("a table under a later heading is not the Config table", data["config"]["mode"] == "local-only")
         code, _, out, _ = run("get", "base", "--repo", repo)
         check("get base: the bare value, exit 0", code == 0 and out == "main", out)
@@ -77,6 +77,12 @@ def main():
                ("branch-prefix", "fc"), ("branch-prefix", "my prefix/"), ("branch-prefix", "../x/"), ("base", "-main"), ("base", "ma..in"), ("base", "main/"),
                ("ship-command", "python ship.py | tee log"), ("ship-command", "python ship.py && echo done"), ("ship-command", "python 'open"), ("ship-command", ""),
                ("colour", "blue"), ("validate", "python -m pytest"))
+        for value, want in (("6", 0), ("0", 0), ("-1", 2), ("1025", 2), ("4.5", 2)):
+            code, data, out, _ = run("set", "low-memory", value, "--repo", repo)
+            check("set low-memory %s: exit %d" % (value, want), code == want, out)
+        run("unset", "low-memory", "--repo", repo)
+        code, _, out, _ = run("get", "low-memory", "--repo", repo)
+        check("get low-memory without a row: 4", code == 0 and out == "4", out)
         code, data, out, _ = run("set", "long-running", "30", "--repo", repo)
         check("set long-running 30 succeeds", code == 0 and data.get("value") == "30", out)
         code, data, out, err = run("get", "long-running", "--repo", repo)
