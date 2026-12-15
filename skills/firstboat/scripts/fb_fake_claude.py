@@ -10,6 +10,7 @@ It needs a terminal (tmux). Its memory is $HOME/.fake_claude/:
   start-exit      when present: it exits at once with the number in it
   left-text       "/login" stands in the input line at the start
   stuck           Ctrl-U does nothing          lost-enter   Enter does nothing
+  swallow         Enter empties the input line and the message is lost
   busy, shell     the footer of a Claude that works, or that has a program in the background
 
 $HOME/claude.log gets one JSON line per event: {"event": "start", "argv": [...], "cwd": ..., "pid": n},
@@ -217,7 +218,9 @@ def run(argv):
     for key in typed:
         if key == "enter" and has("lost-enter"):
             continue
-        if key == "enter":
+        if key == "enter" and has("swallow"):
+            view.line = ""
+        elif key == "enter":
             line, view.line = view.line, ""
             if line.startswith("/"):
                 view.talk.append("Unknown command: " + line.split()[0])

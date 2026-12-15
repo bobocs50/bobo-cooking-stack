@@ -27,6 +27,7 @@ import os
 import re
 import shlex
 import sys
+import tempfile
 import time
 import unicodedata
 
@@ -44,6 +45,7 @@ START_WAIT = 90.0    # seconds until Claude must show its screen
 POLL = 0.7
 TEXT_MAX = 400       # a longer message goes as a file: Claude folds a long paste, so it could not be checked on the screen
 CLEAR_TRIES = 8
+KEY_TRIES = 5        # looks until the input box holds still between a look and the key press
 SEEN_TRIES = 8       # looks for the message after Enter, each about a second
 BRIEF_PROMPT = "Read and follow %s/brief.md. It is your whole task. Start now." % REMOTE
 RESTART_PROMPT = ("The boat was restarted. Read %s/brief.md again, look at git status and git log, and continue." % REMOTE)
@@ -53,12 +55,17 @@ quote = shlex.quote
 
 # ---------------------------------------------------------------- shared steps
 
+def cut(text, size=600):
+    """The end of a text from a boat or from git. Logins are hidden before the cut: half a login is not recognised."""
+    return fb_common.scrub(fb_common.plain(text)).strip()[-size:]
+
+
 def run(client, boat, script, what, timeout=60):
     """One shell script on the boat; its output. A failure there is an error here."""
     code, out, err = client.exec(boat["id"], script, timeout=timeout)
     if code != 0:
         raise FirstboatError(UNREACHABLE, "%s failed on %s (exit %s): %s"
-                             % (what, boat["name"], code, fb_common.scrub((err or out).strip()[-600:])))
+                             % (what, boat["name"], code, cut(err or out)))
     return out
 
 
@@ -126,7 +133,7 @@ def transit(name):
     try:
         yield path
     finally:
-        with contextlib.suppress(FileNotFoundError):
+        with contextlib.suppress(OSError):    # a virus scanner can hold it; finished work stays finished
             fb_common.retry_permission(lambda: os.remove(path))
 
 
@@ -143,10 +150,17 @@ def one_line(text):
     return text
 
 
+def message_line(text):
+    """One line for Claude that is a message and not a command."""
+    line = one_line(text)
+    if line[0] in "/!#":
+        raise FirstboatError(BAD_INPUT, "a message that starts with %s would be a command of Claude Code, not a message" % line[0])
+    return line
+
+
 # ---------------------------------------------------------------- Claude's screen
 
-LINE = re.compile("─{20,}")
-STYLE = re.compile(r"\x1b\[[0-9;:?]*[A-Za-z]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\\\)|\x1b[()][A-Z0-9]|[\x0e\x0f]")
+RULE = "\u2500" * 20    # a line that starts with it, at column 0, is one of Claude's own long rules
 DIM = re.compile(r"\x1b\[(?:[0-9;]*;)?2m.*?(?=\x1b\[(?:0|22)?m|\n|\Z)")
 FOOTER = re.compile(r"(?i)\b(enter to (confirm|select)|esc to (cancel|exit))\b")
 MARKED = re.compile(r"^[\s│]*❯\s*(?:\d+[.)]\s|(?:Yes|No)\b)")
@@ -156,23 +170,24 @@ KNOWN = {"trust": ("accessing workspace", "Yes, I trust this folder"),
          "bypass": ("bypass permissions", "Yes, I accept")}
 
 
-def has_input_box(lines):
-    """Claude's own input line: a rule, then the prompt mark, then a rule below."""
-    for index in range(max(0, len(lines) - 14), len(lines) - 2):
-        if (LINE.search(lines[index]) and lines[index + 1].lstrip(" │")[:1] in ("❯", ">")
-                and any(LINE.search(line) for line in lines[index + 2:])):
-            return True
-    return False
+def split_box(styled):
+    """(the lines above, in, and below Claude's input box), or None when the screen does not end with one. The box
+    stands between the last two rules and starts with the mark at column 0; a dialog has no such box."""
+    lines = [line for line in styled.splitlines() if fb_common.plain(line).strip()]
+    rules = [index for index, line in enumerate(lines) if fb_common.plain(line).startswith(RULE)]
+    if len(rules) < 2 or fb_common.plain(lines[rules[-2] + 1])[:1] not in ("❯", ">"):
+        return None
+    return lines[:rules[-2]], lines[rules[-2] + 1:rules[-1]], lines[rules[-1] + 1:]
 
 
 def screen(pane):
     """("trust"|"bypass", True when the mark is on Yes) | ("other", False) | ("ready", False) | ("", False)"""
-    lines = [line.rstrip() for line in pane.splitlines() if line.strip()]
-    box = has_input_box(lines)
-    dialog = any(FOOTER.search(line) for line in lines[-3:]) or (
-        not box and any(FOOTER.search(line) or MARKED.match(line) for line in lines[-15:]))
-    if not dialog:
-        return ("ready" if box else ""), False
+    parts = split_box(pane)
+    lines = [line.rstrip() for line in fb_common.plain(pane).splitlines() if line.strip()]
+    # what stands in the box is only typed text; a dialog can stand below it
+    looked_at = [fb_common.plain(line) for line in parts[2]] if parts else lines[-15:]
+    if not any(FOOTER.search(line) or MARKED.match(line) for line in looked_at):
+        return ("ready" if parts else ""), False
     shown = "\n".join(lines[-30:]).lower()
     options = [match.groups() for match in map(OPTION.match, lines[-15:]) if match]
     for name, (words, yes) in KNOWN.items():
@@ -194,7 +209,7 @@ def pane_of(client, boat):
 
 
 def shown(pane):
-    return fb_common.scrub("\n".join(line.rstrip() for line in pane.splitlines()).strip())
+    return fb_common.scrub("\n".join(line.rstrip() for line in fb_common.plain(pane).splitlines()).strip())
 
 
 def not_started(boat, why, pane, **extra):
@@ -241,7 +256,7 @@ def wait_for_claude(client, boat):
 
 
 def launch(client, boat, mode, prompt, resume):
-    """Start tmux with Claude in the work folder; a dead session of that name is replaced, a living one never."""
+    """Start tmux with Claude in the work folder; a dead session of that name is used again, a living one is left alone."""
     if mode not in MODES:
         raise FirstboatError(BAD_INPUT, "the setting mode is %r; it must be one of %s" % (mode, ", ".join(MODES)))
     if prompt.startswith("-") or " " not in prompt:
@@ -249,11 +264,14 @@ def launch(client, boat, mode, prompt, resume):
     claude = "exec claude %s--permission-mode %s --name %s %s" % (
         "--continue " if resume else "", quote(mode), quote(boat["name"]), quote(prompt))
     name, folder = quote("=" + boat["name"]), quote(sent_work(boat)["dir"])
+    # A dead session is filled again, never killed: the server ends with its last session, and a new one can hit the ending server.
     script = ("test -d {folder} || {{ echo 'the work folder is gone' >&2; exit 1; }}; "
               "if tmux has-session -t {name} 2>/dev/null; then "
-              "[ \"$(tmux display-message -p -t {pane} '#{{pane_dead}}')\" = 1 ] || exit 0; tmux kill-session -t {name}; fi; "
-              "tmux start-server \\; set-option -g remain-on-exit on \\; "
-              "new-session -d -s {plain} -x 200 -y 50 -c {folder} bash -lc {claude}").format(
+              "[ \"$(tmux display-message -p -t {pane} '#{{pane_dead}}')\" = 1 ] || exit 0; "
+              "tmux respawn-pane -k -t {pane} -c {folder} bash -lc {claude}; exit; fi; "
+              "new() {{ tmux start-server \\; set-option -g remain-on-exit on \\; "
+              "new-session -d -s {plain} -x 200 -y 50 -c {folder} bash -lc {claude}; }}; "
+              "new || {{ sleep 1; tmux has-session -t {name} 2>/dev/null || new; }}").format(
                   folder=folder, name=name, pane=quote("=%s:" % boat["name"]), plain=quote(boat["name"]), claude=quote(claude))
     run(client, boat, script, "starting Claude")
     return wait_for_claude(client, boat)
@@ -280,18 +298,27 @@ def remove_quietly(client, boat, name):
         client.exec(boat["id"], "rm -f " + quote("%s/%s" % (REMOTE, name)), timeout=30)
 
 
-def bundle_base(repo, slug, path):
-    """Write the main checkout's branch, and only that, into path. Returns (branch, commit)."""
-    done = git(repo, "symbolic-ref", "-q", "--short", "HEAD", check=False)
-    base = done.stdout.strip()
-    if done.returncode != 0 or not base:
+def base_branch(repo, slug):
+    """The branch the main checkout is on, when it can be sent and the work can come back as fb/<slug>."""
+    head = git(repo, "symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
+    if not head.startswith("refs/heads/"):
         raise FirstboatError(REFUSED, "%s is on no branch (detached HEAD); check out its base branch first" % repo)
-    if base == "fb/" + slug:
-        raise FirstboatError(REFUSED, "%s has the task's own branch %s checked out; check out its base branch first" % (repo, base))
+    if head == "refs/heads/fb/" + slug:
+        raise FirstboatError(REFUSED, "%s has the task's own branch fb/%s checked out; check out its base branch first" % (repo, slug))
     if git(repo, "rev-parse", "--is-shallow-repository") == "true":
         raise FirstboatError(REFUSED, "%s is a shallow clone; run git fetch --unshallow there first" % repo)
-    if git(repo, "rev-parse", "-q", "--verify", "refs/heads/" + base, check=False).returncode != 0:
-        raise FirstboatError(REFUSED, "%s has no commit on %s yet" % (repo, base))
+    if git(repo, "rev-parse", "-q", "--verify", head, check=False).returncode != 0:
+        raise FirstboatError(REFUSED, "%s has no commit on %s yet" % (repo, head))
+    for ref in git(repo, "for-each-ref", "--format=%(refname)", "refs/heads/fb", "refs/heads/fb/" + slug).splitlines():
+        if ref == "refs/heads/fb" or ref.startswith("refs/heads/fb/%s/" % slug):
+            raise FirstboatError(REFUSED, "the project has a branch named %s, so git cannot make fb/%s beside it; rename that branch first"
+                                 % (ref[len("refs/heads/"):], slug))
+    return head[len("refs/heads/"):]
+
+
+def bundle_base(repo, slug, path):
+    """Write the main checkout's branch, and only that, into path. Returns (branch, commit)."""
+    base = base_branch(repo, slug)
     git(repo, "bundle", "create", path, "refs/heads/" + base, timeout=1800)
     return base, only_head(repo, path, "refs/heads/" + base)
 
@@ -348,20 +375,24 @@ def send(slug, client=None):
         left = git(repo, "--no-optional-locks", "status", "--porcelain", "--untracked-files=all")
         with transit(slug + ".project") as path:
             base, commit = bundle_base(repo, slug, path)
+            with boat_row(boat) as (_, row):    # what is sent is known here, whatever the boat says later
+                row["sending"] = {"base": base, "base_commit": commit, "branch": branch}
             client.put(boat["id"], path, REMOTE + "/project.bundle")
         head = run(client, boat, clone_script(boat, folder, base, commit, branch), "unpacking the project", 600).strip()
         if head != commit:
-            raise FirstboatError(UNREACHABLE, "the work folder on %s is at %s, not at %s" % (boat["name"], head[:60], commit))
+            raise FirstboatError(UNREACHABLE, "the work folder on %s is at %s, not at %s" % (boat["name"], cut(head, 60), commit))
         remove_quietly(client, boat, "project.bundle")
-        result.update(sent=True, not_sent=len(left.splitlines()))
+        result.update(project_sent=True, not_sent=len(left.splitlines()))
     else:
-        result["sent"] = False
+        result["project_sent"] = False
     client.put(boat["id"], brief, REMOTE + "/brief.md")
+    result["brief_sent"] = True
     if there is not None and not boat.get("work"):
-        # the send was done but its answer was lost: what it noted on the boat is checked against the project
-        base, commit = there if len(there) == 2 else ("", "")
-        if not SHA.fullmatch(commit) or not is_ancestor(repo, commit, "refs/heads/" + base):
-            raise FirstboatError(REFUSED, "the work folder on %s does not come from this project's base; it is left as it is" % boat["name"])
+        # the send was done but its answer was lost: only what was noted here before it counts, never the boat's word
+        sending = boat.get("sending") or {}
+        base, commit = sending.get("base"), sending.get("base_commit")
+        if there != (base, commit) or sending.get("branch") != branch:
+            raise FirstboatError(REFUSED, "the work folder on %s is not what was sent there; it is left as it is" % boat["name"])
     if there is None or not boat.get("work"):
         with boat_row(boat) as (_, row):
             row["work"] = {"dir": folder, "base": base, "base_commit": commit, "branch": branch,
@@ -395,10 +426,13 @@ def restart(name, note="", client=None):
     state = fb_common.load()
     boat = running(fb_common.find_boat(state, name))
     sent_work(boat)
-    note = one_line(note) if note else ""
+    text = fb_common.own_words("--note", note) if note else ""
+    note = message_line(text) if note else ""
     client = client or fb_boat.Client()
     if pane_of(client, boat)[0] == "alive":
         return {"boat": name, "restarted": False, "why": "Claude still runs there; use tell"}
+    if len(note) > TEXT_MAX:
+        note = as_file(client, boat, text)
     mode = state["settings"]["mode"]
     continued = True
     try:
@@ -414,51 +448,89 @@ def restart(name, note="", client=None):
 def input_box(styled):
     """What stands typed in Claude's input line, from a screen read with its colours (capture-pane -e); None when no
     input line is there. The grey suggestion of an empty line is dim on the screen and is not typed text."""
-    lines = [line for line in styled.splitlines() if plain(line).strip()]
-    rules = [index for index, line in enumerate(lines) if LINE.search(plain(line))]
-    if len(rules) < 2 or plain(lines[rules[-2] + 1]).lstrip(" │")[:1] not in ("❯", ">"):
+    parts = split_box(styled)
+    if parts is None:
         return None
-    inside = "\n".join(lines[rules[-2] + 1:rules[-1]])
-    return plain(DIM.sub("", inside)).lstrip(" │")[1:].replace("\xa0", " ").strip(" │\n")
-
-
-def plain(styled):
-    return STYLE.sub("", styled)
+    return fb_common.plain(DIM.sub("", "\n".join(parts[1])))[1:].replace("\xa0", " ").strip()
 
 
 def squeezed(text):
     """Without spaces and line breaks: the screen wraps a long line where it wants."""
-    return re.sub(r"[\s│]+", "", text)
+    return re.sub(r"\s+", "", text)
 
 
-def styled_screen(client, boat, first=""):
+# The screen with its colours, and a mark of what decides about a key: the input box, and whether a question stands below it.
+SHOT = r"""shot() { screen=$(tmux capture-pane -e -p -t @PANE@) || exit 1; mark=$(printf '%s\n' "$screen" | awk '
+{ bare = $0; gsub(/\033\[[0-9;:]*m/, "", bare); row[NR] = $0; text[NR] = tolower(bare) }
+index(bare, "@RULE@") == 1 { top = low; low = NR }
+END { for (i = top; i <= (top ? low : NR); i++) print row[i]
+      for (i = low + 1; i <= NR; i++) if (text[i] ~ /enter to (confirm|select)|esc to (cancel|exit)|❯/) print "question" }' | cksum | tr ' ' -); }
+shot; pressed=no
+"""
+
+
+def look_at(client, boat, pause=0.0, keys="", mark=""):
+    """(pressed, mark, the screen with its colours). With keys: press them only if the mark is still the one given. The
+    look and the press are one script on the boat, so a question that opens between two calls gets no key."""
     target = quote("=%s:" % boat["name"])
-    return run(client, boat, "%stmux capture-pane -e -p -t %s" % (first, target), "reading the input line")
+    script = SHOT.replace("@PANE@", target).replace("@RULE@", RULE)
+    if keys:
+        script = script + "if [ \"$mark\" = %s ]; then %s && pressed=yes; sleep %s; shot; fi\n" % (
+            quote(mark), " && ".join("tmux send-keys -t %s %s" % (target, key) for key in keys), pause)
+    elif pause:
+        script = "sleep %s\n" % pause + script
+    out = run(client, boat, script + "printf '%s %s\\n%s\\n' \"$pressed\" \"$mark\" \"$screen\"", "reading the input line")
+    first, _, styled = out.partition("\n")
+    pressed, _, mark = first.partition(" ")
+    return pressed == "yes", mark, styled
+
+
+def press_on(client, boat, look, text, keys, pause):
+    """Press keys while exactly text stands in the input box and no question is open. Returns the last look."""
+    for _ in range(KEY_TRIES):
+        _, mark, styled = look
+        if screen(styled)[0] != "ready" or squeezed(input_box(styled)) != squeezed(text):
+            break
+        look = look_at(client, boat, pause, keys, mark)
+        if look[0]:
+            return look
+    return (False,) + look[1:]
+
+
+def refuse_question(boat, styled):
+    if screen(styled)[0] in ("other",) + tuple(KNOWN):
+        raise FirstboatError(REFUSED, "%s shows a question; a key would answer it, so the message was not sent" % boat["name"],
+                             told=False, dialog=True, pane=shown(styled))
 
 
 def clear_input(client, boat):
-    """Empty Claude's input line and see that it is empty: a text left there would be glued to the message."""
-    keys = "tmux send-keys -t %s C-e; tmux send-keys -t %s -N 12 C-u; tmux send-keys -t %s -N 12 C-k; sleep 0.4; " % (
-        (quote("=%s:" % boat["name"]),) * 3)
-    styled = styled_screen(client, boat)
-    removed = input_box(styled)
+    """Empty Claude's input line and see that it is empty: a text left there would be glued to the message.
+    Returns what stood there, and the last look."""
+    look = look_at(client, boat)
+    removed = input_box(look[2])
     for _ in range(CLEAR_TRIES):
-        typed = input_box(styled)
+        refuse_question(boat, look[2])
+        typed = input_box(look[2])
         if typed == "":
-            return removed
-        if typed is None and screen(plain(styled))[0] in ("other",) + tuple(KNOWN):
-            break
-        styled = styled_screen(client, boat, keys if typed else "sleep 0.4; ")
-    raise FirstboatError(UNREACHABLE, "the input line on %s could not be cleared; nothing was typed or sent" % boat["name"], pane=shown(plain(styled)))
+            return removed, look
+        look = (press_on(client, boat, look, typed, ["C-e", "-N 12 C-u", "-N 12 C-k"], 0.4) if typed
+                else look_at(client, boat, 0.4))
+    raise FirstboatError(UNREACHABLE, "the input line on %s could not be cleared; nothing was typed or sent" % boat["name"],
+                         told=False, pane=shown(look[2]))
 
 
-def arrived(styled, text):
-    """The input line is empty again and the message stands above it, after Claude's mark for what the user said."""
-    if input_box(styled) != "":
-        return False
-    above = plain(styled)
-    above = above[:above.rindex("❯")]
-    return any(squeezed(part).startswith(squeezed(text)) for part in above.split("❯")[1:])
+def said(styled, text):
+    """For every place above the input box where this message starts, after Claude's mark: all that stands above it."""
+    lines = [fb_common.plain(line) for line in (split_box(styled) or ((), (), ()))[0]]
+    return [squeezed("".join(lines[:index])) for index, line in enumerate(lines)
+            if line.lstrip()[:1] == "❯" and squeezed("".join(lines[index:])).startswith("❯" + squeezed(text))]
+
+
+def arrived(before, styled, text):
+    """The input line is empty again and the message stands above it, at a place where it did not stand before Enter.
+    An older equal message keeps what stands above it; scrolling only takes lines off the top of that."""
+    old = said(before, text)
+    return input_box(styled) == "" and any(not any(one.endswith(above) for one in old) for above in said(styled, text))
 
 
 def as_file(client, boat, text):
@@ -472,45 +544,50 @@ def as_file(client, boat, text):
 
 def tell(name, text, client=None):
     """Clear the input line, type, look that exactly this text stands there, press Enter, look that it arrived."""
-    line = one_line(text)
-    if line[0] in "/!#":
-        raise FirstboatError(BAD_INPUT, "a message that starts with %s would be a command of Claude Code, not a message" % line[0])
+    text = fb_common.own_words("--text", text)
+    line = message_line(text)
     boat = running(fb_common.find_boat(fb_common.load(), name))
     client = client or fb_boat.Client()
     session, pane = pane_of(client, boat)
     if session != "alive":
         raise FirstboatError(REFUSED, "Claude does not run on %s; run fb_crew.py restart --boat %s" % (name, name), session=session)
-    if screen(pane)[0] in ("other",) + tuple(KNOWN):
-        raise FirstboatError(REFUSED, "%s shows a question; the text would answer it, so it was not typed" % name, dialog=True, pane=shown(pane))
+    refuse_question(boat, pane)
     if len(line) > TEXT_MAX:
         line = as_file(client, boat, text)
-    removed = clear_input(client, boat)
-    target = quote("=%s:" % name)
+    removed, look = clear_input(client, boat)
     # tmux takes a ; at the very end of a word as its own separator, also with -l
     keys = line[:-1] + "\\;" if line.endswith(";") else line
-    styled = styled_screen(client, boat, "tmux send-keys -t %s -l -- %s; sleep 0.4; " % (target, quote(keys)))
-    if squeezed(input_box(styled) or "") != squeezed(line):
-        styled = styled_screen(client, boat, "sleep 1; ")
-    if squeezed(input_box(styled) or "") != squeezed(line):
+    look = press_on(client, boat, look, "", ["-l -- " + quote(keys)], 0.4)
+    refuse_question(boat, look[2])
+    if look[0] and squeezed(input_box(look[2]) or "") != squeezed(line):
+        look = look_at(client, boat, 1)
+        refuse_question(boat, look[2])
+    if squeezed(input_box(look[2]) or "") != squeezed(line):
         with contextlib.suppress(FirstboatError):
             clear_input(client, boat)
         raise FirstboatError(UNREACHABLE, "the text does not stand in the input line on %s as it was typed; it was not sent" % name,
-                             told=False, pane=shown(plain(styled)))
+                             told=False, pane=shown(look[2]))
+    before = look[2]
     try:
-        styled = styled_screen(client, boat, "tmux send-keys -t %s Enter; sleep 0.5; " % target)
-        result = {"boat": name, "told": True, "removed": fb_common.scrub(removed) or None}
+        look = press_on(client, boat, look, line, ["Enter"], 0.5)
+        if not look[0]:
+            refuse_question(boat, look[2])
+            raise FirstboatError(UNREACHABLE, "the input line changed before Enter; nothing was sent", told=False)
+        result = {"boat": name, "told": True, "removed": fb_common.scrub(removed or "") or None}
         for _ in range(SEEN_TRIES):
-            if arrived(styled, line):
+            if arrived(before, look[2], line):
                 return result
-            # the input line held exactly this text and Enter was pressed: a question or the end in its place means it was taken
+            # Enter was pressed on the box with exactly this text: a question or the end in its place means it was taken
             session, pane = pane_of(client, boat)
             if session != "alive" or screen(pane)[0] == "other":
                 return dict(result, now="a question is on the screen" if session == "alive" else "Claude ended", pane=shown(pane))
-            styled = styled_screen(client, boat, "sleep 0.7; ")
+            look = look_at(client, boat, 0.7)
     except FirstboatError as error:
+        if error.extra.get("told") is False:
+            raise
         raise FirstboatError(error.code, "it is not known whether the message arrived on %s; look with read before you tell it again: %s" % (name, error))
     raise FirstboatError(UNREACHABLE, "the message was not seen on the screen of %s after Enter; look with read before you tell it again" % name,
-                         told=False, pane=shown(plain(styled)))
+                         told=False, pane=shown(look[2]))
 
 
 def tell_or_restart(client, boat, text):
@@ -526,8 +603,7 @@ def back_to_working(slug, note):
 
 def answer(slug, text, client=None):
     """The question stays (or comes back) until the crewmate was told, so a failure in the middle can be repeated."""
-    if not text.strip():
-        raise FirstboatError(BAD_INPUT, "the answer is empty")
+    text = fb_common.own_words("--text", text)
     state = fb_common.load()
     task = fb_common.find_task(state, slug)
     boat = boat_of(state, slug)
@@ -561,7 +637,7 @@ def question(slug, client=None):
     with transit(slug + ".question") as path:
         client.get(boat["id"], REMOTE + "/question.md", path)
         with open(path, "rb") as handle:
-            return fb_common.scrub(handle.read().decode("utf-8", "replace")).strip()
+            return shown(handle.read().decode("utf-8", "replace"))
 
 
 def move_question(client, boat):
@@ -579,7 +655,8 @@ def read(name, client=None, lines=200):
 
 
 def look(name, client=None):
-    return fb_boat.probe(client or fb_boat.Client(), running(fb_common.find_boat(fb_common.load(), name)))
+    seen = fb_boat.probe(client or fb_boat.Client(), running(fb_common.find_boat(fb_common.load(), name)))
+    return dict(seen, pane=shown(seen["pane"]))
 
 
 # ---------------------------------------------------------------- fetch
@@ -594,17 +671,19 @@ def pack_result(client, boat, kind):
               "if [ \"$count\" != 0 ]; then git bundle create {remote}/result.bundle {base}..{ref} || exit 1; fi; "
               "echo \"packed $head $count\"").format(
                   folder=quote(job["dir"]), remote=REMOTE, ref=quote("refs/heads/" + job["branch"]), base=quote(job["base_commit"]))
-    words = (run(client, boat, script, "packing the work", 600).strip().splitlines() or [""])[-1].split()
-    if words[:1] == ["dirty"]:
-        raise FirstboatError(REFUSED, "%s files on %s are not committed (new files count too); tell the crewmate to commit, ignore or "
-                             "remove them" % (words[1], boat["name"]), dirty=int(words[1]))
-    if words == ["noreport"]:
-        raise FirstboatError(REFUSED, "there is no report.md on %s yet; the work is not done" % boat["name"])
-    if len(words) != 3 or words[0] != "packed" or not SHA.fullmatch(words[1]) or not words[2].isdigit():
+    last = (run(client, boat, script, "packing the work", 600).strip().splitlines() or [""])[-1]
+    said = re.fullmatch(r"dirty ([0-9]{1,9})|(noreport)|packed (%s) ([0-9]{1,9})" % SHA.pattern, last)
+    if not said:
         raise FirstboatError(UNREACHABLE, "the answer of %s was not understood" % boat["name"])
-    if words[2] == "0" and kind == "ship":
+    dirty, noreport, head, count = said.groups()
+    if dirty:
+        raise FirstboatError(REFUSED, "%s files on %s are not committed (new files count too); tell the crewmate to commit, ignore or "
+                             "remove them" % (dirty, boat["name"]), dirty=int(dirty))
+    if noreport:
+        raise FirstboatError(REFUSED, "there is no report.md on %s yet; the work is not done" % boat["name"])
+    if int(count) == 0 and kind == "ship":
         raise FirstboatError(REFUSED, "%s has no commit on %s; there is nothing to bring back" % (boat["name"], job["branch"]))
-    return words[1], int(words[2])
+    return head, int(count)
 
 
 def get_report(client, boat, slug, expected):
@@ -615,7 +694,28 @@ def get_report(client, boat, slug, expected):
             raw = handle.read()
     if hashlib.sha256(raw).hexdigest() != expected:
         raise FirstboatError(UNREACHABLE, "the report on %s changed during the fetch; run it again" % boat["name"])
-    return fb_common.scrub(raw.decode("utf-8", "replace"))
+    return fb_common.scrub(fb_common.plain(raw.decode("utf-8", "replace")))
+
+
+# Old harmless kinds that honest projects carry in their history; every other complaint of git refuses the bundle
+OLD_KINDS = ("zeroPaddedFilemode", "badTimezone", "missingSpaceBeforeDate", "missingNameBeforeEmail", "emptyName")
+
+
+def check_objects(repo, path, head):
+    """Git's own check of every object in the bundle, before any of them reaches the project: it is unpacked into an
+    empty repo beside it that only reads the project's objects. (fsckObjects does nothing for a bundle.)"""
+    with tempfile.TemporaryDirectory(prefix="check", dir=fb_common.folder("bundles")) as box:
+        git(box, "init", "-q", "--bare", "--template=", "--object-format=" + ("sha256" if len(head) == 64 else "sha1"), ".")
+        objects = os.path.realpath(os.path.join(repo, git(repo, "rev-parse", "--git-path", "objects")))
+        fb_common.write_text(os.path.join(box, "objects", "info", "alternates"), objects.replace(os.sep, "/") + "\n")
+        done = git(box, "bundle", "unbundle", path, timeout=1800, check=False)
+        folder = os.path.join(box, "objects", "pack")
+        packs = [name for name in os.listdir(folder) if name.endswith(".pack")]
+        if done.returncode == 0 and packs:
+            done = git(box, "index-pack", "--strict=" + ",".join(kind + "=warn" for kind in OLD_KINDS), "-o", os.path.join(box, "checked.idx"),
+                       os.path.join(folder, packs[0]), timeout=1800, check=False)
+        if done.returncode != 0 or len(packs) != 1:
+            raise FirstboatError(REFUSED, "git finds broken or unsafe objects in the bundle; it is not used: %s" % cut(done.stderr, 300))
 
 
 def take_commits(repo, slug, job, path, head):
@@ -623,15 +723,16 @@ def take_commits(repo, slug, job, path, head):
     branch = "refs/heads/" + job["branch"]
     done = git(repo, "bundle", "verify", path, check=False)
     if done.returncode != 0:
-        raise FirstboatError(REFUSED, "the bundle is damaged or does not fit this project: %s" % done.stderr.strip()[-300:])
+        raise FirstboatError(REFUSED, "the bundle is damaged or does not fit this project: %s" % cut(done.stderr, 300))
     if only_head(repo, path, branch) != head:
         raise FirstboatError(REFUSED, "the bundle holds another commit than the boat shows; it is not used, run fetch again")
+    check_objects(repo, path, head)
     private = "refs/firstboat/" + slug
-    done = git(repo, "-c", "transfer.fsckObjects=true", "-c", "fetch.fsckObjects=true", "-c", "fetch.prune=false", "-c", "fetch.pruneTags=false",
+    done = git(repo, "-c", "fetch.prune=false", "-c", "fetch.pruneTags=false",
                "-c", "gc.auto=0", "-c", "maintenance.auto=false", "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head",
                path, "+%s:%s" % (branch, private), timeout=1800, check=False)
     if done.returncode != 0:
-        raise FirstboatError(REFUSED, "git refused the bundle: %s" % done.stderr.strip()[-300:])
+        raise FirstboatError(REFUSED, "git refused the bundle: %s" % cut(done.stderr, 300))
     if git(repo, "rev-parse", "--verify", private) != head:
         raise FirstboatError(REFUSED, "the fetched commit is not the one the boat shows; it is not used")
     if not is_ancestor(repo, job["base_commit"], head):
@@ -643,8 +744,8 @@ def move_branch(repo, branch, head, fetched_before):
     old = git(repo, "rev-parse", "-q", "--verify", branch, check=False).stdout.strip()
     if old == head:
         return
-    if old and old != fetched_before and not is_ancestor(repo, old, head):
-        raise FirstboatError(REFUSED, "the branch %s in the project was changed by someone else; it is left as it is" % branch)
+    if old and old != fetched_before and not (fetched_before and is_ancestor(repo, old, head)):
+        raise FirstboatError(REFUSED, "the branch %s in the project was made or changed by someone else; it is left as it is" % branch)
     if "branch " + branch in git(repo, "worktree", "list", "--porcelain").splitlines():
         raise FirstboatError(REFUSED, "the branch %s is checked out in a worktree of the project; it is left as it is" % branch)
     git(repo, "update-ref", "-m", "firstboat: fetched", branch, head, old or "0" * len(head))
@@ -723,11 +824,12 @@ def base(slug, client=None):
 def dispatch(slug, client=None):
     state = fb_common.load()
     task = fb_common.find_task(state, slug)
-    checked_project(state, task["project"])
+    repo = checked_project(state, task["project"])
     if fb_task.is_over(task):
         raise FirstboatError(REFUSED, "%s is over (%s)" % (slug, task["state"]))
     client = client or fb_boat.Client()
     if fb_common.task_boat(state, slug) is None:
+        base_branch(repo, slug)    # a project that cannot be sent is refused before a boat is paid for
         fb_boat.start_boat(slug, client)
     reachable(client, slug)
     result = send(slug, client)
@@ -737,8 +839,16 @@ def dispatch(slug, client=None):
 
 # ---------------------------------------------------------------- command line
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        """Never repeat a value: it can be a part of a message or a login."""
+        if not message.startswith("the following arguments are required"):
+            message = message.split(":")[0]
+        raise FirstboatError(BAD_INPUT, "%s: %s; see --help" % (self.prog, message))
+
+
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = Parser(description=__doc__.splitlines()[0], allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
     for name in ("dispatch", "send", "work", "question", "answer", "fetch", "base"):
         commands.add_parser(name).add_argument("--task", required=True)
