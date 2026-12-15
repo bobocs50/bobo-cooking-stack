@@ -99,7 +99,7 @@ class Add(Case):
         self.assertEqual((row["steps"], row["out_of_scope"], row["waits_on"]), (["look", "build"], ["the server", "the docs"], []))
         text = self.brief("one")
         for part in ("# one\n", "Kind: ship", "Branch: fb/one", "Work folder: /home/user/work/demo\n", "1. look\n2. build\n",
-                     "- the server\n- the docs\n", "it works", "Proof: python test.py"):
+                     "- the server\n- the docs\n", "it works", "Proof: python3 test.py"):
             self.assertIn(part, text)
 
     def test_owner_text_stays_unchanged(self):
@@ -114,6 +114,18 @@ class Add(Case):
         text = self.brief("one")
         for part in ("1. use {ask}\n", "- {slug}\n", "{proof}\n", "Proof: echo ${kind}\n"):
             self.assertIn(part, text)
+
+    def test_the_proof_starts_the_python_a_boat_has(self):
+        """A boat has only python3. The row keeps the owner's word: fb_land.py finds the laptop's Python for both names."""
+        for number, (kind, proof, on_the_boat) in enumerate((
+                ("ship", "python test_x.py", "python3 test_x.py"), ("ship", "python3 test_x.py", "python3 test_x.py"),
+                ("ship", "python -m pytest python x", "python3 -m pytest python x"), ("ship", "npm run python", "npm run python"),
+                ("ship", "python-check run", "python-check run"), ("scout", "python files are listed", "python files are listed"))):
+            args = self.add_args("t%d" % number, kind=kind)
+            args[args.index("--proof") + 1] = proof
+            self.run_task(*args)
+            self.assertIn("\nProof: %s\n" % on_the_boat, self.brief("t%d" % number))
+            self.assertEqual(self.task("t%d" % number)["proof"], proof)
 
     def test_ask_file(self):
         path = os.path.join(self.home, "ask.txt")

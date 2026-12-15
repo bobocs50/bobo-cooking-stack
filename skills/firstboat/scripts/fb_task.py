@@ -99,10 +99,12 @@ def render(template, kind, values):
 
 def brief_text(task):
     steps = "\n".join("%d. %s" % (number, step) for number, step in enumerate(task["steps"], 1))
+    # a boat has python3 and no python; on the laptop fb_land.py takes both names
+    proof = re.sub(r"^python(?=\s)", "python3", task["proof"]) if task["kind"] == "ship" else task["proof"]
     outside = "\n".join("- " + item for item in task["out_of_scope"]) or "- Everything the ask does not name."
     return render(fb_common.read_text(TEMPLATE), task["kind"], {
         "slug": task["slug"], "kind": task["kind"], "project": task["project"], "ask": task["ask"], "steps": steps,
-        "out_of_scope": outside, "done_when": task["done_when"], "proof": task["proof"]})
+        "out_of_scope": outside, "done_when": task["done_when"], "proof": proof})
 
 
 # ---------------------------------------------------------------- input

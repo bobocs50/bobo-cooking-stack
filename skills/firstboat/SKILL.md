@@ -47,7 +47,7 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
    In Git Bash a text that starts with `/` is changed into a path on the way: put `MSYS_NO_PATHCONV=1` in front of the command and write every path as `C:/...`. The scripts refuse a text that was changed like this.
 
    The crewmate knows the brief and the project, nothing else. Put your own context into the steps, and name the pieces it can build in parallel. Two tasks that touch the same file: say so in both briefs; the one that lands second merges the first.
-4. The proof has to run on the laptop too ([landing.md](landing.md)): one plain command, no `&&`. For a scout it is a sentence that says how the report shows it is complete; nothing runs it.
+4. The proof has to run on the laptop too ([landing.md](landing.md)): one plain command, no `&&`. `python` and `python3` both work: the brief says `python3`, the only one a boat has. For a scout it is a sentence that says how the report shows it is complete; nothing runs it.
 
 ## Step 3: Send
 
