@@ -30,6 +30,7 @@ SKILLS = [
     ("grilling", "#EA580C", "#FB923C", "Nothing gets built by guess."),
     ("whiteboard", "#0D9488", "#2DD4BF", "You draw the structure, Claude reads it back."),
     ("firstclaude", "#7C3AED", "#A78BFA", "One session, a whole crew."),
+    ("firstboat", "#0369A1", "#38BDF8", "The crew on rented machines."),
 ]
 
 # Line icons in a 96 box, after the repo's own icons in assets/.
@@ -41,6 +42,8 @@ ICONS = {
     "firstclaude": '<rect x="24" y="14" width="48" height="31" rx="5"/><path d="M33 23l7 6-7 6M46 35h14M48 45v9M20 62v-8h56v8"/>'
     '<rect x="10" y="62" width="20" height="16" rx="3"/><rect x="38" y="62" width="20" height="16" rx="3"/>'
     '<rect x="66" y="62" width="20" height="16" rx="3"/>',
+    "firstboat": '<path d="M46 24V13h13l-4 4 4 4H46M46 52v9M24 25q22-5 44 0 8 14 0 29-22-5-44 0 7-15 0-29z"/>'
+    '<path d="M40 32l9 7-9 7M14 61h53q9 0 15-6-1 23-18 25H32Q17 79 14 61z"/>',
 }
 
 
@@ -299,16 +302,16 @@ def steam(S, phase, period=3.5):
 
 def hero():
     W, H = 1200, 420
-    S = Sheet(14)
+    S = Sheet(16)
     T0, STEP = 1.6, 2.1  # first turn, length of one turn
-    TEND = T0 + 4 * STEP  # 10.0: the last plate is back down
-    END = 13.3  # everything leaves
-    cx, ph = 892, 48
-    widths = [288, 320, 352, 384]  # bottom plate first, like the logo: wider towards the top
+    TEND = T0 + len(SKILLS) * STEP  # 12.1: the last plate is back down
+    END = 15.3  # everything leaves
+    cx, ph = 892, 44
+    widths = [272, 300, 328, 356, 384]  # bottom plate first, like the logo: wider towards the top
     b = []
 
     # left: label, title, tagline, and the claim of the plate whose turn it is
-    b.append(mono(64, 118, "FOUR CLAUDE CODE SKILLS", P["accent"], size=12, weight=600, track=1.25))
+    b.append(mono(64, 118, "FIVE CLAUDE CODE SKILLS", P["accent"], size=12, weight=600, track=1.25))
     b.append(sans(62, 178, "bobo-cooking-stack", "url(#ink)", size=54, weight=700, extra='letter-spacing="-1.2"'))
     b.append(sans(64, 222, "The only way to use agents.", P["ink2"], size=24))
     b.append(f'<path d="M64 254h40" stroke="{P["line"]}" stroke-width="2" stroke-linecap="round"/>')
@@ -328,7 +331,7 @@ def hero():
         )
 
         w = widths[i]
-        x, y = cx - w / 2, 308 - i * 60
+        x, y = cx - w / 2, 322 - i * 53
         t_in = 0.3 + i * 0.08
         drop = S.anim(
             [
@@ -359,7 +362,7 @@ def hero():
             f'<rect {pill} fill="{base}"/>'
             f'<rect x="{x + 1:g}" y="{y + 1}" width="{w - 2}" height="{ph - 2}" rx="{ph / 2 - 1:g}" fill="none" stroke="{tint}" stroke-opacity=".7" stroke-width="1.5"/>'
             + icon(name, x + 32, y + ph / 2, 26, "#ffffff", sw=1.9)
-            + mono(cx, y + 30, "/" + name, "#ffffff", size=17, weight=600, anchor="middle")
+            + mono(cx, y + 28, "/" + name, "#ffffff", size=17, weight=600, anchor="middle")
             + f'<rect class="{dim}" {pill} fill="{P["bg"]}" opacity="0"/>'
             "</g></g>"
         )
@@ -367,7 +370,7 @@ def hero():
     # steam above the top plate, as in the logo; it rises at a constant pace
     vis = S.anim([(0.9, "opacity:0", EASE_OUT), (1.5, "opacity:1", None), (END, "opacity:1", EASE_OUT), (END + 0.2, "opacity:0", None)])
     wisps = ""
-    for k, (dx, top) in enumerate([(-44, 62), (0, 52), (44, 62)]):
+    for k, (dx, top) in enumerate([(-44, 44), (0, 34), (44, 44)]):
         wisps += (
             f'<path class="{steam(S, k * 0.37)}" d="M{cx + dx} {top}c-9 13 9 18 0 31" fill="none" stroke="#FDBA74" '
             f'stroke-width="4" stroke-linecap="round" opacity=".8"/>'
@@ -376,8 +379,8 @@ def hero():
     b.extend(plates)
 
     label = (
-        "bobo-cooking-stack. The only way to use agents. A stack of four plates, one per skill: "
-        "/glendonize, /grilling, /whiteboard, /firstclaude."
+        "bobo-cooking-stack. The only way to use agents. A stack of five plates, one per skill: "
+        "/glendonize, /grilling, /whiteboard, /firstclaude, /firstboat."
     )
     write("hero", doc(label, S, "".join(b), P, W, H, glow=(cx, 230, P["accent"])))
 
@@ -394,20 +397,22 @@ def wobbly_box(x, y, w, h):
 
 
 def skills():
-    W, H = 1200, 456
-    S = Sheet(14)
+    W, H = 896, 776
+    S = Sheet(18)
     SLOT = 2.5
-    T = [0.4 + i * SLOT for i in range(4)]  # 0.4, 2.9, 5.4, 7.9; the last scene ends at 10.4
-    END = 13.5
-    py, pw, ph = 112, 256, 304
+    T = [0.4 + i * SLOT for i in range(5)] + [14.8]  # 0.4, 2.9, 5.4, 7.9, 10.4; the last scene is longer, it ends at 14.8
+    END = 17.5
+    pw, ph = 256, 304
+    # three panels, then two: the fifth scene needs the room of two panels for its boats
+    panels = [(48, 112, pw), (320, 112, pw), (592, 112, pw), (48, 432, pw), (320, 432, 2 * pw + 16)]
     b = []
-    b.append(mono(64, 50, "WHAT EACH SKILL DOES", P["accent"], size=12, weight=600, track=1.25))
-    b.append(sans(64, 84, "Four Claude Code skills for building real software with AI agents.", P["ink"], size=22, weight=600))
+    b.append(mono(48, 50, "WHAT EACH SKILL DOES", P["accent"], size=12, weight=600, track=1.25))
+    b.append(sans(48, 84, "Five Claude Code skills for building real software with AI agents.", P["ink"], size=22, weight=600))
 
-    captions = ["You check proof, not code.", "Nothing gets built by guess.", "You draw, Claude reads it back.", "One session, a whole crew."]
+    captions = ["You check proof, not code.", "Nothing gets built by guess.", "You draw, Claude reads it back.", "One session, a whole crew.", "The same crew on rented machines. Their work comes back, the boats go."]
     for i, (name, base, tint, _) in enumerate(SKILLS):
-        px = 64 + i * 272
-        on = S.visible(T[i], T[i] + SLOT - 0.2)
+        px, py, pw = panels[i]
+        on = S.visible(T[i], T[i + 1] - 0.2)
         b.append(
             f'<rect x="{px}" y="{py}" width="{pw}" height="{ph}" rx="12" fill="{P["panel"]}" stroke="{P["line"]}"/>'
             # the mark of the scene that is playing
@@ -421,7 +426,7 @@ def skills():
 
     # 1 glendonize: what it gives a repo, group after group (notes, checks, harness), the
     # code citing a numbered decision, and last the shield
-    px, t0, tint = 64, T[0], SKILLS[0][2]
+    (px, py, _), t0, tint = panels[0], T[0], SKILLS[0][2]
     groups = [("notes", ["AGENTS.md", "decision log"]), ("checks", ["drills", "boundary checks"]), ("harness", ["push pipeline", "guards"])]
     starts = [t0 + 0.15, t0 + 1.0, t0 + 1.45]  # the citation is drawn between the first and the second group
     for g, (title, items) in enumerate(groups):
@@ -452,7 +457,7 @@ def skills():
     )
 
     # 2 grilling: a decision tree, the open nodes are settled one by one
-    px, t0, tint = 336, T[1], SKILLS[1][2]
+    (px, py, _), t0, tint = panels[1], T[1], SKILLS[1][2]
     cx = px + 128
     ry, y1, y2 = py + 84, py + 146, py + 212
     nodes = [(cx - 54, y1, cx, ry + 13), (cx - 90, y2, cx - 54, y1 + 13), (cx - 18, y2, cx - 54, y1 + 13), (cx + 54, y1, cx, ry + 13), (cx + 54, y2, cx + 54, y1 + 13)]
@@ -472,7 +477,7 @@ def skills():
         )
 
     # 3 whiteboard: boxes and arrows drawn by hand, one stroke after the other
-    px, t0, tint = 608, T[2], SKILLS[2][2]
+    (px, py, _), t0, tint = panels[2], T[2], SKILLS[2][2]
     b.append(f'<rect x="{px + 20}" y="{py + 66}" width="216" height="182" rx="8" fill="{P["bg"]}" stroke="{P["line"]}"/>')
     bw, bh = 80, 36
     boxes = [(px + 32, py + 82, "form"), (px + 144, py + 82, "validate"), (px + 88, py + 190, "charge")]
@@ -491,7 +496,7 @@ def skills():
             t += 0.3
 
     # 4 firstclaude: one terminal hands tasks to three, they report back
-    px, t0, tint = 880, T[3], SKILLS[3][2]
+    (px, py, _), t0, tint = panels[3], T[3], SKILLS[3][2]
     cx = px + 128
     ty, cy = py + 68, py + 190
     crew = [px + 52, px + 128, px + 204]
@@ -508,12 +513,49 @@ def skills():
         b.append(paper(x, cy - 16, P["ink"], S.travel(t0 + 1.5 + k * 0.08, -dx, -dy)))
     b.append(check(cx + 38, ty + 40, tint, r=9, back=P["bg"], cls=S.enter(t0 + 2.2, END, scale=0.9, dur=0.35)))
 
-    label = (
-        "Four scenes: glendonize gives a repo notes, checks and a harness, the code cites a numbered decision, and it ends in a shield; "
-        "grilling settles the open nodes of a decision tree; whiteboard draws boxes and arrows by hand; "
-        "firstclaude hands tasks from one terminal to three and gets their reports back."
+    # 5 firstboat: one laptop sends tasks to several boats, the work comes back, the boats are gone
+    (px, py, _), t0, tint = panels[4], T[4], SKILLS[4][2]
+    lx, ly = px + 24, py + 112
+    GONE = t0 + 3.6
+    boats = [(px + 294, py + 60), (px + 440, py + 112), (px + 294, py + 164)]  # middle and top of each boat
+    for x, y in boats:
+        b.append(f'<path d="M{lx + 132} {ly + 42}L{x - 46} {y + 46}" stroke="{P["dim"]}" stroke-width="1.5" stroke-dasharray="2 4" stroke-linecap="round"/>')
+    b.append(
+        mini_term(lx, ly, 124, 76, P, tint)
+        + f'<path d="M{lx - 8} {ly + 82}h140l-7 8h-126z" fill="{P["bg"]}" stroke="{P["dim"]}" stroke-width="1.5" stroke-linejoin="round"/>'
+        + mono(lx + 62, ly + 112, "your laptop", P["muted"], size=12, anchor="middle")
     )
-    write("skills", doc(label, S, "".join(b), P, W, H, glow=(600, 250, P["accent"])))
+    b.append(f'<defs><g id="bt" transform="scale(.95)" fill="{P["bg"]}" stroke="{tint}" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">{ICONS["firstboat"]}</g></defs>')
+    for k, (x, y) in enumerate(boats):
+        t = t0 + 0.15 + k * 0.1
+        there = S.anim(
+            [
+                (t, "opacity:0;transform:translateX(18px)", EASE_OUT),
+                (t + 0.5, "opacity:1;transform:translateX(0)", None),
+                (GONE + k * 0.1, "opacity:1;transform:translateX(0)", EASE_IO),
+                (GONE + k * 0.1 + 0.5, "opacity:0;transform:translateX(18px)", None),
+            ]
+        )
+        b.append(
+            f'<path d="M{x - 42} {y + 79}q7 -5 14 0t14 0t14 0t14 0t14 0t14 0" fill="none" stroke="{P["dim"]}" stroke-width="1.5" stroke-linecap="round"/>'
+            f'<g class="{there}"><use href="#bt" x="{x - 46}" y="{y - 8}"/>'
+            + mono(x, y + 64, f"boat-{k + 1}", P["ink"], size=11.5, anchor="middle")
+            + check(x + 30, y + 10, tint, r=8, back=P["panel"], cls=S.enter(t0 + 1.75 + k * 0.1, END, scale=0.9, dur=0.35))
+            + "</g>"
+        )
+        ax, ay = lx + 146, ly + 42
+        dx, dy = x - 58 - ax, y + 46 - ay
+        b.append(paper(ax, ay, tint, S.travel(t0 + 0.9 + k * 0.1, dx, dy)))
+        b.append(paper(x - 58, y + 46, P["ink"], S.travel(t0 + 2.35 + k * 0.1, -dx, -dy)))
+    b.append(check(lx + 104, ly + 56, tint, r=9, back=P["bg"], cls=S.enter(t0 + 3.2, END, scale=0.9, dur=0.35)))
+
+    label = (
+        "Five scenes: glendonize gives a repo notes, checks and a harness, the code cites a numbered decision, and it ends in a shield; "
+        "grilling settles the open nodes of a decision tree; whiteboard draws boxes and arrows by hand; "
+        "firstclaude hands tasks from one terminal to three and gets their reports back; "
+        "firstboat sends tasks from one laptop to three boats, the work comes back and the boats are gone."
+    )
+    write("skills", doc(label, S, "".join(b), P, W, H, glow=(448, 400, P["accent"])))
 
 
 # ---------------------------------------------------------------- install
@@ -541,23 +583,23 @@ def install():
         b.append(mono(tx + 22, y, "&gt;", P["accent"], weight=600, cls=S.visible(t - 0.4, END)))
         b.append(line)
         t = t1 + 0.75
-    # what the plugin brings: the four skills
+    # what the plugin brings: the five skills
     cx = x0 - 22 + 0
     for k, (name, base, tint, _) in enumerate(SKILLS):
-        w = len(name) * 7.8 + 46
+        w = len(name) * 7.8 + 40
         tc = t - 0.1 + k * 0.07
         b.append(
             f'<g class="{S.enter(tc, END, dy=8, dur=0.45)}">'
             f'<rect x="{cx:g}" y="{ty + 136}" width="{w:g}" height="32" rx="16" fill="{tint}" fill-opacity=".1" stroke="{tint}" stroke-opacity=".55"/>'
-            + check(cx + 17, ty + 152, tint, r=8)
-            + mono(cx + 33, ty + 156.5, name, P["ink"], size=13)
+            + check(cx + 16, ty + 152, tint, r=8)
+            + mono(cx + 30, ty + 156.5, name, P["ink"], size=13)
             + "</g>"
         )
-        cx += w + 12
+        cx += w + 9
 
     label = (
         "A terminal types /plugin marketplace add bobocs50/bobo-cooking-stack, then /plugin install "
-        "bobo-cooking-stack@bobo-cooking-stack; the four skills appear: glendonize, grilling, whiteboard, firstclaude."
+        "bobo-cooking-stack@bobo-cooking-stack; the five skills appear: glendonize, grilling, whiteboard, firstclaude, firstboat."
     )
     write("install", doc(label, S, "".join(b), P, W, H, glow=(tx + tw / 2, 150, P["accent"])))
 

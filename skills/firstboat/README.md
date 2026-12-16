@@ -1,14 +1,40 @@
+<div align="center">
+
+<img src="../../assets/firstboat.svg" width="80" alt="">
+
 # firstboat
 
 **One session on your laptop, a crew on rented machines.**
 
+Each task gets its own cloud computer, the work comes back to you, and the computers are deleted. Runs on [Boat](https://boat.dev).
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../../LICENSE) [![Claude Code skill](https://img.shields.io/badge/Claude%20Code-skill-orange.svg)](SKILL.md)
+
+</div>
+
+<br>
+
+<p align="center"><img src="../../assets/firstboat-flow.svg" width="100%" alt="A laptop on a pier gets one order with a maximum of three. Three boats sail in, boat-1 to boat-3. Each gets a task and runs Claude Code, the work comes back to the laptop, and after it was checked and merged the boats sail off, deleted."></p>
+
+## What it does
+
 You type `/firstboat max 5: <what should be done>`. The first mate splits the order, starts one Boat VM per task (`boat-1`, `boat-2`, ..., never more than you said), runs Claude Code on each, checks what comes back, merges it when you say yes, and deletes the boats.
+
+## What you need
 
 Before the first use you need the `boat` program signed in, Boat's $100 plan (for saved snapshots and the size `large`), and a template with Claude logged in ([boats.md](boats.md)). Python 3.8 or newer and git; no other packages.
 
 **Never share the saved template.** It holds your Claude login: whoever can start a boat from it can use your Claude account.
 
+A running boat of the size `large` costs $0.072 an hour, a stopped one nothing ([boats.md](boats.md)).
+
 Tested on Windows 11 and on Boat's Ubuntu. macOS is not tested.
+
+## Start in three steps
+
+1. Once: type `/firstboat make the template`. A boat's desktop opens in your browser: log in to Claude there (not to GitHub), install what your projects need, and say when you are done. The session saves the template and deletes that boat ([boats.md](boats.md)).
+2. Inside your repo, start `claude` and type `/firstboat max 3: <what should be done>`. No number means at most 3 boats.
+3. Say yes when it asks whether it may copy your project, with its git history, to the boats. Type `/firstboat ahoy` whenever you want to know where things stand.
 
 ## The live view
 
