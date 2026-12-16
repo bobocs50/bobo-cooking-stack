@@ -19,6 +19,8 @@ A program with a slash in its name (tools/check.sh) is the file in the merged co
 file needs its program in front: "python tools/check.py". The code comes from a
 boat, so git and the proof see only the environment variables in KEEP; a failed proof names the others in
 "held_back". It is no sandbox: the proof still runs as the owner.
+What a proof leaves running is ended with it, so that no old server answers for the next version. On macOS a process that
+started a session of its own (a daemon) gets away.
 Commits that were taken off the base (a reset, an amend) come back with a task that was sent before. Check and land refuse
 that and list them in "would_return". On the owner's word: --returns <commit> for check and land, which also allows the
 older ones below it. Found in git's own log of the base branch and the commit the task was sent from.
@@ -222,6 +224,48 @@ def descendants(pid):
     return found
 
 
+def adopt_orphans():
+    """Linux: a process below this one whose parent ends becomes a child of this one, and not of process 1."""
+    if sys.platform.startswith("linux"):
+        with contextlib.suppress(OSError, AttributeError, ImportError):
+            import ctypes
+            ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)   # PR_SET_CHILD_SUBREAPER
+
+
+def processes_below():
+    """Linux: {(pid, start time): the parent's pid} of every process below this one; empty elsewhere."""
+    rows = {}
+    for name in os.listdir("/proc") if sys.platform.startswith("linux") and os.path.isdir("/proc") else ():
+        if name.isdigit():
+            with contextlib.suppress(OSError, IndexError, ValueError):
+                with open("/proc/%s/stat" % name, "rb") as handle:
+                    words = handle.read().rpartition(b")")[2].split()   # the name before it may hold anything
+                rows[int(name), int(words[19])] = int(words[1])
+    below, ours = {}, {os.getpid()}
+    while True:
+        more = {key: parent for key, parent in rows.items() if parent in ours and key not in below}
+        if not more:
+            return below
+        below.update(more)
+        ours |= {pid for pid, _ in more}
+
+
+def end_orphans(before, seconds=10.0):
+    """End what the proof left running: the children of this process that are new. What was below it before the proof, and what
+    those processes start, is the owner's. The children of an ended one come to this process and are found in the next round."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        new = [pid for (pid, start), parent in processes_below().items() if parent == os.getpid() and (pid, start) not in before]
+        if not new:
+            return
+        for pid in new:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+            with contextlib.suppress(OSError):
+                os.waitpid(pid, os.WNOHANG)
+        time.sleep(0.01)
+
+
 class Job:
     """A Windows job object: every process of a proof is in it, and all of them end with close(), or when this process
     ends in any way. Looking for children by their parent's number is not enough: Ctrl-C can end the parent first."""
@@ -306,7 +350,8 @@ def stop_later():
 def run_proof(line, folder, output, timeout):
     """Run one command in folder. Returns {"command", "exit", "seconds"}; exit is None after a timeout."""
     words = resolve(split_proof(line), folder)
-    started, job, process = time.monotonic(), None, None
+    adopt_orphans()
+    started, job, process, before = time.monotonic(), None, None, processes_below()
     with open(output, "wb") as out:   # a file, not a pipe: a program left behind cannot keep us waiting
         try:
             try:
@@ -331,9 +376,11 @@ def run_proof(line, folder, output, timeout):
         finally:
             if job:
                 job.close()   # also what the proof left running in the background
-    if not WINDOWS:
-        with contextlib.suppress(OSError):
-            os.killpg(process.pid, signal.SIGKILL)   # what the proof left running in the background
+            elif process:
+                with stop_later():
+                    with contextlib.suppress(OSError):
+                        os.killpg(process.pid, signal.SIGKILL)   # what the proof left running in the background
+                    end_orphans(before)   # and what had left its group
     return {"command": line, "exit": code, "seconds": round(time.monotonic() - started, 1)}
 
 

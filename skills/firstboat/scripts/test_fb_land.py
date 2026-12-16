@@ -623,10 +623,36 @@ class Proof(Case):
 
     def test_what_a_finished_proof_left_running_is_ended(self):
         self.task("one", {"b.txt": "b\n"})
-        for own_session in (False, True) if WINDOWS else (False,):
+        for own_session in (False, True) if WINDOWS or sys.platform.startswith("linux") else (False,):
             with self.subTest(own_session=own_session):
                 self.assertEqual(self.check("one", proof=self.child_proof(own_session, wait="pass"))[0], 0)
                 self.assert_child_dead()
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "only Linux hands orphans to another process")
+    def test_the_owners_processes_survive_the_proof(self):
+        """Helpers that a shell started before it became fb_land.py are children of it. One loses its parent during the proof,
+        one starts another process during the proof."""
+        self.task("one", {"b.txt": "b\n"})
+        notes = [os.path.join(self.root, name) for name in ("child", "orphan", "later")]
+        script = ("sleep 50 & echo $! > '%s'; (sleep 50 & echo $! > '%s'; sleep 1) & (sleep 1; sleep 50 & echo $! > '%s'; wait) & "
+                  "exec \"$@\"" % tuple(notes))
+        wait = self.child_proof(True, wait="time.sleep(2)")
+        done = self.run_to_file(["sh", "-c", script, "sh", sys.executable, SCRIPT, "check", "--task", "one", "--proof", wait])
+        pids = [int(fb_common.read_text(note)) for note in notes]
+        try:
+            self.assertEqual(done, 0)
+            self.assert_child_dead()
+            for pid in pids:
+                os.kill(pid, 0)
+        finally:
+            for pid in pids:
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signal.SIGKILL)
+
+    def run_to_file(self, command):
+        """The exit code. Not a pipe: the helpers hold it open."""
+        with open(os.path.join(self.root, "out.txt"), "wb") as out:
+            return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=out).wait(timeout=40)
 
     def test_stopped_by_hand(self):
         """Ctrl-C and SIGTERM; on Windows Ctrl-C and Ctrl-Break, which go to every process of a console."""
