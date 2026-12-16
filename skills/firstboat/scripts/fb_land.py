@@ -30,7 +30,8 @@ checkout into it. Only the link is removed afterwards. What the proof writes the
 A folder with links back to the project's own files (npm workspaces) is refused: the proof would test the main checkout.
 An editable install of Python does the same and is not noticed: --proof "env PYTHONPATH=src python -m pytest".
 
-"look_at" names changed files that can run something by themselves, and links: read them before the owner says yes.
+"look_at" names changed files that can run something by themselves, and links: read them before the owner says yes. It also
+names files that only the branch's history holds, added and taken back later: the diff does not show them, a push sends them.
 Exit codes: fb_common.py. 3 also covers: conflict, failed proof, main checkout not ready, base moved meanwhile.
 """
 
@@ -709,7 +710,18 @@ def changes(project, old, new):
             why = "its scripts changed, or it cannot be read"
         if why:
             found.append({"path": path, "why": why})
-    return files, found
+    return files, found + only_in_history(project, old, new, {row["path"] for row in files})
+
+
+def only_in_history(project, old, new, shown):
+    """Files that a commit between old and new changed and the diff of the two does not show. -c: a merge counts only with what
+    it made itself, so a newer base that was merged in adds nothing."""
+    done = git(project, "-c", "log.showRoot=true", "log", "--no-show-signature", "--format=", "--name-only", "--no-renames", "--no-ext-diff",
+               "--ignore-submodules=none", "-c", "-z", "%s..%s" % (old, new), "--", check=False)
+    if done.returncode != 0:
+        refuse("git could not list what the commits of the branch change: %s" % last_lines(done.stderr))
+    return [{"path": path, "why": "only in the history of the branch, not in the diff: a commit changed it and a later one took that back; "
+             "a push sends it too"} for path in sorted(set(done.stdout.split("\0")) - shown - {""})]
 
 
 def push_command(project, base):

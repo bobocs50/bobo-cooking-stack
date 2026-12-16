@@ -908,6 +908,38 @@ class LookAt(Case):
             exit_code, out = self.run_land("files", "--task", slug)
             self.assertEqual((exit_code, [row["path"] for row in out["look_at"]]), (0, ["package.json"]), slug)
 
+    def test_a_file_that_was_added_and_removed_again(self):
+        """It is not in the diff, but in the history that the owner pushes."""
+        def before():
+            self.write("customers.csv", "Ada\n")
+            self.write("line\nbreak.txt", "x\n") if not WINDOWS else None
+            self.write("a.txt", "a login\n")
+            self.commit("a mistake")
+            self.git("rm", "-q", "customers.csv", *([] if WINDOWS else ["line\nbreak.txt"]))
+            self.write("a.txt", "one\ntwo\nthree\n")
+        self.task("one", {"b.txt": "b\n"}, extra=before)
+        exit_code, out = self.run_land("files", "--task", "one")
+        self.assertEqual((exit_code, [row["path"] for row in out["files"]]), (0, ["b.txt"]))
+        self.assertEqual([row["path"] for row in out["look_at"]], ["a.txt", "customers.csv"] + ([] if WINDOWS else ["line\nbreak.txt"]))
+        self.assertIn("only in the history", out["look_at"][0]["why"])
+        self.assertEqual(self.check("one")[1]["look_at"], out["look_at"])
+
+    def test_a_merged_newer_base_is_no_history_of_the_branch(self):
+        self.task("one", {"b.txt": "b\n"})
+        self.write("c.txt", "c\n")
+        self.commit("the owner's")
+        self.git("rm", "-q", "c.txt")
+        self.git("commit", "-q", "-m", "the owner's too")
+        self.git("checkout", "-q", "fb/one")
+        self.git("merge", "-q", "--no-edit", "main")
+        with fb_common.change() as state:
+            fb_common.find_task(state, "one")["commit"] = self.tip("fb/one")
+        self.git("checkout", "-q", "main")
+        self.write("d.txt", "d\n")
+        self.commit("and the base moved on")
+        for out in (self.run_land("files", "--task", "one")[1], self.check("one")[1]):
+            self.assertEqual(out["look_at"], [])
+
     def test_files_shows_only_the_branch(self):
         self.task("one", {"b.txt": "b\n"})
         self.task("two", {"c.txt": "c\n"})
