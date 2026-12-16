@@ -111,6 +111,19 @@ SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # bypassPermissions and dontAsk are never passed. auto is allowed because it is only
 # ever the user's explicit choice for a launch, never the default.
 ALLOWED_PERMISSION_MODES = ("manual", "plan", "acceptEdits", "auto")
+# the aliases `claude --model` takes (claude --help); a launched crewmate starts on the model its brief names
+MODELS = ("sonnet", "opus", "fable")
+MODEL_LINE = re.compile(r"^Model: (\S+)\s*$", re.M)
+
+
+def brief_model(brief):
+    """The model named in the brief's header, or None for a brief without one."""
+    try:
+        with open(brief, encoding="utf-8") as handle:
+            found = MODEL_LINE.search(handle.read(4000))
+    except OSError:
+        return None
+    return found.group(1) if found else None
 # For a program other than claude (a test stand-in), a token holding any of these
 # (case, quotes and carets ignored) is refused (from `claude --help` 2.1.339).
 SKIPPING_TOKENS = (
@@ -520,7 +533,7 @@ def build_prompt(brief, worktree, relaunch=False):
     return text
 
 
-def build_claude_argv(claude, name, prompt, permission_mode=None, continue_session=False):
+def build_claude_argv(claude, name, prompt, permission_mode=None, continue_session=False, model=None):
     """argv for the Claude Code session. Flags as in `claude --help` 2.1.339."""
     if permission_mode is not None and permission_mode not in ALLOWED_PERMISSION_MODES:
         raise LaunchError(
@@ -528,9 +541,13 @@ def build_claude_argv(claude, name, prompt, permission_mode=None, continue_sessi
             "permission mode %r is refused; allowed: %s"
             % (permission_mode, ", ".join(ALLOWED_PERMISSION_MODES)),
         )
+    if model is not None and model not in MODELS:
+        raise LaunchError(EXIT_BAD_INPUT, "model %r is refused; allowed: %s" % (model, ", ".join(MODELS)))
     argv = [claude, "--name", name]
     if permission_mode:
         argv += ["--permission-mode", permission_mode]
+    if model:
+        argv += ["--model", model]
     if continue_session:
         argv.append("--continue")
     argv.append(prompt)
@@ -577,16 +594,19 @@ def program_kind(program):
 
 
 def check_claude_flags(argv):
-    """Only what build_claude_argv writes: --name, --permission-mode, --continue, the prompt."""
+    """Only what build_claude_argv writes: --name, --permission-mode, --model, --continue, the prompt."""
     i = 1
     while i < len(argv):
         token = argv[i]
-        if token in ("--name", "--permission-mode"):
+        if token in ("--name", "--permission-mode", "--model"):
             if i + 1 >= len(argv):
                 refuse("%s needs a value" % token)
             value = argv[i + 1]
             if token == "--name":
                 validate_name(value)
+            elif token == "--model":
+                if value not in MODELS:
+                    refuse("model %r; allowed: %s" % (value, ", ".join(MODELS)))
             elif value not in ALLOWED_PERMISSION_MODES:
                 refuse("permission mode %r; allowed: %s" % (value, ", ".join(ALLOWED_PERMISSION_MODES)))
             i += 2
@@ -812,7 +832,7 @@ def spawn(
     else:
         claude = which("claude") or "claude"
         prompt = build_prompt(brief, worktree, relaunch=relaunch)
-        argv = build_claude_argv(claude, name, prompt, permission_mode, continue_session)
+        argv = build_claude_argv(claude, name, prompt, permission_mode, continue_session, brief_model(brief))
         check_argv(argv)
         shown = argv
 

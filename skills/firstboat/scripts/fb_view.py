@@ -1,14 +1,20 @@
 #!/usr/bin/env python3
 """fb_view.py - open the live view of the boats: one window, one pane per running boat, the board below.
 
-  python fb_view.py            in WezTerm: opens the window, or brings the open one to the front. One JSON line.
-                               Without WezTerm: the same view drawn by Python in a new normal terminal window.
-  python fb_view.py --plain    the terminal window, although WezTerm is there
-  python fb_view.py --here     the same, in the terminal this is typed into; q leaves
+  python fb_view.py            the view the setting names. Without a setting: Python alone, in a new normal terminal window.
+                               It needs nothing extra. One JSON line.
+  python fb_view.py --set wezterm   the setting: from now on WezTerm (the nicer view, when installed). --set python: back.
+  python fb_view.py --wezterm  WezTerm for this call only: opens the window, or brings the open one to the front
+  python fb_view.py --plain    Python for this call only, although the setting says wezterm
+  python fb_view.py --here     the Python view in the terminal this is typed into; q leaves
+
+The setting `view` (python or wezterm) is in firstboat's state file, never in the project. A broken or unknown value means
+python, and the JSON line says so under "setting". With wezterm set but not installed: python and a hint.
+A window of the other kind that is open already stays the only one: a call without --wezterm or --plain opens no second.
 
 The view follows the boats by itself (../view/board.py, ../view/plain.py). It only reads: closing it stops no boat.
-Its files are in <state folder>/view: view.json (the process of the open window), glass.png, panes.txt (which
-pane a key goes to), plain.json (the process of the view without WezTerm), wezterm.log, board.log.
+Its files are in <state folder>/view: view.json (the process of the open WezTerm window), glass.png, panes.txt (which
+pane a key goes to), plain.json (the process of the Python view), wezterm.log, board.log.
 Exit 2 when no window can be opened: the error names the line to type. Nothing is downloaded.
 """
 
@@ -97,6 +103,12 @@ def background(out):
 
 def identity(pid):
     """Program and start time of a running process, or None. A number used again by another program gives another identity."""
+    if sys.platform.startswith("linux"):   # no ps needed (a minimal container has none)
+        try:
+            after = fb_common.read_text("/proc/%d/stat" % pid).rpartition(")")[2].split()
+            return None if after[0] == "Z" else "%s %s" % (after[19], fb_common.read_text("/proc/%d/comm" % pid).strip())
+        except (OSError, IndexError):
+            return None
     if not WINDOWS:
         done = subprocess.run(["ps", "-o", "stat=,lstart=,comm=", "-p", str(pid)], capture_output=True, text=True, env=dict(os.environ, LC_ALL="C"))
         words = done.stdout.split()
@@ -267,32 +279,72 @@ def plain_view(names, hint=""):
     return dict(said, hint=hint) if hint else said
 
 
+# ---------------------------------------------------------------- the setting
+
+KINDS = ("python", "wezterm")
+
+
+def view_setting(state):
+    """(kind, complaint): what the setting says; python, and a complaint, when the value is none of KINDS."""
+    value = state["settings"].get("view", "python")
+    if value in KINDS:
+        return value, ""
+    return "python", "the setting view is %r, not python or wezterm: Python is used. Set it with fb_view.py --set wezterm or --set python" % (value,)
+
+
+def set_view(value):
+    with fb_common.change() as state:
+        state["settings"]["view"] = value
+    said = {"view_setting": value}
+    if value == "wezterm":
+        try:
+            find_wezterm()
+        except FirstboatError as missing:
+            said["hint"] = "the setting is saved, but " + str(missing) + ". Until then the Python view opens"
+    return said
+
+
 # ---------------------------------------------------------------- one call
 
-def view():
-    names = [boat["name"] for boat in boats.crew(fb_common.load())]
+def view(way=None):
+    """way: "python" or "wezterm" for this call only, or None for the setting."""
+    state = fb_common.load()
+    names = [boat["name"] for boat in boats.crew(state)]
     folder = fb_common.folder("view")
     record, front = os.path.join(folder, "view.json"), os.path.join(folder, "front")
+    kind, complaint = view_setting(state)
+    extra = {"setting": complaint} if complaint and not way else {}
+    kind = way or kind
+    if not way:   # a window of the other kind that is open stays the only one
+        other = open_window(record) if kind == "python" else open_window(os.path.join(folder, "plain.json"))
+        if other:
+            extra["hint"] = "the view is set to %s, but a window of the other kind is open: close it, and the next call opens the set one" % kind
+            kind = "wezterm" if kind == "python" else "python"
+    if kind == "python":
+        return dict(plain_view(names), **extra)
     with fb_common.locked(record):   # two calls at the same moment open one window
         pid = open_window(record)
         if pid:
-            return {"view": "front" if bring_to_front(pid, front) else "open, but it did not come to the front", "boats": names, "pid": pid}
+            return dict({"view": "front" if bring_to_front(pid, front) else "open, but it did not come to the front", "boats": names, "pid": pid}, **extra)
         try:
             wezterm = find_wezterm()
         except FirstboatError as missing:
-            return plain_view(names, hint=str(missing))
+            return dict(plain_view(names), **dict(extra, hint=str(missing)))
         with contextlib.suppress(FileNotFoundError):
             os.remove(front)
         pid = start(wezterm, folder)
         fb_common.write_text(record, json.dumps({"pid": pid, "identity": identity(pid)}) + "\n")
-    return {"view": "opened", "boats": names, "pid": pid}
+    return dict({"view": "opened", "boats": names, "pid": pid}, **extra)
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="fb_view.py", description="Open the live view of the boats, or bring it to the front.")
+    parser = argparse.ArgumentParser(prog="fb_view.py", description="Open the live view of the boats, or bring it to the front. "
+                                     "Python alone is the standard; WezTerm only when the setting (--set wezterm) says so.")
     way = parser.add_mutually_exclusive_group()
-    way.add_argument("--plain", action="store_true", help="a normal terminal window, although WezTerm is there")
-    way.add_argument("--here", action="store_true", help="in this terminal; q leaves")
+    way.add_argument("--plain", action="store_true", help="Python in a normal terminal window, for this call, although the setting says wezterm")
+    way.add_argument("--wezterm", action="store_true", help="WezTerm for this call only, although the setting says python")
+    way.add_argument("--here", action="store_true", help="the Python view in this terminal; q leaves")
+    way.add_argument("--set", choices=KINDS, metavar="python|wezterm", help="save which view opens from now on; python is the standard")
     parser.add_argument("--home", help="the state folder, when the environment does not name it")
     args = parser.parse_args(argv)
     if args.home:
@@ -300,7 +352,10 @@ def main(argv=None):
     if args.here:
         here(os.path.join(fb_common.folder("view"), "plain.json"))
         return 0
-    fb_common.emit(dict({"ok": True}, **(plain_view([boat["name"] for boat in boats.crew(fb_common.load())]) if args.plain else view())))
+    if args.set:
+        fb_common.emit(dict({"ok": True}, **set_view(args.set)))
+        return 0
+    fb_common.emit(dict({"ok": True}, **view("wezterm" if args.wezterm else "python" if args.plain else None)))
     return 0
 
 

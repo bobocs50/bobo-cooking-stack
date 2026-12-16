@@ -10,11 +10,13 @@ it to events.log. Several events in one sample: the most urgent is "event", the 
 
 Exit codes: 10 report, 11 question, 12 gone (the boat vanished or is broken, or Claude ended without a report),
 13 stopped (by itself: the files are safe, resume it), 14 stalled, 15 unreachable (5 samples in a row),
-16 limit (a renewal was refused for money), 17 timeout, 18 nothing to watch. Others: 0 --once, 2 bad input,
+16 limit (a renewal was refused for money), 17 timeout, 18 nothing to watch, 19 login (Claude's account was refused),
+20 usedup (the boat's own Claude prints "You've hit your Fable limit, resets ...": the first mate restarts it on the next model,
+Fable by Opus, Opus by Sonnet). Others: 0 --once, 2 bad input,
 3 another watcher runs, 4 the state cannot be read, 5 another watcher took over.
 
 What counts as a change (it restarts the quiet clock): the branch head, the number of uncommitted files, or the
-text on Claude's screen WITHOUT spinner lines ("esc to interrupt"), tips, the leading bullet, clock times,
+text on Claude's screen WITHOUT spinner lines ("esc to interrupt"), retries ("attempt 3/10"), tips, the leading bullet, clock times,
 durations and token counts. So a long command that shows only a running clock does stall, and the pane lines in
 the evidence tell which it is. A commit is a change, never an event.
 A new report or question is told when a second look 3 seconds later shows the same text (it may be half written).
@@ -50,8 +52,8 @@ import fb_task
 from fb_common import FirstboatError
 
 EXIT = {"report": 10, "question": 11, "gone": 12, "stopped": 13, "stalled": 14, "unreachable": 15, "limit": 16,
-        "timeout": 17, "nothing": 18}
-URGENCY = ("gone", "question", "limit", "stopped", "report", "stalled", "unreachable")
+        "timeout": 17, "nothing": 18, "login": 19, "usedup": 20}
+URGENCY = ("gone", "login", "question", "usedup", "limit", "stopped", "report", "stalled", "unreachable")
 BUSY = ("sent", "working")
 WAITING = ("question", "reported")
 ENDED = ("stopped", "gone", "error")   # boat states
@@ -66,8 +68,8 @@ STATE_TRIES = 3
 
 # ---------------------------------------------------------------- what is on the screen
 
-NOISE_LINE = re.compile(r"(?i)esc to interrupt|^\W*tip:|^\s*[^\w\s]\s*\w+(?:…|\.\.\.)\s*(?:\(.*)?$")
-NOISE_PART = re.compile(r"(?i)\b\d{1,2}:\d\d(?::\d\d)?(?:\s?[ap]m)?\b|\b\d+(?:\.\d+)?\s?(?:ms|s|sec|m|min|h)\b"
+NOISE_LINE = re.compile(r"(?i)esc to interrupt|\bretrying\b.*\battempt \d+/\d+|^\W*tip:|^\s*[^\w\s]\s*\w+(?:…|\.\.\.)\s*(?:\(.*)?$")
+NOISE_PART = re.compile(r"(?i)\b\d{1,2}:\d\d(?::\d\d)?(?:\s?[ap]m)?\b|\b(?:\d+[dhm])+\d+[hms]\b|\b\d+(?:\.\d+)?\s?(?:ms|s|sec|m|min|h)\b"
                         r"|\b\d+(?:\.\d+)?k?\s+tokens\b|[⠀-⣿]")
 
 
@@ -89,7 +91,7 @@ def mark(look):
 
 RULE = re.compile("─{20,}")
 TURN = re.compile(r"(?i)\besc to interrupt\b")
-HELPERS = re.compile(r"(?i)[·•]\s*\d+ (?:[a-z]+ )?(?:shells?|agents?|tasks?|monitors?|teammates?|workflows?)\b")
+HELPERS = re.compile(r"(?im)[·•]\s*\d+ (?:[a-z]+ )?(?:shells?|agents?|tasks?|monitors?|teammates?|workflows?)\b|^\s*◯")   # ◯: the row of a background agent
 
 
 def works(task, boat, entry, look, now):
@@ -104,6 +106,35 @@ def works(task, boat, entry, look, now):
     return bool(TURN.search(footer) or HELPERS.search(footer) and now - entry["changed"] < BACKGROUND)
 
 
+SAYS = re.compile(r"^\s*([●⏺⎿∷❯])\s*(.*?)\s*$")
+NO_LOGIN = re.compile(r"(?i)(?:please run /login|login expired|not logged in|invalid api key|oauth token (?:revoked|has expired)|"
+                      r"(?:your )?session (?:has )?expired|(credit balance (?:is )?too low))\s*(?:[·.]|$)")
+
+
+def refusal(look):
+    """(which refusal this is, Claude's line about it, True when only the credit is used up) when the talk above the input
+    line ends with the API refusing Claude's account, else None. The count in the first part tells a new refusal from the old one."""
+    lines = [line for line in (look.get("pane") or "").splitlines() if line.strip()]
+    rules = [index for index, line in enumerate(lines) if RULE.search(line)]
+    if len(rules) < 2 or TURN.search("\n".join(lines[rules[-1] + 1:])):
+        return None
+    said = [found.groups() for found in map(SAYS.match, lines[:rules[-2]]) if found]
+    refused = [NO_LOGIN.match(text) if mark != "❯" else None for mark, text in said]
+    if not refused or not refused[-1]:
+        return None
+    text = fb_common.scrub(said[-1][1])
+    return "%d %s" % (len([1 for one in refused if one]), text), text, bool(refused[-1].group(1))
+
+
+USED_UP = re.compile(r"(?i)you(?:'|’)ve hit your (\w+) limit[^\n]*")
+
+
+def used_up(look):
+    """The line of Claude's screen that says a model's limit is used up, or ''."""
+    found = USED_UP.search(look.get("pane") or "")
+    return found.group(0).strip() if found else ""
+
+
 def last_lines(look, count=15):
     return [fb_common.scrub(line.rstrip()) for line in (look.get("pane") or "").splitlines() if line.strip()][-count:]
 
@@ -111,7 +142,7 @@ def last_lines(look, count=15):
 # ---------------------------------------------------------------- what was already reported
 
 FRESH = {"task": "", "reported": {}, "seen": {}, "mark": None, "changed": 0.0, "quiet": 0.0, "stalls": 0,
-         "misses": 0, "dead": "", "over": "", "refused": 0.0}
+         "misses": 0, "dead": "", "over": "", "login": "", "refused": 0.0}
 
 
 def fresh(task, now):
@@ -272,7 +303,7 @@ class Watcher:
         every open question and every end is told once more."""
         fetched = {boat.get("id"): (boat.get("work") or {}).get("fetched_report") for boat in steady(fb_common.load)["boats"]}
         for ident, entry in self.boats.items():
-            entry.update(reported={"report": fetched[ident]} if fetched.get(ident) else {}, seen={}, dead="", over="", misses=0)
+            entry.update(reported={"report": fetched[ident]} if fetched.get(ident) else {}, seen={}, dead="", over="", login="", misses=0)
 
     def add(self, event, boat, **evidence):
         self.events.setdefault(event, {})[boat["name"]] = evidence
@@ -315,9 +346,9 @@ class Watcher:
             elif boat["state"] in ENDED:
                 self.ended(task, boat, entry, boat["id"] in fell)
         self.renew([row for row in running if works(*row, looks[row[1]["id"]], now)], float(state["settings"]["ttl"]), now)
-        if running and all(isinstance(look, Exception) for look in looks.values()):
+        if running and not listed and all(isinstance(look, Exception) for look in looks.values()):
             for evidence in self.events.get("unreachable", {}).values():
-                evidence.update(network=True, list_answered=listed)
+                evidence.update(network=True)
         if listed:
             self.clean(now)
         # kept while the boat is there, also when its task is checked: it may be sent back
@@ -346,7 +377,7 @@ class Watcher:
         due = {}
         for task, boat, entry in working:
             until = deadline(boat)
-            if until is not None and until - now < max(ttl - USED, ttl / 2) and now - entry["refused"] >= ttl / 10:
+            if until is not None and until - now < max(ttl - USED, ttl / 2) and now - entry["refused"] >= min(ttl / 10, 360):
                 due[boat["name"]] = (task, boat, entry, until)
         answers = together({name: (lambda name=name: fb_boat.extend_boat(name, self.client)) for name in due}, self.beat)
         for name, (task, boat, entry, until) in due.items():
@@ -393,6 +424,14 @@ class Watcher:
             if changed and alive and task["state"] == "sent":
                 self.move(task, "working")
         self.session(task, boat, entry, look, alive, writing)
+        self.login(task, boat, entry, refusal(look) if alive and task["state"] in BUSY and not writing else None)
+        line = used_up(look) if alive and task["state"] in BUSY else ""
+        if not line:
+            entry["reported"].pop("usedup", None)    # gone from the screen: a later one is new
+        elif entry["reported"].get("usedup") != line:
+            entry["reported"]["usedup"] = line
+            self.add("usedup", boat, task=task["slug"], line=fb_common.scrub(line), model=fb_task.model_of(task),
+                     pane=last_lines(look))
         if alive and task["state"] in BUSY and not writing and now - entry["quiet"] >= self.stall:
             entry["stalls"] += 1
             entry["quiet"] = now
@@ -408,7 +447,7 @@ class Watcher:
             return False
         if digest == "unreadable" or entry["reported"].get(name) == digest:
             return False
-        if name == "report" and task["state"] == "reported" and digest == (boat.get("work") or {}).get("fetched_report"):
+        if name == "report" and digest == (boat.get("work") or {}).get("fetched_report"):
             entry["reported"][name] = digest    # the first mate has it already
             return False
         if alive and entry["seen"].get(name) != digest:
@@ -432,6 +471,17 @@ class Watcher:
                 entry["dead"] = run
                 self.add("gone", boat, task=task["slug"], why="Claude's session is %s, the boat runs" % look["session"],
                          head=look.get("head"), dirty=look.get("dirty"), pane=last_lines(look))
+
+    def login(self, task, boat, entry, refused):
+        """Claude's account was refused: told once for each refusal. The boat does not see it before Claude tries."""
+        which, line, credit = refused or ("", "", False)
+        if which and which != entry["login"]:
+            say = ("The account of Claude on {0} has no credit: '{1}'. Start no more boats, they use the same account. The user adds credit, "
+                   "or signs in with another account through `fb_boat.py view --boat {0}`." if credit else
+                   "Claude on {0} is not signed in: '{1}'. Start no more boats, the template may hold the same login. The user signs in "
+                   "through `fb_boat.py view --boat {0}`.").format(boat["name"], line)
+            self.add("login", boat, task=task["slug"], claude=line, say=say)
+        entry["login"] = which
 
     def move(self, task, to):
         """sent -> working -> question. Another script may have moved the task meanwhile: then its move wins."""

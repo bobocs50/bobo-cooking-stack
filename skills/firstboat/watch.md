@@ -8,16 +8,32 @@ It prints one JSON line: `event`, `boats`, `evidence`, and under `other` what el
 |---|---|---|
 | 10 | `report`: the crewmate says it is done | [landing.md](landing.md) step 1 |
 | 11 | `question` | [SKILL.md](SKILL.md) step 4.2 |
-| 12 | `gone`: the boat vanished, or Claude ended on it | Boat still there: `fb_crew.py restart --boat <boat>`, once. Boat vanished: its commits since the last fetch are lost; `fb_task.py state --task <name> --to waiting --note "boat lost"`, tell the user, send it again |
+| 12 | `gone`: the boat vanished, or Claude ended on it | Boat still there: `fb_crew.py restart --boat <boat>`, once. Boat vanished: its commits since the last fetch are lost; `fb_task.py state --task <name> --to waiting --note "boat lost"`, tell the user, send it again. What was fetched before stays in the project under `refs/firstboat/<name>.<commit>` once the new work is fetched |
 | 13 | `stopped`: the boat stopped by itself | Its files are safe. Task still open: `fb_boat.py resume --boat <boat>`, then `fb_crew.py restart --boat <boat>`. Waiting for the user: leave it |
 | 14 | `stalled`: nothing changed for 15 minutes | Read `evidence`. A dialog on the screen: tell the user, who answers it through `fb_boat.py view --boat <boat>`. Claude idle with no report: one line: `fb_crew.py tell --boat <boat> --text "Are you blocked? If so write question.md."` The second time: tell the user |
-| 15 | `unreachable`: no answer for five looks | `"network": true`: the laptop is offline, start the watcher again. Otherwise `fb_boat.py sync` |
+| 15 | `unreachable`: no answer for five looks | `"network": true`: the laptop is offline, start the watcher again. Otherwise the boat itself hangs: `fb_boat.py sync`; if it still runs and `fb_crew.py look` gets no answer, tell the user: it is not renewed, stops by itself and keeps its files |
 | 16 | `limit`: a renewal was refused for money | Tell the user which boats stop and when, and ask for a new limit. Their files stay |
+| 19 | `login`: Claude's account was refused on this boat | Tell the user what `say` says, then "A refused login" below |
+| 20 | `usedup`: the boat's own Claude printed that a model's limit is used up (`line` in `evidence`) | Restart it on the next model at once, Fable by Opus, Opus by Sonnet, and say so in the report: `fb_task.py` keeps the model with the task, so `fb_task.py model --task <name> --to <next>`, then restart as for exit 12. Tell the user in one line |
 | 17 | `timeout` | Start it again. No message |
 | 18 | `nothing` to watch | Go on with landing, or report |
 | 3 | another watcher runs | Nothing if you know it runs. If you stopped it or lost it: `--takeover` |
 | 4 | the state file cannot be read | [boats.md](boats.md) exit 4 |
 | 5 | another watcher took over | Nothing |
+
+## A refused login
+
+`fb_boat.py` only sees that a login file is there, not that it expired. So the first sign is this event, and every boat from the same template can have the same fault. No boat is deleted for it.
+
+1. Dispatch nothing new until the user has signed in.
+2. A running boat: `fb_boat.py view --boat <boat>`, and the user types `/login` there. When they say it is done: `fb_crew.py tell --boat <boat> --text "You are signed in again. Read ~/firstboat/brief.md and go on."`
+3. A stopped boat: `fb_boat.py resume --boat <boat>`, then `fb_crew.py restart --boat <boat>` (`view` needs its session), then as in 2.
+4. A boat with an open question: sign in first, then `fb_crew.py answer`.
+5. The template: make it again ([boats.md](boats.md) "The template"). Boats that exist keep their own login, so each one needs 2 or 3.
+
+The event comes again after each new refusal. It reads the last line Claude wrote, so a crewmate that ends its turn with those very words gives a false alarm: look first.
+
+## Good to know
 
 - Only a boat where Claude is seen at work is renewed: a running turn, or helpers in the background that still change something. One that is idle, asked or is done stops by itself when its time is up, and keeps its files: within the hour, or within the hours of the order (`--hours 10`: up to 10). That is meant. With long hours, stop a boat that is done yourself.
 - The watcher also does the housekeeping ([boats.md](boats.md) "Housekeeping"): a boat whose task is over and that holds nothing unfetched is deleted at its next look, with one line in `events.log` and no event. A boat that has to stay is looked at again every 10 minutes.

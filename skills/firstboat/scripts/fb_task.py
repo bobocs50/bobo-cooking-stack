@@ -2,10 +2,12 @@
 """fb_task.py - the tasks, their briefs, the owner's decisions and the board. It never talks to a boat.
 
   python fb_task.py add --task S --project P --kind ship|scout (--ask T | --ask-file PATH) --step T [--step T ...]
-                        [--out-of-scope T ...] --done-when T --proof T [--waits-on S ...]
+                        [--out-of-scope T ...] --done-when T --proof T [--waits-on S ...] [--model sonnet|opus|fable]
       a new task in state waiting, and its brief, <home>/briefs/<slug>.md, from fb_brief_template.md
+      --model is the crewmate's own Claude model, kept with the task: sonnet for a ship, opus for a scout
   python fb_task.py append --task S --heading H --text T    a dated section at the end of the brief (fb_crew.py send delivers it)
   python fb_task.py state --task S --to X [--note T]        move a task, only along NEXT
+  python fb_task.py model --task S --to sonnet|opus|fable   the model of the next start of its Claude
   python fb_task.py note --task S --text T                  one line in the task's history
   python fb_task.py next                                    the waiting tasks that may start now
   python fb_task.py ask --question T [--task S] [--recommendation T]
@@ -49,6 +51,14 @@ COUNTS_AS_RUNNING = ("starting", "running", "stopping", "unknown", "error")
 
 def brief_path(slug):
     return os.path.join(fb_common.home(), "briefs", fb_common.check_slug(slug) + ".md")
+
+
+MODELS = ("sonnet", "opus", "fable")    # the aliases `claude --model` takes (claude --help)
+
+
+def model_of(task):
+    """The model of the task's crewmate: the one named at add, else sonnet for a ship and opus for a scout."""
+    return task.get("model") or ("opus" if task["kind"] == "scout" else "sonnet")
 
 
 def succeeded(task):
@@ -127,7 +137,7 @@ def cmd_add(args):
         "steps": [fb_common.own_words("--step", step) for step in args.step],
         "out_of_scope": [fb_common.own_words("--out-of-scope", item) for item in args.out_of_scope],
         "done_when": fb_common.own_words("--done-when", args.done_when), "proof": fb_common.own_words("--proof", args.proof),
-        "waits_on": list(dict.fromkeys(args.waits_on)), "boat": None, "commit": None, "history": [],
+        "waits_on": list(dict.fromkeys(args.waits_on)), "model": args.model or model_of({"kind": args.kind}), "boat": None, "commit": None, "history": [],
         "created": fb_common.stamp()}
     with fb_common.change() as state:
         if args.project not in state["projects"]:
@@ -179,6 +189,17 @@ def cmd_state(args):
     with fb_common.change() as state:
         changed = set_state(state, args.task, args.to, args.note)
     fb_common.emit({"ok": True, "task": args.task, "state": args.to, "changed": changed})
+    return 0
+
+
+def cmd_model(args):
+    """The model for the next start or restart of the task's Claude (a used-up limit: the next one)."""
+    with fb_common.change() as state:
+        task = fb_common.find_task(state, args.task)
+        old = model_of(task)
+        task["model"] = args.to
+        fb_common.add_history(task, "model %s -> %s" % (old, args.to))
+    fb_common.emit({"ok": True, "task": args.task, "model": args.to})
     return 0
 
 
@@ -376,12 +397,14 @@ def build_parser():
 
     must, many = {"required": True}, {"nargs": "+", "action": "extend", "default": []}
     add = command("add", cmd_add, task=must, project=must, kind={"required": True, "choices": ("ship", "scout")},
-                  step=dict(many, required=True), out_of_scope=many, done_when=must, proof=must, waits_on=many)
+                  step=dict(many, required=True), out_of_scope=many, done_when=must, proof=must, waits_on=many,
+                  model={"choices": MODELS})
     ask = add.add_mutually_exclusive_group(required=True)
     ask.add_argument("--ask")
     ask.add_argument("--ask-file")
     command("append", cmd_append, task=must, heading=must, text=must)
     command("state", cmd_state, task=must, to=must, note={"default": ""})
+    command("model", cmd_model, task=must, to={"required": True, "choices": MODELS})
     command("note", cmd_note, task=must, text=must)
     command("next", cmd_next)
     command("list", cmd_list)

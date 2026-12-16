@@ -15,9 +15,10 @@ def rgb(colour):
     return "\x1b[38;2;%sm" % colour
 
 
-BOATS = ["156;207;216", "196;167;231", "246;193;119", "234;154;151", "62;143;176", "235;111;146"]   # rose-pine-moon
-TEAL, IRIS, GOLD, ROSE, DIM = rgb(BOATS[0]), rgb(BOATS[1]), rgb(BOATS[2]), rgb(BOATS[5]), rgb("144;140;170")
-STRIP = "\x1b[48;2;41;38;64m"
+BOATS = ["156;207;216", "208;184;240", "246;193;119", "234;154;151", "110;190;225", "255;175;200"]   # rose-pine-moon
+BACKGROUND, FOREGROUND, GREY = (20, 18, 30), (224, 222, 244), (172, 168, 200)   # 14:1 and 8:1 on the background; boats.lua has the same two
+TEAL, IRIS, GOLD, ROSE, DIM = rgb(BOATS[0]), rgb("208;184;240"), rgb(BOATS[2]), rgb("255;175;200"), rgb("%d;%d;%d" % GREY)
+STRIP = "\x1b[48;2;36;33;56m"
 
 
 def colour(name):
@@ -33,9 +34,32 @@ def cells(char):
     return 0 if unicodedata.combining(char) else 2 if unicodedata.east_asian_width(char) in "WF" else 1
 
 
+ITEM = re.compile(r"^ *(?:(?:[-*•●◯]|\d+[.)]) +)?")
+
+
+def hanging(line):
+    """How far a row that carries on is indented: under the text of its list item, two cells otherwise."""
+    return len(ITEM.match(bare(line)).group()) or 2
+
+
 def wrap(line, width, most):
-    """Rows of exactly `width` cells with their colours, broken between words; every other control code is dropped. At most `most` rows."""
+    """Rows of exactly `width` cells with their colours, broken between words; every other control code is dropped. At most `most` rows.
+    No word stands alone on the last row: a paragraph that would end so is wrapped a little narrower."""
+    rows = fold(line, width, most)
+    for narrower in range(1, 13):
+        last = bare(rows[-1]).strip()
+        if len(rows) < 2 or len(rows) == most or " " in last or not last or len(last) > 12 or width - narrower < width // 2:
+            break
+        better = fold(line, width - narrower, most)
+        if len(better) == len(rows) and " " in bare(better[-1]).strip():
+            rows = [row + " " * narrower for row in better]
+            break
+    return rows
+
+
+def fold(line, width, most):
     rows, row, used, style, gap = [], "", 0, "", None
+    hang = min(hanging(line), max(0, width // 3))
     for token in TOKEN.findall(line):
         if SGR.fullmatch(token):
             style = "" if token in (RESET, "\x1b[m") else style + token
@@ -49,14 +73,14 @@ def wrap(line, width, most):
             if gap and gap[1] > width // 2 and not last:
                 rest, left = row[gap[0]:], used - gap[1]
                 rows.append(row[:gap[0]] + RESET + " " * (width - gap[1]))
-                row, used = gap[2] + "  " + rest, left + 2
+                row, used = gap[2] + " " * hang + rest, left + hang
             else:
                 rows.append(row + RESET + " " * (width - used))
-                row, used = style + "  ", 2
+                row, used = style + " " * hang, hang
             gap = None
             if last:
                 return rows
-            if token == " " and used == 2:
+            if token == " " and used == hang:
                 continue
         row += token
         used += size
@@ -73,7 +97,8 @@ def body(lines):
         if (not seen or set(seen) <= set("─━▁▔ ") or seen in ("❯", "● main") or seen.startswith(("⎿  Tip:", "──────"))
                 or any(hint in seen for hint in ("shift+tab to cycle", "auto mode on", "tmux focus-events"))):
             continue
-        keep.append(re.sub(r"(?<=\S) {4,}", "   ", line).replace("general-purpose  ", ""))
+        diff = re.match(r" +\d+ [-+ ]", bare(line))   # a diff keeps its columns
+        keep.append((line if diff else re.sub(r"(?<=\S) {4,}", "   ", line)).replace("general-purpose  ", ""))
     return keep
 
 
@@ -87,16 +112,28 @@ def agents(lines):
     return total
 
 
-def joined(lines):
-    """Claude breaks a sentence at the boat's own wide screen; put it together again before it is wrapped for this pane."""
-    out = []
+def joined(lines, edge=0):
+    """Claude breaks a paragraph at its own text column (`edge`: the panel's column, else the longest row); put the rows back together,
+    so that the paragraph is wrapped once for this pane. Only a row that Claude broke is joined: the word that follows it would not
+    have fitted. Lists keep their indent, code, tables, diffs and commands stay."""
+    edge = edge or max([len(bare(line).rstrip()) for line in lines if not set(bare(line)) & set("│┌├└╭╰─")] + [0])
+    out, indent = [], None
     for line in lines:
-        before = bare(out[-1]).rstrip() if out else ""
-        if len(before) > 120 and re.match(r"  [^\s\-\d●◯✻›⎿├└]", bare(line)) and not before.strip().startswith(("⎿", "$", "◯")):
-            out[-1] = out[-1].rstrip() + " " + re.sub(r"^((?:\x1b\[[0-9;:]*m)*) +", r"\1", line)
-        else:
-            out.append(line)
+        seen = bare(line)
+        word = seen.strip().split(" ")[0]
+        if out and indent is not None and len(seen) - len(seen.lstrip()) == indent and word and not LISTY.match(seen.lstrip()):
+            before = bare(out[-1]).rstrip()
+            if len(before) + 1 + len(word) > edge and len(before) >= edge - 24:
+                out[-1] = out[-1].rstrip() + " " + re.sub(r"^((?:\x1b\[[0-9;:]*m)*) +", r"\1", line)
+                continue
+        out.append(line)
+        item = seen.lstrip()
+        code = item.startswith(("$", "⎿", "◯", "↓", "✻", "✽", "✢", "✶", "·", "*", "›", "┌", "├", "└", "│", "╭", "╰")) or seen.startswith("    ") and not ITEM.match(seen).group().strip()
+        indent = None if code or not item else len(ITEM.match(seen).group())
     return out
+
+
+LISTY = re.compile(r"[-*•●◯✻›⎿├└│┌╭╰]|\d+[.)] |[+-]\d|\d+ ")
 
 
 def tint(line):
@@ -115,16 +152,67 @@ def tint(line):
     return re.sub(r"\b(fail(?:s|ed|ure|ures)?|red|wrong|lost|refuted|worst|fault|faults)\b", ROSE + r"\1" + PLAIN, line)
 
 
+def bars(line):
+    """The cell columns of every vertical bar (U+2502) in a row."""
+    found, used = [], 0
+    for token in TOKEN.findall(line):
+        if token[0] == "\x1b" or ord(token[0]) < 32:
+            continue
+        if token == "│":
+            found.append(used)
+        used += cells(token)
+    return found
+
+
+def cut(line, column):
+    """The row up to a cell column, with its colours, without trailing spaces."""
+    out, used = "", 0
+    for token in TOKEN.findall(line):
+        if token[0] != "\x1b" and ord(token[0]) >= 32:
+            if used + cells(token) > column:
+                break
+            used += cells(token)
+        out += token
+    return re.sub(r"(?: |\x1b\[[0-9;:]*m)*$", lambda gap: "".join(SGR.findall(gap.group())), out.rstrip()) + RESET
+
+
+def apart(lines):
+    """Cut off the side panel Claude draws on a wide screen: one bar in one column in nearly all the rows of a block (a gap of two rows
+    is allowed, and a block may cover only part of the screen). Rows with several bars are a table or a box and stay as they are.
+    Returns the rows and the column where the text ends (0: no panel)."""
+    where = [bars(line) for line in lines]
+    column = 0
+    for candidate in sorted({found[0] for found in where if len(found) == 1 and found[0] >= 30}):
+        rows = [at for at, found in enumerate(where) if found == [candidate]]
+        blocks, block = [], [rows[0]]
+        for at in rows[1:]:
+            if at - block[-1] <= 3:
+                block.append(at)
+            else:
+                blocks.append(block)
+                block = [at]
+        blocks.append(block)
+        lines = list(lines)
+        for block in blocks:
+            if len(block) >= 4 and sum(1 for at in block if bare(lines[at])[:candidate].strip()) * 2 >= len(block):
+                for at in range(block[0], block[-1] + 1):
+                    if where[at] == [candidate]:
+                        lines[at] = cut(lines[at], candidate)
+                column = candidate - 2   # a gutter of one cell, then the bar
+    return lines, column
+
+
 def claude(lines, width):
     """The rows of one Claude screen for a pane of this width."""
     rows = []
-    for line in joined(body(lines)):
+    lines, edge = apart(lines)
+    for line in joined(body(lines), edge):
         if "@general" in line:
             line = line.replace("general-purpose", "an agent").replace("(ctrl+o to expand)", "")
         else:
             line = re.sub(r"general-purpose((?:\x1b\[[0-9;:]*m)*) +", r"\1", line)
         line = tint(line)
-        rows += wrap(line, width, 1 if re.match(r"◯|↓ \d+ more", bare(line).strip()) else 6)
+        rows += wrap(line, width, 1 if re.match(r"◯|↓ \d+ more", bare(line).strip()) else 9)
     return rows
 
 

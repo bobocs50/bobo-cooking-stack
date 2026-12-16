@@ -112,10 +112,23 @@ class Terminal:
             (self.windows if WINDOWS else self.posix)()
             self.undo.append(lambda: self.write(text.RESET + "\x1b[?25h\x1b[?1049l"))
             self.write("\x1b[?1049h\x1b[2J\x1b[?25l")
+            self.title("firstboat")
         except BaseException:
             self.__exit__()
             raise
         return self
+
+    def title(self, name):
+        """The window says firstboat, not python.exe; the old title comes back afterwards (xterm's title stack, and the console's own call)."""
+        self.write("\x1b[22;2t\x1b]2;%s\x07" % name)
+        self.undo.append(lambda: self.write("\x1b[23;2t"))
+        if WINDOWS:
+            import ctypes
+            kernel = ctypes.WinDLL("kernel32")
+            old = ctypes.create_unicode_buffer(1024)
+            if kernel.GetConsoleTitleW(old, 1024):
+                self.undo.append(lambda: kernel.SetConsoleTitleW(old.value))
+            kernel.SetConsoleTitleW(name)
 
     def __exit__(self, *_):
         while self.undo:

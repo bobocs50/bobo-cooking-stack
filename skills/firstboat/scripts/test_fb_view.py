@@ -24,6 +24,7 @@ import boat
 import glass
 import plain
 import text
+import screens_fixture as screens
 
 
 def state_of(*names, **more):
@@ -124,25 +125,25 @@ class OneWindow(Folder):
         return child.pid
 
     def test_second_call_asks_the_open_window(self):
-        first = fb_view.view()
+        first = fb_view.view("wezterm")
         self.assertEqual(first["view"], "opened")
         with mock.patch.object(fb_view, "bring_to_front", return_value=True) as front:
-            second = fb_view.view()
+            second = fb_view.view("wezterm")
         front.assert_called_once()
         self.assertEqual((second["view"], second["pid"], len(self.started)), ("front", first["pid"], 1))
 
     def test_dead_process(self):
-        fb_view.view()
+        fb_view.view("wezterm")
         self.started[0].kill()
         self.started[0].wait()
-        self.assertEqual(fb_view.view()["view"], "opened")
+        self.assertEqual(fb_view.view("wezterm")["view"], "opened")
         self.assertEqual(len(self.started), 2)
 
     def test_number_used_again_by_another_program(self):
-        first = fb_view.view()
+        first = fb_view.view("wezterm")
         record = os.path.join(fb_common.folder("view"), "view.json")
         fb_common.write_text(record, json.dumps({"pid": first["pid"], "identity": "wezterm-gui.exe 12345"}))
-        self.assertEqual(fb_view.view()["view"], "opened")
+        self.assertEqual(fb_view.view("wezterm")["view"], "opened")
 
     def test_unreadable_record(self):
         for data in ("", "[]", '{"pid": null, "identity": "x"}', '{"pid": 1}'):
@@ -343,7 +344,7 @@ class Boats(unittest.TestCase):
     def test_board(self):
         state = state_of("boat-2", tasks=[{"slug": "later", "state": "waiting"}], decisions=[{"state": "open"}, {"state": "answered"}])
         seen = text.bare("\n".join(board.rows(state, 100)))
-        for part in ("1 boat running", "limit $5", "boat-2", "task-boat-2", "30 min left", "next: later", "1 question for you", "Alt+Q"):
+        for part in ("1 boat running", "limit $5", "boat-2", "task-boat-2", "30 min left", "next: later", "1 question for you", "Alt+M", "Alt+Q"):
             self.assertIn(part, seen)
         self.assertIn("0 boats running", text.bare(board.rows(state_of(), 100)[0]))
 
@@ -410,19 +411,113 @@ class WithoutWezTerm(Folder):
         return code, json.loads(out.getvalue())
 
     def on(self, platform, *programs):
+        if platform == "linux":   # a Linux desktop: the test does not lean on the machine it runs on
+            desktop = mock.patch.dict(os.environ, DISPLAY=":0")
+            desktop.start()
+            self.addCleanup(desktop.stop)
+            os.environ.pop("WAYLAND_DISPLAY", None)
         for patch in (mock.patch.object(fb_view, "WINDOWS", platform == "win32"), mock.patch.object(sys, "platform", platform),
                       mock.patch.object(fb_view.shutil, "which", lambda name: "/bin/" + name if name in programs else None)):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def test_opens_once_and_says_what_wezterm_is(self):
+    def test_opens_once_and_python_is_the_standard(self):
         self.on("win32", "wt")
         code, said = self.call()
         self.assertEqual((code, said["view"], said["pid"]), (0, "opened in a terminal window", 4711))
-        self.assertIn("https://wezterm.org", said["hint"])
+        self.assertNotIn("hint", said)   # nothing is missing: WezTerm was not asked for
+        self.assertNotIn("setting", said)
         self.assertEqual(self.call()[1]["view"], "open already in a terminal window")
         self.assertEqual(self.call("--plain")[1]["view"], "open already in a terminal window")
         self.assertEqual(len(self.commands), 1)
+
+    def set(self, value):
+        self.assertEqual(self.call("--set", value)[1]["view_setting"], value)
+
+    def wezterm_there(self):
+        for name, stand_in in (("find_wezterm", lambda: "w"), ("start", self.start), ("restore", lambda pid: None), ("in_front", lambda pid: True)):
+            patch = mock.patch.object(fb_view, name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+        self.started = []
+
+    def start(self, wezterm, folder):
+        self.started.append(wezterm)
+        return 4712
+
+    def test_without_a_setting_python_opens_although_wezterm_is_there(self):
+        self.on("linux", "xterm")
+        self.wezterm_there()
+        with mock.patch.dict(os.environ, DISPLAY=":0"):
+            said = self.call()[1]
+        self.assertEqual((said["view"], self.started, len(self.commands)), ("opened in a terminal window", [], 1))
+
+    def test_the_setting_is_kept_in_the_state_folder_and_switches_wezterm_on(self):
+        self.on("linux", "xterm")
+        self.wezterm_there()
+        self.set("wezterm")
+        self.assertEqual(fb_common.load()["settings"]["view"], "wezterm")
+        self.assertTrue(os.path.isfile(fb_common.state_path()))
+        self.assertTrue(fb_common.state_path().startswith(self.root))
+        self.assertEqual((self.call()[1]["view"], self.started), ("opened", ["w"]))
+        os.remove(os.path.join(fb_common.folder("view"), "view.json"))   # that window is closed
+        self.set("python")
+        self.assertEqual(self.call()[1]["view"], "opened in a terminal window")
+
+    def test_a_broken_or_unknown_value_means_python_and_says_so(self):
+        self.on("linux", "xterm")
+        self.wezterm_there()
+        for value in ("gnome", "", None, 3, ["wezterm"], "WezTerm "):
+            with fb_common.change() as state:
+                state["settings"]["view"] = value
+            said = self.call()[1]
+            self.assertEqual((said["view"], self.started), ("opened in a terminal window", []), value)
+            self.assertIn("not python or wezterm", said["setting"])
+            os.remove(os.path.join(fb_common.folder("view"), "plain.json"))
+        with self.assertRaises(SystemExit):   # --set takes the two words only
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.call("--set", "gnome")
+        self.assertEqual(fb_common.load()["settings"]["view"], "WezTerm ")
+
+    def test_wezterm_set_but_not_installed_gives_python_and_a_hint(self):
+        self.on("linux", "xterm")
+        said = self.call("--set", "wezterm")[1]
+        self.assertIn("https://wezterm.org", said["hint"])   # at the moment of setting
+        said = self.call()[1]
+        self.assertEqual(said["view"], "opened in a terminal window")
+        self.assertIn("https://wezterm.org", said["hint"])
+        self.assertNotIn("setting", said)
+
+    def test_one_call_option_leaves_the_setting_alone(self):
+        self.on("linux", "xterm")
+        self.wezterm_there()
+        self.assertEqual(self.call("--wezterm")[1]["view"], "opened")
+        self.assertEqual(fb_common.load()["settings"]["view"], "python")
+        self.set("wezterm")
+        os.remove(os.path.join(fb_common.folder("view"), "view.json"))
+        self.assertEqual(self.call("--plain")[1]["view"], "opened in a terminal window")
+        self.assertEqual((fb_common.load()["settings"]["view"], len(self.started)), ("wezterm", 1))
+        with self.assertRaises(SystemExit):
+            with contextlib.redirect_stderr(io.StringIO()):
+                self.call("--plain", "--wezterm")
+
+    def test_a_window_of_the_other_kind_is_not_doubled(self):
+        self.on("linux", "xterm")
+        self.wezterm_there()
+        with mock.patch.dict(os.environ, DISPLAY=":0"):
+            self.set("wezterm")
+            self.assertEqual(self.call()[1]["view"], "opened")
+            self.set("python")   # python is set, a WezTerm window is open
+            with mock.patch.object(fb_view, "bring_to_front", return_value=True):
+                said = self.call()[1]
+            self.assertEqual((said["view"], len(self.commands), len(self.started)), ("front", 0, 1))
+            self.assertIn("close it", said["hint"])
+            os.remove(os.path.join(fb_common.folder("view"), "view.json"))
+            self.assertEqual(self.call()[1]["view"], "opened in a terminal window")   # now a Python window is open
+            self.set("wezterm")   # wezterm is set, a Python window is open
+            said = self.call()[1]
+            self.assertEqual((said["view"], len(self.commands), len(self.started)), ("open already in a terminal window", 1, 1))
+            self.assertIn("close it", said["hint"])
 
     def test_plain_although_wezterm_is_there(self):
         self.on("win32", "wt")
@@ -583,6 +678,13 @@ class Plain(Folder):
             self.assertTrue(out.getvalue().endswith("\x1b[?25h\x1b[?1049l"), fault)
             self.assertEqual(undone, ["keyboard"])
 
+    def test_the_window_is_called_firstboat_and_the_title_comes_back(self):
+        out = io.StringIO()
+        with mock.patch.object(plain.Terminal, "windows", lambda terminal: None), mock.patch.object(plain.Terminal, "posix", lambda terminal: None), \
+                mock.patch.object(plain, "WINDOWS", False), contextlib.redirect_stdout(out), plain.Terminal():
+            self.assertIn("\x1b]2;firstboat\x07", out.getvalue())
+        self.assertIn("\x1b[23;2t", out.getvalue())
+
     @unittest.skipUnless(plain.WINDOWS, "the keys of Windows")
     def test_windows_keys(self):
         import msvcrt
@@ -617,6 +719,91 @@ class Plain(Folder):
             os.close(theirs)
 
 
+class Readable(unittest.TestCase):
+    """A screen with Claude's side panel reads as paragraphs; tables, diffs and plain screens stay as they were."""
+
+    def rows(self, lines, width=90):
+        return [text.bare(row).rstrip() for row in text.claude(lines, width)]
+
+    def test_the_side_panel_is_cut_off(self):
+        for column in (110, 120):
+            seen = self.rows(screens.panel_screen(column), 90)
+            self.assertFalse([row for row in seen if "\u2502" in row or "No changes" in row], seen)
+            self.assertTrue(seen[0].startswith("\u25cf I read the three scripts") and seen[1].startswith("  "), seen)
+            self.assertEqual(sum(row.startswith("\u25cf") for row in seen), 2)   # two paragraphs, joined and wrapped once
+
+    def test_no_word_stands_alone_at_the_panel(self):
+        for width in (60, 90, 150, 219):
+            seen = self.rows(screens.panel_screen(), width)
+            paragraph = [row for row in seen if not row.startswith(("  -", "\u23bf"))]
+            self.assertTrue(all(len(row.split()) > 1 for row in paragraph), (width, seen))
+        wide = self.rows(screens.panel_screen(), 219)
+        self.assertEqual(len([row for row in wide if row.startswith("\u25cf")]), 2)
+        self.assertEqual(len(wide), 4, wide)   # two paragraphs, one list item, "Ran"; each on one row
+
+    def test_a_list_item_keeps_its_indent(self):
+        seen = self.rows(screens.panel_screen(), 60)
+        at = next(number for number, row in enumerate(seen) if row.startswith("  - first"))
+        self.assertTrue(seen[at + 1].startswith("    "), seen)
+
+    def test_a_panel_over_part_of_the_height(self):
+        lines = ["\u25cf a plain row that has no panel"] + screens.with_panel(["  row %d of the block" % number for number in range(6)], 60) + ["  after"]
+        seen = self.rows(lines)
+        self.assertFalse([row for row in seen if "\u2502" in row or "No changes" in row], seen)
+        self.assertIn("  after", seen)
+
+    def test_the_colours_stay_right_of_the_cut(self):
+        row = "\x1b[38;2;1;2;3mred part" + " " * 50 + "\x1b[0m\u2502 panel"
+        out = text.cut(row, 58)
+        self.assertEqual(text.bare(out), "red part")
+        self.assertTrue(out.startswith("\x1b[38;2;1;2;3m"))
+
+    def test_a_table_a_box_a_diff_and_code_stay(self):
+        table = screens.table_screen()
+        self.assertEqual(text.apart(table), (table, 0))
+        box = ["\u256d" + "\u2500" * 40 + "\u256e"] + ["\u2502 line %d" % n + " " * 30 + "\u2502" for n in range(5)] + ["\u2570" + "\u2500" * 40 + "\u256f"]
+        self.assertEqual(text.apart(box), (box, 0))
+        diff = screens.diff_screen()
+        self.assertEqual(text.apart(diff), (diff, 0))
+        shown = self.rows(diff, 100)
+        self.assertIn("      42 -    return a | 1", shown)
+        self.assertIn("      42 +    return a | 2", shown)
+        self.assertEqual(sum(row.count("\u2502") for row in self.rows(table)), 9)
+        self.assertEqual(self.rows(table)[1:3], ["  \u250c\u2500\u2500\u2500\u2500\u2500\u2500\u252c\u2500\u2500\u2500\u2500\u2500\u2500\u2510", "  \u2502 name \u2502 size \u2502"])
+
+    def test_a_screen_without_a_panel(self):
+        lines = ["\u25cf Short row.", "  and its second row, which is short", "", "\u25cf " + "word " * 40]
+        seen = self.rows(lines, 50)
+        self.assertEqual(seen[:2], ["\u25cf Short row.", "  and its second row, which is short"])
+        self.assertEqual(text.apart(lines), (lines, 0))
+
+    def test_the_contrast(self):
+        def light(colour):
+            return sum(weight * (c / 255 / 12.92 if c / 255 <= 0.03928 else ((c / 255 + 0.055) / 1.055) ** 2.4) for weight, c in zip((0.2126, 0.7152, 0.0722), colour))
+
+        def ratio(front, back):
+            high, low = sorted((light(front), light(back)), reverse=True)
+            return (high + 0.05) / (low + 0.05)
+
+        def code(escape):
+            return tuple(int(part) for part in re.findall(r"\d+", escape)[2:5])
+
+        wallpaper = tuple(round(c * glass.TINT + 255 * (1 - glass.TINT)) for c in glass.BASE)   # a white wallpaper under the tint
+        for back in (text.BACKGROUND, wallpaper, code(text.STRIP)):
+            self.assertGreaterEqual(ratio(text.FOREGROUND, back), 10)   # also on the lightest spot a wallpaper can leave
+            for name in ("TEAL", "IRIS", "GOLD", "ROSE"):
+                self.assertGreaterEqual(ratio(code(getattr(text, name)), back), 10 if back == text.BACKGROUND else 8, (name, back))
+            self.assertGreaterEqual(ratio(code(text.DIM), back), 5, back)
+        for colour in text.BOATS:
+            self.assertGreaterEqual(ratio(tuple(map(int, colour.split(";"))), code(text.STRIP)), 5, colour)
+        lua = fb_common.read_text(os.path.join(fb_view.VIEW, "boats.lua"))
+        self.assertIn('foreground = "#%02x%02x%02x"' % text.FOREGROUND, lua)
+        self.assertIn('background = "#%02x%02x%02x"' % text.BACKGROUND, lua)
+        self.assertEqual(glass.BASE, text.BACKGROUND)
+        self.assertRegex(lua, r"config\.font_size = 12\.5\b")
+        self.assertRegex(lua, r"config\.line_height = 1\.15\b")
+
+
 class Command(unittest.TestCase):
     def test_page_and_lists(self):
         skills = os.path.dirname(os.path.dirname(fb_view.VIEW))
@@ -630,6 +817,17 @@ class Command(unittest.TestCase):
 
 
 class Configuration(unittest.TestCase):
+    def test_size_key_and_title(self):
+        lua = fb_common.read_text(os.path.join(fb_view.VIEW, "boats.lua"))
+        self.assertIn('key = "m", mods = "ALT"', lua)
+        self.assertIn('window_decorations = "TITLE | RESIZE"', lua)
+        self.assertNotIn("window:gui_window():maximize()", lua)
+        callback = lua[lua.index("local change_size"):lua.index("config.keys")]
+        self.assertNotIn("gui_window", callback)   # the callback's window is a GUI window already
+        self.assertIn("get_dimensions().pixel_width", callback)
+        self.assertNotIn("maximized =", lua)   # it opens as a normal window
+        self.assertIn('format-window-title", function() return "firstboat"', lua)
+
     def test_no_reload(self):
         """A reload drops the timers of boats.lua, and WezTerm reloads at every write into the folder of its configuration."""
         with open(os.path.join(fb_view.VIEW, "boats.lua"), encoding="utf-8") as handle:

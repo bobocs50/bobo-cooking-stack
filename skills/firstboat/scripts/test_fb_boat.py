@@ -52,6 +52,7 @@ class Case(unittest.TestCase):
         os.makedirs(self.project)
         with fb_common.change() as state:
             state["projects"]["p"] = {"path": self.project, "allowed": "now", "words": "yes"}
+            state["settings"]["size"] = "large"   # the $100 plan's way, which the older tests are about; Plan20 uses the new default
         self.addCleanup(self.end_boats)
 
     def end_boats(self):
@@ -516,6 +517,7 @@ class Start(Case):
         for number, kind in enumerate(("limit", "plan")):
             slug = "t%d" % number
             self.add_tasks(slug)
+            fb_boat.save_settings({"size": "default"})   # a refused large would fall back to default: Plan20
             self.fault("new", kind, 5)
             code, out = self.cli("start", "--task", slug)
             self.assertEqual((3, number + 1, "gone"), (code, len(self.calls("new")), self.row()["state"]), out)
@@ -1468,6 +1470,262 @@ class Clean(OnBoat):
 # ---------------------------------------------------------------- the desktop and the template
 
 @needs_bash
+class Plan20(Case):
+    """The $20 plan: no saved snapshot, only the sizes small and default. Boats are copied from the stopped template boat (boat fork)."""
+
+    def setUp(self):
+        super().setUp()
+        self.write(os.path.join(self.fake, "plan"), "20")
+        self.put_json("snapshots.json", {})
+        with fb_common.change() as state:
+            state["settings"]["size"] = "default"
+
+    def make_template(self, login=True):
+        """template-make and template-save the way the owner does it; returns the save's answer."""
+        fb_boat.template_make.__globals__["webbrowser"].open = lambda url: True
+        row = fb_boat.template_make()
+        if login:
+            self.write(os.path.join(self.fake, "boxes", row["id"], "home", ".claude", ".credentials.json"), "{}")
+        return row
+
+    def save(self):
+        with mock.patch.object(fb_boat.webbrowser, "open", lambda url: True):
+            return fb_boat.template_save()
+
+    def with_template(self):
+        with mock.patch.object(fb_boat.webbrowser, "open", lambda url: True):
+            self.make_template()
+        out = self.save()
+        self.assertEqual("boat", out["way"])
+        return out
+
+    def test_the_default_size_is_the_20_dollar_size(self):
+        self.assertEqual(("default", "auto"), (fb_common.DEFAULT_SETTINGS["size"], fb_common.DEFAULT_SETTINGS["from"]))
+        self.assertEqual(2, self.cli("set", "from", "somewhere")[0])
+        self.assertEqual(0, self.cli("set", "from", "boat")[0])
+
+    def test_save_keeps_and_stops_the_template_boat(self):
+        out = self.with_template()
+        self.assertEqual(("stopped", True), (out["boat"]["state"], out["kept"]))
+        self.assertEqual(1, len(self.calls("snapshot")), "tried first, refused")
+        self.assertEqual("stopped", self.boxes()["bx_00000001"]["state"])
+        self.assertEqual({out["boat"]["id"]: "firstboat-template"}, fb_common.load()["kept"])
+        self.assertIn("kept", out["said"])
+        self.assertEqual("boat", fb_common.load()["template"]["way"])
+
+    def test_save_still_checks_the_logins(self):
+        with mock.patch.object(fb_boat.webbrowser, "open", lambda url: True):
+            row = self.make_template(login=False)
+            self.assertIn("not logged in", self.refused(3, fb_boat.template_save))
+            home = os.path.join(self.fake, "boxes", row["id"], "home")
+            self.write(os.path.join(home, ".claude", ".credentials.json"), "{}")
+            self.write(os.path.join(home, ".git-credentials"), "x")
+            self.assertIn("GitHub", self.refused(3, fb_boat.template_save))
+        self.assertEqual(["ready"], [box["state"] for box in self.live()][:1])
+
+    def test_a_start_copies_the_stopped_template_boat_on_size_default(self):
+        self.with_template()
+        self.add_tasks("a")
+        code, out = self.cli("start", "--task", "a")
+        self.assertEqual(0, code, out)
+        self.assertEqual(([], 1), (self.calls("new")[1:], len(self.calls("fork"))))
+        argv = self.calls("fork")[0]
+        self.assertEqual(["fork", "bx_00000001", "--type", "default"], argv[:4])
+        self.assertNotIn("--no-env", argv)
+        self.assertNotIn("--name", argv)
+        self.assertIn("firstboat=" + self.row()["token"], argv)
+        self.assertEqual(("default", "the template boat firstboat-template (boat fork)", []), (out["size"], out["copied_from"], out["said"]))
+        self.assertEqual("default", self.row()["size"])
+        self.assertAlmostEqual(0.036, fb_boat.spend(fb_common.load())["committed"] - 0.0, delta=0.01)
+        self.assertEqual(["stopped", "ready"], [box["state"] for box in self.live()])
+        self.assertEqual("bx_00000001", self.live()[1]["forked_from"])
+
+    def test_a_lost_answer_of_the_fork_is_one_boat(self):
+        self.with_template()
+        for number, kind in enumerate(("lost", "garbage"), 1):
+            self.add_tasks(kind)
+            self.fault("fork", kind)
+            self.assertEqual("running", fb_boat.start_boat(kind)["state"])
+            self.assertEqual((number, number + 1), (len(self.calls("fork")), len(self.live())))
+
+    def test_a_cut_fork_is_never_made_twice(self):
+        self.with_template()
+        self.add_tasks("a")
+        self.fault("fork", "cut")
+        self.assertEqual(5, self.refused_code(fb_boat.start_boat, "a"))
+        self.assertEqual((1, 1), (len(self.calls("fork")), len([row for row in fb_common.load()["boats"] if row["name"] == "boat-1"])))
+
+    def refused_code(self, function, *args):
+        with self.assertRaises(fb_common.FirstboatError) as caught:
+            function(*args)
+        return caught.exception.code
+
+    def test_a_refused_snapshot_goes_over_to_the_template_boat(self):
+        """The snapshot way is chosen (no record of a template), the snapshot is refused, and the stopped template boat serves."""
+        self.with_template()
+        with fb_common.change() as state:
+            del state["template"]
+        self.add_tasks("a")
+        out = fb_boat.start_boat("a")
+        self.assertIn("cannot be used", out["said"][0])
+        self.assertIn("template boat", out["copied_from"])
+        self.assertEqual(1, len(self.calls("new")) - 1, "one try with --from, then the fork")
+        self.assertEqual(["new", "--type", "default"], self.calls("new")[1][:3])
+        self.assertIn("--from", self.calls("new")[1])
+        self.assertEqual("gone", [row for row in fb_common.load()["boats"] if row["name"] == "boat-1"][0]["state"])
+
+    def test_setting_snapshot_never_goes_over(self):
+        self.with_template()
+        fb_boat.save_settings({"from": "snapshot"})
+        self.add_tasks("a")
+        self.assertEqual(3, self.refused_code(fb_boat.start_boat, "a"))
+        self.assertEqual([], self.calls("fork"))
+
+    def test_setting_boat_forks_where_a_snapshot_exists(self):
+        self.write(os.path.join(self.fake, "plan"), "100")
+        self.put_json("snapshots.json", {"firstboat": self.template})
+        with mock.patch.object(fb_boat.webbrowser, "open", lambda url: True):
+            self.make_template()
+            fb_boat.save_settings({"from": "boat"})
+            self.assertEqual("boat", self.save()["way"])
+        self.assertEqual([], self.calls("snapshot"))
+        self.add_tasks("a")
+        self.assertIn("template boat", fb_boat.start_boat("a")["copied_from"])
+
+    def test_the_100_dollar_plan_keeps_the_snapshot(self):
+        self.write(os.path.join(self.fake, "plan"), "100")
+        self.put_json("snapshots.json", {})
+        with mock.patch.object(fb_boat.webbrowser, "open", lambda url: True):
+            self.make_template()
+            out = self.save()
+        self.assertEqual(("snapshot", "deleted"), (out["way"], out["boat"]["state"]))
+        self.add_tasks("a")
+        self.assertEqual("the saved snapshot firstboat", fb_boat.start_boat("a")["copied_from"])
+        self.assertEqual([], self.calls("fork"))
+
+    def test_a_refused_size_large_falls_back_to_default(self):
+        self.with_template()
+        fb_boat.save_settings({"size": "large"})
+        self.add_tasks("a")
+        row = fb_boat.start_boat("a")
+        self.assertEqual("default", row["size"])
+        self.assertIn("size large", row["said"][0])
+        self.assertIn("default", row["said"][0])
+        self.assertEqual(["large", "default"], [argv[argv.index("--type") + 1] for argv in self.calls("fork")])
+        self.assertEqual("large", fb_common.load()["settings"]["size"], "the setting itself stays")
+        failed = [r for r in fb_common.load()["boats"] if r["state"] == "gone"]
+        self.assertEqual(("large", 0.0), (failed[0]["size"], round(fb_boat._cost({"boats": failed}, 0, lambda run: 0), 6)), "it cost nothing")
+        self.assertAlmostEqual(0.036, fb_boat.spend(fb_common.load())["committed"], places=3)
+
+    def test_a_refused_size_on_the_snapshot_way(self):
+        self.write(os.path.join(self.fake, "plan"), "100")
+        self.put_json("snapshots.json", {"firstboat": self.template})
+        self.write(os.path.join(self.fake, "plan"), "20")   # the plan was lowered; the snapshot is still there
+        fb_boat.save_settings({"size": "xlarge"})
+        self.add_tasks("a")
+        row = fb_boat.start_boat("a")
+        self.assertEqual(("default", "the saved snapshot firstboat"), (row["size"], row["copied_from"]))
+
+    def test_the_template_boat_is_missing_or_deleted(self):
+        self.add_tasks("a")
+        self.assertIn("template-make", self.refused(3, fb_boat.start_boat, "a"))   # never made
+        self.assertEqual([], self.calls("fork"))
+        self.with_template()
+        fb_boat.keep_boat("firstboat-template", off=True)
+        subprocess.run([sys.executable, FAKE, "delete", "bx_00000001", "--yes"], stdout=subprocess.DEVNULL, timeout=30)
+        self.assertIn("not at Boat any more", self.refused(3, fb_boat.start_boat, "a"))
+        self.assertEqual([], self.calls("fork"))
+        self.assertEqual({"gone"}, {r["state"] for r in fb_common.load()["boats"] if r["name"] == "boat-1"}, "no boat, no money")
+        self.assertEqual(0, fb_boat.spend(fb_common.load())["committed"])
+        fb_boat.sync()
+        self.assertEqual("gone", self.row("firstboat-template")["state"])
+        self.assertIn("template-make", self.refused(3, fb_boat.start_boat, "a"))
+
+    def test_a_running_template_boat_is_not_forked(self):
+        with mock.patch.object(fb_boat.webbrowser, "open", lambda url: True):
+            self.make_template()
+        fb_boat.save_settings({"from": "boat"})
+        self.add_tasks("a")
+        self.assertIn("not stopped", self.refused(3, fb_boat.start_boat, "a"))
+        self.assertEqual([], self.calls("fork"))
+
+    def test_an_expired_template_is_switched_on_and_off_at_the_next_start(self):
+        self.with_template()
+        row = self.row("firstboat-template")
+        with fb_common.change() as state:
+            run = [r for r in state["boats"] if r["name"] == "firstboat-template"][0]["runs"][-1]
+            for key in ("from", "until", "deadline"):
+                run[key] -= 11 * 86400
+        self.add_tasks("a")
+        got = fb_boat.start_boat("a")
+        self.assertIn("not switched on for 11 days", got["said"][0])
+        self.assertIn("switched on and off", got["said"][0])
+        self.assertEqual(1, len(self.calls("resume")))
+        self.assertEqual("stopped", self.boxes()[row["id"]]["state"])
+        self.assertEqual(1, len(self.calls("fork")))
+        self.add_tasks("b")
+        self.assertEqual([], fb_boat.start_boat("b").get("said", []), "now it is fresh")
+        self.assertEqual(1, len(self.calls("resume")))
+
+    def test_a_template_that_was_on_9_days_ago_is_left_alone(self):
+        self.with_template()
+        with fb_common.change() as state:
+            run = [r for r in state["boats"] if r["name"] == "firstboat-template"][0]["runs"][-1]
+            for key in ("from", "until", "deadline"):
+                run[key] -= 9 * 86400
+        self.add_tasks("a")
+        self.assertEqual([], fb_boat.start_boat("a").get("said", []))
+        self.assertEqual([], self.calls("resume"))
+
+    def test_the_cleaner_never_deletes_the_template_boat(self):
+        self.with_template()
+        self.add_tasks("a")
+        fb_boat.start_boat("a")
+        fb_boat.keep_boat("firstboat-template", off=True)   # not even without the keep
+        out = fb_boat.clean()
+        row = next(row for row in out["boats"] if row["boat"] == "firstboat-template")
+        self.assertEqual(("kept on purpose", []), (row["group"], out["deleted"]))
+        self.assertIn("boats are copied from it", row["why"])
+        self.assertEqual([], self.calls("delete"))
+        for words in (None, ""):
+            self.refused(3 if words is None else 2, fb_boat.delete_boat, "firstboat-template", words)
+        self.assertEqual("stopped", self.boxes()["bx_00000001"]["state"])
+
+    def test_the_owner_can_delete_the_template_boat_with_his_words(self):
+        self.with_template()
+        fb_boat.keep_boat("firstboat-template", off=True)
+        self.assertEqual("deleted", fb_boat.delete_boat("firstboat-template", "no more")["state"])
+        self.assertNotIn("template", fb_common.load())
+
+    def test_renewing_the_login_resumes_the_template_boat(self):
+        out = self.with_template()
+        with mock.patch.object(fb_boat.webbrowser, "open", lambda url: True):
+            row = fb_boat.template_make()
+        self.assertEqual(("firstboat-template", "running", 1), (row["name"], row["state"], len(self.calls("resume"))))
+        self.assertEqual(1, len(self.calls("new")), "no second boat")
+        out = self.save()
+        self.assertEqual(("boat", "stopped"), (out["way"], out["boat"]["state"]))
+        self.assertEqual(1, len(self.live()))
+
+    def test_the_guards_hold_for_a_fork(self):
+        self.with_template()
+        fb_boat.save_settings({"max": "1", "limit": "0.03"})
+        self.add_tasks("a")
+        self.assertEqual(9, self.refused_code(fb_boat.start_boat, "a"))
+        fb_boat.save_settings({"limit": "5"})
+        fb_boat.start_boat("a")
+        self.add_tasks("b")
+        self.assertEqual(8, self.refused_code(fb_boat.start_boat, "b"))
+        self.assertEqual(1, len(self.calls("fork")))
+
+    def test_a_copy_without_the_claude_login_is_stopped(self):
+        self.with_template()
+        os.remove(os.path.join(self.fake, "boxes", "bx_00000001", "home", ".claude", ".credentials.json"))
+        self.add_tasks("a")
+        self.assertIn("lost its Claude login", self.refused(3, fb_boat.start_boat, "a"))
+
+
+
 class Desktop(Case):
     def in_process(self, *argv, browser=lambda url: True):
         """Run the command line here, with the browser replaced. (exit code, everything printed)"""
@@ -1519,7 +1777,8 @@ class Desktop(Case):
         self.assertEqual(("template", "running", None), (row["kind"], row["state"], row["task"]))
         self.assertGreater(fb_boat.spend(fb_common.load())["committed"], 0.05)
         self.assertIn("--ttl", self.calls("new")[0])
-        self.assertEqual(3, self.in_process("template-make")[0])
+        self.assertEqual(0, self.in_process("template-make")[0], "the running template boat is only shown again")
+        self.assertEqual(1, len(self.calls("new")), "no second boat")
         self.assertEqual(3, self.cli("template-save")[0], "Claude is not logged in yet")
         home = os.path.join(self.fake, "boxes", row["id"], "home")
         self.write(os.path.join(home, ".claude", ".credentials.json"), "{}")

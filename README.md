@@ -47,7 +47,7 @@ Opens a hand-drawn board in your browser. You draw the structure, Claude reads i
 <td width="50%" align="center" valign="top">
 <a href="skills/firstboat/README.md"><img src="assets/firstboat.svg" width="64" alt="firstboat"></a><br>
 <h3><a href="skills/firstboat/README.md">firstboat</a></h3>
-<b>The crew on rented machines.</b> You name the maximum, and one session on your laptop starts that many Boat VMs at most, gives each one a task, checks what comes back and deletes them. Needs a Boat account on the $100 plan and a Claude plan. Each running boat costs about 7 cents an hour. <code>/firstboat-view</code> shows them all live in one window.<br><br>
+<b>The crew on rented machines.</b> You name the maximum, and one session on your laptop starts that many Boat VMs at most, gives each one a task, checks what comes back and deletes them. Works with Boat's $20 plan and a Claude plan. A running boat costs about 4 cents an hour, a large one ($100 plan) about 7. <code>/firstboat-view</code> shows them all live in one window.<br><br>
 <code>/firstboat</code> <code>/firstboat-view</code>
 </td>
 </tr>

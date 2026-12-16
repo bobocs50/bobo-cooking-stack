@@ -8,10 +8,13 @@ It needs a terminal (tmux). Its memory is $HOME/.fake_claude/:
   accepted        the bypassPermissions warning was accepted
   start-dialog    when present: an unknown dialog is shown at the start
   start-exit      when present: it exits at once with the number in it
+  start-servers   when present: the dialog for two new MCP servers is shown at the start
   left-text       "/login" stands in the input line at the start
   stuck           Ctrl-U does nothing          lost-enter   Enter does nothing
   swallow         Enter empties the input line and the message is lost
   busy, shell     the footer of a Claude that works, or that has a program in the background
+  hint            the empty input line shows a grey hint, with the cursor on its first letter
+  expired         every message is refused ("Login expired"), until /login is typed
 
 $HOME/claude.log gets one JSON line per event: {"event": "start", "argv": [...], "cwd": ..., "pid": n},
 {"event": "dialog", "dialog": "trust"|"bypass"|"other", "answer": ...}, {"event": "line", "text": ...},
@@ -36,6 +39,7 @@ HOME = os.path.expanduser("~")
 MEMORY = os.path.join(HOME, ".fake_claude")
 RULE = "─" * 60
 LEFT_TEXT = "/login"
+EXPIRED = "∷ Login expired · Please run /login"
 
 
 def install(home):
@@ -129,6 +133,13 @@ def unknown_dialog(typed):
     choose(typed, "other", [" Bash command", "   rm -rf build", " Do you want to proceed?"], ["1. Yes", "2. No"])
 
 
+def servers_dialog(typed):
+    """As the real one showed it on 2026-12-16 (Claude Code 2.1.348)."""
+    write("\x1b[2J\x1b[H" + RULE + "\n  2 new MCP servers found in this project\n  Select any you wish to enable.\n\n  ❯ [✔] one\n    [✔] two\n"
+          "       Enable selected\n\n  space to select · esc to reject all\n")
+    log(event="dialog", dialog="servers", answer=next(typed, "escape"))
+
+
 def save(name, text):
     folder = os.path.join(HOME, "firstboat")
     os.makedirs(folder, exist_ok=True)
@@ -174,7 +185,8 @@ class Screen:
         self.talk, self.line = ["Claude Code (fake)"], ""
 
     def draw(self):
-        typed = self.line.replace("\n", "\n  ") or "\x1b[2mTry \"create a util logging.py that...\"\x1b[0m"
+        empty = "\x1b[7mP\x1b[0;2mress up to edit queued messages\x1b[0m" if has("hint") or has("expired") else "\x1b[2mTry \"create a util logging.py that...\"\x1b[0m"
+        typed = self.line.replace("\n", "\n  ") or empty
         busy = has("busy")
         footer = "  auto mode on" + (" · 1 shell" if has("shell") else "") + (" · esc to interrupt" if busy else " (shift+tab to cycle) · ← for agents")
         write("\x1b[2J\x1b[H" + "\n".join(self.talk[-25:]) + "\n%s\n❯\xa0%s\n%s\n%s" % (RULE, typed, RULE, footer))
@@ -210,13 +222,15 @@ def run(argv):
     remember("sessions.json", folder)
     if os.path.exists(os.path.join(MEMORY, "start-dialog")):
         unknown_dialog(typed)
+    if has("start-servers"):
+        servers_dialog(typed)
     view = Screen()
     view.draw()
     with_value = ("--permission-mode", "--name", "--model", "--append-system-prompt-file")
     words = [word for index, word in enumerate(argv)
              if not word.startswith("--") and (index == 0 or argv[index - 1] not in with_value)]
     if words:
-        view.talk += ["❯ " + words[-1], obey(words[-1], typed)]
+        view.talk += ["❯ " + words[-1], EXPIRED if has("expired") else obey(words[-1], typed)]
     view.line = LEFT_TEXT if has("left-text") else ""
     view.draw()
     for key in typed:
@@ -226,11 +240,16 @@ def run(argv):
             view.line = ""
         elif key == "enter":
             line, view.line = view.line, ""
-            if line.startswith("/"):
+            if line == "/login" and has("expired"):
+                os.remove(os.path.join(MEMORY, "expired"))
+                view.talk += ["❯ /login", "  ⎿  Login successful"]
+            elif line.startswith("/"):
                 view.talk.append("Unknown command: " + line.split()[0])
+            elif line and has("expired"):
+                view.talk += ["❯ " + line, EXPIRED]
             elif line:
                 log(event="line", text=line)
-                view.talk += ["❯ " + line, obey(line, typed)]
+                view.talk += ["❯ " + line.replace("`", "").replace("*", ""), obey(line, typed)]   # the real one shows Markdown without its marks
                 log(event="done", text=line)
         elif key == "newline":
             view.line += "\n"

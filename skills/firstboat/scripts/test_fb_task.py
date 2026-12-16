@@ -127,6 +127,33 @@ class Add(Case):
             self.assertIn("\nProof: %s\n" % on_the_boat, self.brief("t%d" % number))
             self.assertEqual(self.task("t%d" % number)["proof"], proof)
 
+    def test_the_model_is_kept_with_the_task_and_defaults_by_kind(self):
+        self.add("ship-default")
+        self.add("ship-opus", "--model", "opus")
+        self.add("scout-default", kind="scout")
+        self.add("scout-fable", "--model", "fable", kind="scout")
+        self.assertEqual([self.task(s)["model"] for s in ("ship-default", "ship-opus", "scout-default", "scout-fable")],
+                         ["sonnet", "opus", "opus", "fable"])
+        self.run_task(*self.add_args("bad", "--model", "gpt"), code=2)
+        self.run_task(*self.add_args("bad", "--model", "Opus"), code=2)
+
+    def test_the_model_can_be_changed_for_the_next_start(self):
+        self.add("one")
+        self.run_task("model", "--task", "one", "--to", "opus")
+        self.assertEqual(self.task("one")["model"], "opus")
+        self.assertIn("model sonnet -> opus", self.task("one")["history"][-1])
+        self.run_task("model", "--task", "one", "--to", "claude-3", code=2)
+
+    def test_the_brief_has_the_rule_for_the_helpers(self):
+        self.add("one")
+        text = self.brief("one")
+        for part in ("Opus or Fable for planning, splitting, briefs, design decisions and the check of a report",
+                     "Sonnet first for building, Opus when the piece is hard or Sonnet failed at it once, Fable last",
+                     "Name the model (`sonnet`, `opus` or `fable`) at every start of a helper",
+                     "You've hit your Fable limit, resets ...", "Fable by Opus, Opus by Sonnet; say so in the report"):
+            self.assertIn(part, text)
+        self.assertIn("Use subagents only when the result gets better or faster", text)
+
     def test_ask_file(self):
         path = os.path.join(self.home, "ask.txt")
         args = ["add", "--task", "one", "--project", "demo", "--kind", "scout", "--ask-file", path, "--step", "s",
@@ -226,13 +253,14 @@ class Template(Case):
         self.assertNotRegex(text, r"(?m)^\?|\{[a-z_]+\}")
         self.assertNotRegex(text, "[\u2013\u2014]")
         for part in ("AGENTS.md and CLAUDE.md", "Commit on the branch fb/one", "Never push", "never log in to GitHub", "credential file",
-                     "A swarm is the default", "free -g", "4 GB", "word for word", "AskUserQuestion", "question.md", "answer.md",
+                     "Use subagents only when the result gets better or faster, and only as few as that takes", "The report names the reason either way", "free -g", "4 GB", "word for word", "AskUserQuestion", "question.md", "answer.md",
                      "do everything else first", "Do not stop, delete or resize this boat", "start no other boats",
                      "Never change its automatic stop", "git status", "git log", "Open no public port", "muted", "does not prove",
                      "report.md.tmp", "Swarm:", "exit code", "Proposals",
                      "Only the commits on your branch and the text of report.md leave this boat; everything else is deleted with it."):
             self.assertIn(part, text)
         self.assertNotIn("You are a scout", text)
+        self.assertNotIn("swarm is the default", text)
 
     def test_rules_of_a_scout(self):
         self.add("one", kind="scout")

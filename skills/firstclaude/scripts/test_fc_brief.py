@@ -66,28 +66,28 @@ def new_ship(repo, slug, *extra):
 
 
 def check_swarm(kind, text):
-    """The swarm is the default, limited by memory, and the report shows it; both kinds of brief carry it."""
+    """Subagents only where they make the result better or faster, limited by memory, and the report says why; both kinds of brief carry it."""
     rules, _, report = text.partition("## Report")
     for label, words in (
-        ("the default, one agent per independent piece, checkers too", "A swarm is the default: before you start, split the task into independent pieces and run one subagent per piece at once, checkers in parallel too, whenever that gives a better or faster result."),
-        ("working alone needs a reason", "Working alone needs a one-line reason in the report"),
+        ("only for a better or faster result, as few as that takes", "Use subagents only when the result gets better or faster, and only as few as that takes."),
+        ("the report names the reason either way", "The report names the reason either way, for a swarm and for working alone."),
         ("independent pieces, one writer per file", "Independent pieces only, one writer per file"),
-        ("free memory is checked before a heavy step, which queues", "browsers, builds and test runs are not: check free memory before each one"),
-        ("the old optional wording is gone", None),
+        ("free memory is checked before a heavy step, which queues", "Browsers, builds and test runs are heavy: check free memory before each one"),
+        ("no swarm by default", None),
     ):
-        ok = "whenever the task needs it" not in rules if words is None else words in rules
+        ok = "swarm is the default" not in rules if words is None else words in rules
         check("swarm rule (%s): %s" % (kind, label), ok, rules)
     check("swarm line (%s): the Report block asks for it, with both forms" % kind,
-          "`Swarm: <n> agents, <what each did>` or `Swarm: none, <why>`" in report, report)
+          "`Swarm: <n> agents, <what each did>, <why that was better or faster>` or `Swarm: none, <why>`" in report, report)
 
 
 def skill_says_swarm():
     skill = read(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "SKILL.md"))
     step4 = skill.split("## Step 4", 1)[-1].split("## Step 5", 1)[0]
     step6 = skill.split("## Step 6", 1)[-1].split("## Step 7", 1)[0]
-    check("SKILL.md: a swarm is the default inside a crew terminal, never one of the first mate's own",
-          "runs a swarm by default" in skill and "no hidden subagents of your own" in skill)
-    check("SKILL.md step 4: a brief names the pieces that can run in parallel", "name the pieces that can run in parallel" in step4)
+    check("SKILL.md: a swarm only for a better or faster result inside a crew terminal, never one of the first mate's own",
+          "uses subagents only when the result gets better or faster, and only as few as that takes" in skill and "swarm by default" not in skill and "no hidden subagents of your own" in skill)
+    check("SKILL.md step 4: a brief names pieces for parallel work only where that helps", "name pieces for parallel work only where that makes the result better or faster" in step4)
     check("SKILL.md step 6.4: the first mate reads the report's Swarm line", "Read its `Swarm:` line" in step6)
 
 
@@ -174,6 +174,17 @@ def main():
               and "a bold goal with no check is not claimed" in text
               and "goes to the first mate as a proposal with its check, not built unasked" in text, text)
         check("model: the agents line", "Your agents use sonnet." in text)
+        check("model: the header names it, for the launcher", "\nModel: sonnet\n" in text, text[:300])
+        check("model: the rule for the agents' models, at every start, with the limit line",
+              "Opus or Fable for planning, splitting, briefs, design decisions and the check of a report; Sonnet first for building, Opus when the piece is hard or Sonnet failed at it once, Fable last." in text
+              and "Name the model (`sonnet`, `opus` or `fable`) at every start of an agent." in text
+              and "You've hit your Fable limit, resets ..." in text and "Fable by Opus, Opus by Sonnet; say so in the report." in text, text)
+        code, data = new_ship(conf, "x2")
+        check("model: a ship without --model gets sonnet", "\nModel: sonnet\n" in read(brief_file(conf, "x2")), data)
+        code, data = new_ship(conf, "x3", "--model", "opus")
+        check("model: --model opus is kept", "\nModel: opus\n" in read(brief_file(conf, "x3")), data)
+        code, data = new_ship(conf, "x4", "--model", "gpt-9")
+        check("model: a name claude does not take is refused", code == 2, data)
 
         # --- the ask carries the read-back; the rules from today's mistakes
         check("read-back: written into The ask as its own line", "## The ask\nmake the date test stable\nRead back to the user: %s\n" % READ_BACK in text, text)
@@ -196,6 +207,7 @@ def main():
         text = read(brief_file(repo, "tz"))
         check("scout: exit 0 and passes check", code == 0 and data.get("check", {}).get("ok"), data)
         check_swarm("scout", text)
+        check("scout: model defaults to opus", "\nModel: opus\n" in text, text[:200])
         check("scout: worktree none, read only in the repo", "Worktree: none, read only in %s" % repo in text)
         check("scout: branch -", "Branch: -\n" in text)
         check("scout: report file defaults under reports/", "Report file: %s/.firstclaude/reports/tz.md" % repo in text)
