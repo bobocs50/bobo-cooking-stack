@@ -446,6 +446,17 @@ class Heartbeat(StandIn):
         self.quiet(7)
         self.assertEqual(len(self.extended), 2, "asked again later, without a second event")
 
+    def test_a_long_order_is_asked_again_soon_after_a_refusal(self):
+        with fb_common.change() as state:
+            state["settings"]["ttl"] = 10 * 3600
+        self.left_over(3000)
+        self.looks["boat-1"] = look(pane=WORKING)
+        self.refuse = FirstboatError(fb_common.LIMIT_REACHED, "the limit of $5 is reached")
+        self.assertEqual(self.see()["event"], "limit")
+        self.refuse = None    # the user raised the limit at once
+        self.quiet(7)
+        self.assertGreaterEqual(len(self.extended), 2)
+
     def test_other_failure_is_tried_again(self):
         self.left_over(2900)
         self.looks["boat-1"] = look(pane=WORKING)

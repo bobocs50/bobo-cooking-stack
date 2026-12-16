@@ -348,7 +348,7 @@ class Watcher:
         due = {}
         for task, boat, entry in working:
             until = deadline(boat)
-            if until is not None and until - now < max(ttl - USED, ttl / 2) and now - entry["refused"] >= ttl / 10:
+            if until is not None and until - now < max(ttl - USED, ttl / 2) and now - entry["refused"] >= min(ttl / 10, 360):
                 due[boat["name"]] = (task, boat, entry, until)
         answers = together({name: (lambda name=name: fb_boat.extend_boat(name, self.client)) for name in due}, self.beat)
         for name, (task, boat, entry, until) in due.items():
