@@ -52,7 +52,7 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
 ## Step 3: Send
 
 1. `fb_task.py next` names the tasks that can go now; it never names more than there are free places. Those under `wake` come first: they were begun and their boat is stopped. A `question` gets its `fb_crew.py answer` (again, if the answer was refused for want of a place); any other `fb_boat.py resume`, then `fb_crew.py restart`. Those under `blocked` waited on a task that was dropped: ask the user, then drop them or add them under a new name. Those under `continue` have a boat already and were not finished starting: dispatch them too. For each: `fb_crew.py dispatch --task <name>`. It starts the boat, sends the project and the brief, and starts Claude. You may run several at once.
-2. `"ok": true` is the only proof of a start. After any failure, run the same `dispatch` again: it goes on where it stopped and never starts a second boat for the task. Exit 5 means an answer was lost: `fb_boat.py sync` first.
+2. `"ok": true` is the only proof of a start. `"started": true` means that Claude's input line is there, not that it works: an expired login shows only when Claude tries, and the watcher tells it (`login`). After any failure, run the same `dispatch` again: it goes on where it stopped and never starts a second boat for the task. Exit 5 means an answer was lost: `fb_boat.py sync` first.
 3. Start the watcher in the background, once for all boats (Bash with `run_in_background: true`): `fb_watch.py`. While a boat works, it moves the automatic stop to one hour from now (or the hours of the order). Without it, every boat stops by itself one hour after its start.
 4. Tell the user in one message what is running on which boat, and end the turn.
 
@@ -61,7 +61,7 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
 1. Do not poll. The watcher's exit wakes you; do what [watch.md](watch.md) says, then start it again while a task is open.
 2. **A question**: read it with `fb_crew.py question --task <name>`. Answer it yourself if the order or the project answers it: `fb_crew.py answer --task <name> --text "<answer>"`. Otherwise it is the user's: `fb_task.py ask ...`, stop the boat with `fb_boat.py stop --boat <boat>` (it costs nothing while it waits and keeps its files), and ask. On the answer: `fb_task.py answer --id D<n> --text "<their words>"`, then `fb_crew.py answer ...`, which wakes the boat and carries on the same conversation. Exit 8: no place is free, the answer was not sent; the task stands under `wake` in `fb_task.py next`, and the same call goes first when a place is free.
 3. **The user wants to look**: `fb_boat.py view --boat <boat>` opens the boat's desktop in their browser. To look yourself: `fb_crew.py read --boat <boat>`.
-4. **A word to a crewmate**: `fb_crew.py tell --boat <boat> --text "<text>"`. It clears what stands in the input line, types, and looks on the screen that the message arrived. Only `"told": true` means it did. After an error, `read` first, then tell again.
+4. **A word to a crewmate**: `fb_crew.py tell --boat <boat> --text "<text>"`. It clears what stands in the input line, types, and looks on the screen that the message arrived. Only `"told": true` means it did. While a question is open it is refused: `answer` is the way. After an error, `read` first, then tell again.
 5. **A free place is never left empty** while `fb_task.py next` names a task: send it without asking. New work that shows up becomes a task first.
 
 ## Step 5: Check, land, delete
