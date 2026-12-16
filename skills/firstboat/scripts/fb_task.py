@@ -288,7 +288,10 @@ def table(rows):
 
 
 def until_stop(boat, now):
-    """How long until the boat stops by itself."""
+    """How long until the boat stops by itself; for a stopped one with work that is not here, since when, from day 7."""
+    until = boat["runs"][-1]["until"] if boat["state"] == "stopped" and boat["runs"] else None
+    if until is not None and now - until >= 7 * 86400 and fb_common.unfetched(boat):
+        return "stopped %d days ago with work that was not fetched; Boat promises to keep it 14 days" % ((now - until) // 86400)
     if boat["state"] not in COUNTS_AS_RUNNING or not boat["runs"]:
         return "-"
     minutes = int((boat["runs"][-1]["deadline"] - now) // 60)
