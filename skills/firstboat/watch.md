@@ -19,6 +19,7 @@ It prints one JSON line: `event`, `boats`, `evidence`, and under `other` what el
 | 4 | the state file cannot be read | [boats.md](boats.md) exit 4 |
 | 5 | another watcher took over | Nothing |
 
-- Only a boat where Claude is seen at work is renewed: a running turn, or helpers in the background that still change something. One that is idle, asked or is done stops by itself within the hour and keeps its files. That is meant.
+- Only a boat where Claude is seen at work is renewed: a running turn, or helpers in the background that still change something. One that is idle, asked or is done stops by itself when its time is up, and keeps its files: within the hour, or within the hours of the order (`--hours 10`: up to 10). That is meant. With long hours, stop a boat that is done yourself.
+- The watcher also does the housekeeping ([boats.md](boats.md) "Housekeeping"): a boat whose task is over and that holds nothing unfetched is deleted at its next look, with one line in `events.log` and no event. A boat that has to stay is looked at again every 10 minutes.
 - Waiting is silent: a timeout or a restart of the watcher is no message to the user.
 - The watcher runs inside your session. If the laptop sleeps or closes, the crew works on until the automatic stop, and nothing is lost.

@@ -17,6 +17,7 @@ Tested on Windows 11 and on Boat's Ubuntu. macOS is not tested.
 - Every boat stops by itself after one hour if your laptop is gone, or after the hours you name for the order. Its files are kept.
 - No project leaves the laptop before you allowed it. No boat gets a GitHub login. Nothing is pushed for you.
 - A boat is deleted only after its work was fetched and checked, and only if this skill started it.
+- A left-over boat with nothing to save is deleted without being asked; every other one is listed with the reason.
 
 ## Tests
 
@@ -43,6 +44,6 @@ firstboat is a fork of [firstclaude](../firstclaude/README.md), which follows [f
 | `projects.md`, `fc_projects.py` | `fb_boat.py allow`, `projects` | the list is also the permission |
 | `fc_crew.py`, `fc_pointer.py`, `fc_fill.py`, `fc_init.py`, `fc_config.py`, `memory.md` | left out | one boat holds one task, and all state is one file |
 | `compaction.md`, `fc_after_compact.py`, `fc_dialog.py`, `fc_watch_guard.py`, `fc_wait.py`, `fc_install.py` | left out | hooks and messages for sessions on the same machine; the brief has the re-read rule, the watcher reads the screen |
-| `fc_clean.py` | left out | a boat is deleted, so nothing is left over |
+| `fc_clean.py` | `fb_boat.py clean` | it cleans boats, not folders |
 | pull requests (`direct-PR`), `yolo` | left out | the owner pushes; there is no GitHub login on a boat |
 | `PARITY.md`, `LESSONS.md` | left out | firstclaude's own history |

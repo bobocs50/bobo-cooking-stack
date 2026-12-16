@@ -35,6 +35,8 @@ checkout into it. Only the link is removed afterwards. What the proof writes the
 A folder with links back to the project's own files (npm workspaces) is refused: the proof would test the main checkout.
 An editable install of Python does the same and is not noticed: --proof "env PYTHONPATH=src python -m pytest".
 
+After a landing the boats are cleaned up (fb_boat.housekeep); "cleaned" says what went, or null when nothing could go.
+
 "look_at" names changed files that can run something by themselves, and links: read them before the owner says yes. It also
 names files that git calls binary (one zero byte is enough, and the diff shows nothing of them), except media files, and files
 that only the branch's history holds, added and taken back later: the diff does not show them, a push sends them.
@@ -57,6 +59,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fb_boat  # noqa: E402
 import fb_common  # noqa: E402
 import fb_task  # noqa: E402
 from fb_common import BAD_INPUT, BAD_STATE, REFUSED, FirstboatError, git  # noqa: E402
@@ -1029,6 +1032,16 @@ def land(slug, proofs, links, timeout, words, commit, returns=()):
     return dict({"task": slug, "state": "landed"}, push=push_command(job["project"], job["base"]), next=waiting, **record)
 
 
+def tidy_up(environment):
+    """The housekeeping of the boats after a landing. The boat program gets the owner's whole environment back; the proof is over,
+    and no git runs here any more. Nothing in here makes the landing look failed."""
+    os.environ.update(environment)
+    try:
+        return fb_boat.housekeep()
+    except KeyboardInterrupt:
+        return {"error": "stopped before the boats were cleaned; run fb_boat.py clean", "deleted": []}
+
+
 # ---------------------------------------------------------------- command line
 
 class Parser(argparse.ArgumentParser):
@@ -1056,6 +1069,7 @@ def main(argv=None):
             part.add_argument("--words", required=True, help="the owner's yes, in the owner's words")
             part.add_argument("--commit", required=True, help="the task's commit the owner said yes to: \"tip\" in the output of check")
     args = parser.parse_args(argv)
+    whole = dict(os.environ)
     held_back = hold_back()
     if args.command == "files":
         fb_common.emit(dict({"ok": True}, **files_of(args.task)))
@@ -1081,6 +1095,8 @@ def main(argv=None):
         raise
     except KeyboardInterrupt as stop:
         refuse("stopped before the end; run %s again" % args.command, **getattr(stop, "extra", {}))
+    if args.command == "land":
+        record["cleaned"] = tidy_up(whole)
     fb_common.emit(dict({"ok": True}, **record))
     return 0
 

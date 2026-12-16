@@ -229,7 +229,8 @@ class Template(Case):
                      "A swarm is the default", "free -g", "4 GB", "word for word", "AskUserQuestion", "question.md", "answer.md",
                      "do everything else first", "Do not stop, delete or resize this boat", "start no other boats",
                      "Never change its automatic stop", "git status", "git log", "Open no public port", "muted", "does not prove",
-                     "report.md.tmp", "Swarm:", "exit code", "Proposals"):
+                     "report.md.tmp", "Swarm:", "exit code", "Proposals",
+                     "Only the commits on your branch and the text of report.md leave this boat; everything else is deleted with it."):
             self.assertIn(part, text)
         self.assertNotIn("You are a scout", text)
 
@@ -441,6 +442,16 @@ class Board(Case):
         self.assertNotIn("\x1b", text)
         asks = [line.index("Größe") for line in parts["Running"]]
         self.assertEqual(len(set(asks)), 1, "the columns are aligned")
+
+    def test_days_of_a_stopped_boat_with_work(self):
+        now, sent = time.time(), {"fetched_at": None}
+        for days, work, shown in ((6.9, sent, False), (7, sent, True), (9.5, dict(sent, fetched_at=5, clean_at_stop=False), True),
+                                  (9.5, dict(sent, fetched_at=5, clean_at_stop=True), False), (9.5, None, False)):
+            until = now - days * 86400
+            row = dict(boat(1, "stopped"), runs=[{"from": until - 60, "until": until, "deadline": until}], work=work)
+            self.put_boats(row)
+            line = fb_task.board_lines(fb_common.load(), now)[1]
+            self.assertEqual("stopped %d days ago" % days in line, shown, line)
 
     def test_money_line(self):
         self.fill()
