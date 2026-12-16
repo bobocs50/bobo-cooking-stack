@@ -677,8 +677,8 @@ def pack_result(client, boat, kind):
         raise FirstboatError(UNREACHABLE, "the answer of %s was not understood" % boat["name"])
     dirty, noreport, head, count = said.groups()
     if dirty:
-        raise FirstboatError(REFUSED, "%s files on %s are not committed (new files count too); tell the crewmate to commit, ignore or "
-                             "remove them" % (dirty, boat["name"]), dirty=int(dirty))
+        raise FirstboatError(REFUSED, "%s files on %s are not committed (new files count too); tell the crewmate to commit what is "
+                             "needed and remove the rest (an ignored file does not come home, it is deleted with the boat)" % (dirty, boat["name"]), dirty=int(dirty))
     if noreport:
         raise FirstboatError(REFUSED, "there is no report.md on %s yet; the work is not done" % boat["name"])
     if int(count) == 0 and kind == "ship":

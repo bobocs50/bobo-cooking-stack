@@ -229,7 +229,8 @@ class Template(Case):
                      "A swarm is the default", "free -g", "4 GB", "word for word", "AskUserQuestion", "question.md", "answer.md",
                      "do everything else first", "Do not stop, delete or resize this boat", "start no other boats",
                      "Never change its automatic stop", "git status", "git log", "Open no public port", "muted", "does not prove",
-                     "report.md.tmp", "Swarm:", "exit code", "Proposals"):
+                     "report.md.tmp", "Swarm:", "exit code", "Proposals",
+                     "Only the commits on your branch and the text of report.md leave this boat; everything else is deleted with it."):
             self.assertIn(part, text)
         self.assertNotIn("You are a scout", text)
 

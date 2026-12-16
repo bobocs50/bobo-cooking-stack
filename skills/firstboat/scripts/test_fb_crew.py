@@ -653,7 +653,9 @@ class Fetch(Case):
         os.makedirs(os.path.join(self.work(), "__pycache__"))
         for name in ("a.pyc", "b.pyc"):
             self.put(os.path.join(self.work(), "__pycache__", name), "x")
-        self.assertEqual(self.refused(3, fb_crew.fetch, "fix").extra["dirty"], 2)
+        error = self.refused(3, fb_crew.fetch, "fix")
+        self.assertEqual(error.extra["dirty"], 2)
+        self.assertIn("deleted with the boat", str(error), "ignoring a file is no way to save it")
         self.assertIsNone(self.fetched())
         self.put(os.path.join(self.work(), ".git", "info", "exclude"), "__pycache__/\n")
         fb_crew.fetch("fix")

@@ -834,7 +834,7 @@ def delete_boat(name, discard=None, client=None):
         reason = "unfetched work discarded, the owner's words: %s" % fb_common.scrub(discard.strip())
     else:
         _check_fetched(client, row, live)
-        reason = "its work was fetched"
+        reason = "its commits and its report were fetched"
     return _delete_now(client, row, reason)
 
 
