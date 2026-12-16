@@ -24,6 +24,8 @@ may stay; "left_behind" names those git does not ignore, since a later proof may
 --link node_modules: the temporary worktree has only committed files. This links an ignored folder of the main
 checkout into it. Only the link is removed afterwards. What the proof writes there, it writes in the owner's folder.
 
+After a landing the boats are cleaned up (fb_boat.housekeep); "cleaned" says what went, or null when nothing could go.
+
 "look_at" names changed files that can run something by themselves, and links: read them before the owner says yes.
 Exit codes: fb_common.py. 3 also covers: conflict, failed proof, main checkout not ready, base moved meanwhile.
 """
@@ -44,6 +46,7 @@ import tempfile
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fb_boat  # noqa: E402
 import fb_common  # noqa: E402
 import fb_task  # noqa: E402
 from fb_common import BAD_INPUT, BAD_STATE, REFUSED, FirstboatError, git  # noqa: E402
@@ -803,6 +806,16 @@ def land(slug, proofs, links, timeout, words):
     return dict({"task": slug, "state": "landed"}, push=push_command(job["project"], job["base"]), next=waiting, **record)
 
 
+def tidy_up(environment):
+    """The housekeeping of the boats after a landing. The boat program gets the owner's whole environment back; the proof is over,
+    and no git runs here any more. Nothing in here makes the landing look failed."""
+    os.environ.update(environment)
+    try:
+        return fb_boat.housekeep()
+    except KeyboardInterrupt:
+        return {"error": "stopped before the boats were cleaned; run fb_boat.py clean", "deleted": []}
+
+
 # ---------------------------------------------------------------- command line
 
 class Parser(argparse.ArgumentParser):
@@ -827,6 +840,7 @@ def main(argv=None):
         if name == "land":
             part.add_argument("--words", required=True, help="the owner's yes, in the owner's words")
     args = parser.parse_args(argv)
+    whole = dict(os.environ)
     held_back = hold_back()
     if args.command == "files":
         fb_common.emit(dict({"ok": True}, **files_of(args.task)))
@@ -850,6 +864,8 @@ def main(argv=None):
         raise
     except KeyboardInterrupt:
         refuse("stopped before the end; run %s again" % args.command)
+    if args.command == "land":
+        record["cleaned"] = tidy_up(whole)
     fb_common.emit(dict({"ok": True}, **record))
     return 0
 

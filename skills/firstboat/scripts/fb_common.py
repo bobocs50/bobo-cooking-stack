@@ -361,6 +361,12 @@ def task_boat(state, slug):
     return None
 
 
+def unfetched(boat):
+    """Work was sent to this boat, and nothing proves that all of it is here: never fetched, or changed perhaps since."""
+    work = boat.get("work")
+    return bool(work) and not (work.get("fetched_at") and work.get("clean_at_stop") is True)
+
+
 def add_history(task, line):
     task.setdefault("history", []).append("%s %s" % (stamp(), scrub(" ".join(str(line).split()))))
 
