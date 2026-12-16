@@ -2,8 +2,6 @@
 
 <img src="assets/readme/hero.svg" width="100%" alt="bobo-cooking-stack, the only way to use agents. Five tugboats tow a fried egg across a blue sea, one tug per skill: glendonize, grilling, whiteboard, firstclaude, firstboat.">
 
-# bobo-cooking-stack
-
 **The only way to use agents.**
 
 Five Claude Code skills for building real software with AI agents.
