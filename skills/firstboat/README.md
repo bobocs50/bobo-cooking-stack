@@ -20,6 +20,14 @@ Each task gets its own cloud computer, the work comes back to you, and the compu
 
 You type `/firstboat max 5: <what should be done>`. The first mate splits the order, starts one Boat VM per task (`boat-1`, `boat-2`, ..., never more than you said), runs Claude Code on each, checks what comes back, merges it when you say yes, and deletes the boats.
 
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/firstboat max 5: <what should be done>` | starts the crew, at most 5 boats at once; without a number at most 3 |
+| `/firstboat ahoy` | shows where every task stands, then the open questions one by one |
+| `/firstboat-view` | shows all running boats live in one window ([below](#the-live-view)) |
+
 ## What you need
 
 Before the first use you need the `boat` program signed in, Boat's $100 plan (for saved snapshots and the size `large`), and a template with Claude logged in ([boats.md](boats.md)). Python 3.8 or newer and git; no other packages.
@@ -35,6 +43,25 @@ Tested on Windows 11 and on Boat's Ubuntu. macOS is not tested.
 1. Once: type `/firstboat make the template`. A boat's desktop opens in your browser: log in to Claude there (not to GitHub), install what your projects need, and say when you are done. The session saves the template and deletes that boat ([boats.md](boats.md)).
 2. Inside your repo, start `claude` and type `/firstboat max 3: <what should be done>`. No number means at most 3 boats.
 3. Say yes when it asks whether it may copy your project, with its git history, to the boats. Type `/firstboat ahoy` whenever you want to know where things stand.
+
+## The live view
+
+`/firstboat-view` opens one window with a pane per running boat, each showing its Claude session, and a board below: what runs, what is next, what waits for you, what was spent. `/firstboat` opens it by itself after the first start. New boats get a pane, finished ones lose theirs. It only reads: closing it stops no boat.
+
+The sessions are shown in [WezTerm](https://wezterm.org), a free terminal program. **It is optional.** Without it the same view runs with Python alone in a normal terminal window.
+
+| | In WezTerm | With Python alone |
+|---|---|---|
+| Show boat-2 | `Alt+2` goes to its pane | `2` shows it large |
+| One boat large | `Alt+Enter`: full screen, larger text; again: back | `2`, then `0` for all boats |
+| The board | `Alt+0` | always below |
+| Close | `Alt+Q` | `q` or Ctrl-C |
+| A small window | the panes get smaller | one boat at a time |
+
+- **Install WezTerm**: Windows `winget install wez.wezterm`, macOS `brew install --cask wezterm`, Linux [see its page](https://wezterm.org/install/linux.html). Two extras make it nicer: the font Hack Nerd Font, and Python's Pillow, which computes the background from your Windows wallpaper.
+- **Python alone, in the terminal you are in**: `python scripts/fb_view.py --here` from this skill's folder. `--plain` instead of `--here` opens it in a window of its own, although WezTerm is there.
+
+The WezTerm window is tested on Windows 11 only. Of the Python view, the part that runs in a terminal was tested in a Windows console; opening a window for it, and macOS and Linux, are not tested yet.
 
 ## What it guards
 
