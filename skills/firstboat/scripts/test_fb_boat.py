@@ -615,6 +615,19 @@ class Start(Case):
         self.assertEqual([lost], [boat["id"] for boat in self.cli("sync")[1]["not_in_the_ledger"]])
         self.assertEqual([], self.calls("stop") + self.calls("delete"))
 
+    def test_a_boat_that_starts_during_the_look_is_no_stranger(self):
+        self.add_tasks("a")
+        real, done = fb_boat.Client.list, []
+
+        def slow(client, token=None):
+            if not done:
+                done.append(1)
+                fb_boat.start_boat("a")
+            return real(client, token)
+        with mock.patch.object(fb_boat.Client, "list", slow):
+            self.assertEqual([], fb_boat.strangers())
+        self.assertEqual("running", self.row()["state"])
+
     def test_a_start_that_slept_while_its_row_was_closed_buys_nothing(self):
         self.add_tasks("a")
         self.fault("new", "429")

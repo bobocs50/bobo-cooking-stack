@@ -984,9 +984,10 @@ def _back(state, row, lives, now):
 def strangers(client=None):
     """Real boats with this skill's label that the ledger does not know: of another laptop, or lost with a damaged or
     restored state file, or a second one with the label of a known boat. They are named, never counted or touched."""
+    lives = (client or Client()).list()   # before the ledger: a boat started meanwhile is in the ledger first
     boats = fb_common.load()["boats"]
     known, waiting = {boat["id"] for boat in boats}, {boat["token"] for boat in boats if boat["id"] is None}
-    return [{"id": live["id"], "name": live["name"], "state": live["state"]} for live in (client or Client()).list()
+    return [{"id": live["id"], "name": live["name"], "state": live["state"]} for live in lives
             if live["labels"].get(LABEL) and live["id"] not in known and live["labels"][LABEL] not in waiting]
 
 
