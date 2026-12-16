@@ -69,8 +69,14 @@ def is_over(task):
     return task["state"] == "dropped" or succeeded(task)
 
 
+def satisfied(task):
+    """A task that others may build on: over, or (at night) merged into the night branch with its proof passed."""
+    return is_over(task) or bool(task.get("night_merged"))
+
+
 def free_places(state):
-    running = sum(1 for boat in state["boats"] if boat["state"] in COUNTS_AS_RUNNING)
+    """The captain's boat stands on top of the maximum."""
+    running = sum(1 for boat in state["boats"] if boat["state"] in COUNTS_AS_RUNNING and boat.get("kind") != "captain")
     return max(0, state["settings"]["max"] - running)
 
 
@@ -230,7 +236,7 @@ def plan(state):
         if task["state"] != "waiting":
             continue
         dropped = [slug for slug in task["waits_on"] if by_slug[slug]["state"] == "dropped"]
-        pending = [slug for slug in task["waits_on"] if not is_over(by_slug[slug])]
+        pending = [slug for slug in task["waits_on"] if not satisfied(by_slug[slug])]
         boat = fb_common.task_boat(state, task["slug"])
         if dropped:
             blocked.append({"task": task["slug"], "dropped": dropped})
@@ -416,6 +422,8 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    if args.command not in ("next", "list", "board"):
+        fb_common.refuse_at_night("fb_task.py " + args.command)
     return args.function(args)
 
 

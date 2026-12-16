@@ -303,6 +303,25 @@ def change():
         write_text(path, json.dumps(state, ensure_ascii=False, indent=1) + "\n")
 
 
+NIGHT_ON = ("giving", "on", "taking")   # the states of state["night"] in which the night captain holds the crew
+
+
+def night_row(state=None):
+    """state["night"] while a night is given and not yet taken back, else None."""
+    row = (state if state is not None else load()).get("night")
+    return row if isinstance(row, dict) and row.get("status") in NIGHT_ON else None
+
+
+def refuse_at_night(command):
+    """The lock of the laptop: a command that acts on a boat, a project or a task refuses while the night captain is on duty.
+    It reads the state file (and never writes it), so every acting script can call it first."""
+    row = night_row()
+    if row:
+        raise FirstboatError(REFUSED, "%s is refused: the night captain is on duty since %s (night %s). Take the work back first: "
+                             "python fb_night.py take (the user types /firstboat-ahoy)" % (command, row.get("since", "?"), row.get("date", "?")),
+                             night=row.get("status"))
+
+
 def log_event(record):
     """Append one scrubbed JSON line to events.log."""
     path = os.path.join(folder(""), "events.log")

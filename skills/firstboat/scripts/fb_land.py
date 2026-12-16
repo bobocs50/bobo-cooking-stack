@@ -1091,6 +1091,8 @@ def main(argv=None):
             part.add_argument("--words", required=True, help="the owner's yes, in the owner's words")
             part.add_argument("--commit", required=True, help="the task's commit the owner said yes to: \"tip\" in the output of check")
     args = parser.parse_args(argv)
+    if args.command != "files":
+        fb_common.refuse_at_night("fb_land.py " + args.command)
     whole = dict(os.environ)
     held_back = hold_back()
     if args.command == "files":

@@ -57,6 +57,7 @@ COUNTED = ("starting", "running", "stopping", "unknown", "error")
 WINDOW = 24 * 3600
 LABEL = "firstboat"
 TEMPLATE_BOAT = "firstboat-template"
+CAPTAIN_BOAT = "firstboat-captain"
 MAX_BOATS, MAX_LIMIT, MIN_TTL, MAX_TTL = 30, 100.0, 600, 86400
 TEMPLATE_DAYS = 10          # a stopped template boat is switched on and off again when it was not on for so long (Boat keeps a stopped boat"s data at least 14 days)
 WAYS = ("auto", "snapshot", "boat")
@@ -309,6 +310,19 @@ class Client:
         if not any(part.get("status") == "ready" or part.get("state") == "ready" for part in parts):
             raise Unreachable("boat snapshot did not say that the snapshot is ready")
 
+    # The limited key of a night. ONE place knows these words: if the real `boat` program words them differently, change them here
+    # (the real try 1, `fb_night.py keytest`, shows it). The key text is returned, never printed or logged.
+    def make_key(self, name, boat_ids, rights, seconds):
+        argv = ["keys", "create", "--name", name, "--boats", ",".join(check_id(one) for one in boat_ids), "--rights", ",".join(rights),
+                "--expires-in", str(int(seconds)), "--json"]
+        last = self._call(argv, secret=True)[-1]
+        if not isinstance(last.get("key"), str) or not isinstance(last.get("id"), str):
+            raise Unreachable("boat keys create answered without a key")
+        return last["id"], last["key"]
+
+    def revoke_key(self, key_id):
+        self._call(["keys", "revoke", str(key_id), "--json"])
+
     def desktop(self, ident):
         """The desktop's address. It is a login: never print, log or store it."""
         url = self._call(["desktop", check_id(ident), "--json"], secret=True)[-1].get("viewerUrl")
@@ -496,7 +510,8 @@ def shown(row):
 # ---------------------------------------------------------------- starting
 
 def _is_over(task):
-    return task["state"] in ("landed", "dropped") or (task["kind"] == "scout" and task["state"] == "checked")
+    return (task["state"] in ("landed", "dropped") or (task["kind"] == "scout" and task["state"] == "checked")
+            or bool(task.get("night_merged")))
 
 
 def _check_task(state, slug):
@@ -580,7 +595,7 @@ def _landed(token, found):
         _settle(row, found[0], now_epoch(), state["settings"]["ttl"])
         run = row["runs"][-1]
         run["deadline"] += max(0, now_epoch() - run["from"])   # the boat's own clock began somewhere during the call
-        row["checked"] = row["kind"] == "template"
+        row["checked"] = row["kind"] in ("template", "captain")
         if len(found) > 1:
             row["note"] = "MORE THAN ONE boat carries this label; not touched, look at: " + ", ".join(live["id"] for live in found[1:])
     if row["state"] != "running":
@@ -645,7 +660,7 @@ def _plan_size(error, size):
 
 def _start(kind, slug, client, wait, pick, said):
     """pick: {"size", "way"} of this try (filled in from the settings when missing); said: plain sentences for the output."""
-    template = kind == "template"
+    template = kind in ("template", "captain")   # both are copies of no snapshot, for no task
 
     def check(state):
         return None if template else _check_task(state, slug)
@@ -660,10 +675,11 @@ def _start(kind, slug, client, wait, pick, said):
     token = secrets.token_hex(16)
     with fb_common.change() as state:
         task, settings = check(state), state["settings"]
-        _check_place(state)
+        if kind != "captain":
+            _check_place(state)   # the captain's boat stands on top of the maximum; the money check below still counts it
         held = taken | {boat["name"] for boat in state["boats"] if boat["state"] not in OVER}
         if template:
-            number, name = None, TEMPLATE_BOAT
+            number, name = None, CAPTAIN_BOAT if kind == "captain" else TEMPLATE_BOAT
             if name in held:
                 raise FirstboatError(REFUSED, "a boat named %s is there already; save or delete it first" % name)
         else:
@@ -698,10 +714,10 @@ def _start(kind, slug, client, wait, pick, said):
     return row
 
 
-def _begin(kind, slug, client, wait):
+def _begin(kind, slug, client, wait, size=None):
     """_start with the two ways out of a refusal that cost nothing: a size that needs a bigger plan becomes default, and a
     saved snapshot that cannot be used (auto only) becomes the template boat. Every sentence goes into the boat's row."""
-    pick, said, tries = {}, [], 0
+    pick, said, tries = ({"size": size} if size else {}), [], 0
     while True:
         tries += 1
         try:
@@ -725,6 +741,13 @@ def _begin(kind, slug, client, wait):
     if said:
         row = _update(row["token"], said=said)
     return row
+
+
+def start_captain(client=None, wait=DEFAULT_WAIT):
+    """The night captain's boat: size small, no template (so no Claude login, no GitHub login), on top of the maximum. Its row has
+    no task. The money check counts it."""
+    client = client or Client()
+    return _begin("captain", None, client, wait, size="small")
 
 
 def start_boat(slug, client=None, wait=DEFAULT_WAIT):
@@ -1194,6 +1217,8 @@ def sort_boat(state, row):
     if row["id"] in state.get("kept", {}):
         return KEPT, "named as kept"
     awake, task, work = row["state"] != "stopped", _task_of(state, row), row["work"] or {}
+    if row["kind"] == "captain":
+        return (WORKING, "the night captain runs on it") if awake else (KEPT, "the night captain's boat; fb_night.py take brings its work back")
     if row["kind"] == "template":
         if awake:
             return WORKING, "the template is made on it"
@@ -1323,6 +1348,8 @@ def _age(seconds):
 
 def _holds(row):
     work = row["work"]
+    if row["kind"] == "captain":
+        return "tonight's tasks, boats and reports"
     if row["kind"] == "template":
         return "the template"
     if not work:
@@ -1622,9 +1649,14 @@ def build_parser():
     return parser
 
 
+READ_ONLY = ("settings", "projects", "list", "spend")   # the commands that still work while the night captain is on duty
+
+
 def run(args):
     """The record of one command."""
     command = args.command
+    if command not in READ_ONLY:
+        fb_common.refuse_at_night("fb_boat.py " + command)
     if command == "order":
         values = {"max": args.max, "limit": str(fb_common.DEFAULT_SETTINGS["limit"]) if args.limit is None else args.limit}
         values["ttl"] = str(fb_common.DEFAULT_SETTINGS["ttl"]) if args.hours is None else hours_to_ttl(args.hours)
