@@ -19,7 +19,7 @@ It prints one JSON line: `event`, `boats`, `evidence`, and under `other` what el
 | 18 | `nothing` to watch | Go on with landing, or report |
 | 3 | another watcher runs | Nothing if you know it runs. If you stopped it or lost it: `--takeover` |
 | 4 | the state file cannot be read | [boats.md](boats.md) exit 4 |
-| 5 | another watcher took over | Nothing |
+| 5 | another watcher took over | If you did not start it, another session took over: tell the user. Otherwise nothing |
 
 ## A refused login
 

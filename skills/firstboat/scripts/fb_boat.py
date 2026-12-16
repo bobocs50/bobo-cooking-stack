@@ -1628,12 +1628,22 @@ def run(args):
     if command == "order":
         values = {"max": args.max, "limit": str(fb_common.DEFAULT_SETTINGS["limit"]) if args.limit is None else args.limit}
         values["ttl"] = str(fb_common.DEFAULT_SETTINGS["ttl"]) if args.hours is None else hours_to_ttl(args.hours)
+        before = fb_common.load()
+        was = {key: before["settings"][key] for key in ("max", "limit", "ttl")}
+        running_before = sum(boat["state"] in COUNTED for boat in before["boats"])
         save_settings(values)
         cleaned = housekeep(always=True)
         state = fb_common.load()
         running = sum(boat["state"] in COUNTED for boat in state["boats"])
-        return {"max": state["settings"]["max"], "limit": state["settings"]["limit"],
-                "hours": round(state["settings"]["ttl"] / 3600, 2), "running": running, "cleaned": cleaned}
+        record = {"max": state["settings"]["max"], "limit": state["settings"]["limit"],
+                  "hours": round(state["settings"]["ttl"] / 3600, 2), "running": running, "cleaned": cleaned}
+        if running_before and any(state["settings"][key] != was[key] for key in was):
+            # another session's boats run under the old values: say so, so that a night's work does not stop early unseen
+            record["previous"] = {"max": was["max"], "limit": was["limit"], "hours": round(was["ttl"] / 3600, 2)}
+            record["warning"] = ("%d boat(s) were running under max %s, limit %s, %s hours; these values now apply to them too. "
+                                 "Tell the user if another session's order was meant to keep them."
+                                 % (running_before, was["max"], was["limit"], record["previous"]["hours"]))
+        return record
     if command == "set":
         return {"settings": save_settings({args.key: args.value})["settings"]}
     if command == "settings":
