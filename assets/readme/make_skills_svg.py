@@ -33,8 +33,9 @@ GLASSFILL = f'fill="{NAVY}" fill-opacity=".8" stroke="{FOAM}" stroke-opacity=".3
 # ---- animation: every drawing is finished in the plain svg; a class replays it on the loop
 CSS = []
 _seen = {}
+LOOP = 22                          # seconds the scenes' loop takes on screen; the times below are in the old 42 s units and are squeezed to it
 L = 42                              # the scenes' loop: one at a time needs more time than the sea's 28 s
-T = [0.8, 7.6, 14.4, 21.2, 29.0]   # when each scene starts on the stage; it is wiped 0.9 s before its turn comes round again
+T = [0.8, 9.2, 17.6, 26.0, 34.4]   # when each scene starts on the stage; it is wiped 0.9 s before its turn comes round again
 EASE = "cubic-bezier(.45,0,.25,1)"
 
 def anim(sc, t_in, frm, shown, dur=0.6, exit=None, kind="pop"):
@@ -117,7 +118,7 @@ def wobbly(x, y, bw, bh):
             f"Q{x+bw/2} {y+bh+3} {x+4} {y+bh-4}Q{x-3} {y+bh/2} {x+6} {y+3}")
 
 # ---- the picture: a list of the five on the left, one stage on the right where their scenes take turns
-LX, LW, RH, RG, Y0 = 30, 270, 88, 10, 136          # list panels
+LX, LW, RH, RG, Y0 = 30, 270, 72, 8, 112          # list panels
 SX, SW = LX + LW + 16, 900 - 30 - (LX + LW + 16)      # the stage
 SH = 5 * RH + 4 * RG
 SCALE = 1.12                                          # scenes are drawn in a 470 x 242 box, a little larger here
@@ -130,8 +131,8 @@ SKILLS = [
 ]
 H = Y0 + SH + 24
 body = []
-body.append(w("WHAT EACH SKILL DOES", 44, 40, 76, F_TITLE, INK, track=1.2))
-body.append(w("Five Claude Code skills for building real software with AI agents.", 26, 40, 114, F_BODY, FOAM))
+body.append(w("WHAT EACH SKILL DOES", 44, 40, 62, F_TITLE, INK, track=1.2))
+body.append(w("Five Claude Code skills for building real software with AI agents.", 26, 40, 96, F_BODY, FOAM))
 body.append(f'<rect x="{SX}" y="{Y0}" width="{SW}" height="{SH}" rx="22" {GLASSFILL}/>')
 
 for i, (name, cap) in enumerate(SKILLS):
@@ -142,11 +143,11 @@ for i, (name, cap) in enumerate(SKILLS):
     body.append(f'<rect x="{px}" y="{py}" width="{LW}" height="{RH}" rx="20" {GLASSFILL}/>')
     body.append(f'<g class="{on}{" rms" if i == 0 else hide}" style="opacity:0"><rect x="{px}" y="{py}" width="{LW}" height="{RH}" rx="20" fill="{SUN}" fill-opacity=".12" stroke="{SUN}" stroke-width="3"/>'
                 f'<path d="M{px+LW+3} {py+RH/2-9}l9 9-9 9" fill="{SUN}"/></g>')
-    body.append(f'<g transform="translate({px+8} {py+17}) scale(.66)"><use href="#tugi" class="bob" style="animation-delay:-{i*.7:.1f}s"/></g>')
+    body.append(f'<g transform="translate({px+8} {py+9}) scale(.66)"><use href="#tugi" class="bob" style="animation-delay:-{i*.7:.1f}s"/></g>')
     body.append(w(name, 30, px + 92, py + RH / 2 + 10, F_NAME, INK))
     stage = []
     for j, ln in enumerate(wrap(cap, 28, SW - 46, F_BODY)):
-        stage.append(w(ln, 28, SX + 28, Y0 + 52 + j * 36, F_BODY, FOAM))
+        stage.append(w(ln, 28, SX + 28, Y0 + 46 + j * 36, F_BODY, FOAM))
     scene = []; sx, sy = 0, 0
     sc = scene.append
     if i == 0:   # notes, checks, harness; the code cites D-014; the shield
@@ -223,11 +224,13 @@ for i, (name, cap) in enumerate(SKILLS):
             dx, dy = bx - 8 - (lx + 148), by + 38 - (ly + 50)
             sc(paper(lx + 148, ly + 50, SUN, travel(4, t0 + 1.6 + k * 0.3, dx, dy, 1.4)))
             sc(paper(bx - 8, by + 38, INK, travel(4, t0 + 4.4 + k * 0.3, -dx, -dy, 1.4)))
-    SC = SCALE
-    ox, oy = SX + (SW - 470 * SC) / 2, Y0 + 104 + (SH - 104 - 16 - 242 * SC) / 2
+    TOP, BOT = 94, 10                      # the caption's room above the scene, the air below it
+    SHT = 264 if i == 0 else 242           # glendonize's drawing is taller than the rest
+    SC = min(SCALE, (SH - TOP - BOT) / SHT)
+    ox, oy = SX + (SW - 470 * SC) / 2, Y0 + TOP + (SH - TOP - BOT - SHT * SC) / 2
     if i in (0, 2):   # drawn from the left edge: fill the width of the caption's margins (28 each side), so its left edge lines up with the caption
-        SC = (SW - 56) / (402 if i == 0 else 470)
-        ox, oy = SX + 28, Y0 + 104 + (SH - 104 - 16 - 242 * SC) / 2
+        SC = min((SW - 56) / (402 if i == 0 else 470), (SH - TOP - BOT) / SHT)
+        ox, oy = SX + 28, Y0 + TOP + (SH - TOP - BOT - SHT * SC) / 2
     stage.append(f'<g transform="translate({ox:.1f} {oy:.1f}) scale({SC:.4f})">' + "".join(scene) + "</g>")
     body.append(f'<g class="{on}{hide}">' + "".join(stage) + "</g>")
 
@@ -239,7 +242,7 @@ ALT = ("Five skills in a list, glendonize, grilling, whiteboard, firstclaude and
        "firstclaude (One session, a whole crew) hands tasks from one terminal to three and gets their reports back; "
        "firstboat (The same crew on rented machines. Their work comes back, the boats go) sends tasks from one laptop to three boats, the work comes back and the boats are gone.")
 frz = "" if FREEZE is None else f"*{{animation-play-state:paused!important;animation-delay:-{FREEZE}s!important}}"
-style = (sea_css() + bob_css() + ".k{animation-duration:" + str(L) + "s;animation-timing-function:" + EASE + ";animation-iteration-count:infinite}.bx{transform-box:fill-box;transform-origin:center}"
+style = (sea_css() + bob_css() + ".k{animation-duration:" + str(LOOP) + "s;animation-timing-function:" + EASE + ";animation-iteration-count:infinite}.bx{transform-box:fill-box;transform-origin:center}"
          + "".join(CSS) + frz + "@media (prefers-reduced-motion:reduce){.k,.bob,.sw,.fo{animation:none!important}.rmh{display:none}.rms{opacity:1!important}}")
 svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="{html.escape(ALT)}">'
        f'<title>{html.escape(ALT)}</title><style>{style}</style><defs>{defs_sea}<image id="tugi" width="110" height="82.5" href="{A["tug"]}"/></defs>'
