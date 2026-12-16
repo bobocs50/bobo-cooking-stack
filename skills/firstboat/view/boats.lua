@@ -24,7 +24,7 @@ if given("FIRSTBOAT_FONT") then   -- only when the font is there: a missing one 
 end
 config.warn_about_missing_glyphs = false
 config.enable_tab_bar = false   -- a new layout is built in a second tab; a bar would flash up for that moment
-config.window_decorations = "RESIZE"
+config.window_decorations = "TITLE | RESIZE"   -- a title bar to drag the window by
 config.window_padding = { left = 8, right = 8, top = 6, bottom = 4 }
 config.inactive_pane_hsb = { saturation = 1.0, brightness = 0.92 }
 if given("FIRSTBOAT_GLASS") then
@@ -90,7 +90,27 @@ local toggle = wezterm.action_callback(report(function(window, pane)
   if window:get_dimensions().is_full_screen == large then window:toggle_fullscreen() end
 end))
 
+-- Alt+M: a normal window of two thirds of the screen, in the middle of it (as it opens), or maximized
+local function normal_size(gui)
+  local screen = wezterm.gui.screens().active
+  local width, height = math.floor(screen.width * 2 / 3), math.floor(screen.height * 2 / 3)
+  gui:set_inner_size(width, height)
+  gui:set_position(screen.x + (screen.width - width) // 2, screen.y + (screen.height - height) // 2)
+end
+local change_size = wezterm.action_callback(report(function(window)
+  -- the callback's window is the GUI window itself, not the mux window's. Ask the window, not a flag of ours:
+  -- the title bar's own button changes the size too. Maximized: as wide as the screen.
+  local screen = wezterm.gui.screens().active
+  if window:get_dimensions().pixel_width >= screen.width * 0.97 then
+    window:restore()
+    normal_size(window)
+  else
+    window:maximize()
+  end
+end))
+
 config.keys = {
+  { key = "m", mods = "ALT", action = change_size },
   { key = "Enter", mods = "ALT", action = toggle },
   { key = "0", mods = "ALT", action = go_to("board") },
   { key = "q", mods = "ALT", action = act.QuitApplication },
@@ -109,9 +129,11 @@ local function listen(window)
   end)
 end
 
+wezterm.on("format-window-title", function() return "firstboat" end)   -- not python.exe
+
 wezterm.on("gui-startup", function()
   local _, _, window = wezterm.mux.spawn_window({})
-  window:gui_window():maximize()
+  normal_size(window:gui_window())
   listen(window)
 end)
 return config

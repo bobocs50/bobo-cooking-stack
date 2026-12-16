@@ -1,6 +1,6 @@
 ---
 name: firstboat-view
-description: firstboat's live window on demand. Use when the user types /firstboat-view or asks a firstboat first mate to "show me the boats", "open the live view" or "where is the window". Opens one window with a pane per running boat, in WezTerm or, without it, in a normal terminal, or brings the open one to the front.
+description: firstboat's live window on demand. Use when the user types /firstboat-view or asks a firstboat first mate to "show me the boats", "open the live view" or "where is the window". Opens one window with a pane per running boat, by default in a normal terminal with Python alone, in WezTerm when the user's setting says so, or brings the open one to the front.
 ---
 
 # /firstboat-view
@@ -14,24 +14,26 @@ Run `python "<skill>/../firstboat/scripts/fb_view.py"` (`<skill>` is this skill'
 | `"view": "opened"` | the window is open, with the boats under `boats` |
 | `"view": "front"` | the window was open already and is in front now |
 | `"view": "open, but ..."` | the window is open behind the others; the user clicks it in the taskbar |
-| `"view": "opened in a terminal window"` | the window is open. With a `hint`: WezTerm is not installed and optional; name its link once. Install nothing unless the user asks |
+| `"view": "opened in a terminal window"` | the window is open (Python, the standard). With a `hint`: WezTerm is set but not installed; name its link once. Install nothing unless the user asks |
 | `"view": "open already in a terminal window"` | the window is open already; the user finds it in the taskbar |
+| `"setting"` is in the line | the stored value is broken: Python was used; tell the user and offer `--set python` or `--set wezterm` |
 | exit 2 | no window could be opened. Give the user the line in `error` to type into a terminal of their own; you cannot run it for them |
 | any other error | its `error` |
 
 `boats` is empty: say that no boat runs and that `/firstboat <what should be done>` starts some.
 
-The user wants the view without WezTerm: add `--plain`. In the terminal they are in: they type the command with `--here` themselves.
+Python alone is the standard and needs nothing extra. WezTerm is the nicer option the user switches on: `fb_view.py --set wezterm` (back with `--set python`); the setting lives in firstboat's state folder, not in the project. Set it only when the user asks for WezTerm. For one call: `--wezterm` or `--plain`. A window of the other kind that is open already is not doubled. In the terminal they are in: they type the command with `--here` themselves.
 
 ## Keys
 
-| | In WezTerm | In a normal terminal |
+| | In a normal terminal (standard) | In WezTerm (if set) |
 |---|---|---|
-| boat-2, boat-3 and so on | Alt+2, Alt+3 | 2, 3: that boat large |
-| back to all | Alt+Enter, when one boat is large | 0 |
-| one boat on the full screen in larger text | Alt+Enter | |
-| the board | Alt+0 | always below |
-| close | Alt+Q | q |
+| boat-2, boat-3 and so on | 2, 3: that boat large | Alt+2, Alt+3 |
+| back to all | 0 | Alt+Enter, when one boat is large |
+| one boat on the full screen in larger text | | Alt+Enter |
+| the board | always below | Alt+0 |
+| window size | the terminal's own | Alt+M: two thirds of the screen (as it opens) or maximized |
+| close | q | Alt+Q |
 
 In a small normal terminal the boats are shown one at a time.
 

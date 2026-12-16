@@ -37,6 +37,7 @@ DEFAULT_SETTINGS = {
     "size": "large",
     "template": "firstboat",  # the saved snapshot every boat is copied from
     "mode": "auto",          # Claude's permission mode on a boat: auto or bypassPermissions
+    "view": "python",        # the live view: python (needs nothing extra) or wezterm (the nicer one, when installed)
 }
 LISTS = ("boats", "tasks", "decisions")
 
