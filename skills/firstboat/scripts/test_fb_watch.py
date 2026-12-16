@@ -361,6 +361,24 @@ class Events(StandIn):
             self.assertEqual(self.see(), {})
 
 
+class Housekeeping(StandIn):
+    def test_every_10_minutes_and_not_without_the_service(self):
+        swept = []
+        self.patch(mock.patch.object(fb_boat, "sweep", lambda client, only: swept.append(sorted(only)) or ([], {})))
+        with fb_common.change() as state:
+            state["boats"].append(boat_row("boat-2", "two", self.now, state="stopped", token="t2",
+                                           work={"fetched_at": 5, "clean_at_stop": True}))
+            state["tasks"].append(task_row("two", "landed", "boat-2"))
+        self.sync_error = fb_boat.Unreachable("away")
+        self.see()
+        self.assertEqual(swept, [], "the list did not answer")
+        self.sync_error = None
+        self.quiet(9)
+        self.assertEqual(swept, [["t2"]])
+        self.quiet(2)
+        self.assertEqual(swept, [["t2"], ["t2"]])
+
+
 class Heartbeat(StandIn):
     def left_over(self, seconds):
         self.change_boat(runs=[{"from": self.now, "until": None, "deadline": self.now + seconds}])
@@ -612,6 +630,18 @@ class Program(Home):
         code, line = self.end(child)
         self.assertEqual((code, line["event"]), (13, "stopped"))
         self.assertEqual(self.watch()[0], 18)
+
+    def test_a_left_over_boat_goes_while_the_watcher_runs(self):
+        fb_crew.tell("boat-1", "commit b.txt")
+        fb_crew.tell("boat-1", "write-report all good")
+        self.assertEqual(self.watch()[0], 10)
+        fb_crew.fetch("one")
+        child = self.running_watcher()
+        with fb_common.change() as state:
+            state["tasks"][0]["state"] = "landed"
+        self.assertEqual(self.end(child)[0], 18)
+        self.assertEqual([ident for ident in self.fakes() if not ident.startswith("deleted-")], [])
+        self.assertEqual([line["boat"] for line in self.logged() if line["event"] == "cleaned"], ["boat-1"])
 
     def test_stop_on_purpose_is_no_event(self):
         child = self.running_watcher()

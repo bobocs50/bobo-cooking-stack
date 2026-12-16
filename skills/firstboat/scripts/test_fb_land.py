@@ -22,6 +22,7 @@ import fb_common  # noqa: E402
 import fb_land  # noqa: E402
 import run_tests  # noqa: E402
 
+FAKE = os.path.join(HERE, "fb_fake_boat.py")
 SCRIPT = os.path.join(HERE, "fb_land.py")
 PASS = 'python -c "print(1)"'
 WINDOWS = os.name == "nt"
@@ -63,7 +64,7 @@ class Case(unittest.TestCase):
         # settings an owner may have, which must not change or stop a merge
         fb_common.write_text(config, "[user]\n\tname = Owner\n\temail = owner@example.com\n[commit]\n\tgpgSign = true\n"
                                      "[merge]\n\tff = only\n[core]\n\tautocrlf = false\n\texcludesFile = no-such-file\n[gpg]\n\tprogram = no-such-gpg\n")
-        env = {"FIRSTBOAT_HOME": os.path.join(self.root, "home"), "FAKE_BOAT_DIR": os.path.join(self.root, "fake"),
+        env = {"FIRSTBOAT_HOME": os.path.join(self.root, "home"), "FAKE_BOAT_DIR": os.path.join(self.root, "fake"), "BOAT_BIN": FAKE,
                "GIT_CONFIG_GLOBAL": config, "GIT_CONFIG_NOSYSTEM": "1", "TMPDIR": self.temp, "TEMP": self.temp, "TMP": self.temp}
         patch = mock.patch.dict(os.environ, env)
         patch.start()
@@ -252,6 +253,45 @@ class Landing(Case):
         self.task("one", {"b.txt": "b\n"})
         self.assertEqual(self.check("one")[0], 0)
         self.assertIn("on-a-stick", self.git("worktree", "list", "--porcelain"))
+
+
+class Tidy(Case):
+    """After a landing the boat of the task goes by itself."""
+
+    def boat(self, **work):
+        """The row of task one becomes a whole one, with a stopped fake boat behind it."""
+        fb_common.write_text(os.path.join(self.root, "fake", "boats.json"), json.dumps(
+            {"bx_1": {"id": "bx_1", "name": "boat-1", "state": "stopped", "labels": {"firstboat": "t1"}, "size": "large", "deadline": 0}}))
+        with fb_common.change() as data:
+            row = data["boats"][0]
+            row.update(id="bx_1", token="t1", kind="crew", size="large", runs=[{"from": 5, "until": 9, "deadline": 9}], note="")
+            row["work"].update({"fetched_at": 8, "clean_at_stop": True}, **work)
+
+    def fakes(self):
+        return list(json.loads(fb_common.read_text(os.path.join(self.root, "fake", "boats.json"))))
+
+    def test_the_boat_goes_after_the_landing(self):
+        self.task("one", {"b.txt": "b"})
+        self.boat()
+        code, record = self.check("one")
+        self.assertEqual((code, "cleaned" in record, self.fakes()), (0, False, ["bx_1"]))
+        code, record = self.land("one")
+        self.assertEqual((code, [row["boat"] for row in record["cleaned"]["deleted"]]), (0, ["boat-1"]), record)
+        self.assertEqual(self.fakes(), ["deleted-bx_1"])
+
+    def test_a_boat_without_proof_stays(self):
+        self.task("one", {"b.txt": "b"})
+        self.boat(clean_at_stop=False)
+        code, record = self.land("one")
+        self.assertEqual((code, record["cleaned"], self.fakes()), (0, None, ["bx_1"]))
+
+    def test_a_service_that_is_away_does_not_spoil_the_landing(self):
+        self.task("one", {"b.txt": "b"})
+        self.boat()
+        fb_common.write_text(os.path.join(self.root, "fake", "faults.json"), json.dumps([{"on": "list", "kind": "cut", "times": 9}]))
+        code, record = self.land("one")
+        self.assertEqual((code, record["state"], self.row("one")["state"]), (0, "landed", "landed"))
+        self.assertIn("not cleaned", record["cleaned"]["error"])
 
 
 class Refusals(Case):

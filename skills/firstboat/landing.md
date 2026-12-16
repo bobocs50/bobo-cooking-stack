@@ -10,11 +10,11 @@ One task after another. The project's own rules (`AGENTS.md`, `CLAUDE.md`) come 
    - `look_at` names files that run by themselves or reach outside the project: tell the user what changed in them.
 4. **Land.** Tell the user what now works, how it was checked, what is open, and ask. Only on their yes for this task: `fb_land.py land --task <name> --proof "<command>" --words "<their yes>"`. It merges and proves again on the base as it is now, then moves the base to exactly the commit that passed. Their checkout must be on the base branch without changed files; if not, say what is in the way. Their yes to the whole order ("merge what passes") counts for each task of it.
 5. **Push.** Give the user the line in `push`. They run it.
-6. **Delete the boat.** `fb_boat.py delete --boat <boat>` right after the landing. Before it, nothing is deleted: a fix goes back to the same boat. If the user takes a while, stop the boat.
+6. **The boat goes by itself** after the landing: `cleaned` in the output of `land` names it under `deleted`. If it does not (`cleaned` is empty, or holds an `error`), run `fb_boat.py clean`: it says why the boat is still there. Before the landing, nothing is deleted: a fix goes back to the same boat. If the user takes a while, stop the boat.
 7. **Next.** The tasks under `next` are checked again, because the base moved. Then `fb_task.py next`.
 
-A **scout**: fetch brings its report. Read it, tell the user the findings, `fb_task.py state --task <name> --to checked`, delete the boat. A change it recommends is a new task, on the user's word or when it is plainly inside the order.
+A **scout**: fetch brings its report. Read it, tell the user the findings, `fb_task.py state --task <name> --to checked`. Its boat goes by itself once the report is fetched and nothing changed since; `fb_boat.py clean` does it at once. A change it recommends is a new task, on the user's word or when it is plainly inside the order.
 
-A task the user **drops**: `fb_task.py state --task <name> --to dropped --note "<their words>"`, close its open decision with `fb_task.py answer`, then delete the boat. If its work was never fetched, that needs `--discard` ([boats.md](boats.md)).
+A task the user **drops**: `fb_task.py state --task <name> --to dropped --note "<their words>"`, close its open decision with `fb_task.py answer`, then `fb_boat.py clean` deletes the boat. If its work was never fetched, that needs `fb_boat.py delete --boat <boat> --discard "<their words>"` ([boats.md](boats.md)).
 
 The branch `fb/<name>` stays in the project after landing. Delete it with `git branch -d`, never `-D`, when the user wants to tidy up.

@@ -35,7 +35,7 @@ Every boat is a copy of one saved snapshot, named `firstboat`. Saving one needs 
 
 1. `fb_boat.py template-make` starts an empty boat and opens its desktop.
 2. The user opens a terminal there, runs `claude`, logs in with `/login`, and installs what their projects need. They do not log in to GitHub there.
-3. `fb_boat.py template-save` checks that a Claude login is present and no GitHub login is, saves the snapshot and deletes the template boat.
+3. `fb_boat.py template-save` checks that a Claude login is present and no GitHub login is, saves the snapshot and deletes the template boat (one that was named as kept is stopped).
 
 Whoever can start a boat from that snapshot can use that Claude login. Never share the snapshot.
 
@@ -54,6 +54,23 @@ Why no copy is started with `--no-env`: Boat's docs say that flag removes Claude
 - `not_in_the_ledger` in its output: boats with this skill's label that this laptop does not know, for example after `state.json.bak` was copied back. They cost money and are not counted. Tell the user; they stop or delete them themselves (`boat list`).
 - A stopped boat is resumed only through the skill. If the user resumed one by hand, run `fb_boat.py sync` while it runs, so that its new work counts.
 - Never change the Boat account or organization (`boat org switch`) while boats are out: the list then shows other boats, and these look gone while they still cost money.
+
+## Housekeeping
+
+`fb_boat.py clean` compares the boats at Boat with the state file, deletes what is left over, and shows every other boat with its age, what it holds and what it costs (`lines` is plain text for the user). `--look` only shows. The same runs without being asked at the start of an order, after a landing and from the watcher; each deletion is one line in `events.log` (`cleaned`).
+
+| Group | What it means | What you do |
+|---|---|---|
+| working | its task is under way | nothing |
+| kept on purpose | a question waits, the work is not fetched or not landed, or the user named it as kept | answer, fetch or land |
+| left over | its task is over, but something speaks against deleting it: `why` says what | tell the user the reason; delete it only as `why` says |
+| not ours | the user's own boat, or one of another laptop | leave it alone |
+
+- It deletes a boat only if this skill started it, its task is landed, dropped or (a scout) fetched, and it holds nothing that was not fetched. A running boat is looked at first; a stopped one needs the proof from `fb_boat.py stop`.
+- A boat that stopped by itself has no such proof, so it is left over until somebody looks: `fb_boat.py resume --boat <boat>`, then `fb_boat.py clean`. That costs about a cent. `stop` a boat that waits for the user, then this does not arise.
+- A fetched scout's boat goes at once. A further question to it is a new task.
+- **A boat that has to stay**, such as the one the template is kept on: `fb_boat.py keep --boat <name or id>`. It works for any boat of the account. It is never offered or deleted, not by `delete` either, and `template-save` stops it and does not delete it. `--off` ends that, on the user's word.
+- Files that git ignores are not looked at: they are deleted with the boat, as the brief says.
 
 ## Claude's permission mode on a boat
 

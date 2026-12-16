@@ -703,8 +703,9 @@ class Start(Case):
 
 # ---------------------------------------------------------------- a boat with work
 
-@needs_bash
-class Work(Case):
+class OnBoat(Case):
+    """boat-1 runs with a project of task a on it."""
+
     def setUp(self):
         super().setUp()
         self.add_tasks("a")
@@ -738,6 +739,19 @@ class Work(Case):
     def clock(self, seconds):
         self.write(os.path.join(self.fake, "clock"), str(seconds))
 
+    def task_is(self, to, **fields):
+        with fb_common.change() as state:
+            state["tasks"][0].update(fields, state=to)
+
+    def events(self, name):
+        with contextlib.suppress(FileNotFoundError):
+            with open(os.path.join(self.home, "events.log"), encoding="utf-8") as handle:
+                return [line for line in map(json.loads, handle) if line["event"] == name]
+        return []
+
+
+@needs_bash
+class Work(OnBoat):
     # ---- probe
     def test_probe_tells_what_is_there(self):
         self.write(self.report, "r")
@@ -814,10 +828,6 @@ class Work(Case):
         fb_common.git(self.work, "worktree", "remove", "--force", other)
         fb_common.git(self.work, "update-ref", "refs/remotes/laptop/main", self.base)
         self.assertEqual("deleted", fb_boat.delete_boat("boat-1")["state"])
-
-    def task_is(self, to, **fields):
-        with fb_common.change() as state:
-            state["tasks"][0].update(fields, state=to)
 
     def test_a_boat_with_a_task_under_way_is_not_deleted(self):
         self.fetched()
@@ -1215,6 +1225,201 @@ class Work(Case):
         self.assertEqual("running", self.row()["state"])
 
 
+# ---------------------------------------------------------------- the cleaner
+
+@needs_bash
+class Clean(OnBoat):
+    def stays(self, group, why, name="boat-1", **look):
+        """A clean deletes nothing and sorts the boat into this group for this reason."""
+        before = [box["id"] for box in self.live()]
+        out = fb_boat.clean(**look)
+        row = next(row for row in out["boats"] if name in (row["boat"], row["id"]))
+        self.assertEqual(([], group), (out["deleted"], row["group"]), row)
+        self.assertIn(why, row["why"])
+        self.assertEqual((before, []), ([box["id"] for box in self.live()], self.calls("delete")))
+        return row
+
+    def left_over(self, to="landed"):
+        """Fetched, stopped with a proof, and its task is over."""
+        self.fetched()
+        fb_boat.stop_boat("boat-1")
+        self.task_is(to)
+
+    def test_a_left_over_stopped_boat_is_deleted(self):
+        self.left_over()
+        self.assertIn("a clean deletes it", self.stays("left over", "nothing is left", look=True)["why"])
+        code, out = self.cli("clean")
+        self.assertEqual((0, ["boat-1"], []), (code, [row["boat"] for row in out["deleted"]], out["boats"]), out)
+        self.assertIn("deleted: boat-1", out["lines"][0])
+        self.assertEqual(([], "deleted"), (self.live(), self.row()["state"]))
+        self.assertEqual([("boat-1", "a")], [(line["boat"], line["task"]) for line in self.events("cleaned")])
+        self.assertEqual([], self.events("delete"))
+        self.assertEqual([], self.cli("clean")[1]["deleted"])
+        self.assertEqual(1, len(self.events("cleaned")))
+
+    def test_dropped_and_a_fetched_scout_count_as_over_and_a_waiting_landing_does_not(self):
+        self.left_over("checked")
+        self.stays("kept on purpose", "not landed yet")
+        self.task_is("reported", kind="scout")
+        self.assertEqual(1, len(fb_boat.clean()["deleted"]))
+        self.add_tasks("b", state="waiting")
+        fb_boat.start_boat("b")
+        with fb_common.change() as state:
+            fb_common.find_task(state, "b")["state"] = "dropped"
+        self.assertEqual("cleaned up: task b is dropped, nothing was sent to it", fb_boat.clean()["deleted"][0]["why"])
+
+    def test_a_running_boat_is_looked_at_before_it_goes(self):
+        self.fetched()
+        self.task_is("landed")
+        self.write(os.path.join(self.work, "new.txt"), "x")
+        self.stays("left over", "has changes that were not fetched")
+        os.remove(os.path.join(self.work, "new.txt"))
+        self.fault("exec", "cut")
+        self.stays("left over", "boat exec failed")
+        self.assertEqual(1, len(fb_boat.clean()["deleted"]))
+
+    def test_unfetched_work_is_kept(self):
+        self.task_is("working")
+        self.assertEqual("$0.072 an hour", self.stays("working", "task a is working")["costs"].split(",")[0])
+        fb_boat.stop_boat("boat-1")
+        row = self.stays("kept on purpose", "not fetched")
+        self.assertEqual(("work that was never fetched", "nothing while it is stopped"), (row["holds"], row["costs"].split(",")[0]))
+        for to in ("landed", "dropped"):
+            self.task_is(to)
+            self.stays("left over", "never fetched")
+
+    def test_a_boat_that_stopped_by_itself_is_named_with_the_way_out(self):
+        self.fetched()
+        self.task_is("landed")
+        self.clock(7300)
+        self.stays("left over", "resume --boat boat-1")
+        self.assertEqual([], self.calls("resume"))
+        fb_boat.resume_boat("boat-1")
+        self.assertEqual(1, len(fb_boat.clean()["deleted"]))
+
+    def test_an_open_question_is_kept(self):
+        self.left_over("dropped")
+        with fb_common.change() as state:
+            state["decisions"].append({"id": "D1", "task": "a", "question": "?", "state": "open"})
+        self.stays("kept on purpose", "a question")
+        with fb_common.change() as state:
+            state["decisions"][0]["state"] = "answered"
+        self.task_is("question")
+        self.stays("kept on purpose", "a question")
+        fb_boat.resume_boat("boat-1")
+        self.task_is("reported", kind="scout")
+        self.write(os.path.join(self.box, "firstboat", "question.md"), "which?")
+        self.stays("kept on purpose", "a question on boat-1 waits")
+
+    @needs_tmux
+    def test_a_claude_at_work_is_not_ended(self):
+        self.fetched()
+        self.task_is("landed")
+        fb_boat.Client().exec(self.boat["id"], "tmux new-session -d -s boat-1 'echo esc to interrupt; sleep 50'")
+        time.sleep(0.3)
+        self.stays("working", "at work")
+        self.assertEqual("alive", fb_boat.probe(fb_boat.Client(), self.row())["session"])
+
+    def test_a_boat_of_the_user_is_never_touched(self):
+        self.left_over()
+        boxes = self.boxes()
+        box = {"state": "stopped", "size": "small", "deadline": 0}
+        boxes["bx_mine"] = dict(box, id="bx_mine", name="boat-1", labels={})
+        boxes["bx_other"] = dict(box, id="bx_other", name="boat-7", labels={"firstboat": "of another laptop"})
+        self.put_json("boats.json", boxes)
+        out = fb_boat.clean()
+        self.assertEqual([("not ours", "bx_mine"), ("not ours", "bx_other")], [(row["group"], row["id"]) for row in out["boats"]])
+        self.assertEqual([["delete", self.boat["id"], "--yes", "--json"]], self.calls("delete"))
+        self.assertEqual(["bx_mine", "bx_other"], [box["id"] for box in self.live()])
+
+    def test_a_boat_without_our_label_is_never_touched(self):
+        self.left_over()
+        boxes = self.boxes()
+        boxes[self.boat["id"]]["labels"] = {}
+        self.put_json("boats.json", boxes)
+        self.stays("not ours", "its label is gone")
+
+    def test_the_kept_template_boat_stays(self):
+        self.put_json("boats.json", dict(self.boxes(), bx_tpl={"id": "bx_tpl", "name": "my-template", "state": "stopped", "labels": {},
+                                                               "size": "large", "deadline": 0}))
+        self.assertEqual((0, {"bx_tpl": "my-template"}), (lambda code, out: (code, out["kept"]))(*self.cli("keep", "--boat", "my-template")))
+        self.assertEqual(2, self.cli("keep", "--boat", "nobody")[0])
+        self.left_over()
+        fb_boat.keep_boat("boat-1")
+        for name in ("boat-1", "my-template"):
+            self.stays("kept on purpose", "named as kept", name)
+        for words in (None, "away with it"):
+            self.assertIn("named as kept", self.refused(3, fb_boat.delete_boat, "boat-1", words))
+        self.assertEqual(0, self.cli("keep", "--boat", "boat-1", "--off")[0])
+        self.assertEqual(["boat-1"], [row["boat"] for row in fb_boat.clean()["deleted"]])
+        self.assertEqual(["bx_tpl"], [box["id"] for box in self.live()])
+
+    def test_a_service_that_does_not_answer(self):
+        self.left_over()
+        for kind in ("cut", "garbage", "error"):
+            self.fault("list", kind, 9)
+            self.assertEqual(5, self.cli("clean")[0])
+        self.assertEqual(([], "stopped"), (self.calls("delete"), self.row()["state"]))
+        code, out = self.cli("order", "--max", "4")
+        self.assertEqual((0, 4, []), (code, out["max"], out["cleaned"]["deleted"]), "the order goes on")
+        self.assertIn("not cleaned", out["cleaned"]["error"])
+
+    def test_a_lost_answer_of_the_delete_is_one_line_in_the_log(self):
+        self.left_over()
+        self.faults(("delete", "cut", 1))
+        self.assertIn("not known", next(iter(fb_boat.sweep(fb_boat.Client())[1].values()))[1])
+        self.assertEqual([], self.events("cleaned"), "it is still there")
+        with mock.patch.object(fb_boat, "DELETE_PAUSES", ()):
+            fb_boat.sync()
+            fb_boat.sweep(fb_boat.Client())   # done, but not confirmed
+        self.assertEqual([], self.live())
+        fb_boat.sync()
+        self.assertEqual(("deleted", 1), (self.row()["state"], len(self.events("cleaned"))))
+
+    def test_two_cleaners_at_once(self):
+        self.left_over()
+        running = [subprocess.Popen([sys.executable, SCRIPT, "clean"], stdout=subprocess.PIPE, stderr=subprocess.PIPE) for _ in range(4)]
+        outs = [json.loads(child.communicate(timeout=60)[0]) for child in running]
+        self.assertEqual([0] * 4, [child.returncode for child in running], outs)
+        self.assertEqual(([], 1, 1), (self.live(), len(self.calls("delete")), len(self.events("cleaned"))), outs)
+        self.assertEqual(1, sum("deleted" in line for line in fb_common.load()["tasks"][0]["history"]))
+
+    def test_the_second_of_two_cleaners_steps_back(self):
+        self.left_over()
+        real, seen = fb_boat.Client.delete, []
+
+        def slow(client, ident):
+            seen.append(fb_boat.sweep(client))
+            real(client, ident)
+        with mock.patch.object(fb_boat.Client, "delete", slow):
+            self.assertEqual(1, len(fb_boat.sweep(fb_boat.Client())[0]))
+        self.assertEqual([], seen[0][0])
+        self.assertIn("another call deletes it", next(iter(seen[0][1].values()))[1])
+        self.assertEqual((1, 1), (len(self.calls("delete")), len(self.events("cleaned"))))
+
+    def test_a_task_that_goes_on_meanwhile_saves_its_boat(self):
+        self.left_over("reported")
+        self.task_is("reported", kind="scout")
+        real = fb_boat._check_fetched
+
+        def slow(*args):
+            real(*args)
+            self.task_is("working")
+        with mock.patch.object(fb_boat, "_check_fetched", slow):
+            self.assertEqual([], fb_boat.sweep(fb_boat.Client())[0])
+        self.assertEqual(([], 1), (self.calls("delete"), len(self.live())))
+
+    def test_an_order_cleans_without_being_asked(self):
+        self.left_over()
+        out = self.cli("order", "--max", "2")[1]
+        self.assertEqual((["boat-1"], 2, 0), ([row["boat"] for row in out["cleaned"]["deleted"]], out["max"], out["running"]))
+        self.assertEqual([], self.live())
+
+    def test_a_vanished_boat_is_told_by_the_cleaner_too(self):
+        self.put_json("boats.json", {})
+        self.assertIn("never fetched", fb_boat.clean()["lost_work"][0])
+
+
 # ---------------------------------------------------------------- the desktop and the template
 
 @needs_bash
@@ -1287,6 +1492,17 @@ class Desktop(Case):
         for argv in self.calls("new"):
             self.assertFalse("--no-env" in argv and "--from" in argv)
         self.assert_no_secret(text)
+
+    def test_a_kept_template_boat_is_stopped_after_the_save_and_not_deleted(self):
+        self.in_process("template-make")
+        row = self.row("firstboat-template")
+        self.write(os.path.join(self.fake, "boxes", row["id"], "home", ".claude", ".credentials.json"), "{}")
+        fb_boat.keep_boat("firstboat-template")
+        code, out = self.cli("template-save")
+        self.assertEqual((0, True, "stopped"), (code, out["kept"], out["boat"]["state"]), out)
+        fb_boat.keep_boat("firstboat-template", off=True)
+        out = fb_boat.clean()
+        self.assertEqual(([], "left over"), (out["deleted"], out["boats"][0]["group"]), "never by itself")
 
     def test_the_template_boat_counts_for_the_maximum_and_the_money(self):
         fb_boat.save_settings({"max": "1"})
