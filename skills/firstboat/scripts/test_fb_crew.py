@@ -439,6 +439,79 @@ class Claude(Case):
         self.assertNotIn(SECRET, json.dumps(fb_crew.look("boat-1")))
 
 
+class Terminal(Case):
+    """A terminal that a person opens on the boat, for example on Boat's own web page."""
+
+    def open(self, *argv, **env):
+        """A shell of the boat on a terminal of its own. Returns (its process, the terminal)."""
+        import pty
+        master, slave = pty.openpty()
+        with mock.patch.object(fb_fake_boat, "ROOT", self.fake):
+            box = fb_fake_boat.box_env(self.boats()[self.boat()["id"]])
+        clean = {key: value for key, value in box.items() if key not in ("CLAUDECODE", "FIRSTBOAT_SEEN")}
+        child = subprocess.Popen(list(argv) or ["bash", "-i"], stdin=slave, stdout=slave, stderr=slave, cwd=self.home(), start_new_session=True,
+                                 env=dict(clean, TERM="xterm-256color", PS1="prompt> ", **env))
+        os.close(slave)
+        self.addCleanup(lambda: (child.kill(), child.wait(), os.close(master)))
+        return child, master
+
+    def clients(self):
+        return int(fb_boat.Client().exec(self.boat()["id"], "tmux list-clients -t =boat-1 | grep -c ''; true")[1])
+
+    def shows(self, master, *words):
+        """Read the terminal until all words were there. Returns what it showed."""
+        import select
+        seen, end = b"", time.time() + 10
+        while time.time() < end:
+            if select.select([master], [], [], 0.2)[0]:
+                with contextlib.suppress(OSError):
+                    seen += os.read(master, 65536)
+            if all(word.encode() in seen for word in words):
+                return seen.decode("utf-8", "replace")
+        self.fail("%s not in %r" % (words, seen[-2000:]))
+
+    def test_a_new_terminal_shows_claude_and_is_no_trap(self):
+        fb_boat.start_boat("fix", fb_boat.Client())
+        self.put(self.home(".bashrc"), "PS1='prompt> '\nmine=1")    # no line break at its end
+        self.start()
+        for argv in ((), ("bash", "--rcfile", self.home(".bashrc"), "-i")):
+            child, master = self.open(*argv)
+            self.shows(master, "auto mode on")
+            self.assertEqual(self.clients(), 1)
+            self.assertTrue(fb_crew.tell("boat-1", "say hello")["told"], "the first mate is not disturbed")
+            os.write(master, b"\x02d")
+            self.shows(master, "Back to Claude", "prompt> ")
+            self.assertEqual((self.clients(), child.poll()), (0, None))
+            os.write(master, b"bash -i\n")
+            os.write(master, b"echo in-$((40+2))-$mine\n")
+            self.shows(master, "in-42-1")
+            self.assertEqual(self.clients(), 0, "a shell started there stays a shell")
+        fb_boat.stop_boat("boat-1")
+        fb_boat.resume_boat("boat-1")
+        self.shows(self.open()[1], "Claude does not run on this boat now", "prompt> ")
+        fb_crew.restart("boat-1")
+        with open(self.home(".bashrc"), encoding="utf-8") as handle:
+            self.assertEqual(handle.read().count("firstboat/shell.sh\" ]"), 1)
+        self.shows(self.open()[1], "auto mode on")
+
+    def test_scripts_and_claudes_own_shells_are_left_alone(self):
+        self.start()
+        self.assertTrue(os.path.isfile(self.home("firstboat", "shell.sh")))
+        for argv, env in ((("bash", "-ic", "echo out-$((40+2))"), {}), (("bash", "-lc", "echo out-$((40+2))"), {}),
+                          (("bash", "-c", ". ~/.bashrc; echo out-$((40+2))"), {})):
+            child, master = self.open(*argv, **env)
+            self.shows(master, "out-42")
+            self.assertEqual(child.wait(timeout=10), 0, argv)
+        for env in ({"CLAUDECODE": "1"}, {"TMUX": "/tmp/x,1,0"}):
+            child, master = self.open(**env)
+            os.write(master, b"echo out-$((40+2))\n")
+            self.assertNotIn("Claude", self.shows(master, "out-42"), env)
+            self.assertEqual(self.clients(), 0, env)
+        done = fb_boat.Client().exec(self.boat()["id"], "echo 'echo out-$((40+2))' | env -u CLAUDECODE bash -i 2>/dev/null")
+        self.assertIn("out-42", done[1], "no terminal")
+        self.assertEqual(self.clients(), 0)
+
+
 class Tell(Case):
     """The message arrives alone and whole, or tell says that it did not."""
 

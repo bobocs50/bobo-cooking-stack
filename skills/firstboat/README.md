@@ -10,6 +10,15 @@ Before the first use you need the `boat` program signed in, Boat's $100 plan (fo
 
 Tested on Windows 11 and on Boat's Ubuntu. macOS is not tested.
 
+## How to look at a boat
+
+- **Ask the first mate** to show you `boat-2`. It opens the boat's desktop in your browser, with Claude's screen in a terminal.
+- **On Boat's own web page**, open a terminal on the boat. It goes to that boat's Claude by itself. So does any other new terminal there, on its desktop or over SSH.
+- What you type there goes to Claude. To leave without stopping it, press Ctrl-B, then D: you get a normal shell on the boat, and `tmux attach` takes you back. Closing the tab does no harm either.
+- "Claude does not run on this boat now" means that the boat was resumed or is still starting. Ask the first mate.
+
+This works on a boat from the moment its Claude was started (or started again) by this version. Only a new terminal that you type into is taken there: scripts, single commands, a tmux inside and Claude's own shells are left alone. It needs `bash`, the shell a boat has.
+
 ## What it guards
 
 - Never more boats than your maximum, also when two starts happen at once, and only as many as there are tasks.

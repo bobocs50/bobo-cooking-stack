@@ -257,6 +257,27 @@ def wait_for_claude(client, boat):
         time.sleep(POLL)
 
 
+# Read by ~/.bashrc on a crew boat. Only a new shell a person types in is taken to Claude: not a script or a command (no
+# prompt, or bash -c), not one without a terminal, not one inside tmux, and none that Claude or such a shell started.
+# No exec: after Ctrl-B D, or when tmux cannot attach, the person has a normal shell, and shells started there stay normal.
+LOOK_IN = r"""case $- in *i*)
+  if [ -z "${BASH_EXECUTION_STRING+x}${TMUX:-}${CLAUDECODE:-}${FIRSTBOAT_SEEN:-}" ] && [ -t 0 ] && [ -t 1 ]; then
+    export FIRSTBOAT_SEEN=1
+    if tmux has-session -t @NAME@ 2>/dev/null; then
+      tmux attach-session -t @NAME@
+      echo "This is a normal shell on the boat. Back to Claude: tmux attach -t @NAME@"
+    else echo "Claude does not run on this boat now."; fi
+  fi;; esac
+"""
+
+
+def look_in_script(name):
+    """Shell lines that make a new terminal on the boat show its Claude. Their failure never stops the start of Claude."""
+    line = '[ ! -f "$HOME/firstboat/shell.sh" ] || . "$HOME/firstboat/shell.sh"'
+    return ("{{ printf %s {text} > {remote}/shell.sh; grep -qxF {line} ~/.bashrc 2>/dev/null || printf '\\n%s\\n' {line} >> ~/.bashrc; }} "
+            "2>/dev/null || true; ").format(text=quote(LOOK_IN.replace("@NAME@", quote("=" + name))), remote=REMOTE, line=quote(line))
+
+
 def launch(client, boat, mode, prompt, resume):
     """Start tmux with Claude in the work folder; a dead session of that name is used again, a living one is left alone."""
     if mode not in MODES:
@@ -275,7 +296,7 @@ def launch(client, boat, mode, prompt, resume):
               "new-session -d -s {plain} -x 200 -y 50 -c {folder} bash -lc {claude}; }}; "
               "new || {{ sleep 1; tmux has-session -t {name} 2>/dev/null || new; }}").format(
                   folder=folder, name=name, pane=quote("=%s:" % boat["name"]), plain=quote(boat["name"]), claude=quote(claude))
-    run(client, boat, script, "starting Claude")
+    run(client, boat, look_in_script(boat["name"]) + script, "starting Claude")
     return wait_for_claude(client, boat)
 
 
