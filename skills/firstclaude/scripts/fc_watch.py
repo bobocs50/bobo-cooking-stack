@@ -46,7 +46,8 @@ request is OPEN its health is `ok`, `red` (a check failed, was cancelled, timed 
 or needs action), `conflict` (mergeable CONFLICTING or merge state DIRTY) or
 `changes-requested`; pending checks count as ok. A bad health fires when the last
 reading was ok, another bad kind, or none; the same kind staying bad fires once (the
-first mate's ruling: a rebase is not a test fix, so a new kind is a new wake-up); the
+first mate's ruling: a rebase is not a test fix, so a new kind is a new wake-up), and
+once more after the row's time changed (a fix was sent back and reported again); the
 evidence then carries `state: OPEN`, `health` and `failed_checks` (at most 10 names).
 Without gh, without a login or on any error it skips that row for the sample, never
 fails, never fires and keeps the last health. The hidden option --gh-command, a
@@ -1528,6 +1529,7 @@ def valid_pr_entry(entry):
         and (entry.get("checked") is None or isinstance(entry.get("checked"), NUMBER))
         and (entry.get("fired") is None or isinstance(entry.get("fired"), str))
         and (entry.get("health") is None or entry.get("health") in PR_HEALTHS)
+        and isinstance(entry.get("since", ""), str)
         and (
             entry.get("failed_checks") is None
             or (isinstance(entry.get("failed_checks"), list) and all(isinstance(n, str) for n in entry["failed_checks"]))
@@ -1555,6 +1557,11 @@ def check_prs(rows, state, now, pr_interval, gh_override=None, resets=None, touc
         if not valid_pr_entry(entry) or entry.get("url") != url:
             entry = {"url": url, "checked": None, "fired": None}
             book[slug] = entry
+        since = (row.get("since") or row.get("time") or "").strip()
+        if entry.setdefault("since", since) != since:
+            # the row was sent back for a fix and is reported again: a pull request still bad is news
+            entry["since"] = since
+            entry["health"] = None
         if entry["checked"] is not None and now - entry["checked"] < pr_interval:
             continue
         entry["checked"] = now

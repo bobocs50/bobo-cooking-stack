@@ -1308,6 +1308,21 @@ def case_pr_health():
     code, data, _ = loud()
     check("then red: fires, the error did not hide the earlier ok", code == 16, (code, data))
 
+    def row_at(state, when):
+        write_pr_crew(repo, [("hotel", state, url)])
+        text = open(fc(repo, "crew.md"), encoding="utf-8").read()
+        with open(fc(repo, "crew.md"), "w", encoding="utf-8") as fh:
+            fh.write(text.replace("2026-01-01 10:00", when))
+
+    row_at("working", "2026-01-01 11:00")
+    code, data, _ = quiet()
+    check("the row is working while the pull request is being fixed: gh is not asked, no pr event", code == 15, (code, data))
+    row_at("reported", "2026-01-01 11:30")
+    code, data, _ = loud()
+    check("the fix was reported and the pull request is still red: fires again", code == 16 and data.get("evidence", {}).get("hotel", {}).get("health") == "red", (code, data))
+    code, data, _ = quiet()
+    check("and only once", code == 15, (code, data))
+
     code, data, _ = finish(start(repo, "--once", *gh))
     prs = data.get("prs", [])
     check(
