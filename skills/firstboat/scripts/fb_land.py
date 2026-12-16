@@ -1,9 +1,17 @@
 #!/usr/bin/env python3
-"""fb_land.py - prove a fetched task on the newest base, and land it there. Runs on the laptop, calls no boat.
+"""fb_land.py - prove a fetched task and land it. The proof runs on the task's own boat by default; --on laptop runs it here.
 
-  python fb_land.py check --task S --proof "<command>" [--proof ..] [--link <folder> ..] [--timeout <seconds>]
+  python fb_land.py check --task S --proof "<command>" [--proof ..] [--on boat|laptop] [--timeout <seconds>] [--link <folder> ..]
   python fb_land.py land  --task S --commit <tip> --proof "<command>" --words "<the owner's yes>" [the same options]
   python fb_land.py files --task S
+
+--on boat (the default): check needs the task's commit to contain the newest base (else it refuses and names fb_crew.py base). It
+starts the proof itself on the task's boat, in a clean copy of exactly the fetched commit, in the background (longer than one exec call
+of 600 s is fine), and records commit, base commit, command, exit code, last output lines and time in the task. The crewmate's report is
+never a proof. A stopped boat is refused (fb_boat.py resume); no answer is no verdict. A proof that changes committed files fails.
+land runs nothing here: it moves the base only to exactly the commit with a recorded passed proof for the same --proof, and only while
+the base still is the one the proof was made on. --link is for --on laptop only.
+--on laptop is the old way, for when the owner asks: the rest of this text.
 
 files lists what the branch changed and "look_at"; it runs and merges nothing. Read it before check.
 check merges fb/<slug> into the present base in a temporary worktree outside the project and runs the proof
@@ -61,6 +69,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fb_boat  # noqa: E402
 import fb_common  # noqa: E402
+import fb_crew  # noqa: E402
 import fb_task  # noqa: E402
 from fb_common import BAD_INPUT, BAD_STATE, REFUSED, FirstboatError, git  # noqa: E402
 
@@ -1005,11 +1014,11 @@ def land_lock(project):
     return fb_common.locked(os.path.join(fb_common.home(), "land-" + digest), stale=LOCK_STALE)
 
 
-def move_base(job, record):
+def move_base(job, record, again="run land again"):
     """Fast-forward the main checkout to the proven commit; git itself refuses to overwrite an untracked file."""
     project, base = job["project"], job["base"]
     if tip_of(project, base) != record["base_commit"]:
-        refuse("%s moved while the proof ran; nothing was changed, run land again" % base)
+        refuse("%s moved while the proof ran; nothing was changed, %s" % (base, again))
     check_main(project, base)
     keep_submodules(project, record["base_commit"], record["commit"])   # again: the proof took a while
     done = git(project, *PLAIN, *MERGE, "--ff-only", "--no-overwrite-ignore", record["commit"], check=False)
@@ -1025,11 +1034,15 @@ def check_yes(slug, tip, commit):
         refuse("%s is at %s, and the owner's yes is for %s; nothing was changed. Read and check it again, and ask again" % (slug, tip, commit), tip=tip)
 
 
-def land(slug, proofs, links, timeout, words, commit, returns=()):
+def check_words(words, commit):
     if not words.strip():
         raise FirstboatError(BAD_INPUT, "--words is empty: landing needs the owner's yes, in the owner's words")
     if not re.fullmatch(r"[0-9a-fA-F]{7,64}", commit):
         raise FirstboatError(BAD_INPUT, "--commit is the task's commit that the owner said yes to, at least 7 characters of it: %r" % commit)
+
+
+def land(slug, proofs, links, timeout, words, commit, returns=()):
+    check_words(words, commit)
     job = read_task(fb_common.load(), slug)
     check_yes(slug, job["tip"], commit)
     links = [check_link(job["project"], name) for name in links]
@@ -1064,6 +1077,100 @@ def tidy_up(environment):
         return {"error": "stopped before the boats were cleaned; run fb_boat.py clean", "deleted": []}
 
 
+# ---------------------------------------------------------------- the proof on the task's boat (the default)
+
+def next_step(slug):
+    return ("fb_crew.py base --task %s sends the newest base to the boat and the crewmate merges it there; then fetch it again, read the "
+            "new diff, run check again, and ask the owner again" % slug)
+
+
+def need_base(job, base_tip):
+    """The task's commit must contain the newest base: then landing it is a fast-forward and the proof ran on what lands."""
+    if not is_ancestor(job["project"], base_tip, job["tip"]):
+        refuse("the commit of %s does not contain the newest %s (%s); nothing was run and nothing was changed" % (job["task"], job["base"], base_tip),
+               base_commit=base_tip, tip=job["tip"], hint=next_step(job["task"]))
+
+
+def proved_record(slug, record, passed):
+    """Note the boat's proof in the task, unless somebody changed the task meanwhile. A failed proof of a checked task puts it back to reported."""
+    with fb_common.change() as state:
+        task = fb_common.find_task(state, slug)
+        if task["state"] not in ("reported", "checked") or task.get("commit") != record["commit"]:
+            refuse("the task %s changed while the proof ran (it is %s)" % (slug, task["state"]))
+        task["proved"] = {key: record[key] for key in ("on", "commit", "base_commit", "command", "proof", "exit", "passed", "why", "last_lines", "time")}
+        if passed:
+            note = proof_note(record)
+            if task["state"] == "checked":
+                fb_common.add_history(task, "checked again: " + note)
+            else:
+                fb_task.set_state(state, task, "checked", note)
+        elif task["state"] == "checked":
+            fb_task.set_state(state, task, "reported", "a new proof on the boat failed")
+
+
+def check_on_boat(slug, proofs, timeout, returns=(), client=None, poll=None):
+    """The proof on the task's own boat, started by this script, on exactly the fetched commit. Only the output of that run counts."""
+    job = read_task(fb_common.load(), slug)
+    project, base_tip = job["project"], tip_of(job["project"], job["base"])
+    check_returns(job, base_tip, returns)
+    need_base(job, base_tip)
+    keep_submodules(project, base_tip, job["tip"])
+    look_at = changes(project, base_tip, job["tip"])[1]
+    client = client or fb_boat.Client()
+    fb_boat.sync(client)   # a boat stops by itself: the list says what is true now
+    boat = fb_crew.running(fb_crew.boat_of(fb_common.load(), slug))
+    work = fb_crew.sent_work(boat)
+    result = fb_crew.prove_in_clean_copy(client, boat, work["dir"], job["tip"], proofs, timeout, poll)
+    record = dict(result, on="boat", base=job["base"], base_commit=base_tip, tip=job["tip"], merge="the commit holds the base already",
+                  look_at=look_at, git_changed=[])
+    proved_record(slug, record, record["passed"])
+    if not record["passed"]:
+        refuse("the proof %s on %s: %s; the base was not changed" % (record["why"], boat["name"], proofs[len(record["proof"]) - 1 if record["proof"] else 0]),
+               output="\n".join(record["last_lines"]), **{key: value for key, value in record.items() if key != "passed"})
+    return dict({"task": slug, "state": "checked"}, **record)
+
+
+def land_on_boat(slug, proofs, words, commit, returns=()):
+    """No test runs here. The base moves to exactly the commit with a recorded, passed proof of the same commands, if it still is the base of that proof."""
+    check_words(words, commit)
+    job = read_task(fb_common.load(), slug)
+    check_yes(slug, job["tip"], commit)
+    project, base = job["project"], job["base"]
+    check_main(project, base)
+
+    def proved_commit():
+        found = fb_common.find_task(fb_common.load(), slug).get("proved") or {}
+        if found.get("on") != "boat" or not found.get("passed") or found.get("commit") != job["tip"]:
+            refuse("there is no recorded proof on the boat that passed for the commit %s of %s%s; nothing was changed" % (
+                job["tip"], slug, " (the last one was for %s)" % found["commit"] if found.get("commit") else ""),
+                hint="fb_land.py check --task %s --proof \"<command>\" proves it on the boat" % slug)
+        if found["command"] != list(proofs):
+            refuse("the recorded proof ran %s, not %s; nothing was changed" % (" ; ".join(found["command"]), " ; ".join(proofs)),
+                   hint="land with the same --proof, or run check again with the new one")
+        return found
+
+    found = proved_commit()
+    base_tip = tip_of(project, base)
+    if base_tip != found["base_commit"]:
+        refuse("%s moved since the proof (it was %s, it is %s); nothing was changed" % (base, found["base_commit"], base_tip), hint=next_step(slug))
+    check_returns(job, base_tip, returns)
+    record = {"on": "boat", "base": base, "base_commit": base_tip, "tip": job["tip"], "commit": job["tip"], "merge": "fast-forward to the proven commit",
+              "proof": found["proof"], "git_changed": []}
+    back = "; back on the base: " + " ".join(returns) if returns else ""
+    with land_lock(project):
+        check_yes(slug, read_task(fb_common.load(), slug)["tip"], job["tip"])   # fetched again meanwhile
+        proved_commit()
+        with watch_settings(project, record):
+            move_base(job, record, "the proof was for the older base: " + next_step(slug))
+        try:
+            state = write_state(slug, job["tip"], "landed", "%s on the boat%s; the owner: %s" % (proof_note(record), back, words))
+        except FirstboatError as error:
+            raise FirstboatError(error.code, "%s is at %s now, but the task could not be set to landed: %s; run land again" % (base, job["tip"], error))
+    waiting = [task["slug"] for task in state["tasks"] if task["kind"] == "ship" and task["project"] == fb_common.find_task(state, slug)["project"]
+               and task["state"] in ("reported", "checked")]
+    return dict({"task": slug, "state": "landed", "push": push_command(project, base), "next": waiting}, **record)
+
+
 # ---------------------------------------------------------------- command line
 
 class Parser(argparse.ArgumentParser):
@@ -1082,6 +1189,8 @@ def main(argv=None):
     for name in ("check", "land"):
         part = sub.add_parser(name)
         part.add_argument("--task", required=True)
+        part.add_argument("--on", choices=("boat", "laptop"), default="boat",
+                          help="where the proof runs: on the task's boat (default; land then runs nothing) or on this laptop, when the owner asks")
         part.add_argument("--proof", action="append", required=True, help="a command without shell operators; may be repeated")
         part.add_argument("--link", action="append", default=[], help="an ignored folder of the main checkout, such as node_modules")
         part.add_argument("--timeout", type=float, default=900, help="seconds for each proof (default 900)")
@@ -1092,22 +1201,32 @@ def main(argv=None):
             part.add_argument("--commit", required=True, help="the task's commit the owner said yes to: \"tip\" in the output of check")
     args = parser.parse_args(argv)
     whole = dict(os.environ)
-    held_back = hold_back()
     if args.command == "files":
+        hold_back()
         fb_common.emit(dict({"ok": True}, **files_of(args.task)))
         return 0
+    on_boat = args.on == "boat"
+    held_back = [] if on_boat else hold_back()   # the boat program needs its own environment; nothing from a boat runs here
     if not 0 < args.timeout < 1000000:
         raise FirstboatError(BAD_INPUT, "--timeout is a number of seconds above 0")
     for line in args.proof:
         split_proof(line)
-    check_installs(args.proof, args.link)
+    if on_boat and args.link:
+        raise FirstboatError(BAD_INPUT, "--link is for a proof on the laptop (--on laptop); a boat's clean copy has only committed files")
+    if not on_boat:
+        check_installs(args.proof, args.link)
     if not all(re.fullmatch(r"[0-9a-fA-F]{7,64}", name) for name in args.returns):
         raise FirstboatError(BAD_INPUT, "--returns takes a commit under would_return, at least 7 characters of it")
     for name in ("SIGTERM", "SIGBREAK"):   # so that the temporary worktree is removed then too; SIGBREAK: Ctrl-Break on Windows
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), stopped)
     try:
-        if args.command == "check":
+        if on_boat:
+            if args.command == "check":
+                record = check_on_boat(args.task, args.proof, args.timeout, args.returns)
+            else:
+                record = land_on_boat(args.task, args.proof, args.words, args.commit, args.returns)
+        elif args.command == "check":
             record = check(args.task, args.proof, args.link, args.timeout, args.returns)
         else:
             record = land(args.task, args.proof, args.link, args.timeout, args.words, args.commit, args.returns)
