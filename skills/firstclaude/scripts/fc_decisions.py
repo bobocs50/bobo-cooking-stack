@@ -45,6 +45,9 @@ Exit codes:
      same question already open or held
   4  decisions.md is missing, cannot be read or written, or has no Decisions
      table; away.md or .firstclaude/ cannot be read or written
+  6  another writer held decisions.md.lock for more than 2 s; nothing was written,
+     run the call again. add and state hold that lock from their read to their
+     rename (fc_text.py locked), so two at once get two ids
 
 Python 3, standard library only.
 """
@@ -66,6 +69,7 @@ EXIT_OK = 0
 EXIT_BAD_INPUT = 2
 EXIT_REFUSED = 3
 EXIT_NO_FILE = 4
+EXIT_LOCKED = 6
 
 COLUMNS = ("id", "asked", "task", "question", "state", "answer", "closed")
 STATES = ("open", "held", "answered", "declined", "moot")
@@ -94,6 +98,9 @@ def cell(label, value):
     if "|" in value:
         raise DecisionError(EXIT_BAD_INPUT, "%s cannot hold a |, which would end the table cell" % label)
     return value
+
+
+one_writer = fc_text.one_writer(path_of, lambda busy, text: DecisionError(EXIT_LOCKED if busy else EXIT_NO_FILE, text))
 
 
 def load(path):
@@ -181,6 +188,7 @@ def next_id(lines, rows):
     return "D%d" % (highest + 1)
 
 
+@one_writer
 def add(repo, question, task=None, state="open", options=None, recommendation=None, evidence=None, stamp=None):
     question = cell("--question", question)
     if not question:
@@ -209,6 +217,7 @@ def add(repo, question, task=None, state="open", options=None, recommendation=No
     return {"command": "add", "file": path, "decision": new, "block": bool(block)}
 
 
+@one_writer
 def set_state(repo, ident, to, answer=None, stamp=None):
     if not fc_text.whole(ID_RE, ident or ""):
         raise DecisionError(EXIT_BAD_INPUT, "an id is D<number>, not %r" % ident)

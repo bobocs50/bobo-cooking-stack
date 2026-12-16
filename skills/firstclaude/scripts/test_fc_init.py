@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INIT = os.path.join(HERE, "fc_init.py")
@@ -54,6 +55,22 @@ def tree(folder):
     return found
 
 
+def overlapped(path, argv, env, change):
+    """(exit code, JSON, text) of a writer started while another one, which has read the file already, is about to write."""
+    with open(path, encoding="utf-8", newline="") as fh:
+        seen = fh.read()
+    with open(path + ".lock", "w") as fh:
+        fh.write("999999 held\n")
+    proc = subprocess.Popen([sys.executable] + argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    time.sleep(0.8)
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(change(seen))
+    os.remove(path + ".lock")
+    out, _ = proc.communicate()
+    with open(path, encoding="utf-8", newline="") as fh:
+        return proc.returncode, out.decode("utf-8", "replace"), fh.read()
+
+
 def spaced_names():
     """A first mate named as ListAgents shows it, spaces and a leading slash, is written as is; | and a line break are not."""
     name = "/firstclaude crew orchestration"
@@ -73,6 +90,9 @@ def spaced_names():
         code, out = init(repo, "--first-mate", "two words")
         text = open(crew, encoding="utf-8").read() if os.path.isfile(crew) else ""
         check("--first-mate 'two words' on that repo rewrites only the First mate line", code == 0 and "First mate: two words\n" in text and name not in text, out)
+        row = "| other | scout | api | - | - | sent | 2026-12-08 09:59 | |"
+        code, out, text = overlapped(crew, [INIT, "--repo", repo, "--first-mate", "third mate"], env, lambda seen: seen.replace("\n# Backlog", row + "\n\n# Backlog"))
+        check("--first-mate beside another writer: the new line and the other's row are both there", code == 0 and "First mate: third mate\n" in text and row in text, out + text)
         for bad, label, word in (("a|b", "a |", "|"), ("mate\n", "a line break", "line break"),
                                  ("C:/Program Files/Git" + name, "the path Git Bash makes of a leading /", "MSYS_NO_PATHCONV=1")):
             fresh = new_repo(os.path.join(tmp, "bad%d" % len(word)))

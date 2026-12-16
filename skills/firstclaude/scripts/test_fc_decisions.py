@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -23,6 +24,22 @@ def check(label, condition, detail=""):
     print("%s  %s%s" % ("ok  " if condition else "FAIL", label, ("  [%s]" % detail) if detail and not condition else ""))
     if not condition:
         FAILED.append(label)
+
+
+def overlapped(path, argv, env, change):
+    """(exit code, JSON, text) of a writer started while another one, which has read the file already, is about to write."""
+    with open(path, encoding="utf-8", newline="") as fh:
+        seen = fh.read()
+    with open(path + ".lock", "w") as fh:
+        fh.write("999999 held\n")
+    proc = subprocess.Popen([sys.executable] + argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    time.sleep(0.8)
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(change(seen))
+    os.remove(path + ".lock")
+    out, _ = proc.communicate()
+    with open(path, encoding="utf-8", newline="") as fh:
+        return proc.returncode, out.decode("utf-8", "replace"), fh.read()
 
 
 def main():
@@ -188,7 +205,28 @@ def main():
                     failed = error.code
             finally:
                 fc_decisions.os.replace = real_replace
-            check("%s with a rename that fails: exit 4, decisions.md as it was, no temp file left" % label, failed == 4 and text() == before and os.listdir(state) == sorted(os.listdir(state)) and not [n for n in os.listdir(state) if n.endswith(".tmp")], str((failed, os.listdir(state))))
+            check("%s with a rename that fails: exit 4, decisions.md as it was, no temp file left" % label, failed == 4 and text() == before and not [n for n in os.listdir(state) if n.endswith(".tmp")], str((failed, os.listdir(state))))
+        print("-- two writers at the same moment")
+        script = os.path.join(HERE, "fc_decisions.py")
+        fresh = "\n".join(fc_init.DECISIONS).rstrip("\n") + "\n"
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(fresh)
+        code, out, got = overlapped(path, [script, "add", "--repo", repo, "--question", "Mine?"], env, lambda seen: seen.rstrip("\n") + "\n| D1 | 2026-12-08 10:00 | - | Other? | open |  |  |\n")
+        check("add beside another writer: both questions are there, the second is D2", code == 0 and "| Other? |" in got and "| Mine? |" in got and json.loads(out)["decision"]["id"] == "D2", out + got)
+        code, out, got = overlapped(path, [script, "state", "--repo", repo, "--id", "D1", "--to", "answered", "--answer", "yes"], env, lambda seen: seen.rstrip("\n") + "\n| D3 | 2026-12-08 10:00 | - | Third? | open |  |  |\n")
+        check("state beside another writer: both changes are there", code == 0 and "| Third? |" in got and "| answered | yes |" in got, out + got)
+        with open(path, "w", encoding="utf-8", newline="") as fh:
+            fh.write(fresh)
+        procs = [subprocess.Popen([sys.executable, script, "add", "--repo", repo, "--question", "Question %d?" % n], stdout=subprocess.PIPE, env=env) for n in range(8)]
+        answers = [json.loads(proc.communicate()[0].decode("utf-8")) for proc in procs]
+        ids = [a["decision"]["id"] for a in answers if "decision" in a]
+        check("eight at once: no id is given twice, every saved one is there", ids and len(set(ids)) == len(ids) and all("| %s |" % i in text() for i in ids) and all(a.get("exit") == 6 for a in answers if "decision" not in a), str(answers))
+        with open(path + ".lock", "w") as fh:
+            fh.write("999999 held\n")
+        before = text()
+        code, data, out, _ = run("fc_decisions.py", "add", "--repo", repo, "--question", "Late?")
+        check("a lock that stays: exit 6, nothing written", code == 6 and text() == before, out)
+        os.remove(path + ".lock")
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 

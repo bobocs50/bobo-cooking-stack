@@ -176,7 +176,7 @@ A ready pull request that later turns red or conflicts now wakes the first mate 
 | Install is a clone of firstmate and starting the agent in that folder; macOS and Linux | `README.md` | not applicable | firstclaude is a skill installed into Claude Code and runs in the user's own repo, on Windows too |
 | A task's status history can be kept after cleanup (opt-in in firstmate, pruned after 30 days) | `docs/configuration.md` (task status archive) | same | `crew.md` "# History": one line per state change with its time, always kept and never pruned. It is the first mate's own record, not the worker's event stream |
 
-Most important `not yet` here: the session lock. Two terminals that both start firstclaude in one repo will both write `crew.md`; each `fc_task.py` write is atomic, but with no lock one can still undo the other's change.
+Most important `not yet` here: the session lock. Two terminals that both start firstclaude in one repo will both write `crew.md`; no write is lost, because `fc_task.py`, `fc_decisions.py`, `fc_crew.py` and `fc_init.py` hold the file's lock from read to rename, but nothing tells either first mate that the other is there.
 
 ## Scale: projects, secondmates, remote hosts
 

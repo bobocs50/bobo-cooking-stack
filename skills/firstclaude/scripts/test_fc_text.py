@@ -261,6 +261,26 @@ def main():
         finally:
             shutil.which = real_which
             fc_text._HOMES[:] = real_homes
+        print("-- the lock, where Windows says access denied while the last one is being deleted")
+        real_open, real_name, tries = os.open, os.name, []
+
+        def denied_twice(*args, **kwargs):
+            tries.append(1)
+            if len(tries) < 3:
+                raise PermissionError(13, "access denied")
+            return real_open(*args, **kwargs)
+
+        for name, wanted in (("nt", "taken"), ("posix", "refused")):
+            del tries[:]
+            os.open, os.name = denied_twice, name
+            try:
+                with fc_text.locked(os.path.join(tmp, "shared.md")):
+                    got = "taken"
+            except PermissionError:
+                got = "refused"
+            finally:
+                os.open, os.name = real_open, real_name
+            check("on %s the lock is %s" % (name, wanted), got == wanted, got)
         print("-- decode and whole")
         check("decode: UTF-8 bytes give their text", fc_text.decode("# Crew\r\nné\n".encode("utf-8")) == "# Crew\r\nné\n")
         check("decode: a UTF-8 BOM is taken as none", fc_text.decode(b"\xef\xbb\xbf# Crew\n") == "# Crew\n")
