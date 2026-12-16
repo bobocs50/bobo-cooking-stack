@@ -8,6 +8,7 @@ Usage: the setting "boat" (or BOAT_BIN) names this file; FAKE_BOAT_DIR names its
   faults.json    a list of faults, used up in order: {"on": "<command>", "kind": "<kind>", "times": 1}
   clock          seconds added to the real clock (for the automatic stop)
   snapshots.json saved names -> the folder copied into a new boat
+  keys.json      the limited API keys made by `keys create` (a sha256 of each key, never the key)
   plan           a file holding 20: the $20 plan, which refuses `snapshot` (403 plan_required) and the sizes large and xlarge
                  (403 machine_class_plan_required); without it the $100 plan
   boxes/<id>/    the boat's disk: /home/user on the boat is boxes/<id>/home
@@ -18,6 +19,8 @@ hang (done, then sleeps 60 s), plan (403), error (500, nothing done).
 
 `exec` runs the command with bash here, with HOME and /home/user pointing into the box, TMUX_TMPDIR inside it,
 and ~/bin (a fake `claude` can sit there) first on PATH. On Windows that is the bash that came with Git. `stop` kills the box's tmux server, as a real stop does.
+Keys: with BOAT_API_KEY set the command is checked (401 key_invalid / key_revoked / key_expired; 403 key_scope for a command
+or right the key lacks; 404 sandbox_not_found for a boat it does not name). Without it the login is the laptop's own: all rights.
 Shapes follow docs.boat.dev and what was measured on 2026-12-15: JSON Lines for `new`, a last line with
 stdout/stderr/exitCode for `exec`, {"event":"error",...} and exit 1 for a failure.
 """
@@ -26,6 +29,7 @@ import contextlib
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -261,8 +265,81 @@ def fork(boats, opts, rest):
     return box
 
 
+RIGHTS = ("look", "run", "read", "write", "stop")
+NEEDS = {"list": "look", "info": "look", "exec": "run", "files get": "read", "files put": "write", "stop": "stop"}
+
+
+def digest(key):
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
+
+
+def iso(seconds):
+    return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(seconds))
+
+
+def check_key(command, rest):
+    """The limited key of BOAT_API_KEY (or None for the laptop's own login): refuses what it may not do."""
+    text = os.environ.get("BOAT_API_KEY")
+    if not text:
+        return None
+    mine = next((row for row in read("keys.json", []) if row["hash"] == digest(text)), None)
+    if mine is None:
+        fail(401, "key_invalid", "the API key is not known")
+    if mine.get("revoked"):
+        fail(401, "key_revoked", "the API key was revoked")
+    if mine["expires"] <= now():
+        fail(401, "key_expired", "the API key has expired")
+    need = NEEDS.get(command)
+    if need is None:
+        fail(403, "key_scope", "this API key may not do: %s" % command)
+    if command != "list" and (rest[0] if rest else "") not in mine["boats"]:
+        fail(404, "sandbox_not_found", "no such sandbox")
+    if need not in mine["rights"]:
+        fail(403, "key_scope", "this API key lacks the right: %s" % need)
+    return mine
+
+
+def keys(rest, opts):
+    """boat keys create|revoke|list: the laptop's own login only."""
+    what = rest[0] if rest else ""
+    with lock():
+        rows = read("keys.json", [])
+        if what == "list":
+            say({"keys": [{k: v for k, v in dict(row, expiresAt=iso(row["expires"])).items() if k not in ("hash", "expires")} for row in rows]})
+        elif what == "revoke":
+            row = next((row for row in rows if row["id"] == (rest[1] if len(rest) > 1 else "")), None)
+            if row is None:
+                fail(404, "key_not_found", "no such key")
+            row["revoked"] = True
+            write("keys.json", rows)
+            say({"ok": True})
+        elif what == "create":
+            given = [name for name in opts.get("--boats", [""])[0].split(",") if name]
+            wanted = [name for name in opts.get("--rights", [""])[0].split(",") if name]
+            boats = read("boats.json", {})
+            if not given or not wanted:
+                fail(400, "bad_request", "--boats and --rights are necessary")
+            for right in wanted:
+                if right not in RIGHTS:
+                    fail(400, "unknown_right", "unknown right: %s" % right)
+            for ident in given:
+                if ident not in boats or boats[ident]["state"] == "deleted":
+                    fail(404, "sandbox_not_found", "no such sandbox: %s" % ident)
+            key = "boat_" + "".join(secrets.choice("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") for _ in range(32))
+            ident = "key_%07d" % (len(rows) + 1)
+            expires = now() + int(opts.get("--expires-in", ["3600"])[0])
+            rows.append({"id": ident, "name": opts.get("--name", [""])[0], "hash": digest(key), "boats": given, "rights": wanted,
+                         "expires": expires, "revoked": False})
+            write("keys.json", rows)
+            say({"event": "key", "id": ident, "key": key, "boats": given, "rights": wanted, "expiresAt": iso(expires)})
+        else:
+            fail(400, "unknown_command", "the fake boat does not know: keys %s" % what)
+    sys.exit(0)
+
+
 def main(argv):
-    value_flags = ("--type", "--ttl", "--name", "--from", "--label", "--timeout", "--filter", "--hours", "--cwd", "--org", "-e", "--env")
+    value_flags = ("--type", "--ttl", "--name", "--from", "--label", "--timeout", "--filter", "--hours", "--cwd", "--org", "-e", "--env",
+                   "--boats", "--rights", "--expires-in")
     with lock():
         with open(path("calls.jsonl"), "a", encoding="utf-8") as handle:
             handle.write(json.dumps(argv) + "\n")
@@ -271,6 +348,11 @@ def main(argv):
     rest = rest[1:]
     if command == "files":
         command, rest = "files " + rest[0], rest[1:]
+    key = check_key(command, rest)
+    if command == "keys":
+        if os.environ.get("BOAT_API_KEY"):
+            fail(403, "key_scope", "this API key may not do: keys")
+        keys(rest, opts)
     fault = take_fault(command).get("kind")
     if fault == "429":
         fail(429, "rate_limited", "start limit is full", window="minute", retryAfterSeconds=1)
@@ -315,7 +397,8 @@ def main(argv):
         want = dict(item.split("=", 1) for item in opts.get("--label", []))
         rows = [shown(box) for box in boats.values()
                 if box["state"] != "deleted" and all(box["labels"].get(key) == value for key, value in want.items())
-                and (want or "--all" in opts or box["state"] == "ready")]
+                and (want or "--all" in opts or box["state"] == "ready")
+                and (key is None or box["id"] in key["boats"])]
         done({"sandboxes": rows})
     if command in ("limits", "billing"):
         done({"plan": {"dollars": 100}, "wallet": {"balanceDollars": 0}})
