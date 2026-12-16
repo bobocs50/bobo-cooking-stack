@@ -543,6 +543,7 @@ class Start(Case):
         self.refused(5, fb_boat.sync)
         self.assertEqual("unknown", self.row()["state"])
         self.assertEqual(["gone"], [row["state"] for row in fb_boat.sync()])
+        self.assertEqual(0, fb_boat.spend(fb_common.load())["spent"], "no boat, no cost")
         self.assertEqual("boat-1", fb_boat.start_boat("a")["name"])
 
     def test_a_boat_that_comes_back_into_the_list_is_taken_up_again(self):

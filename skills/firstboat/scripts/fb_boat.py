@@ -1001,6 +1001,7 @@ def _compare(state, row, lives, now):
         if row["id"] is None:
             # the reservation's time, not the state's: the boat may show up late
             if now - row["runs"][-1]["from"] >= SETTLE_AGE:
+                row["runs"][-1]["until"] = row["runs"][-1]["from"]   # there was no boat, so it cost nothing
                 _finish(state, row, "gone", "the lost start made no boat that can be seen")
         elif call == "delete":
             _finish(state, row, "deleted", row["note"])
