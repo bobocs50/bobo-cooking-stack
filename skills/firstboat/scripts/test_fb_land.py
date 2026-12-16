@@ -693,6 +693,41 @@ class Links(Case):
         for proof in ("npm ci", "npm install", "yarn"):
             self.assertIn("installed packages", self.check("one", "--link", "node_modules", proof=proof)[1]["error"])
 
+    @unittest.skipIf(WINDOWS, "makes symlinks")
+    def test_a_folder_that_leads_back_into_the_project(self):
+        """npm workspaces: the proof would load packages/lib of the main checkout, and broken work would pass."""
+        self.write("packages/lib/index.js", "good\n")
+        self.first = self.commit("a workspace")
+        self.task("one", {"packages/lib/index.js": "BROKEN\n"})
+        os.makedirs(os.path.join(self.repo, "node_modules", "@shop"))
+        link = os.path.join(self.repo, "node_modules", "@shop", "lib")
+        proof = code("assert open('node_modules/@shop/lib/index.js').read() == 'good\\n'")
+        for target in ("../../packages/lib", "../..", self.root):
+            os.symlink(target, link)
+            with self.unchanged("one"):
+                exit_code, out = self.check("one", "--link", "node_modules", proof=proof)
+            self.assertEqual(exit_code, 2, out)
+            self.assertIn("leads back", out["error"])
+            self.assertIn("npm ci", out["hint"])
+            os.remove(link)
+        self.assertEqual(self.check("one", "--link", "web/node_modules")[0], 0)
+
+    @unittest.skipIf(WINDOWS, "makes symlinks")
+    def test_links_between_installed_packages_are_fine(self):
+        self.task("one", {"b.txt": "b\n"})
+        for link, target in (("node_modules/.bin/pkg", "../pkg/index.js"), ("node_modules/again", "pkg"), ("node_modules/outside", self.temp),
+                             ("web/node_modules/pkg", "../../node_modules/pkg"), ("node_modules/broken", "nowhere")):
+            os.makedirs(os.path.dirname(os.path.join(self.repo, link)), exist_ok=True)
+            os.symlink(target, os.path.join(self.repo, link))
+        self.assertEqual(self.check("one", "--link", "node_modules", "--link", "web/node_modules")[0], 0)
+
+    def test_an_install_beside_another_linked_folder(self):
+        """npm ci in the copy, with a linked .venv: it changes nothing of the owner's."""
+        fb_land.check_installs(["npm ci"], [".venv"])
+        for name in ("node_modules", "web/node_modules/", "web\\node_modules"):
+            with self.assertRaises(fb_common.FirstboatError):
+                fb_land.check_installs(["npm ci"], [".venv", name])
+
     def test_the_branch_cannot_lead_the_link_elsewhere(self):
         outside = os.path.join(self.root, "outside")
         os.makedirs(outside)

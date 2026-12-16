@@ -23,6 +23,8 @@ may stay; "left_behind" names those git does not ignore, since a later proof may
 
 --link node_modules: the temporary worktree has only committed files. This links an ignored folder of the main
 checkout into it. Only the link is removed afterwards. What the proof writes there, it writes in the owner's folder.
+A folder with links back to the project's own files (npm workspaces) is refused: the proof would test the main checkout.
+An editable install of Python does the same and is not noticed: --proof "env PYTHONPATH=src python -m pytest".
 
 "look_at" names changed files that can run something by themselves, and links: read them before the owner says yes.
 Exit codes: fb_common.py. 3 also covers: conflict, failed proof, main checkout not ready, base moved meanwhile.
@@ -338,6 +340,28 @@ def is_link(path):
         return False
 
 
+def way_back(project, name):
+    """The first link in the linked folder that leads to the project's own files, as (link, target), or None. npm makes one for
+    each workspace: the proof would then test the main checkout and not the branch. Installed packages may link to each other."""
+    root, top = os.path.realpath(project), os.path.join(project, *name.split("/"))
+    own, todo = os.path.realpath(top), [top]
+    while todo:
+        path = todo.pop()
+        if is_link(path):
+            target = os.path.realpath(path)
+            inside = [os.path.normcase(item) for item in (target, root, own)]
+            if inside[0] == inside[1] or inside[1].startswith(inside[0].rstrip(os.sep) + os.sep):
+                return path, target   # the project itself, or a folder that holds it
+            if (inside[0].startswith(inside[1] + os.sep) and "node_modules" not in os.path.relpath(target, root).split(os.sep)
+                    and (path == top or not inside[0].startswith(inside[2] + os.sep))):
+                return path, target
+            if path != top:
+                continue
+        with contextlib.suppress(OSError), os.scandir(path) as rows:
+            todo += [row.path for row in rows if row.is_symlink() or row.is_dir(follow_symlinks=False)]
+    return None
+
+
 def check_link(project, name):
     """The relative path of a folder that may be linked, with / between its parts."""
     parts = name.replace("\\", "/").rstrip("/").split("/")
@@ -347,12 +371,18 @@ def check_link(project, name):
         raise FirstboatError(BAD_INPUT, "--link: no such folder in the main checkout: %s" % name)
     if git(project, "check-ignore", "-q", "--", "/".join(parts), check=False).returncode != 0:
         raise FirstboatError(BAD_INPUT, "--link: %s is not ignored by git, so the branch has its own version of it" % name)
+    back = way_back(project, "/".join(parts))
+    if back:
+        raise FirstboatError(BAD_INPUT, "--link %s: %s in it leads back to %s, so the proof would test the main checkout and not the branch"
+                             % (name, os.path.relpath(back[0], project), back[1]),
+                             hint="leave this --link out and install in the copy: --proof \"npm ci\" before the other proofs")
     return "/".join(parts)
 
 
 def check_installs(proofs, links):
-    """An install would empty or rewrite the linked folder, which is the owner's."""
-    for line in proofs if links else ():
+    """An install would empty or rewrite a linked node_modules, which is the owner's. Another linked folder is not its business."""
+    packages = any("node_modules" in re.split(r"[/\\]", name.lower()) for name in links)
+    for line in proofs if packages else ():
         words = split_proof(line)
         name = os.path.splitext(os.path.basename(words[0].replace("\\", "/")))[0].lower()
         if name in ("npm", "pnpm", "yarn", "bun") and (len(words) == 1 and name == "yarn" or any(
