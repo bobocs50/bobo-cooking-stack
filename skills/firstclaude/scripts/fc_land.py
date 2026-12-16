@@ -49,7 +49,8 @@ Exit codes:
   1  check: not landed
   2  bad input: bad slug, no such folder, a scout row, not a git repository
   3  refused, nothing more was changed: read "refused" (refresh: what is in the way;
-     cleanup: not landed, nothing to land, a dirty worktree, or git refused a step)
+     cleanup: not landed, nothing to land, a dirty worktree, a worktree at a commit
+     outside the task's branch, or git refused a step)
   4  .firstclaude/config.md or crew.md is missing or unreadable, or has no row for the slug
   6  cleanup: done except the local branch, which git does not see as merged; the
      user's word is needed before it is deleted
@@ -138,8 +139,9 @@ def last_line(text):
 
 
 def changed_files(folder):
-    """Paths git status reports as changed or untracked in a checkout, or None when it failed."""
-    code, out, _ = git(folder, "status", "--porcelain")
+    """Paths git status reports as changed or untracked in a checkout, or None when it failed.
+    Untracked files are asked for by name: status.showUntrackedFiles=no would hide them."""
+    code, out, _ = git(folder, "status", "--porcelain", "--untracked-files=normal")
     if code != 0:
         return None
     return [line[3:] for line in out.splitlines() if len(line) > 3]
@@ -561,6 +563,12 @@ def cleanup(repo, slug, dry_run=False, use_gh=True, gh_override=None):
         if files:
             out["steps"].append({"step": "worktree", "result": "refused", "detail": "%d changed or untracked file(s) in %s" % (len(files), worktree), "files": files[:20]})
             out["refused"] = "the worktree holds work that is not committed; it stays"
+            return out, EXIT_REFUSED
+        head = rev(worktree, "HEAD")
+        if head is None or git(repo, "merge-base", "--is-ancestor", head, tip)[0] != 0:
+            # a commit made on a detached HEAD or another branch: with the worktree its only trace may go
+            out["steps"].append({"step": "worktree", "result": "refused", "detail": "%s is at %s, which is not in the checked commit %s" % (worktree, (head or "no commit")[:12], tip[:12])})
+            out["refused"] = "the worktree is at a commit outside the task's branch; it stays"
             return out, EXIT_REFUSED
         if dry_run:
             out["steps"].append({"step": "worktree", "result": "would remove", "detail": worktree})

@@ -202,6 +202,24 @@ def test_local(tmp):
     out, code = fc.cleanup(repo, "edit")
     check("landed, but a changed tracked file in the worktree: refused (exit 3)", code == fc.EXIT_REFUSED and step(out, "worktree") == "refused" and out["steps"][0].get("files") == ["edit.txt"] and exists_branch(repo, "fc/edit") and os.path.isdir(work["edit"]), str(out.get("steps")))
 
+    print("-- cleanup never deletes the only copy of work")
+    write(os.path.join(work["ff"], "new.txt"), "never committed\n")
+    g(repo, "config", "status.showUntrackedFiles", "no")
+    out, code = fc.cleanup(repo, "ff")
+    g(repo, "config", "--unset", "status.showUntrackedFiles")
+    check("a new file is seen although the git config hides untracked files: refused (exit 3), the file stays", code == fc.EXIT_REFUSED and step(out, "worktree") == "refused" and os.path.isfile(os.path.join(work["ff"], "new.txt")), str(out.get("steps")))
+    if not os.path.isdir(work["ff"]):
+        return
+    os.remove(os.path.join(work["ff"], "new.txt"))
+    g(work["ff"], "checkout", "-q", "--detach")
+    stray = commit(work["ff"], "stray.txt", "on no branch\n", "a commit outside the task's branch")
+    for dry in (True, False):
+        out, code = fc.cleanup(repo, "ff", dry_run=dry)
+        check("a commit outside the task's branch: refused (exit 3), worktree and branch stay, dry run %s" % dry, code == fc.EXIT_REFUSED and step(out, "worktree") == "refused" and stray[:12] in out["steps"][0]["detail"] and os.path.isdir(work["ff"]) and exists_branch(repo, "fc/ff"), str(out.get("steps")))
+    if not os.path.isdir(work["ff"]):
+        return
+    g(work["ff"], "checkout", "-q", "fc/ff")
+
     print("-- cleanup")
     before = snapshot(repo)
     out, code = fc.cleanup(repo, "ff", dry_run=True)
