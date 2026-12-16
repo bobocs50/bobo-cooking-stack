@@ -1,4 +1,4 @@
-"""Writes the animated README images: hero.svg, skills.svg, install.svg.
+"""Writes the animated README images skills.svg and install.svg (the banner hero.svg comes from hero/).
 
     python make_readme_svgs.py <out_dir> [freeze_seconds]
 
@@ -604,6 +604,6 @@ def install():
     write("install", doc(label, S, "".join(b), P, W, H, glow=(tx + tw / 2, 150, P["accent"])))
 
 
-hero()
+# hero.svg is the tugboat banner now, built from hero/ (see hero/NOTES.md)
 skills()
 install()

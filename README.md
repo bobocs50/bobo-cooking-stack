@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/readme/hero.svg" width="100%" alt="bobo-cooking-stack, the only way to use agents. Five plates drop into a stack, one per skill: /glendonize, /grilling, /whiteboard, /firstclaude, /firstboat. Steam rises above it. One plate after the other lifts while its claim shows on the left.">
+<img src="assets/readme/hero.svg" width="100%" alt="bobo-cooking-stack, the only way to use agents. Five tugboats tow a fried egg across a blue sea, one tug per skill: glendonize, grilling, whiteboard, firstclaude, firstboat.">
 
 # bobo-cooking-stack
 
