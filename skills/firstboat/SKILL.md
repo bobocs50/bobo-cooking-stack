@@ -37,7 +37,7 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
 ## Step 2: Split the order
 
 1. Tasks that can be built and checked independently, each with a short name (a-z, 0-9, -). Only as many as the work needs: a task gets its own boat when the result is better or faster for it, and small related tasks go together, as the steps of one task on one boat. `ship` changes code and ends in commits; `scout` only reads and ends in a report.
-2. A question you can answer from what is known is no task. A task with an open decision waits: `fb_task.py ask --task <name> --question "<one sentence>" --recommendation "<yours>"`, then ask the user and send the rest.
+2. A question you can answer from what is known is no task. A task with an open decision is added first (step 3), then `fb_task.py ask --task <name> --question "<one sentence>" --recommendation "<yours>"`; `next` holds it back under `undecided` until the answer. Ask the user and send the rest. On the answer: `fb_task.py answer --id D<n> --text "<their words>"`, put it into the brief with `fb_task.py append --task <name> --heading "The owner's answer" --text "<their words>"`, then send it.
 3. Each task is one call, which also writes its brief:
 
    ```
