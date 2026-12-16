@@ -70,10 +70,9 @@ class Pic:
         frz = "" if FREEZE is None else f"*{{animation-play-state:paused!important;animation-delay:-{FREEZE}s!important}}"
         style = (sea_css() + bob_css() + f".k{{animation-duration:{LP}s;animation-timing-function:cubic-bezier(.45,0,.25,1);animation-iteration-count:infinite}}.bx{{transform-box:fill-box;transform-origin:center}}"
                  + "".join(self.css) + frz + "@media (prefers-reduced-motion:reduce){.k,.bob,.sw,.fo{animation:none!important}}")
-        if self.still:   # a still picture: no animation anywhere in the file
-            sea_g = sea_g.replace(' class="sw"', '').replace(' class="fo"', '')
-            self.body = [b.replace(' class=""', '') for b in self.body]
-            style = ""
+        if self.still:   # the drawing stands still, only the sea moves (as in the others)
+            style = sea_css() + bob_css() + "@media (prefers-reduced-motion:reduce){.bob,.sw,.fo{animation:none!important}}"
+            self.body = [x.replace(' class=""', '') for x in self.body]
         return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {self.h}" width="{W}" height="{self.h}" role="img" aria-label="{html.escape(alt)}">'
                 f'<title>{html.escape(alt)}</title>{('<style>' + style + '</style>') if style else ''}<defs>{defs_sea}<image id="tugi" width="110" height="82.5" href="{A["tug"]}"/>{extra_defs}</defs>'
                 + sea_g + "".join(self.body) + "</svg>")

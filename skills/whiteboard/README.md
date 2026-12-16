@@ -20,6 +20,13 @@ A Mermaid flowchart opens as a hand-drawn board in your browser. You move boxes,
 2. Sketch your idea first, in words or Mermaid. Claude draws its own alternative only beside yours.
 3. Claude writes `.lavish/<slug>.mmd` and starts `serve.py`, which opens the board. Draw on it, then click **Send to Claude**.
 
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/whiteboard [what to draw]` | Opens a Mermaid flowchart as a hand-drawn board in your browser |
+| "draw it", "sketch this" | The same, in your words. [grilling](../grilling/README.md) opens it itself at a structure decision |
+
 ## The three buttons
 
 - **Save draft** (Ctrl+S) writes `<slug>.png` and `<slug>.excalidraw` next to the `.mmd`.

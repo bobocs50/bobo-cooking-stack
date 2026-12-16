@@ -20,6 +20,13 @@ Agents write the code. You check the proof: the test that pins a change, the rev
 2. Run `/glendonize` in a git repo.
 3. Choose Full or Yolo when it asks. It works in gated phases and writes nothing on the first pass. Run it again later and it picks up where it stopped.
 
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/glendonize` | Gives the repo its structure: rules, decision log, checks, and in Full a push pipeline. Asks Full or Yolo first |
+| "glendonize this", "make this repo agent-ready" | The same, in your words |
+
 ## What it builds, layer by layer
 
 - **Codebase.** One entry function per step file, clear boundaries between modules.

@@ -20,6 +20,17 @@ It is [firstmate](https://github.com/kunchenguid/firstmate) without tmux: it rea
 2. In one more terminal, inside your repo, type `/firstclaude <what the crew should do>`.
 3. Pick your terminals from the list it shows and answer its first-start questions (how work lands, whether to switch on its hooks). Type `/ahoy` whenever you want to know where things stand.
 
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/firstclaude <what the crew should do>` | Makes this session the first mate: it splits the order and hands the tasks to your other terminals |
+| `/ahoy` | The board of what needs you, what runs and what waits; later a recap and the open decisions one by one |
+| `/bearings` | A fresh status board from disk and git, on demand |
+| `/afk` | Away mode: the crew keeps working, decisions are held until you are back |
+| `/quiet` | Fewer routine updates; `/quiet off` ends it |
+| `/stow` | Saves what exists only in the chat, before a reset or the end of a session |
+
 ## A day with it
 
 - **You type** `/firstclaude fix the flaky date test and find where we parse time zones`. The first mate writes one brief per task, cuts a worktree and branch for the fix, sends each brief to a free terminal and starts a background watcher.

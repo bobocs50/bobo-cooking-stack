@@ -20,6 +20,13 @@ Outcome first. Claude researches and proposes, then grills you on every decision
 2. Tell Claude to grill you on a plan, for example `grill me: our nightly export job sometimes sends the same report twice.`
 3. Answer the questions it asks, each with its recommendation. Nothing is built until you confirm.
 
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/grilling` | Starts a grilling: outcome first, then Claude's research, then every decision with its recommendation |
+| "grill me: <plan>" | The same, with the plan in your words |
+
 ## How it works
 
 1. **Outcome.** You state the problem, what done looks like, and an example of good if you have one. Claude writes a `Done when:` line.
