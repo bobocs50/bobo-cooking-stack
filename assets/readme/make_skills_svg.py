@@ -145,11 +145,11 @@ for i, (name, cap) in enumerate(SKILLS):
     if i == 0:   # notes, checks, harness; the code cites D-014; the shield
         groups = [("notes", ["AGENTS.md", "decision log"]), ("checks", ["drills", "boundary checks"]), ("harness", ["push pipeline", "guards"])]
         for g, (title, items) in enumerate(groups):
-            gy = sy + 20 + g * 85; ts = t0 + 0.2 + g * 0.9
-            sc(f'<g class="{pop(0, ts, 8)}">' + w(title.upper(), 22, sx, gy, F_NAME, SUN, track=2.2) +
-               f'<path d="M{sx+2} {gy+13}v{54}" stroke="{ROPE}" stroke-width="3" stroke-linecap="round" opacity=".6"/></g>')
+            gy = sy + 17 + g * 88; ts = t0 + 0.2 + g * 0.9
+            sc(f'<g class="{pop(0, ts, 8)}">' + w(title.upper(), 21, sx, gy, F_NAME, SUN, track=2.2) +
+               f'<path d="M{sx+2} {gy+13}v{46}" stroke="{ROPE}" stroke-width="3" stroke-linecap="round" opacity=".6"/></g>')
             for k, it in enumerate(items):
-                sc(f'<g class="{pop(0, ts + 0.15 + k * 0.2, 8)}">' + w(it, 25, sx + 16, gy + 30 + k * 28, F_BODY, INK) + "</g>")
+                sc(f'<g class="{pop(0, ts + 0.15 + k * 0.2, 8)}">' + w(it, 24, sx + 16, gy + 27 + k * 25, F_BODY, INK) + "</g>")
         fx, fy = sx + 330, sy + 10
         sc(f'<path d="M{fx} {fy}h54l18 18v68h-72z" fill="{NAVY}" fill-opacity=".9" stroke="{FOAM}" stroke-width="3" stroke-linejoin="round"/>'
            f'<path d="M{fx+10} {fy+22}h26M{fx+10} {fy+76}h40" stroke="{DIM}" stroke-width="3" stroke-linecap="round"/>' + w("D-014", 20, fx + 10, fy + 55, F_NAME, SUN))

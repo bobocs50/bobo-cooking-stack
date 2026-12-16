@@ -23,4 +23,4 @@ Every picture is computed by the scripts here; nothing comes from elsewhere.
 
 5. `python shrink.py banner.svg ../hero.svg` re-encodes the big foam pictures and writes the banner that the README shows (`assets/readme/hero.svg`).
 
-`OFL.txt` is the licence of the font. `make_readme_svgs.py` no longer writes `hero.svg`.
+`OFL.txt` is the licence of the font. The old `make_readme_svgs.py` is gone; `skills.svg` and `install.svg` come from `make_skills_svg.py` and `make_install_svg.py`, both reading the sea, tug and type from `hero.svg` through `family.py`.
