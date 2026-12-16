@@ -689,15 +689,49 @@ def scripts_changed(project, old, new, path):
         return True
 
 
-def changes(project, old, new):
-    """(the changed files, the ones among them that somebody must read before the owner says yes)"""
+def raw_changes(project, old, new):
+    """[(path, status, old mode, new mode, new blob)] of the files that differ"""
     done = git(project, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--no-ext-diff", "--ignore-submodules=none",
                old, new, check=False)
     if done.returncode != 0:
         refuse("git could not list what the branch changes: %s" % last_lines(done.stderr))
-    fields, files, found = done.stdout.split("\0"), [], []
-    for info, path in zip(fields[0::2], fields[1::2]):
-        _, mode, _, blob, status = info.split()
+    fields = done.stdout.split("\0")
+    rows = [(path, info.split()) for info, path in zip(fields[0::2], fields[1::2])]
+    return [(path, info[4], info[0].lstrip(":"), info[1], info[3]) for path, info in rows]
+
+
+def replaced_submodules(rows):
+    """{a new file or link: the submodules whose folder git would delete to make room for it}"""
+    placed = {path for path, _, _, mode, _ in rows if mode[:2] in ("10", "12")}
+    found = {}
+    for path, _, before, mode, _ in rows:
+        if before == "160000" and mode != "160000":
+            parts = path.split("/")
+            for place in ("/".join(parts[:count]) for count in range(1, len(parts) + 1)):
+                if place in placed:
+                    found.setdefault(place, []).append(path)
+    return found
+
+
+def keep_submodules(project, old, new):
+    """Refuse when moving the main checkout from old to new would delete a submodule's folder with everything the owner has in
+    it. git does that without a word, ignored files and an embedded .git too. A submodule that is only removed keeps its folder."""
+    gone = sorted(path for paths in replaced_submodules(raw_changes(project, old, new)).values() for path in paths)
+    full = []
+    for path in gone:
+        with contextlib.suppress(OSError):   # no such folder: nothing to lose
+            if os.listdir(os.path.join(project, *path.split("/"))):
+                full.append(path)
+    if full:
+        refuse("the branch puts a file where a submodule is, and git would delete the submodule's folder with all that is in it; "
+               "nothing was changed", submodules=full, hint="the owner moves the folder away first, or the task goes back")
+
+
+def changes(project, old, new):
+    """(the changed files, the ones among them that somebody must read before the owner says yes)"""
+    rows, files, found = raw_changes(project, old, new), [], []
+    replaced = replaced_submodules(rows)
+    for path, status, _, mode, blob in rows:
         files.append({"path": path, "status": status})
         name, why = path.lower(), None
         if mode == "120000":
@@ -708,6 +742,8 @@ def changes(project, old, new):
             why = "can run something by itself or steer a tool" + (" (deleted)" if status == "D" else "")
         elif os.path.basename(name) == "package.json" and scripts_changed(project, old, new, path):
             why = "its scripts changed, or it cannot be read"
+        if path in replaced:
+            why = "takes the place of the submodule %s, whose folder git would delete%s" % (", ".join(replaced[path]), "; " + why if why else "")
         if why:
             found.append({"path": path, "why": why})
     return files, found + only_in_history(project, old, new, {row["path"] for row in files})
@@ -768,6 +804,7 @@ def prove(job, proofs, links, timeout, returns=()):
         commit, how = merge(job, tree, base_tip)
         record = {"base": job["base"], "base_commit": base_tip, "tip": job["tip"], "commit": commit, "merge": how, "proof": [],
                   "look_at": changes(project, base_tip, commit)[1]}
+        keep_submodules(project, base_tip, commit)
         for name in links:
             make_link(project, tree, name)
         before = picture(tree, commit)
@@ -844,6 +881,7 @@ def move_base(job, record):
     if tip_of(project, base) != record["base_commit"]:
         refuse("%s moved while the proof ran; nothing was changed, run land again" % base)
     check_main(project, base)
+    keep_submodules(project, record["base_commit"], record["commit"])   # again: the proof took a while
     done = git(project, *PLAIN, *MERGE, "--ff-only", "--no-overwrite-ignore", record["commit"], check=False)
     if done.returncode != 0:
         refuse("git did not move %s: %s" % (base, last_lines(done.stderr or done.stdout)))

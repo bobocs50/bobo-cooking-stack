@@ -433,6 +433,73 @@ class Refusals(Case):
         self.assert_clean()
 
 
+class Submodules(Case):
+    def setUp(self):
+        super().setUp()
+        self.module = os.path.join(self.repo, "libs", "mod")
+        self.fill()
+        self.first = self.commit("a submodule")
+
+    def fill(self):
+        os.makedirs(self.module)
+        fb_common.git(self.module, "init", "-q")
+        fb_common.write_text(os.path.join(self.module, "s.txt"), "s\n")
+        fb_common.git(self.module, "add", "-A")
+        fb_common.git(self.module, "-c", "commit.gpgSign=false", "commit", "-q", "-m", "s")
+        fb_common.write_text(os.path.join(self.module, "notes"), "only here\n")
+
+    def replace(self, slug, place, put):
+        """A task whose branch has put(path) at place instead of the submodule; the owner's folder is as before."""
+        aside = os.path.join(self.root, "aside")
+
+        def swap():
+            shutil.move(self.module, aside)
+            self.git("rm", "-q", "--cached", "libs/mod")
+            if place == "libs" and os.path.isdir(os.path.join(self.repo, "libs")):
+                os.rmdir(os.path.join(self.repo, "libs"))
+            put(place)
+        self.task(slug, {}, extra=swap)
+        if os.path.isdir(self.module):
+            os.rmdir(self.module)
+        os.makedirs(os.path.dirname(self.module), exist_ok=True)
+        shutil.move(aside, self.module)
+
+    def test_a_file_in_its_place_does_not_delete_the_folder(self):
+        puts = [("file", "libs/mod", lambda place: self.write(place, "x\n")), ("parent", "libs", lambda place: self.write(place, "x\n")),
+                ("link", "libs/mod", lambda place: self.add_symlink(place, "elsewhere"))]
+        for slug, place, put in puts:
+            with self.subTest(slug):
+                self.replace(slug, place, put)
+                out = self.run_land("files", "--task", slug)[1]
+                self.assertIn("the place of the submodule libs/mod", {row["path"]: row["why"] for row in out["look_at"]}[place])
+                for run in (self.check, self.land):
+                    with self.unchanged(slug):
+                        exit_code, out = run(slug)
+                    self.assertEqual((exit_code, out["submodules"]), (3, ["libs/mod"]), out)
+                self.assertTrue(os.path.exists(os.path.join(self.module, "notes")))
+
+    def test_a_folder_filled_during_the_proof(self):
+        self.replace("one", "libs/mod", lambda place: self.write(place, "x\n"))
+        shutil.move(self.module, os.path.join(self.root, "filled"))
+        os.makedirs(self.module)
+        back = code("import shutil; shutil.copytree('%s', '%s', dirs_exist_ok=True)" % (
+            os.path.join(self.root, "filled").replace("\\", "/"), self.module.replace("\\", "/")))
+        exit_code, out = self.land("one", proof=back)
+        self.assertEqual((exit_code, out.get("submodules")), (3, ["libs/mod"]), out)
+        self.assertTrue(os.path.exists(os.path.join(self.module, "notes")))
+
+    def test_an_empty_folder_and_a_plain_removal(self):
+        self.replace("gone", "libs/mod", lambda place: None)
+        self.assertEqual(self.land("gone")[0], 0)
+        self.assertTrue(os.path.exists(os.path.join(self.module, "notes")))
+        self.git("reset", "-q", "--hard", self.first)
+        self.replace("one", "libs/mod", lambda place: self.write(place, "x\n"))
+        fb_land.remove_folder(self.module)
+        os.makedirs(self.module)
+        self.assertEqual(self.land("one")[0], 0)
+        self.assertEqual(fb_common.read_text(self.module), "x\n")
+
+
 class Returns(Case):
     """Commits that the owner took off the base after the task was sent."""
 
