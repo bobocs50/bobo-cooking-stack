@@ -72,7 +72,9 @@ def run(client, boat, script, what, timeout=60):
 def running(boat):
     """The boat when a command can reach it; else the refusal says what to do."""
     if boat["state"] != "running" or not boat.get("id"):
-        hint = {"stopped": "run fb_boat.py resume --boat %s first" % boat["name"]}.get(boat["state"], "run fb_boat.py sync first")
+        hint = {"stopped": "run fb_boat.py resume --boat %s first" % boat["name"],
+                "starting": "its start is under way, or was cut off: then fb_boat.py sync settles it, but not before 10 minutes after the start"
+                }.get(boat["state"], "run fb_boat.py sync first")
         raise FirstboatError(REFUSED, "%s is %s; %s" % (boat["name"], boat["state"], hint))
     return boat
 

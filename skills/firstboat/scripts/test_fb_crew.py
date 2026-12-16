@@ -356,6 +356,12 @@ class Claude(Case):
         self.start()
         self.assertEqual((len(self.calls("new")), self.task()["state"]), (1, "sent"))
 
+    def test_dispatch_after_a_killed_start_says_how_long_it_takes(self):
+        with mock.patch.object(fb_boat.Client, "new", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            self.start()
+        self.assertIn("10 minutes", str(self.refused(3, self.start)))
+        self.assertEqual(self.calls("new"), [])
+
     def test_awkward_text_arrives_unchanged(self):
         self.start()
         texts = ["it's \"quoted\" $(touch /tmp/no) `id` $HOME \\ #{pane_id} #S %1", "-l starts with a dash", "Enter", "C-c", "ends with ;",
