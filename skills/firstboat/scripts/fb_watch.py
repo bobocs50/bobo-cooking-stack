@@ -580,7 +580,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.once:
         return once(args)
-    fb_common.refuse_at_night("fb_watch.py")   # the captain watches; the laptop's watcher ends when the night is given
+    fb_common.refuse_at_night("fb_watch.py")   # the night boat watches; the laptop's watcher ends when the night is given
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))   # so that the lock goes away
     return watch(args)
 

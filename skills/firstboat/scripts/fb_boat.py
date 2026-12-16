@@ -57,7 +57,7 @@ COUNTED = ("starting", "running", "stopping", "unknown", "error")
 WINDOW = 24 * 3600
 LABEL = "firstboat"
 TEMPLATE_BOAT = "firstboat-template"
-CAPTAIN_BOAT = "firstboat-captain"
+CAPTAIN_BOAT = "firstboat-night"
 MAX_BOATS, MAX_LIMIT, MIN_TTL, MAX_TTL = 30, 100.0, 600, 86400
 TEMPLATE_DAYS = 10          # a stopped template boat is switched on and off again when it was not on for so long (Boat keeps a stopped boat"s data at least 14 days)
 WAYS = ("auto", "snapshot", "boat")
@@ -310,18 +310,50 @@ class Client:
         if not any(part.get("status") == "ready" or part.get("state") == "ready" for part in parts):
             raise Unreachable("boat snapshot did not say that the snapshot is ready")
 
-    # The limited key of a night. ONE place knows these words: if the real `boat` program words them differently, change them here
-    # (the real try 1, `fb_night.py keytest`, shows it). The key text is returned, never printed or logged.
-    def make_key(self, name, boat_ids, rights, seconds):
-        argv = ["keys", "create", "--name", name, "--boats", ",".join(check_id(one) for one in boat_ids), "--rights", ",".join(rights),
-                "--expires-in", str(int(seconds)), "--json"]
-        last = self._call(argv, secret=True)[-1]
-        if not isinstance(last.get("key"), str) or not isinstance(last.get("id"), str):
-            raise Unreachable("boat keys create answered without a key")
-        return last["id"], last["key"]
+    # The limited key of a night: `boat api-key create <NAME> --sandbox <ID> (once per boat) --actions <a,b> --ttl <1h> --json`; the secret is
+    # in the field "secret", shown once; `boat api-key revoke <ID> --json`. BOAT_API_KEY holds the secret when a key is used.
+    # Without --sandbox a key reaches EVERY boat, so an empty list of boats is refused here, before any call.
+    def make_key(self, name, boat_ids, actions, seconds):
+        """(id, secret). --ttl is whole hours, rounded up (the docs show 1h and 7d, at most 365d)."""
+        if not boat_ids:
+            raise FirstboatError(BAD_INPUT, "a key without a boat reaches every boat; no key is made")
+        if not PLAIN_NAME.fullmatch(name):
+            raise FirstboatError(BAD_INPUT, "the name of a key is letters, digits and -: %r" % name)
+        hours = max(1, -(-int(seconds) // 3600))
+        if hours > 365 * 24:
+            raise FirstboatError(BAD_INPUT, "a key lasts 365 days at most")
+        argv = ["api-key", "create", name]
+        for ident in boat_ids:
+            argv += ["--sandbox", check_id(ident)]
+        argv += ["--actions", ",".join(actions), "--ttl", "%dh" % hours, "--json"]
+        lost = "the key named %s may exist: look at `boat api-key list` and revoke it by hand (`boat api-key revoke <ID>`)" % name
+        try:
+            last = self._call(argv, secret=True)[-1]
+        except Declined:
+            raise    # refused: nothing was made
+        except FirstboatError as error:
+            raise Unreachable("%s (%s)" % (lost, short(str(error), 120)))
+        secret, ident = last.get("secret"), last.get("id")
+        if not isinstance(ident, str) or not ident:
+            ident = self._key_id(name, lost)
+        if not isinstance(secret, str) or not secret:
+            raise Unreachable("boat api-key create answered without a secret; " + lost)
+        return ident, secret
+
+    def _key_id(self, name, lost):
+        """The id of the key with this unique name, when the answer of create did not hold it."""
+        try:
+            last = self._call(["api-key", "list", "--json"], secret=True)[-1]
+        except FirstboatError:
+            raise Unreachable("the id of the new key is not known; " + lost)
+        rows = next((value for value in last.values() if isinstance(value, list)), []) if isinstance(last, dict) else []
+        found = [row["id"] for row in rows if isinstance(row, dict) and row.get("name") == name and isinstance(row.get("id"), str)]
+        if len(found) != 1:
+            raise Unreachable("the id of the new key is not known; " + lost)
+        return found[0]
 
     def revoke_key(self, key_id):
-        self._call(["keys", "revoke", str(key_id), "--json"])
+        self._call(["api-key", "revoke", str(key_id), "--json"])
 
     def desktop(self, ident):
         """The desktop's address. It is a login: never print, log or store it."""
@@ -676,7 +708,7 @@ def _start(kind, slug, client, wait, pick, said):
     with fb_common.change() as state:
         task, settings = check(state), state["settings"]
         if kind != "captain":
-            _check_place(state)   # the captain's boat stands on top of the maximum; the money check below still counts it
+            _check_place(state)   # the night boat's boat stands on top of the maximum; the money check below still counts it
         held = taken | {boat["name"] for boat in state["boats"] if boat["state"] not in OVER}
         if template:
             number, name = None, CAPTAIN_BOAT if kind == "captain" else TEMPLATE_BOAT
@@ -744,7 +776,7 @@ def _begin(kind, slug, client, wait, size=None):
 
 
 def start_captain(client=None, wait=DEFAULT_WAIT):
-    """The night captain's boat: size small, no template (so no Claude login, no GitHub login), on top of the maximum. Its row has
+    """The night boat's boat: size small, no template (so no Claude login, no GitHub login), on top of the maximum. Its row has
     no task. The money check counts it."""
     client = client or Client()
     return _begin("captain", None, client, wait, size="small")
@@ -1218,7 +1250,7 @@ def sort_boat(state, row):
         return KEPT, "named as kept"
     awake, task, work = row["state"] != "stopped", _task_of(state, row), row["work"] or {}
     if row["kind"] == "captain":
-        return (WORKING, "the night captain runs on it") if awake else (KEPT, "the night captain's boat; fb_night.py take brings its work back")
+        return (WORKING, "the night boat runs on it") if awake else (KEPT, "the night boat's boat; fb_night.py take brings its work back")
     if row["kind"] == "template":
         if awake:
             return WORKING, "the template is made on it"
@@ -1649,7 +1681,7 @@ def build_parser():
     return parser
 
 
-READ_ONLY = ("settings", "projects", "list", "spend")   # the commands that still work while the night captain is on duty
+READ_ONLY = ("settings", "projects", "list", "spend")   # the commands that still work while the night boat is on duty
 
 
 def run(args):

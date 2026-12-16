@@ -303,7 +303,7 @@ def change():
         write_text(path, json.dumps(state, ensure_ascii=False, indent=1) + "\n")
 
 
-NIGHT_ON = ("giving", "on", "taking")   # the states of state["night"] in which the night captain holds the crew
+NIGHT_ON = ("giving", "on", "taking")   # the states of state["night"] in which the night boat holds the crew
 
 
 def night_row(state=None):
@@ -313,11 +313,11 @@ def night_row(state=None):
 
 
 def refuse_at_night(command):
-    """The lock of the laptop: a command that acts on a boat, a project or a task refuses while the night captain is on duty.
+    """The lock of the laptop: a command that acts on a boat, a project or a task refuses while the night boat is on duty.
     It reads the state file (and never writes it), so every acting script can call it first."""
     row = night_row()
     if row:
-        raise FirstboatError(REFUSED, "%s is refused: the night captain is on duty since %s (night %s). Take the work back first: "
+        raise FirstboatError(REFUSED, "%s is refused: the night boat is on duty since %s (night %s). Take the work back first: "
                              "python fb_night.py take (the user types /firstboat-ahoy)" % (command, row.get("since", "?"), row.get("date", "?")),
                              night=row.get("status"))
 

@@ -30,6 +30,7 @@ import hashlib
 import json
 import os
 import secrets
+import re
 import shutil
 import subprocess
 import sys
@@ -265,8 +266,10 @@ def fork(boats, opts, rest):
     return box
 
 
-RIGHTS = ("look", "run", "read", "write", "stop")
-NEEDS = {"list": "look", "info": "look", "exec": "run", "files get": "read", "files put": "write", "stop": "stop"}
+ACTIONS = ("sandbox.read", "exec", "file.read", "file.write", "sandbox.stop")
+NEEDS = {"list": "sandbox.read", "info": "sandbox.read", "exec": "exec", "files get": "file.read", "files put": "file.write",
+         "stop": "sandbox.stop"}
+TTL = re.compile(r"([0-9]{1,6})([mhd])")
 
 
 def digest(key):
@@ -284,62 +287,72 @@ def check_key(command, rest):
         return None
     mine = next((row for row in read("keys.json", []) if row["hash"] == digest(text)), None)
     if mine is None:
-        fail(401, "key_invalid", "the API key is not known")
+        fail(401, "api_key_invalid", "the API key is not known")
     if mine.get("revoked"):
-        fail(401, "key_revoked", "the API key was revoked")
+        fail(401, "api_key_revoked", "the API key was revoked")
     if mine["expires"] <= now():
-        fail(401, "key_expired", "the API key has expired")
+        fail(403, "api_key_expired", "the API key has expired")
     need = NEEDS.get(command)
-    if need is None:
-        fail(403, "key_scope", "this API key may not do: %s" % command)
-    if command != "list" and (rest[0] if rest else "") not in mine["boats"]:
-        fail(404, "sandbox_not_found", "no such sandbox")
-    if need not in mine["rights"]:
-        fail(403, "key_scope", "this API key lacks the right: %s" % need)
+    if need is None or need not in mine["actions"]:
+        fail(403, "api_key_action_forbidden", "this API key may not do: %s" % command)
+    if mine["boats"] and command != "list" and (rest[0] if rest else "") not in mine["boats"]:
+        fail(403, "api_key_sandbox_forbidden", "this API key does not reach that sandbox")
     return mine
 
 
-def keys(rest, opts):
-    """boat keys create|revoke|list: the laptop's own login only."""
+def api_key(rest, opts):
+    """boat api-key create NAME --sandbox ID (once per boat) --actions a,b --ttl 1h | revoke ID | list: the laptop's own login only.
+    Without --sandbox the key reaches every boat. The secret is shown once, in the field secret. A file `noid` in the folder
+    leaves the id out of the answer of create (`all`: out of the list too)."""
     what = rest[0] if rest else ""
     with lock():
         rows = read("keys.json", [])
         if what == "list":
-            say({"keys": [{k: v for k, v in dict(row, expiresAt=iso(row["expires"])).items() if k not in ("hash", "expires")} for row in rows]})
+            say({"apiKeys": [{k: v for k, v in dict(row, expiresAt=iso(row["expires"])).items() if k not in ("hash", "expires")
+                              and not (k == "id" and os.path.exists(path("noid")) and open(path("noid")).read().strip() == "all")} for row in rows]})
         elif what == "revoke":
             row = next((row for row in rows if row["id"] == (rest[1] if len(rest) > 1 else "")), None)
             if row is None:
-                fail(404, "key_not_found", "no such key")
+                fail(404, "api_key_not_found", "no such key")
             row["revoked"] = True
             write("keys.json", rows)
             say({"ok": True})
         elif what == "create":
-            given = [name for name in opts.get("--boats", [""])[0].split(",") if name]
-            wanted = [name for name in opts.get("--rights", [""])[0].split(",") if name]
-            boats = read("boats.json", {})
-            if not given or not wanted:
-                fail(400, "bad_request", "--boats and --rights are necessary")
-            for right in wanted:
-                if right not in RIGHTS:
-                    fail(400, "unknown_right", "unknown right: %s" % right)
+            name = rest[1] if len(rest) > 1 else ""
+            if not name or "--yes" in opts:
+                fail(400, "bad_request", "create takes a NAME")
+            if "--actions" in opts and "--preset" in opts:
+                fail(400, "bad_request", "--actions and --preset exclude each other")
+            wanted = [one for one in opts.get("--actions", [""])[0].split(",") if one]
+            if not wanted:
+                fail(400, "bad_request", "--actions is necessary here")
+            for one in wanted:
+                if one not in ACTIONS:
+                    fail(400, "unknown_action", "unknown action: %s" % one)
+            given, boats = opts.get("--sandbox", []), read("boats.json", {})
             for ident in given:
                 if ident not in boats or boats[ident]["state"] == "deleted":
                     fail(404, "sandbox_not_found", "no such sandbox: %s" % ident)
-            key = "boat_" + "".join(secrets.choice("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") for _ in range(32))
+            found = TTL.fullmatch(opts.get("--ttl", ["1h"])[0])
+            if not found:
+                fail(400, "bad_ttl", "--ttl is a number and m, h or d")
+            secret = "boat_" + "".join(secrets.choice("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") for _ in range(32))
             ident = "key_%07d" % (len(rows) + 1)
-            expires = now() + int(opts.get("--expires-in", ["3600"])[0])
-            rows.append({"id": ident, "name": opts.get("--name", [""])[0], "hash": digest(key), "boats": given, "rights": wanted,
-                         "expires": expires, "revoked": False})
+            expires = now() + int(found.group(1)) * {"m": 60, "h": 3600, "d": 86400}[found.group(2)]
+            rows.append({"id": ident, "name": name, "hash": digest(secret), "boats": given, "actions": wanted, "expires": expires, "revoked": False})
             write("keys.json", rows)
-            say({"event": "key", "id": ident, "key": key, "boats": given, "rights": wanted, "expiresAt": iso(expires)})
+            answer = {"name": name, "secret": secret, "actions": wanted, "expiresAt": iso(expires)}
+            if not os.path.exists(path("noid")):
+                answer["id"] = ident
+            say(answer)
         else:
-            fail(400, "unknown_command", "the fake boat does not know: keys %s" % what)
+            fail(400, "unknown_command", "the fake boat does not know: api-key %s" % what)
     sys.exit(0)
 
 
 def main(argv):
     value_flags = ("--type", "--ttl", "--name", "--from", "--label", "--timeout", "--filter", "--hours", "--cwd", "--org", "-e", "--env",
-                   "--boats", "--rights", "--expires-in")
+                   "--sandbox", "--actions", "--preset")
     with lock():
         with open(path("calls.jsonl"), "a", encoding="utf-8") as handle:
             handle.write(json.dumps(argv) + "\n")
@@ -349,10 +362,10 @@ def main(argv):
     if command == "files":
         command, rest = "files " + rest[0], rest[1:]
     key = check_key(command, rest)
-    if command == "keys":
+    if command == "api-key":
         if os.environ.get("BOAT_API_KEY"):
-            fail(403, "key_scope", "this API key may not do: keys")
-        keys(rest, opts)
+            fail(403, "api_key_action_forbidden", "this API key may not do: api-key")
+        api_key(rest, opts)
     fault = take_fault(command).get("kind")
     if fault == "429":
         fail(429, "rate_limited", "start limit is full", window="minute", retryAfterSeconds=1)
@@ -398,7 +411,7 @@ def main(argv):
         rows = [shown(box) for box in boats.values()
                 if box["state"] != "deleted" and all(box["labels"].get(key) == value for key, value in want.items())
                 and (want or "--all" in opts or box["state"] == "ready")
-                and (key is None or box["id"] in key["boats"])]
+                and (key is None or not key["boats"] or box["id"] in key["boats"])]
         done({"sandboxes": rows})
     if command in ("limits", "billing"):
         done({"plan": {"dollars": 100}, "wallet": {"balanceDollars": 0}})

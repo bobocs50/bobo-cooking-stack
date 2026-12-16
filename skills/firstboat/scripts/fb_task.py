@@ -75,7 +75,7 @@ def satisfied(task):
 
 
 def free_places(state):
-    """The captain's boat stands on top of the maximum."""
+    """The night boat's boat stands on top of the maximum."""
     running = sum(1 for boat in state["boats"] if boat["state"] in COUNTS_AS_RUNNING and boat.get("kind") != "captain")
     return max(0, state["settings"]["max"] - running)
 

@@ -1,12 +1,12 @@
 ---
-name: firstboat-afk
-description: firstboat's night command. Use when the user types /firstboat-afk [hours] or says the laptop will be off ("for the night", "I am leaving for 8 hours") to a first mate with a firstboat crew. Gives the crew to the night captain, a plain script on one small boat, and says "you can close the laptop" only when it is really in place. Not firstclaude's /afk.
+name: night-boat
+description: firstboat's night command. Use when the user types /night-boat [hours], says "night boat", or says the laptop will be off ("for the night", "I am leaving for 8 hours") to a first mate with a firstboat crew. Gives the crew to the night boat, a plain script on one small boat, and says "you can close the laptop" only when it is really in place. Not firstclaude's /afk.
 argument-hint: "[hours]"
 ---
 
-# /firstboat-afk
+# /night-boat
 
-The user leaves and the laptop goes off. The night captain (a script on one small boat, no Claude) keeps the crew working and merges only what is proven. Details: [night.md](../firstboat/night.md). `/afk` is firstclaude's own command and is unchanged.
+The user leaves and the laptop goes off. The night boat (a script on one small boat, no Claude) keeps the crew working and merges only what is proven. Details: [night.md](../firstboat/night.md). `/afk` is firstclaude's own command and is unchanged.
 
 1. `python "<skill>/../firstboat/scripts/fb_task.py" board`. No tasks (no firstboat crew): say so in one line and stop. The user starts one with `/firstboat <what should be done>`.
 2. Hours: the number the user typed; "for the night" or no number is 10.

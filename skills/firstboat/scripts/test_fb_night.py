@@ -10,6 +10,7 @@ import sys
 import time
 import unittest
 import unittest.mock
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -79,7 +80,7 @@ class Night(test_fb_crew.Case):
         self.until(lambda: os.path.exists(done), "the captain is done")
         taken = fb_night.take(wait=30)
         self.assertTrue(taken["unlocked"])
-        self.assertEqual((taken["problems"], taken["from"]), ([], "the captain's own copy"))
+        self.assertEqual((taken["problems"], taken["from"]), ([], "the night boat's own copy"))
         self.assertEqual(self.git("rev-parse", "main"), self.git("rev-parse", "main"))
         date = fb_common.load()["night"]["date"]
         night, one, two = (self.git("rev-parse", "night/" + date), self.git("rev-parse", "fb/fix"), self.git("rev-parse", "fb/second"))
@@ -115,10 +116,10 @@ class Night(test_fb_crew.Case):
             code, out = self.run_main(module, *argv)
             self.assertEqual(code, 3, (module.__name__, argv, out))
             if True:
-                self.assertIn("night captain is on duty", out)
+                self.assertIn("night boat is on duty", out)
         for module, argv in ((fb_boat, ["list"]), (fb_boat, ["spend"]), (fb_task, ["board"]), (fb_task, ["next"]), (fb_land, ["files", "--task", "fix"])):
             code, out = self.run_main(module, *argv)
-            self.assertNotEqual(code, 3 if "night captain" in out else -1, (argv, out))
+            self.assertNotEqual(code, 3 if "night boat" in out else -1, (argv, out))
         self.assertEqual(self.task("fix")["state"], "sent")    # nothing moved
         fb_night.take(wait=30)
         self.assertEqual(self.run_main(fb_boat, "list")[0], 0)
@@ -141,14 +142,12 @@ class Night(test_fb_crew.Case):
     # ---- the key
     def test_the_key_has_five_rights_on_named_boats_and_ends_with_the_night(self):
         self.give(3)
-        (record,) = self.keys().values() if isinstance(self.keys(), dict) else self.keys()
-        self.assertEqual(sorted(record["rights"]), sorted(["look", "run", "read", "write", "stop"]))
-        for forbidden in ("new", "fork", "resume", "extend", "delete", "snapshot"):
-            self.assertNotIn(forbidden, record["rights"])
+        (record,) = self.keys()
+        self.assertEqual(sorted(record["actions"]), sorted(["sandbox.read", "exec", "file.read", "file.write", "sandbox.stop"]))
         ids = {row["id"] for row in fb_common.load()["boats"]}
-        self.assertEqual(set(record["boats"]), ids)
-        self.assertEqual(fb_common.load()["night"]["key"]["boats"].__len__(), 2)
-        self.assertLessEqual(float(record.get("expires_in", 0) or 0), 3 * 3600 + 700)
+        self.assertEqual(set(record["boats"]), ids)    # named boats: never a key without boats
+        self.assertEqual(len(fb_common.load()["night"]["key"]["boats"]), 2)
+        self.assertGreater(record["expires"] - time.time(), 3 * 3600 - 60)    # whole hours, rounded up
         text = open(os.path.join(self.captain_box(), "key")).read().strip()
         for name in ("state.json", "state.json.bak", "events.log"):
             with contextlib.suppress(OSError):
@@ -173,7 +172,7 @@ class Night(test_fb_crew.Case):
 
     def test_the_captain_code_holds_no_call_that_makes_wakes_extends_deletes_or_pushes(self):
         source = open(os.path.join(HERE, "fb_night.py"), encoding="utf-8").read()
-        captain = source[source.index("the captain\n\ndef captain_state"):]
+        captain = source[source.index("the night boat\n\ndef captain_state"):]
         for word in ("client.new(", "client.fork(", "client.resume(", "client.extend(", "client.delete(", "resume_boat", "extend_boat",
                      "delete_boat", "start_boat", "start_captain", "dispatch(", '"push"', "push_command", "make_key", "revoke_key"):
             self.assertNotIn(word, captain, word)
@@ -281,7 +280,7 @@ class Night(test_fb_crew.Case):
         captain = next(r for r in fb_common.load()["boats"] if r["kind"] == "captain")
         subprocess.run([sys.executable, test_fb_crew.FAKE, "stop", captain["id"], "--json"], stdout=subprocess.DEVNULL, check=True)
         taken = fb_night.take(wait=30)
-        self.assertEqual(taken["from"], "the captain's own copy")
+        self.assertEqual(taken["from"], "the night boat's own copy")
         self.git("rev-parse", "fb/fix")
         self.assertEqual(self.task("fix")["night_merged"]["exit"], 0)
 
@@ -303,15 +302,61 @@ class Night(test_fb_crew.Case):
                 self.give()
         self.assertEqual(caught.exception.code, 5)
         self.assertIsNone(fb_common.night_row())
-        self.assertTrue(all(rec["revoked"] for rec in self.keys().values()) if isinstance(self.keys(), dict) else True)
+        self.assertTrue(all(rec["revoked"] for rec in self.keys()))
         captain = next(r for r in fb_common.load()["boats"] if r["kind"] == "captain")
         self.assertEqual(captain["state"], "stopped")
         self.assertEqual(self.run_main(fb_boat, "list")[0], 0)
 
+    def test_a_wake_task_of_tonight_is_woken_and_one_with_a_question_is_left_alone(self):
+        self.start()
+        fb_boat.stop_boat("boat-1")
+        self.add_task("other")
+        self.add_task("asked")
+        with fb_common.change() as state:
+            fb_task.set_state(state, "asked", "sent", "x")
+            fb_task.set_state(state, "asked", "question", "a question")
+            state["tasks"][1]["waits_on"] = []
+        self.assertEqual(fb_task.plan(fb_common.load())["wake"], ["fix"])    # fix is begun and its boat is stopped
+        self.give()
+        resumes = [call for call in self.calls("resume")]
+        self.assertEqual(len(resumes), 1)    # only the boat of tonight's task was woken: no dispatch of a task that is not tonight's
+        self.assertEqual(self.task("asked")["state"], "question")
+        self.assertIsNone(fb_common.task_boat(fb_common.load(), "asked"))
+        self.assertNotIn("asked", fb_common.load()["night"]["tasks"])
+        self.assertEqual(self.task("fix")["state"], "sent")
+
+    def test_keytest_leaves_no_live_key_when_a_call_fails(self):
+        self.start()
+        with mock.patch.object(fb_night, "keytest_rows", side_effect=fb_common.FirstboatError(5, "cut")):
+            with self.assertRaises(fb_common.FirstboatError):
+                fb_night.keytest("boat-1")
+        self.assertTrue(all(rec["revoked"] for rec in self.keys()))
+
+    def test_no_page_and_no_printed_text_says_night_captain_or_firstboat_afk(self):
+        import ast
+        skills = os.path.dirname(os.path.dirname(HERE))
+        texts = [os.path.join(skills, "night-boat", "SKILL.md"), os.path.join(skills, "firstboat-ahoy", "SKILL.md"),
+                 os.path.join(skills, "firstboat", "night.md"), os.path.join(skills, "firstboat", "SKILL.md")]
+        for path in texts:
+            text = open(path, encoding="utf-8").read().lower()
+            self.assertNotIn("night captain", text, path)
+            self.assertNotIn("firstboat-afk", text, path)
+            self.assertNotIn("captain", text, path)    # the user is the captain; the boat is the night boat
+        self.assertFalse(os.path.exists(os.path.join(skills, "firstboat-afk")))
+        self.assertIn("name: night-boat", open(texts[0], encoding="utf-8").read())
+        self.assertIn("night boat", open(texts[0], encoding="utf-8").read().split("---")[1])
+        keys = {"captain", "captain_id"}
+        for name in ("fb_night.py", "fb_common.py", "fb_boat.py", "fb_task.py", "fb_watch.py", "fb_crew.py", "fb_land.py"):
+            tree = ast.parse(open(os.path.join(HERE, name), encoding="utf-8").read())
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Constant) and isinstance(node.value, str) and "captain" in node.value.lower() and node.value not in keys:
+                    self.assertEqual(node.value, "captain", (name, node.value[:80]))    # only the internal kind and state words
+        self.assertEqual(fb_boat.CAPTAIN_BOAT, "firstboat-night")
+
     def test_status_says_what_the_captain_sees(self):
         self.give()
         self.until_status(lambda s: "fix" in s["tasks"], "a look")
-        self.assertEqual(fb_night.status()["captain_says"]["tasks"]["fix"], "sent")
+        self.assertEqual(fb_night.status()["night_boat_says"]["tasks"]["fix"], "sent")
         fb_night.take(wait=30)
 
 

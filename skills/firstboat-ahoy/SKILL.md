@@ -1,13 +1,13 @@
 ---
 name: firstboat-ahoy
-description: firstboat's morning command. Use when the user types /firstboat-ahoy, or says "ahoy" to a first mate whose crew was given to the night captain. Takes the night back, shows the morning page in plain words and walks the open decisions and the landing one at a time. Not firstclaude's /ahoy.
+description: firstboat's morning command. Use when the user types /firstboat-ahoy, or says "ahoy" to a first mate whose crew was given to the night boat. Takes the night back, shows the morning page in plain words and walks the open decisions and the landing one at a time. Not firstclaude's /ahoy.
 ---
 
 # /firstboat-ahoy
 
 The user is back. `/ahoy` is firstclaude's own command; this one is firstboat's.
 
-1. Run `python "<skill>/../firstboat/scripts/fb_night.py" take` (`<skill>` is this skill's folder). It works at any hour, also while the captain is still working, and ends the laptop lock. It prints one JSON line.
+1. Run `python "<skill>/../firstboat/scripts/fb_night.py" take` (`<skill>` is this skill's folder). It works at any hour, also while the night boat is still working, and ends the laptop lock. It prints one JSON line.
 2. No night was given: do what firstboat's ordinary "ahoy" does ([firstboat](../firstboat/SKILL.md) Step 6): the board in plain words, then the open decisions.
 3. Otherwise show the field `morning` (the same text is in the file named by `page`) in plain words:
    - per task: merged, held, failed or asked, with its proof (the exit code) and its result in a sentence;

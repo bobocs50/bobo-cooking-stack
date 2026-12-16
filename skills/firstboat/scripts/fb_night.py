@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""fb_night.py - the night captain: a plain script, no Claude, on one small boat, that keeps the crew working while the laptop is off.
+"""fb_night.py - the night boat: a plain script, no Claude, on one small boat, that keeps the crew working while the laptop is off.
 
-Laptop (the user's /firstboat-afk and /firstboat-ahoy):
-  python fb_night.py give --hours H [--wait S]   start the crew boats for the tasks that can start, start the captain's boat, hand over
+Laptop (the user's /night-boat and /firstboat-ahoy):
+  python fb_night.py give --hours H [--wait S]   start the crew boats for the tasks that can start, start the night boat's boat, hand over
                                                  tonight's tasks, boats, briefs and projects, make the limited key, lock this laptop, end its
-                                                 watcher; say "you can close the laptop" only after the captain's first full look
-  python fb_night.py take                        revoke the key, stop the captain, bring back tasks, boats, reports and ALL task branches
-                                                 (held ones too), stop the captain's boat, unlock; writes the morning page
-  python fb_night.py status                      the night as it stands (the captain's own report when it can be read)
+                                                 watcher; say "you can close the laptop" only after the night boat's first full look
+  python fb_night.py take                        revoke the key, stop the night boat, bring back tasks, boats, reports and ALL task branches
+                                                 (held ones too), stop the night boat's boat, unlock; writes the morning page
+  python fb_night.py status                      the night as it stands (the night boat's own report when it can be read)
   python fb_night.py keytest --boat B            real try 1: a limited key on one boat; the five rights work, create, wake, extend and delete
                                                  are refused, a revoked key is refused. Use a throwaway boat: a refused delete that is not
                                                  refused deletes it.
-On the captain's boat (started by give, never typed by hand): captain | init | pack
+On the night boat's boat (started by give, never typed by hand): serve | init | pack
 
 The key has five rights: look, run, read, write, stop; on named boats; it ends with the night. It cannot create, wake, extend or
-delete a boat. The captain merges only into night/<date> and only a commit whose proof just passed, on the crew boat, in a clean copy
+delete a boat. The night boat merges only into night/<date> and only a commit whose proof just passed, on the crew boat, in a clean copy
 of exactly that commit. It holds no Claude login and no GitHub login, and never pushes. Python 3, standard library only.
 """
 
@@ -39,12 +39,14 @@ import fb_task  # noqa: E402
 import fb_watch  # noqa: E402
 from fb_common import BAD_INPUT, BAD_STATE, REFUSED, UNREACHABLE, FirstboatError, git  # noqa: E402
 
-RIGHTS = ("look", "run", "read", "write", "stop")      # the only rights the night key gets
-NIGHT = "/home/user/firstboat-night"                    # on the captain's boat
+# the only rights the night key gets, in Boat's words: look, run a command, read files, write files, stop. No action for create, wake,
+# extend or delete is ever asked for.
+RIGHTS = ("sandbox.read", "exec", "file.read", "file.write", "sandbox.stop")
+NIGHT = "/home/user/firstboat-night"                    # on the night boat's boat
 HERE = os.path.dirname(os.path.abspath(__file__))
 SILENT = 900             # seconds without a change on a crew boat's screen until "continue" is sent
 CONTINUE_EVERY = 1800    # ... and again every so many seconds
-INTERVAL = 30            # seconds between two looks of the captain
+INTERVAL = 30            # seconds between two looks of the night boat
 FIX_TRIES = 2            # a failed proof goes back to the crewmate this often; then the task is held
 PROOF_TIMEOUT = 600
 NOT_SENT = ("test_", "fb_fake_", "screens_fixture", "run_tests")
@@ -66,7 +68,7 @@ def today():
 
 
 def stage_scripts(target):
-    """The scripts the captain runs, without tests and fakes: the same code that checks work on the laptop."""
+    """The scripts the night boat runs, without tests and fakes: the same code that checks work on the laptop."""
     skill = os.path.join(target, "skill")
     os.makedirs(os.path.join(skill, "scripts"))
     for name in sorted(os.listdir(HERE)):
@@ -76,7 +78,7 @@ def stage_scripts(target):
 
 
 def tonight(state):
-    """The tasks that go to the captain: begun on a boat, or waiting with everything they wait on in the night too."""
+    """The tasks that go to the night boat: begun on a boat, or waiting with everything they wait on in the night too."""
     rows = {task["slug"]: task for task in state["tasks"]}
     mine = {task["slug"] for task in state["tasks"] if task["state"] in ("sent", "working") and fb_common.task_boat(state, task["slug"])}
     mine |= {task["slug"] for task in state["tasks"] if task["state"] == "waiting"}
@@ -160,7 +162,13 @@ def start_crew(client, slugs, wait):
     """The ready tasks go to new boats, as an order does it: only as many as there are free places."""
     started = []
     plan = fb_task.plan(fb_common.load())
-    for slug in plan["wake"] + [s for s in plan["next"] if s in slugs] + [s for s in plan["continue"] if s in slugs]:
+    # only tonight's tasks: a task that is not among them (a question waits for its answer, which is `fb_crew.py answer`) is left as it is
+    for slug in [one for one in plan["wake"] if one in slugs]:
+        boat = fb_common.task_boat(fb_common.load(), slug)
+        fb_boat.resume_boat(boat["name"], client)    # begun, its boat stopped: wake it and start its Claude again
+        fb_crew.restart(boat["name"], client=client)
+        started.append(slug)
+    for slug in [one for one in plan["next"] + plan["continue"] if one in slugs]:
         fb_crew.dispatch(slug, client)
         started.append(slug)
     if not [task for task in fb_common.load()["tasks"] if task["slug"] in slugs and fb_common.task_boat(fb_common.load(), task["slug"])]:
@@ -199,7 +207,7 @@ def hand_over(client, date, number, hours, ttl, wait):
                 pack.add(os.path.join(box, name), arcname=name)
         client.put(captain["id"], tar, "/home/user/firstboat-night.tar")
     fb_crew.run(client, captain, "rm -rf {n} && mkdir -p {n} && tar -xf /home/user/firstboat-night.tar -C {n} && rm -f /home/user/firstboat-night.tar && "
-                "python3 {n}/skill/scripts/fb_night.py init".format(n=NIGHT), "unpacking the night on the captain", 600)
+                "python3 {n}/skill/scripts/fb_night.py init".format(n=NIGHT), "unpacking the night on the night boat", 600)
     with fb_common.change() as change:
         change["night"]["status"] = "giving"
     key_id, key = client.make_key("firstboat-night-%s" % date, ids, RIGHTS, max(60, end - time.time() + 600))
@@ -208,40 +216,40 @@ def hand_over(client, date, number, hours, ttl, wait):
     put_text(client, captain, key + "\n", NIGHT + "/key")
     del key
     put_text(client, captain, RUN_SH, NIGHT + "/run.sh")
-    fb_crew.run(client, captain, "chmod 600 {n}/key; cd {n}; rm -f stop done; tmux kill-session -t captain 2>/dev/null; "
-                "tmux new-session -d -s captain 'bash {n}/run.sh'".format(n=NIGHT), "starting the captain")
+    fb_crew.run(client, captain, "chmod 600 {n}/key; cd {n}; rm -f stop done; tmux kill-session -t night 2>/dev/null; "
+                "tmux new-session -d -s night 'bash {n}/run.sh'".format(n=NIGHT), "starting the night boat")
     watcher_gone = end_laptop_watcher()
     look = first_look(client, captain, wait)
     if not look:
-        undo(client, "the captain gave no first full look in %d s" % wait)
-        raise FirstboatError(UNREACHABLE, "the captain gave no first full look in %d s; the key is revoked, the captain's boat is stopped, "
+        undo(client, "the night boat gave no first full look in %d s" % wait)
+        raise FirstboatError(UNREACHABLE, "the night boat gave no first full look in %d s; the key is revoked, the night boat's boat is stopped, "
                              "the laptop is unlocked, the crew boats run on as in an ordinary order" % wait)
     with fb_common.change() as change:
         change["night"]["status"] = "on"
-    return {"night": number, "date": date, "captain": captain["name"], "tasks": slugs, "boats": [row["name"] for row in rows],
+    return {"night": number, "date": date, "night_boat": captain["name"], "tasks": slugs, "boats": [row["name"] for row in rows],
             "ends": fb_common.stamp(end), "locked": True, "watcher_ended": watcher_gone, "first_look": look,
             "say": "You can close the laptop. /firstboat-ahoy takes the work back at any hour."}
 
 
 RUN_SH = """#!/bin/bash
-# the captain's service: starts again after a crash, ends with the files stop or done
+# the night boat's service: starts again after a crash, ends with the files stop or done
 cd "$HOME/firstboat-night" || exit 1
 export FIRSTBOAT_HOME="$HOME/firstboat-night/home"
 export BOAT_API_KEY="$(cat key)"
-while [ ! -f stop ] && [ ! -f done ]; do python3 skill/scripts/fb_night.py captain >> log 2>&1; sleep 5; done
+while [ ! -f stop ] && [ ! -f done ]; do python3 skill/scripts/fb_night.py serve >> log 2>&1; sleep 5; done
 """
 
 
 def no_claude(client, boat):
-    """The captain holds no Claude and no GitHub login. Refused, not repaired, if the copy has one."""
+    """The night boat holds no Claude and no GitHub login. Refused, not repaired, if the copy has one."""
     out = fb_crew.run(client, boat, "[ ! -e ~/.claude/.credentials.json ] && [ ! -e ~/.config/gh/hosts.yml ] "
                       "&& [ -z \"${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}${GH_TOKEN:-}${GITHUB_TOKEN:-}\" ] && echo clean", "looking for logins")
     if out.strip() != "clean":
-        raise FirstboatError(REFUSED, "the captain's boat has a Claude or GitHub login; it must have none, so nothing is handed over")
+        raise FirstboatError(REFUSED, "the night boat's boat has a Claude or GitHub login; it must have none, so nothing is handed over")
 
 
 def first_look(client, captain, wait):
-    """The captain's status after its first full look, or None."""
+    """The night boat's status after its first full look, or None."""
     deadline = time.time() + wait
     factor = float(os.environ.get("FIRSTBOAT_PAUSE", "1"))
     while True:
@@ -265,7 +273,7 @@ def read_status(client, captain):
 
 
 def undo(client, why):
-    """The give did not work: revoke the key, stop the captain, unlock. The crew boats stay as an ordinary order has them."""
+    """The give did not work: revoke the key, stop the night boat, unlock. The crew boats stay as an ordinary order has them."""
     state = fb_common.load()
     night = state.get("night") or {}
     with contextlib.suppress(FirstboatError):
@@ -288,7 +296,7 @@ def take(client=None, wait=180.0):
         raise FirstboatError(REFUSED, "no night is given; there is nothing to take back")
     with fb_common.change() as change:
         change["night"]["status"] = "taking"
-    if night.get("key"):    # the first thing: from now on nothing the captain holds can act
+    if night.get("key"):    # the first thing: from now on nothing the night boat holds can act
         try:
             client.revoke_key(night["key"]["id"])
         except fb_boat.Declined as error:
@@ -298,14 +306,14 @@ def take(client=None, wait=180.0):
             raise FirstboatError(UNREACHABLE, "the key could not be revoked (%s); the laptop stays locked, run take again when the network is back"
                                  % clean_error(error))
     with contextlib.suppress(FirstboatError):
-        fb_boat.sync(client)    # the captain may have stopped its own boat; the ledger must say so
+        fb_boat.sync(client)    # the night boat may have stopped its own boat; the ledger must say so
     state = fb_common.load()
     row = next((boat for boat in state["boats"] if boat["name"] == night.get("captain") and boat["state"] not in fb_boat.OVER), None)
-    package, how = None, "the captain's own copy"
+    package, how = None, "the night boat's own copy"
     if row:
         package = pull_package(client, row)
     if package is None:
-        how = "the laptop's own copy (the captain's disk could not be read)"
+        how = "the laptop's own copy (the night boat's disk could not be read)"
         found = read_boats(client)
     else:
         found = None
@@ -318,19 +326,19 @@ def take(client=None, wait=180.0):
 
 
 def pull_package(client, row):
-    """Stop the captain's script and fetch its package; wake the captain's disk with the laptop's own login when the boat stopped."""
+    """Stop the night boat's script and fetch its package; wake the night boat's disk with the laptop's own login when the boat stopped."""
     try:
         if row["state"] != "running":
             fb_boat.resume_boat(row["name"], client)
             row = fb_common.find_boat(fb_common.load(), row["name"])
-        fb_crew.run(client, row, "cd {n} && touch stop && tmux kill-session -t captain 2>/dev/null; sleep 1; rm -rf out out.tar; "
+        fb_crew.run(client, row, "cd {n} && touch stop && tmux kill-session -t night 2>/dev/null; sleep 1; rm -rf out out.tar; "
                     "FIRSTBOAT_HOME={n}/home python3 skill/scripts/fb_night.py pack".format(n=NIGHT), "packing the night", 600)
         folder = tempfile.mkdtemp(prefix="nightin")
         client.get(row["id"], NIGHT + "/out.tar", os.path.join(folder, "out.tar"))
         with tarfile.open(os.path.join(folder, "out.tar")) as pack:
             for member in pack.getmembers():
                 if member.name.startswith(("/", "..")) or ".." in member.name.split("/") or not (member.isfile() or member.isdir()):
-                    raise FirstboatError(REFUSED, "the package of the captain holds an unsafe name: %r" % member.name)
+                    raise FirstboatError(REFUSED, "the package of the night boat holds an unsafe name: %r" % member.name)
             pack.extractall(folder, filter="data") if sys.version_info >= (3, 12) else pack.extractall(folder)
         with open(os.path.join(folder, "out", "package.json"), encoding="utf-8") as handle:
             data = json.load(handle)
@@ -344,7 +352,7 @@ def pull_package(client, row):
 
 
 def read_boats(client):
-    """What is on each crew boat of the night, read before the laptop unlocks (the captain's disk is gone): no task is sent twice."""
+    """What is on each crew boat of the night, read before the laptop unlocks (the night boat's disk is gone): no task is sent twice."""
     state = fb_common.load()
     found = []
     for task in state["night"].get("copy", {}).get("tasks", []):
@@ -361,7 +369,7 @@ def read_boats(client):
 
 
 def apply_package(folder, data):
-    """The captain's branches into the projects (only fb/<task> and night/<date>, never the base branch), then tasks, boats, reports."""
+    """The night boat's branches into the projects (only fb/<task> and night/<date>, never the base branch), then tasks, boats, reports."""
     state = fb_common.load()
     problems = []
     for name, info in data.get("projects", {}).items():
@@ -375,7 +383,7 @@ def apply_package(folder, data):
             fb_crew.check_objects(repo, bundle, next(iter(heads.values())))
         for ref, sha in sorted(heads.items()):
             if not (ref.startswith("refs/heads/fb/") or ref == "refs/heads/night/" + data["date"]):
-                problems.append("a branch the captain should not hold was not taken: %s" % ref)
+                problems.append("a branch the night boat should not hold was not taken: %s" % ref)
                 continue
             private = "refs/firstboat/night-" + ref[len("refs/heads/"):].replace("/", "-")
             done = git(repo, "-c", "gc.auto=0", "fetch", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", bundle,
@@ -429,7 +437,7 @@ def money(state, since):
 
 def finish_take(client, night, row, how, found, data):
     state = fb_common.load()
-    if row:    # the captain's script is off and everything is home: its boat has nothing left to hold
+    if row:    # the night boat's script is off and everything is home: its boat has nothing left to hold
         with contextlib.suppress(FirstboatError):
             fb_boat.stop_boat(row["name"], client)
         with contextlib.suppress(FirstboatError):
@@ -481,8 +489,9 @@ def status(client=None):
     night = state.get("night") or {}
     result = {"night": {key: night.get(key) for key in ("status", "number", "date", "since", "hours", "captain", "tasks")}}
     row = next((boat for boat in state["boats"] if boat["name"] == night.get("captain") and boat["state"] == "running"), None)
+    result["night"]["night_boat"] = result["night"].pop("captain")
     if row and fb_common.night_row(state):
-        result["captain_says"] = read_status(client or fb_boat.Client(), row)
+        result["night_boat_says"] = read_status(client or fb_boat.Client(), row)
     return result
 
 
@@ -494,9 +503,17 @@ def keytest(boat_name, client=None):
     if not row:
         live = [one for one in client.list() if one["name"] == boat_name and one["state"] == "running"]
         if not live:
-            raise FirstboatError(BAD_INPUT, "no running boat named %s: make a throwaway one first (see the page of /firstboat-afk)" % boat_name)
+            raise FirstboatError(BAD_INPUT, "no running boat named %s: make a throwaway one first (see the page of /night-boat)" % boat_name)
         row = live[0]
     key_id, key = client.make_key("firstboat-keytest", [row["id"]], RIGHTS, 900)
+    try:
+        return keytest_rows(client, row, key_id, key)
+    finally:
+        with contextlib.suppress(FirstboatError):
+            client.revoke_key(key_id)    # whatever failed above, the key does not stay alive
+
+
+def keytest_rows(client, row, key_id, key):
     small = fb_boat.Client()
     results = []
 
@@ -531,24 +548,21 @@ def keytest(boat_name, client=None):
         attempt("delete", False, lambda: small.delete(row["id"]))
     client.revoke_key(key_id)
     attempt("look after revoke", False, lambda: small.list())
-    with contextlib.suppress(FirstboatError):
-        client.revoke_key(key_id)
-    # `attempt` for the revoked key needs the key text: it was used above while still in scope
     return {"boat": row["name"], "rows": results, "all_pass": all(one["pass"] for one in results)}
 
 
-# ================================================================ the captain
+# ================================================================ the night boat
 
 def captain_state():
     state = fb_common.load()
     night = state.get("night") or {}
     if night.get("status") != "captain":
-        raise FirstboatError(REFUSED, "this is not the captain's state")
+        raise FirstboatError(REFUSED, "this is not the night boat's state")
     return state
 
 
 def init():
-    """On the captain: clone the projects from their bundles, cut night/<date>, fix the paths. Safe to run again."""
+    """On the night boat: clone the projects from their bundles, cut night/<date>, fix the paths. Safe to run again."""
     home = os.environ.get("FIRSTBOAT_HOME") or os.path.join(night_dir(), "home")
     os.environ["FIRSTBOAT_HOME"] = home
     state = captain_state()
@@ -564,8 +578,8 @@ def init():
             first = heads[1][len("refs/heads/"):]
             git(night_dir(), "clone", "-q", "--no-tags", "-b", first, bundle, target)
             git(target, "remote", "remove", "origin")
-            git(target, "config", "user.name", "night captain")
-            git(target, "config", "user.email", "captain@firstboat.invalid")
+            git(target, "config", "user.name", "night boat")
+            git(target, "config", "user.email", "night@firstboat.invalid")
             git(target, "checkout", "-q", "--no-track", "-b", branch)
         row["path"] = target
     with fb_common.change() as change:
@@ -586,14 +600,14 @@ def move_night(repo, date, old, new):
     """The only way the night branch moves: forward, to a commit whose proof just passed. Never another branch."""
     branch = "refs/heads/night/" + date
     if not branch.startswith("refs/heads/night/") or new == old:
-        raise FirstboatError(REFUSED, "the captain moves only night/<date>")
+        raise FirstboatError(REFUSED, "the night boat moves only night/<date>")
     if not fb_crew.is_ancestor(repo, old, new):
         raise FirstboatError(REFUSED, "the night branch moves forward only")
     git(repo, "update-ref", "-m", "firstboat night: proven commit", branch, new, old)
 
 
 def phase(slug, **fields):
-    """Note the captain's own marks of a task (state["tasks"][n]["night"]); returns the task."""
+    """Note the night boat's own marks of a task (state["tasks"][n]["night"]); returns the task."""
     with fb_common.change() as state:
         task = fb_common.find_task(state, slug)
         task.setdefault("night", {}).update(fields)
@@ -798,7 +812,7 @@ def reuse_boats(client, state, rows, result):
 
 
 def stop_all(client, state, result):
-    """Nothing is left to do, or the night is over: every crew boat that still runs is stopped, then the captain itself."""
+    """Nothing is left to do, or the night is over: every crew boat that still runs is stopped, then the night boat itself."""
     for boat in state["boats"]:
         if boat["state"] == "running" and boat.get("kind") == "crew":
             with contextlib.suppress(FirstboatError):
@@ -816,7 +830,7 @@ def write_status(result, looks):
 
 
 def captain(interval=INTERVAL, steps=None):
-    """The loop of the captain's service. A failed step is written down and tried again; only stop or done ends it."""
+    """The loop of the night boat's service. A failed step is written down and tried again; only stop or done ends it."""
     os.environ.setdefault("FIRSTBOAT_HOME", os.path.join(night_dir(), "home"))
     looks = 0
     fb_common.write_text(os.path.join(night_dir(), "pid"), "%d\n" % os.getpid())
@@ -843,7 +857,7 @@ def captain(interval=INTERVAL, steps=None):
 
 
 def pack():
-    """For take: the captain's state, its reports and one bundle of every project (night/<date> and every fb/<task>)."""
+    """For take: the night boat's state, its reports and one bundle of every project (night/<date> and every fb/<task>)."""
     os.environ.setdefault("FIRSTBOAT_HOME", os.path.join(night_dir(), "home"))
     state = captain_state()
     out = os.path.join(night_dir(), "out")
@@ -887,7 +901,7 @@ def main(argv=None):
     commands.add_parser("keytest").add_argument("--boat", required=True)
     commands.add_parser("init")
     commands.add_parser("pack")
-    loop = commands.add_parser("captain")
+    loop = commands.add_parser("serve")
     loop.add_argument("--interval", type=float, default=float(os.environ.get("FIRSTBOAT_NIGHT_INTERVAL", INTERVAL)))
     loop.add_argument("--steps", type=int)
     args = parser.parse_args(argv)
@@ -895,7 +909,7 @@ def main(argv=None):
         return init()
     if args.command == "pack":
         return pack()
-    if args.command == "captain":
+    if args.command == "serve":
         return captain(args.interval, args.steps)
     if args.command == "give":
         result = give(args.hours, args.wait)
