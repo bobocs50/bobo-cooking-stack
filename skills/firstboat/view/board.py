@@ -39,7 +39,7 @@ class WezTerm:
         return json.loads(self.call("list", "--format", "json"))
 
 
-KEYS = " Alt+2 boat-2 and so on   Alt+0 board   Alt+Enter large and back   Alt+Q close"
+KEYS = " Alt+2 boat-2 and so on   Alt+0 board   Alt+Enter large and back   Alt+M window size   Alt+Q close"
 
 
 def columns(names, count=None):

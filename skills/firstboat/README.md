@@ -48,20 +48,21 @@ Tested on Windows 11 and on Boat's Ubuntu. macOS is not tested.
 
 `/firstboat-view` opens one window with a pane per running boat, each showing its Claude session, and a board below: what runs, what is next, what waits for you, what was spent. `/firstboat` opens it by itself after the first start. New boats get a pane, finished ones lose theirs. It only reads: closing it stops no boat.
 
-The sessions are shown in [WezTerm](https://wezterm.org), a free terminal program. **It is optional.** Without it the same view runs with Python alone in a normal terminal window.
+**Python is the standard.** The view runs with Python alone in a normal terminal window and needs nothing extra. [WezTerm](https://wezterm.org), a free terminal program, is the nicer option; it comes only when you switch it on: `python scripts/fb_view.py --set wezterm` (back: `--set python`). The setting is kept in firstboat's state folder, not in your project. A window of the other kind that is open already stays the only one.
 
-| | In WezTerm | With Python alone |
-|---|---|---|
-| Show boat-2 | `Alt+2` goes to its pane | `2` shows it large |
-| One boat large | `Alt+Enter`: full screen, larger text; again: back | `2`, then `0` for all boats |
-| The board | `Alt+0` | always below |
-| Close | `Alt+Q` | `q` or Ctrl-C |
-| A small window | the panes get smaller | one boat at a time |
+| | Python (standard) | WezTerm (if set) |
+| --- | --- | --- |
+| Show boat-2 | `2` shows it large | `Alt+2` goes to its pane |
+| One boat large | `2`, then `0` for all boats | `Alt+Enter`: full screen, larger text; again: back |
+| The board | always below | `Alt+0` |
+| Close | `q` or Ctrl-C | `Alt+Q` |
+| Window size | not a key: the terminal's own | `Alt+M`: a normal window of two thirds of the screen (as it opens), or maximized |
+| A small window | one boat at a time | the panes get smaller |
 
-- **Install WezTerm**: Windows `winget install wez.wezterm`, macOS `brew install --cask wezterm`, Linux [see its page](https://wezterm.org/install/linux.html). Two extras make it nicer: the font Hack Nerd Font, and Python's Pillow, which computes the background from your Windows wallpaper.
-- **Python alone, in the terminal you are in**: `python scripts/fb_view.py --here` from this skill's folder. `--plain` instead of `--here` opens it in a window of its own, although WezTerm is there.
+- **Switch WezTerm on**: install it (Windows `winget install wez.wezterm`, macOS `brew install --cask wezterm`, Linux [see its page](https://wezterm.org/install/linux.html)), then `python scripts/fb_view.py --set wezterm`. Two extras make it nicer: the font Hack Nerd Font, and Python's Pillow, which computes the background from your Windows wallpaper. Set but not installed: Python opens, with a hint. A broken value counts as Python.
+- **For one call**: `--wezterm` or `--plain`. **In the terminal you are in**: `python scripts/fb_view.py --here` from this skill's folder.
 
-The WezTerm window is tested on Windows 11 only. Of the Python view, the part that runs in a terminal was tested in a Windows console; opening a window for it, and macOS and Linux, are not tested yet.
+The WezTerm window is tested on Windows 11 only. The Python view was run in a real tmux pane on Linux (drawing, the keys 2, 0 and q, the terminal as before afterwards) and in a Windows console; opening a window for it on Windows and macOS is not tested yet.
 
 ## What it guards
 
