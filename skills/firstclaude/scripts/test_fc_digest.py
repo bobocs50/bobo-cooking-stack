@@ -44,6 +44,8 @@ Launch up to 0
 | env-reads | scout | crew-b | - | - | sent | {t2} | |
 | old-thing | ship | crew-c | ../demo-fc-old-thing | fc/old-thing | landed | {t0} | |
 | pr-wait | ship | crew-c | ../demo-fc-pr-wait | fc/pr-wait | reported | {t3} | https://example.invalid/pr/1 |
+| look-a | scout | crew-b | - | - | reported | {t0} | |
+| look-b | scout | crew-b | - | - | reported | {t3} | |
 
 # Backlog
 
@@ -135,6 +137,7 @@ def main():
         check("open task working with its age", "- fix-date (ship, crew-a): working for 90 min" in out, out)
         check("open task sent, a scout", "- env-reads (scout, crew-b): sent for 5 min" in out, out)
         check("reported task with a pull request still open, age in hours", "- pr-wait (ship, crew-c): reported for 3 h" in out, out)
+        check("scouts that reported are one line, not open tasks", "\nScouts reported: 2 (look-a, look-b)\n" in out and "- look-a" not in out and "- look-b" not in out, out)
         check("landed task left out", "old-thing" not in out, out)
         check("a row after a heading (History) is not a task: headings end the table", "ghost" not in out, out)
         check("backlog: 2 items, 1 ready", "Backlog: 2 items, 1 ready." in out, out)

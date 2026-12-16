@@ -10,7 +10,8 @@ plus the repo given by --repo or the one holding the current folder (a
 boards without any registry, and, in each project, .firstclaude/crew.md and .firstclaude/decisions.md. Prints a
 count line and one table with a Project column, in this order:
 
-  1. the open tasks (every Tasks row not landed or dropped): kind, state,
+  1. the open tasks (every Tasks row not landed or dropped, and no scout at
+     reported, which is a scout's end state): kind, state,
      crewmate, age of the state, and the pull request URL in Note;
   2. the Backlog items: kind, "ready" or "waits on <what>", who it came from;
   3. the decisions that are open or held: state, age since asked, the question;
@@ -135,7 +136,7 @@ def read_project(project, now):
 
     tasks = []
     for row in fc_digest.table(lines, "tasks"):
-        if row.get("task") and row.get("state", "").lower() not in CLOSED:
+        if row.get("task") and row.get("state", "").lower() not in CLOSED and not fc_digest.scout_done(row):
             tasks.append(entry(name, "task", row["task"], row.get("kind"), row.get("state", "").lower(), row.get("crewmate"),
                                fc_digest.age(row.get("time", ""), now), row.get("pr", "")))
     backlog = []

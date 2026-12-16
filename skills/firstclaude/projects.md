@@ -20,7 +20,7 @@ The name is letters, digits, `.`, `_` and `-`, at most 64, and defaults to the f
 | `python <skill>/scripts/fc_projects.py list` | Every project, with `exists` (the folder is there) and `has_state` (it holds `.firstclaude/crew.md`) |
 | `python <skill>/scripts/fc_projects.py find -- <the user's words>` | Which project a request is for (step 2). The `--` keeps a word such as `--version` from being read as an option |
 | `python <skill>/scripts/fc_projects.py path <name>` | The bare path, for `--repo "<path>"`; exit 1 for an unknown name |
-| `python <skill>/scripts/fc_projects.py remove --name <name>` | Takes the line out (step 5). Refused (exit 3) while the project's `crew.md` lists tasks that are not `landed` or `dropped`, and (exit 5) while its `crew.md` is there but cannot be read, since its open tasks are then unknown |
+| `python <skill>/scripts/fc_projects.py remove --name <name>` | Takes the line out (step 5). Refused (exit 3) while the project's `crew.md` lists tasks that are not `landed` or `dropped` (a scout at `reported` has ended too), and (exit 5) while its `crew.md` is there but cannot be read, since its open tasks are then unknown |
 
 Every command but `path` prints one JSON line. Exit 4: the registry file cannot be read or written; say so and stop.
 
