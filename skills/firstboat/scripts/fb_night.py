@@ -667,6 +667,21 @@ def hold(client, slug, boat, why, tail=""):
         fb_boat.stop_boat(boat["name"], client)
 
 
+def send_fix(client, task, boat, text, code, tail):
+    """Tell the crewmate first; only a told fix moves the task to fixing and counts as a try. A fix that could not be told stays
+    pending, with its text: the next look tells it again (the task is still `reported`, so the next look comes here)."""
+    slug = task["slug"]
+    try:
+        fb_crew.tell(boat["name"], text, client)
+    except FirstboatError as error:
+        phase(slug, phase="fix not told", pending=text, pending_commit=task["commit"], tail=tail, why="the crewmate could not be told: " + clean_error(error)[:200])
+        return "fix not told: " + clean_error(error)[:120]
+    tries = (task.get("night") or {}).get("tries", 0) + 1
+    phase(slug, tries=tries, phase="fixing", tail=tail, pending="", why="")
+    move_task(slug, "working", "the proof failed (exit %s) at night" % code)
+    return "back to the crewmate"
+
+
 def process_report(client, state, task, boat):
     slug = task["slug"]
     repo = state["projects"][task["project"]]["path"]
@@ -688,6 +703,9 @@ def process_report(client, state, task, boat):
         hold(client, slug, boat, "a file that runs by itself or steers Claude changed: " + ", ".join(one["path"] for one in looks[:6]))
         return "held"
     job = boat["work"]
+    pending = (task.get("night") or {}).get("pending")
+    if pending and (task.get("night") or {}).get("pending_commit") == commit:
+        return send_fix(client, task, boat, pending, "?", (task.get("night") or {}).get("tail", ""))    # no new proof: the verdict is known
     status, record = run_proof(client, boat, job, commit, task["proof"])
     if status == "running":
         return "proving"              # the looks go on; the verdict is taken at a later step
@@ -695,16 +713,14 @@ def process_report(client, state, task, boat):
         return "no verdict"           # the boat did not answer as the proof should: it is tried again at the next step
     code, tail = record["exit"] if record["exit"] is not None else record["why"], fb_common.scrub("\n".join(record["last_lines"]))[-1200:]
     if not record["passed"]:
-        tries = (task.get("night") or {}).get("tries", 0) + 1
-        if tries > FIX_TRIES:
-            phase(slug, tries=tries)
-            hold(client, slug, boat, "the proof failed %d times" % tries, tail)
+        told = (task.get("night") or {}).get("tries", 0)     # fixes that the crewmate really got; a fix that was not told is not a try
+        if told >= FIX_TRIES:
+            phase(slug, tries=told + 1)
+            hold(client, slug, boat, "the proof failed %d times" % (told + 1), tail)
             return "held"
-        phase(slug, tries=tries, phase="fixing", tail=tail)
-        move_task(slug, "working", "the proof failed (exit %s) at night" % code)
-        fb_crew.tell(boat["name"], "The proof failed on your last commit (exit %s). The last lines:\n%s\nFix it, run the proof, commit, and write a new full report as the last step."
-                     % (code, tail[-500:]), client)
-        return "back to the crewmate"
+        text = ("The proof failed on your last commit (exit %s). The last lines:\n%s\nFix it, run the proof, commit, and write a new full report as the last step."
+                % (code, tail[-500:]))
+        return send_fix(client, task, boat, text, code, tail)
     move_night(repo, state["night"]["date"], tip, commit)
     with fb_common.change() as change:
         mine = fb_common.find_task(change, slug)

@@ -736,6 +736,7 @@ class InputLine(unittest.TestCase):
                              ("\x1b[7m\x1b[39mP\x1b[0;2mress up to edit queued messages\x1b[0m", ""),
                              ("/lo\x1b[7mg\x1b[0;2min\x1b[0m", "/lo"), ("ab\x1b[7mc\x1b[0mde", "abcde"), ("abc\x1b[7m \x1b[0m", "abc")):
             self.assertEqual(fb_crew.input_box(self.box(shown)), typed)
+        self.assertEqual(fb_crew.input_box(self.box("one two  \u2502\n  three  \u2502")), "one two\n  three")    # the border of the window
         self.assertIsNone(fb_crew.input_box(" Accessing workspace:\n ❯ No, exit\n"))
 
     def test_arrived(self):
@@ -744,6 +745,19 @@ class InputLine(unittest.TestCase):
         self.assertFalse(fb_crew.arrived(self.box("say"), sent + self.box(""), "say something else"))
         self.assertFalse(fb_crew.arrived(self.box("say"), sent + self.box("say hello and a wrapped end"), "say hello and a wrapped end"))
         self.assertFalse(fb_crew.arrived(self.box("say"), "❯ /loginsay hello\n" + self.box(""), "say hello"))
+
+    def test_arrived_with_the_border_of_claudes_window(self):
+        """Claude's window has a border at the right edge (U+2502, blanks before it); the message wrapped over lines has it between its words."""
+        sent = ("\x1b[48;5;237m❯ \x1b[38;5;231mThe project's base moved on. In the work folder run   \u2502\n"
+                "  git merge laptop/main, solve the conflicts, run the proof  \u2502\n  again, commit.\x1b[39m  \u2502\n  ⎿  Queued\n")
+        text = "The project's base moved on. In the work folder run git merge laptop/main, solve the conflicts, run the proof again, commit."
+        self.assertTrue(fb_crew.arrived(self.box("The"), sent + self.box(""), text))
+        # the same message that stands only in the input box did not arrive
+        self.assertFalse(fb_crew.arrived(self.box("The"), "talk\n" + self.box(text), text))
+        # a message that is another one does not arrive because of the border
+        self.assertFalse(fb_crew.arrived(self.box("The"), sent + self.box(""), text + " And more."))
+        # the border at a line's end does not hide a message that stood before Enter
+        self.assertFalse(fb_crew.arrived(sent + self.box("x"), sent + self.box(""), text))
 
 
 class Answer(Case):

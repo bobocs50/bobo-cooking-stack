@@ -391,6 +391,60 @@ class Night(test_fb_crew.Case):
         fb_night.take(wait=30)
 
 
+class FixNotTold(test_fb_crew.Case):
+    """A fix that the crewmate was not told is told again at the next look, with the failing lines, and is no used try."""
+    COMMIT, TIP = "a" * 40, "b" * 40
+
+    def setUp(self):
+        super().setUp()
+        fb_night.PROOFS.clear()
+        with fb_common.change() as state:
+            task = state["tasks"][0]
+            task.update(state="reported", commit=self.COMMIT, proof="make test")
+            state["night"] = {"status": "on", "date": "2026-12-16", "watch": {}, "events": []}
+        self.told, self.proofs = [], []
+        self.fail_tells = 1
+
+    def tell(self, name, text, client=None):
+        if self.fail_tells:
+            self.fail_tells -= 1
+            raise fb_common.FirstboatError(fb_common.UNREACHABLE, "the text was not seen arriving on %s" % name)
+        self.told.append(text)
+        return {"told": True}
+
+    def proof(self, *args):
+        self.proofs.append(1)
+        return "done", {"passed": False, "exit": 1, "last_lines": ["FAILED test_x: boom"], "why": "ended with exit code 1"}
+
+    def look(self):
+        state = fb_common.load()
+        task = state["tasks"][0]
+        boat = {"name": "boat-1", "id": "bx_1", "task": task["slug"], "work": {"dir": "/work"}}
+        with unittest.mock.patch.object(fb_crew, "tell", self.tell), unittest.mock.patch.object(fb_crew, "fetch", lambda *a, **k: {}), \
+                unittest.mock.patch.object(fb_crew, "is_ancestor", lambda *a: True), unittest.mock.patch.object(fb_night, "night_tip", lambda *a: self.TIP), \
+                unittest.mock.patch.object(fb_land, "changes", lambda *a: ([], [])), unittest.mock.patch.object(fb_night, "run_proof", self.proof):
+            return fb_night.process_report(None, state, task, boat)
+
+    def test_a_fix_that_was_not_told_is_told_again_and_is_no_try(self):
+        self.assertTrue(self.look().startswith("fix not told"))
+        task = fb_common.load()["tasks"][0]
+        self.assertNotEqual(task["night"]["phase"], "fixing")     # not "fixing" with nobody told
+        self.assertEqual((task["state"], task["night"].get("tries", 0), self.told), ("reported", 0, []))
+        self.assertEqual(self.look(), "back to the crewmate")      # the next look
+        task = fb_common.load()["tasks"][0]
+        self.assertEqual((task["state"], task["night"]["phase"], task["night"]["tries"]), ("working", "fixing", 1))
+        self.assertEqual(len(self.told), 1)
+        self.assertIn("FAILED test_x: boom", self.told[0])         # with the failing lines
+        self.assertEqual(len(self.proofs), 1)                       # the known verdict is not proven again
+
+    def test_tells_that_fail_again_and_again_never_use_up_the_tries(self):
+        self.fail_tells = 5
+        for _ in range(5):
+            self.assertTrue(self.look().startswith("fix not told"))
+        task = fb_common.load()["tasks"][0]
+        self.assertEqual((task["night"].get("tries", 0), task["night"]["phase"]), (0, "fix not told"))
+
+
 class LongProof(unittest.TestCase):
     """The proof of the night boat is fb_crew.prove_in_clean_copy, run in a thread: the looks go on while it runs."""
     BOAT = {"name": "boat-1", "id": "bx_1", "task": "t1"}

@@ -505,7 +505,8 @@ def input_box(styled):
     parts = split_box(styled)
     if parts is None:
         return None
-    return fb_common.plain(DIM.sub("", HINT_CURSOR.sub("", "\n".join(parts[1]))))[1:].replace("\xa0", " ").strip()
+    typed = fb_common.plain(DIM.sub("", HINT_CURSOR.sub("", "\n".join(parts[1]))))[1:].replace("\xa0", " ")
+    return "\n".join(re.sub(r"[ ]*\u2502\s*$", "", line) for line in typed.split("\n")).strip()    # the border of the window is not typed text
 
 
 def squeezed(text):
@@ -578,7 +579,8 @@ def said(styled, text):
     Claude shows a message without the marks of its Markdown, so ` and * are left out on both sides."""
     def bare(words):
         return re.sub(r"[`*]", "", squeezed(words))
-    lines = [fb_common.plain(line) for line in (split_box(styled) or ((), (), ()))[0]]
+    # Claude's window has a border at the right edge (U+2502, blanks before it): at a line's end it is not part of the message
+    lines = [re.sub(r"[\s\xa0]*\u2502\s*$", "", fb_common.plain(line)) for line in (split_box(styled) or ((), (), ()))[0]]
     return [squeezed("".join(lines[:index])) for index, line in enumerate(lines)
             if line.lstrip()[:1] == "❯" and bare("".join(lines[index:])).startswith("❯" + bare(text))]
 
