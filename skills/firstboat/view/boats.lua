@@ -35,21 +35,76 @@ end
 config.check_for_updates = false
 config.window_close_confirmation = "NeverPrompt"
 config.exit_behavior = "Close"
+config.adjust_window_size_when_changing_font_size = false
+
+local function report(what) return function(...)   -- a fault in a key or a timer goes into wezterm.log
+  local ok, err = pcall(what, ...)
+  if not ok then wezterm.log_error("boat view: " .. tostring(err)) end
+end end
+
+local function is_large(tab)
+  for _, info in ipairs(tab:panes_with_info()) do if info.is_zoomed then return true end end
+  return false
+end
+
+-- Alt+2 goes to boat-2 wherever its pane lies: the board writes which pane is whose. A large pane hands over its place.
+local function pane_of(name)
+  for line in io.lines(given("FIRSTBOAT_PANES")) do
+    local who, id = line:match("^(%S+) (%d+)$")
+    if who == name then return tonumber(id) end
+  end
+end
+local function go_to(name)
+  return wezterm.action_callback(report(function(window)
+    local tab, wanted = window:mux_window():active_tab(), pane_of(name)
+    for _, pane in ipairs(tab:panes()) do
+      if pane:pane_id() == wanted then
+        local large = is_large(tab)
+        if large then tab:set_zoomed(false) end
+        pane:activate()
+        if large then tab:set_zoomed(true) end
+        return
+      end
+    end
+  end))
+end
+
+-- Alt+Enter: the pane fills a real full screen in larger text; again: font, window and panes as they were.
+local ROWS = 51   -- a boat's screen has 50 lines, and one for the strip with its name
+local function steps(tab)   -- of 10 percent each, so that about ROWS lines fill the screen's height
+  local size = tab:get_size()
+  local rows = wezterm.gui.screens().active.height / (size.pixel_height / size.rows)
+  return math.max(0, math.floor(math.log(rows / ROWS) / math.log(1.1) + 0.5))
+end
+local toggle = wezterm.action_callback(report(function(window, pane)
+  local tab = window:mux_window():active_tab()
+  local large = is_large(tab)
+  if not large then
+    local larger = steps(tab)
+    tab:set_zoomed(true)
+    for _ = 1, larger do window:perform_action(act.IncreaseFontSize, pane) end
+  else
+    window:perform_action(act.ResetFontSize, pane)
+    tab:set_zoomed(false)
+  end
+  if window:get_dimensions().is_full_screen == large then window:toggle_fullscreen() end
+end))
+
 config.keys = {
-  { key = "Enter", mods = "ALT", action = act.TogglePaneZoomState },
+  { key = "Enter", mods = "ALT", action = toggle },
+  { key = "0", mods = "ALT", action = go_to("board") },
   { key = "q", mods = "ALT", action = act.QuitApplication },
 }
-for i = 1, 9 do table.insert(config.keys, { key = tostring(i), mods = "ALT", action = act.ActivatePaneByIndex(i - 1) }) end
+for i = 1, 9 do table.insert(config.keys, { key = tostring(i), mods = "ALT", action = go_to("boat-" .. i) }) end
 
 -- fb_view.py asks an open window to come to the front by writing this file
 local front = given("FIRSTBOAT_FRONT")
 local function listen(window)
   wezterm.time.call_after(0.5, function()
-    local ok, err = pcall(function()
+    report(function()
       local file = front and io.open(front, "r")
       if file then file:close(); window:gui_window():focus(); os.remove(front) end
-    end)
-    if not ok then wezterm.log_error("boat view: " .. tostring(err)) end
+    end)()
     listen(window)
   end)
 end

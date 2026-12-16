@@ -2,7 +2,7 @@
 """Tests for fb_view.py and the panes in ../view. Run: python test_fb_view.py
 
 No window opens: a stand-in plays WezTerm's command line, with tabs that are cut and measured as the real ones are.
-Only the last class asks the real WezTerm, when it is installed, whether it accepts the configuration.
+Only with FIRSTBOAT_TEST_WEZTERM=1 the last test asks the real WezTerm whether it accepts the configuration.
 """
 
 import contextlib
@@ -298,6 +298,15 @@ class Panes(unittest.TestCase):
         self.assertTrue(self.layout.follow(["boat-1", "boat-2", "boat-3"]))
         self.check(["boat-1", "boat-2", "boat-3"])
 
+    def test_places_come_back_exactly(self):
+        names = ["boat-1", "boat-2", "boat-3", "boat-4"]
+        self.layout.follow(names)
+        before = board.places(self.window.panes())
+        self.window.tabs = {tab: [tree[0], tree[1], tree[2], tree[3] - 1] for tab, tree in self.window.tabs.items()}
+        self.assertNotEqual(board.places(self.window.panes()), before)
+        self.assertTrue(self.layout.follow(names))
+        self.assertEqual(board.places(self.window.panes()), before)
+
     def test_every_failure_is_repaired_by_the_next_round(self):
         for verb in ("kill-pane", "move-pane-to-new-tab", "split-pane", "activate-pane"):
             self.setUp()
@@ -316,6 +325,15 @@ class Panes(unittest.TestCase):
         self.assertEqual(self.window.calls, [], "a pane in full screen is left alone")
         self.layout.follow(["boat-1", "boat-2", "boat-3"])
         self.assertEqual((self.window.active, self.window.zoomed), (self.layout.panes["boat-2"],) * 2)
+
+
+    def test_keys_follow_the_names(self):
+        with tempfile.TemporaryDirectory() as folder, mock.patch.dict(os.environ, FIRSTBOAT_PANES=os.path.join(folder, "panes.txt")):
+            for names in (["boat-2", "boat-3"], ["boat-2", "boat-3", "boat-4"], ["boat-3", "boat-4"]):
+                self.layout.follow(names)
+                board.tell_keys(self.layout)
+                told = dict(line.split() for line in fb_common.read_text(os.environ["FIRSTBOAT_PANES"]).splitlines())
+                self.assertEqual(told, {name: str(pane) for name, pane in dict(self.layout.panes, board=0).items()})
 
 
 class Boats(unittest.TestCase):
@@ -350,10 +368,16 @@ class Boats(unittest.TestCase):
         one = state_of("boat-2")["boats"][0]
         with mock.patch.object(boat.fb_boat, "Client") as client:
             client.return_value.exec.return_value = (0, "key sk-" + "ant1" * 8 + "\nsecond  ", "")
-            lines = boat.screen(one)
-            self.assertEqual((lines[0], lines[1]), ("key [hidden]", "second"))
+            self.assertEqual(boat.screen(one), ["key [hidden]", "second"])
+            client.return_value.exec.return_value = (1, "", "can't find session")
+            self.assertEqual(boat.screen(one), ["no Claude session on this boat"])
             client.return_value.exec.side_effect = boat.fb_boat.Unreachable("no line")
             self.assertEqual(boat.screen(one), ["no answer just now (Unreachable)"])
+
+    def test_strip_names_the_key(self):
+        one = state_of("boat-2")["boats"][0]
+        self.assertIn("boat-2  Alt+2  task-boat-2", text.bare(boat.rows("boat-2", one, [], 80, 5)[0]))
+        self.assertNotIn("Alt+", text.bare(boat.rows("boat-12", one, [], 80, 5)[0]))   # no key has two digits
 
     def test_text_of_claude(self):
         lines = ["● done", "────────", "❯", "  auto mode on (shift+tab to cycle)", "◯ general-purpose  One", "↓ 3 more", ""]
@@ -386,6 +410,7 @@ class Configuration(unittest.TestCase):
         with open(os.path.join(fb_view.VIEW, "boats.lua"), encoding="utf-8") as handle:
             self.assertRegex(handle.read(), r"(?m)^config\.automatically_reload_config = false$")
 
+    @unittest.skipUnless(os.environ.get("FIRSTBOAT_TEST_WEZTERM"), "starts WezTerm's own program; set FIRSTBOAT_TEST_WEZTERM=1 to ask it")
     def test_wezterm_accepts_it(self):
         try:
             folder = fb_view.find_wezterm()

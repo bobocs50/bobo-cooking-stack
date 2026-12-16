@@ -4,7 +4,8 @@
   python fb_view.py    opens it, or brings the open one to the front. One JSON line.
 
 The window follows the boats by itself (../view/board.py). It only reads: closing it stops no boat.
-Its files are in <state folder>/view: view.json (the process of the open window), glass.png, wezterm.log, board.log.
+Its files are in <state folder>/view: view.json (the process of the open window), glass.png, panes.txt (which
+pane a key goes to), wezterm.log, board.log.
 Exit 2 when WezTerm is not there; nothing is downloaded.
 """
 
@@ -176,7 +177,8 @@ def environment(wezterm, folder):
     env = {key: value for key, value in os.environ.items() if not key.startswith("WEZTERM_")}   # the caller may sit in a WezTerm itself
     env.update(PYTHONUTF8="1", FIRSTBOAT_HOME=fb_common.home(), FIRSTBOAT_PYTHON=sys.executable, FIRSTBOAT_WEZTERM=os.path.join(wezterm, "wezterm" + EXE),
                FIRSTBOAT_BOARD=os.path.join(VIEW, "board.py"), FIRSTBOAT_FONT=FONT if font else "", FIRSTBOAT_FONT_DIR=font_folder,
-               FIRSTBOAT_GLASS=background(os.path.join(folder, "glass.png")), FIRSTBOAT_FRONT=os.path.join(folder, "front"))
+               FIRSTBOAT_GLASS=background(os.path.join(folder, "glass.png")), FIRSTBOAT_FRONT=os.path.join(folder, "front"),
+               FIRSTBOAT_PANES=os.path.join(folder, "panes.txt"))
     return env
 
 

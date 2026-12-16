@@ -50,16 +50,16 @@ def share(parts):
     return round(100 * (parts - 1) / parts)
 
 
-def extent(panes):
-    """The size of a tab in cells."""
-    return (max(pane["left_col"] + pane["size"]["cols"] for pane in panes), max(pane["top_row"] + pane["size"]["rows"] for pane in panes))
+def places(panes):
+    """Where each pane lies and how large it is, in cells."""
+    return {pane["pane_id"]: (pane["left_col"], pane["top_row"], pane["size"]["cols"], pane["size"]["rows"]) for pane in panes}
 
 
 class Layout:
     def __init__(self, wezterm, board, program):
         self.wezterm, self.board, self.program = wezterm, board, program   # program(name): the command of that boat's pane
         self.panes = {}     # boat -> pane id
-        self.shown = None   # (names, size of the window) of the last layout that worked
+        self.shown = None   # (names, places) of the last layout that worked
 
     def follow(self, names):
         """Make the window show these boats. True when something changed."""
@@ -67,8 +67,8 @@ class Layout:
         self.panes = {name: pane for name, pane in self.panes.items() if pane in there}
         tab = [pane for pane in there.values() if pane["tab_id"] == there[self.board]["tab_id"]]
         zoomed = any(pane["is_zoomed"] for pane in tab)
-        if self.shown and self.shown[0] == names and set(self.panes) == set(names) and (zoomed or self.shown[1] == extent(tab)):
-            return False
+        if self.shown and self.shown[0] == names and set(self.panes) == set(names) and (zoomed or self.shown[1] == places(tab)):
+            return False   # WezTerm shares out a new size unevenly: after the large view the places can be a cell off
         active = next((pane["pane_id"] for pane in tab if pane["is_active"]), None)
         self.shown = None   # until the new layout stands, the next round tries again
         for name in [name for name in self.panes if name not in names]:
@@ -81,7 +81,7 @@ class Layout:
             focus = active if active in self.panes.values() else self.panes[names[0]]
             self.wezterm.call("activate-pane", "--pane-id", focus)
         mine = [self.board] + list(self.panes.values())
-        self.shown = (list(names), extent([pane for pane in self.wezterm.panes() if pane["pane_id"] in mine]))
+        self.shown = (list(names), places([pane for pane in self.wezterm.panes() if pane["pane_id"] in mine]))
         if names and zoomed and focus == active:
             self.wezterm.call("zoom-pane", "--zoom", "--pane-id", focus)
         return True
@@ -129,7 +129,13 @@ def rows(state, width):
     out += text.wrap(text.DIM + " next: " + (", ".join(waiting) or "nothing"), width, 2)
     if asks:
         out += text.wrap(text.BOLD + text.GOLD + " %d question%s for you" % (asks, "" if asks == 1 else "s"), width, 1)
-    return out + [text.DIM + " Alt+1..9 go to a pane   Alt+Enter full screen and back   Alt+Q close"]
+    return out + [text.DIM + " Alt+2 boat-2 and so on   Alt+0 board   Alt+Enter large and back   Alt+Q close"]
+
+
+def tell_keys(layout):
+    """boats.lua reads here which pane a key such as Alt+2 goes to. A pane keeps its number wherever it is moved."""
+    lines = ["%s %d" % item for item in dict(layout.panes, board=layout.board).items()]
+    fb_common.write_text(os.environ["FIRSTBOAT_PANES"], "\n".join(lines) + "\n")
 
 
 def note(fault):
@@ -145,7 +151,8 @@ def main():
         fault = ""
         try:
             state = fb_common.load()
-            layout.follow(names.now(state, time.time()))
+            if layout.follow(names.now(state, time.time())):
+                tell_keys(layout)
             text.show(lambda width, height: rows(state, width), boats.EVERY)
         except Exception as error:   # only the board can say what went wrong with the window: it must not end
             fault = fb_common.scrub("%s: %s" % (type(error).__name__, error))

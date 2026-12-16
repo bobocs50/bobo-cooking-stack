@@ -21,6 +21,6 @@ Run `python "<skill>/../firstboat/scripts/fb_view.py"` (`<skill>` is this skill'
 
 ## What it never does
 
-It only reads. It starts, stops and changes no boat, and closing the window stops none. Keys in the window: Alt+1 to 9 goes to a pane, Alt+Enter makes it full screen and back, Alt+Q closes the window.
+It only reads. It starts, stops and changes no boat, and closing the window stops none. Keys in the window: Alt+2 goes to boat-2, Alt+3 to boat-3 and so on, Alt+0 to the board; Alt+Enter shows the pane alone on the full screen in larger text, and again brings everything back; Alt+Q closes the window.
 
 The whole desktop of one boat is something else: `fb_boat.py view --boat <boat>` opens it in the browser ([firstboat](../firstboat/SKILL.md) step 4).

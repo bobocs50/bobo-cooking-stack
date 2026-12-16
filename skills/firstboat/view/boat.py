@@ -26,7 +26,8 @@ def left(boat):
 
 
 def screen(boat):
-    """The lines of the boat's Claude session with their colours, without anything that looks like a login."""
+    """The lines of the boat's Claude session with their colours, without anything that looks like a login. There are no
+    earlier ones to ask for: Claude draws on the alternate screen, of which tmux keeps no history (measured 2026-12-16)."""
     try:
         code, out, _ = fb_boat.Client().exec(boat["id"], "tmux -u capture-pane -e -p -t '=%s:'" % boat["name"], 20)
     except (fb_common.FirstboatError, OSError) as error:
@@ -35,13 +36,15 @@ def screen(boat):
 
 
 def rows(name, boat, lines, width, height):
-    """The pane: a strip with the boat's name, task and time, below it the end of Claude's screen."""
+    """The pane: a strip with the boat's name, key, task and time, below it the end of Claude's screen."""
     if boat is None:
         return [text.STRIP + text.DIM + (" %s" % name).ljust(width), "", text.DIM + " finished or switched off; this pane closes in a moment"]
     count = text.agents(lines)
     info = ("%d agent%s   " % (count, "" if count == 1 else "s") if count else "") + left(boat)
+    number = name.split("-")[1]
+    label = ("Alt+%s  " % number if len(number) == 1 else "") + (boat.get("task") or "")
     room = max(0, width - len(name) - len(info) - 5)   # 5: the spaces around the three parts
-    strip = "%s%s%s %s\x1b[22m%s  %s %s " % (text.STRIP, text.BOLD, text.colour(name), name, text.DIM, (boat.get("task") or "")[:room].ljust(room), info)
+    strip = "%s%s%s %s\x1b[22m%s  %s %s " % (text.STRIP, text.BOLD, text.colour(name), name, text.DIM, label[:room].ljust(room), info)
     return text.wrap(strip, width, 1) + text.claude(lines, width)[-(height - 1):]
 
 
