@@ -777,7 +777,7 @@ const ALLOWED = [/^node:/, /^\.\.?\//, /^@\/shared\//];
 const sourceFiles = (d: string): string[] => readdirSync(d, { withFileTypes: true }).flatMap((e) =>
   e.isDirectory() ? sourceFiles(join(d, e.name)) : /(?<!\.test)\.tsx?$/.test(e.name) ? [join(d, e.name)] : []);
 /** A comment may say why a rule exists; only the code is held to it. */
-const withoutComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, "$1");
+const withoutComments = (s: string) => s.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|\s)\/\/.*$/gm, (_, before) => before);
 /** The modules a file imports, in static, dynamic and side-effect form. */
 const specifiersOf = (p: string) => {
   const s = withoutComments(readFileSync(p, "utf8"));
