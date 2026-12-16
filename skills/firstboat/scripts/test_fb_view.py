@@ -410,6 +410,11 @@ class WithoutWezTerm(Folder):
         return code, json.loads(out.getvalue())
 
     def on(self, platform, *programs):
+        if platform == "linux":   # a Linux desktop: the test does not lean on the machine it runs on
+            desktop = mock.patch.dict(os.environ, DISPLAY=":0")
+            desktop.start()
+            self.addCleanup(desktop.stop)
+            os.environ.pop("WAYLAND_DISPLAY", None)
         for patch in (mock.patch.object(fb_view, "WINDOWS", platform == "win32"), mock.patch.object(sys, "platform", platform),
                       mock.patch.object(fb_view.shutil, "which", lambda name: "/bin/" + name if name in programs else None)):
             patch.start()
