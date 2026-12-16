@@ -180,7 +180,8 @@ def git_homes():
             if os.path.basename(folder).lower() in ("cmd", "bin", "mingw64", "usr"):
                 folder = os.path.dirname(folder)
         found.append(folder)
-    _HOMES.append([home.replace("\\", "/").rstrip("/").lower() for home in found if home])
+    # with git in /usr/bin that folder is the root itself, and every name with a leading / would count as changed
+    _HOMES.append([home.replace("\\", "/").rstrip("/").lower() for home in found if home.strip("/\\")])
     return _HOMES[0]
 
 
