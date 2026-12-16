@@ -75,3 +75,7 @@ Why no copy is started with `--no-env`: Boat's docs say that flag removes Claude
 ## Claude's permission mode on a boat
 
 `auto` by default, so nobody has to click. `fb_boat.py set mode bypassPermissions` is freer and only on the user's word: the boat holds a copy of the project and a Claude login, and nothing else of theirs. Only Claude's own question about the new folder is answered by the script. Any other dialog is shown to you, never answered by it.
+
+## How a crewmate writes
+
+Short on its screen by default: [crew_style.md](crew_style.md) goes to the boat with every start of Claude and becomes part of its system prompt. It is one plain sentence on purpose: longer rules, caveman's included, were measured and cost more than they saved. Code, commits, question.md and report.md stay in normal sentences. `fb_crew.py style --set normal` switches it off, `fb_crew.py style --set short` on again. Claude keeps the system prompt of a conversation, so a change counts for the next dispatch, not for a conversation that is restarted.

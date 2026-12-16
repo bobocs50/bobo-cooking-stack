@@ -45,6 +45,10 @@ Tested on Windows 11 and on Boat's Ubuntu. macOS is not tested.
 - A boat is deleted only after its work was fetched and checked, and only if this skill started it.
 - A left-over boat with nothing to save is deleted without being asked; every other one is listed with the reason.
 
+## Short writing
+
+Crewmates answer concisely on their screen ([boats.md](boats.md) "How a crewmate writes"). The idea came from [caveman](https://github.com/JuliusBrussee/caveman) by Julius Brussee; none of its text or code is used here. In a small test its voice rule cost more than it saved, and the plain sentence "Answer concisely." saved a little.
+
 ## Tests
 
 ```
