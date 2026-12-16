@@ -28,7 +28,9 @@ What a crewmate holds comes from two places: its pointer file
 <config dir>/firstclaude/crew/<name>.json (written at dispatch, it names the repo)
 and the Tasks table of every registered project (fc_projects.py) plus --repo, so a
 forgotten pointer does not make a busy crewmate look free. A task is held while
-its State is sent, working, orphaned, or reported for a ship that has not landed.
+its State is sent, working or orphaned. A reported task waits on the first mate or
+the user, not on its crewmate, which is free for the next one; while a fix for it
+runs the row is working again (landing.md step 5.8).
 
 The fill records are <config dir>/firstclaude/fill/<name>.json, written by
 glendonize's status line script (CLAUDE_CONFIG_DIR, else ~/.claude). A session
@@ -263,10 +265,7 @@ def project_name(repo, projects):
 
 def is_held(row):
     """Does this Tasks row still occupy its crewmate?"""
-    state = row.get("state", "").strip().lower()
-    if state in HELD_STATES:
-        return True
-    return state == "reported" and row.get("kind", "").strip().lower() != "scout"
+    return row.get("state", "").strip().lower() in HELD_STATES
 
 
 def holdings(name, extra_repos=()):
