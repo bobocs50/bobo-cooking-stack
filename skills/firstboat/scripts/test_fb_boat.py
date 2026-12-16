@@ -1097,6 +1097,13 @@ class Work(Case):
         self.refused(9, fb_boat.extend_boat, "boat-1")
         self.assertEqual(([], now + 60), (self.calls("extend"), self.row()["runs"][-1]["deadline"]))
 
+    def test_an_earlier_stop_is_never_refused_for_money(self):
+        now = int(time.time())
+        self.edit(runs=[{"from": now - 7200, "until": None, "deadline": now + 10 * 3600}])
+        fb_boat.save_settings({"limit": "0.1"})
+        self.assertAlmostEqual(now + 3600, fb_boat.extend_boat("boat-1")["runs"][-1]["deadline"], delta=5)
+        self.assertEqual(1, len(self.calls("extend")))
+
     def test_extend_failures(self):
         now = int(time.time())
         self.edit(runs=[{"from": now, "until": None, "deadline": now + 60}])

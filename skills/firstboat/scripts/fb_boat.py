@@ -817,7 +817,8 @@ def extend_boat(name, client=None):
         run, ttl, now = row["runs"][-1], state["settings"]["ttl"], now_epoch()
         old, new = run["deadline"], now + ttl
         run["deadline"] = new
-        _check_money(state, now)
+        if new > old:   # an earlier stop only saves money
+            _check_money(state, now)
         run["deadline"] = max(old, new)   # until the answer is there, the later one counts
         mine = run["renewals"] = run.get("renewals", 0) + 1
 
