@@ -414,6 +414,16 @@ class Heartbeat(StandIn):
         self.see()
         self.assertEqual(self.extended, [], "a server left running is no work")
 
+    def test_agents_below_the_footer_are_work_while_something_changes(self):
+        """The main turn has ended, its background agents work on: each has a row with a running clock."""
+        rows = "\n  ⏺ main\n  ◯ general-purpose  Review the parser   %s · ↓ %d.1k tokens"
+        self.assertEqual(self.renewed(pane=IDLE + rows % ("2m15s", 3)), ["boat-1"])
+        self.assertEqual(self.renewed(pane=IDLE.replace("Ready.", "◯ is a circle")), [], "only below the input line")
+        self.see(pane=IDLE + rows % ("2m15s", 3))
+        for count in range(64):
+            self.see(pane=IDLE + rows % ("%s%dm%02ds" % ("1h" if count > 40 else "", count % 60, count % 60), count))
+        self.assertEqual(self.renewed(pane=IDLE + rows % ("1h9m1s", 99)), [], "a hung agent whose clock runs is no work")
+
     def test_refused_for_money_is_told_once(self):
         self.left_over(2900)
         self.looks["boat-1"] = look(pane=WORKING)

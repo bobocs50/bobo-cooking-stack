@@ -61,7 +61,7 @@ STATE_TRIES = 3
 # ---------------------------------------------------------------- what is on the screen
 
 NOISE_LINE = re.compile(r"(?i)esc to interrupt|^\W*tip:|^\s*[^\w\s]\s*\w+(?:…|\.\.\.)\s*(?:\(.*)?$")
-NOISE_PART = re.compile(r"(?i)\b\d{1,2}:\d\d(?::\d\d)?(?:\s?[ap]m)?\b|\b\d+(?:\.\d+)?\s?(?:ms|s|sec|m|min|h)\b"
+NOISE_PART = re.compile(r"(?i)\b\d{1,2}:\d\d(?::\d\d)?(?:\s?[ap]m)?\b|\b(?:\d+[dhm])+\d+[hms]\b|\b\d+(?:\.\d+)?\s?(?:ms|s|sec|m|min|h)\b"
                         r"|\b\d+(?:\.\d+)?k?\s+tokens\b|[⠀-⣿]")
 
 
@@ -83,7 +83,7 @@ def mark(look):
 
 RULE = re.compile("─{20,}")
 TURN = re.compile(r"(?i)\besc to interrupt\b")
-HELPERS = re.compile(r"(?i)[·•]\s*\d+ (?:[a-z]+ )?(?:shells?|agents?|tasks?|monitors?|teammates?|workflows?)\b")
+HELPERS = re.compile(r"(?im)[·•]\s*\d+ (?:[a-z]+ )?(?:shells?|agents?|tasks?|monitors?|teammates?|workflows?)\b|^\s*◯")   # ◯: the row of a background agent
 
 
 def works(task, boat, entry, look, now):
