@@ -31,7 +31,7 @@ A Claude Code skill that questions you about a plan before anything is built. Cl
 | Command | What it does |
 |---|---|
 | `/grilling` | Starts a grilling: outcome first, then Claude's research, then every decision with its recommendation |
-| "grill me: <plan>" | The same, with the plan in your words; other 'grill' phrases work too |
+| `grill me: <plan>` | The same, with the plan in your words; other 'grill' phrases work too |
 
 ## Start in three steps
 

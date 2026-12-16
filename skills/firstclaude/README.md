@@ -76,6 +76,6 @@ You:    merge it
 npx skills@latest add bobocs50/bobo-cooking-stack --skill firstclaude
 ```
 
-The commands are separate skills: add each the same way, or install the plugin ([root README](../../README.md#install)). Checkout install, what needs you, how it is built: see the details page; the rules: [SKILL.md](SKILL.md). Licence: MIT ([LICENSE](../../LICENSE)).
+The commands are separate skills: add each the same way, or install the plugin ([root README](../../README.md#install)). Checkout install, what needs you, how it is built: see the [details page](details.md); the rules: [SKILL.md](SKILL.md). Licence: MIT ([LICENSE](../../LICENSE)).
 
 Inspired by [firstmate](https://github.com/kunchenguid/firstmate) by kunchenguid (MIT). The idea is theirs; no firstmate code or text is included. A community skill, not an Anthropic product. [All skills](../../README.md)
