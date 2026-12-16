@@ -127,10 +127,14 @@ class Secrets(Base):
 
     def test_long_lines_take_no_time(self):
         for text in ("a" * 300000, "token" * 60000, "a_" * 150000, "-" * 300000, "token=" * 50000, "://" * 100000, "sk-\n" * 70000, "eyJ" * 100000,
-                     "a1" * 150000, "\x1b" * 200000, "\x1b]" * 100000, "bearer " * 40000, "-----BEGIN PRIVATE KEY-----" * 10000, " -u" * 100000, "a.b-" * 80000):
+                     "a1" * 150000, "\x1b" * 200000, "\x1b]" * 100000, "bearer " * 40000, "-eyJaaaaaaaaa" * 23000, "-----BEGIN PRIVATE KEY-----" * 10000, " -u" * 100000, "a.b-" * 80000):
             began = time.time()
             common.scrub(common.plain(text))
             self.assertLess(time.time() - began, 4, text[:12])
+
+    def test_a_long_token_is_hidden_to_its_end(self):
+        token = "eyJ" + "a1" * 1000 + "." + "b2" * 5000 + "." + "c3" * 5000
+        self.assertEqual(common.scrub("x %s y" % token), "x [hidden] y")
 
     def test_a_text_changed_by_git_bash_is_refused(self):
         for text in ("C:/Program Files/Git/firstboat max 3: x", "C:/Users/o/AppData/Local/Programs/Git/api/users", "D:\\Git\\x", "", " \n", "\ud800"):
