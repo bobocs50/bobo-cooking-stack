@@ -1010,7 +1010,9 @@ class Links(Case):
 
     def test_an_install_behind_flags(self):
         for line in ("npm --silent ci", "npm --prefix . ci", "npm -w pkg install", "pnpm --filter web add left-pad", "yarn --frozen-lockfile",
-                     "yarn --silent", "bun --bun install", "npm --prefix=. i"):
+                     "yarn --silent", "bun --bun install", "npm --prefix=. i",
+                     "npm --prefix test ci", "yarn --cwd start install", "npm -C x ci", "npm --prefix=test ci", "yarn --cwd=start install",
+                     "npm -C=x ci"):
             with self.assertRaises(fb_common.FirstboatError, msg=line):
                 fb_land.check_installs([line], ["node_modules"])
         for line in ("npm run update", "npm --silent run update", "npm --prefix . test", "yarn run add", "pnpm exec install", "npm test -- --ci"):

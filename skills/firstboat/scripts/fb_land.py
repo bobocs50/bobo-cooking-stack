@@ -440,13 +440,23 @@ def check_link(project, name):
     return "/".join(parts)
 
 
+NO_VALUE_FLAGS = {"-s", "-q", "-d", "-g", "-f", "-y", "--silent", "--quiet", "--verbose", "--frozen-lockfile", "--bun", "--offline",
+                  "--ignore-scripts", "--force", "--global", "--dev", "--json", "--yes", "--production", "--prod"}
+
+
 def changes_packages(program, args):
     """Whether npm, pnpm, yarn or bun with these arguments installs or removes packages.
-    Flags come first and some take a value (--prefix .), which cannot be told from the command, so every word up to
-    the first running command (run, exec, test...) counts: too careful is better than an emptied node_modules."""
-    words = [word.lower() for word in args if not word.startswith("-")]
-    for word in words:
-        if word in ("run", "run-script", "exec", "x", "dlx", "test", "start", "t"):
+    A word behind a flag without = may be that flag's value (--prefix test, --cwd start), so it cannot end the search for the
+    command: only a word behind no flag, or behind a flag known to take no value (--silent), is a running command (run, exec,
+    test...). Every other word is looked at too: too careful is better than an emptied node_modules."""
+    words, after_flag = [], False
+    for arg in args:
+        if arg.startswith("-"):
+            after_flag = "=" not in arg and arg.lower() not in NO_VALUE_FLAGS and not arg.lower().startswith("--no-")
+            continue
+        word, may_be_value, after_flag = arg.lower(), after_flag, False
+        words.append(word)
+        if word in ("run", "run-script", "exec", "x", "dlx", "test", "start", "t") and not may_be_value:
             return False
         if word in ("ci", "i", "install", "add", "update", "remove", "uninstall", "prune", "clean-install"):
             return True
