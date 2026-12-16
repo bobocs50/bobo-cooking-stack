@@ -877,6 +877,20 @@ class Fetch(Case):
         self.refused(3, fb_crew.fetch, "fix")    # changed by the owner
         self.assertEqual((self.git("rev-parse", "fb/fix"), self.boat()["work"]["fetched_head"]), (own, first))
 
+    def test_work_on_another_base_names_the_way_on(self):
+        old = self.git("rev-parse", "main")
+        self.commit("b.txt", "base two\n")
+        self.start()
+        sent = self.boat()["work"]["base_commit"]
+        self.say("sh git reset -q --hard " + old, "commit new.txt", "write-report Outcome: moved")
+        error = self.refused(3, fb_crew.fetch, "fix")
+        self.assertIn("does not stand on the commit", str(error))
+        self.assertIn("fb_crew.py tell --boat <boat>", error.extra["hint"])
+        merge = re.search(r"git merge [0-9a-f]{40}", error.extra["hint"]).group(0)
+        self.assertEqual(merge, "git merge " + sent)
+        self.say("sh %s -m merged" % merge, "write-report Outcome: merged")
+        self.assertEqual(fb_crew.fetch("fix")["commits"], 2)
+
     def lose_the_boat(self):
         subprocess.run([sys.executable, FAKE, "delete", self.boat()["id"], "--yes", "--json"], stdout=subprocess.DEVNULL)
         fb_boat.sync()

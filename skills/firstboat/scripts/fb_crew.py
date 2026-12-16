@@ -767,7 +767,10 @@ def take_commits(repo, slug, job, path, head, earlier=()):
     if git(repo, "rev-parse", "--verify", private) != head:
         raise FirstboatError(REFUSED, "the fetched commit is not the one the boat shows; it is not used")
     if not is_ancestor(repo, job["base_commit"], head):
-        raise FirstboatError(REFUSED, "the work does not stand on the commit it was sent from; it stays in %s and is not used" % private)
+        raise FirstboatError(REFUSED, "the work does not stand on the commit it was sent from; it stays in %s and is not used" % private,
+                             hint="fb_crew.py tell --boat <boat> --text \"Your branch does not hold the commit it was sent from. In the work folder run git "
+                                  "merge %s, solve the conflicts, run the proof again, commit, and write a new full report as the last step.\""
+                                  % job["base_commit"])
     old = git(repo, "rev-parse", "-q", "--verify", branch, check=False).stdout.strip()
     if old in earlier and old != job["fetched_head"]:    # the work of a boat that is gone: kept under its own name
         git(repo, "update-ref", "-m", "firstboat: an earlier boat's work", "%s.%s" % (private, old[:12]), old)
