@@ -18,7 +18,8 @@ anything is paid for; a lost answer never leads to a second paid boat; only a bo
 carries its label in the live list is ever touched; unfetched work is never deleted without the owner's words.
 
 Extra keys in a boat's row: since (epoch of the last change of state), call (the call that is under way, or whose
-answer was lost), checked (the copy has its Claude login and no GitHub login), lost_work (text, when it vanished).
+answer was lost), deleting (epoch of the last delete call; it counts while call is "delete"), checked (the copy has its
+Claude login and no GitHub login), lost_work (text, when it vanished).
 FIRSTBOAT_PAUSE is a factor for all waiting times (the tests set it near 0).
 """
 
@@ -726,7 +727,10 @@ def _unchanged(client, row):
 def _same_run(state, before):
     """The row as it is now; refused when it was resumed, deleted or given up since `before` was read."""
     row = _row(state, before["token"])
-    if len(row["runs"]) != len(before["runs"]) or row["state"] in OVER or row.get("call") == "delete":
+    if row.get("call") == "delete" and row["state"] not in OVER:
+        raise FirstboatError(REFUSED, "a delete of %s was begun and its end is not known; repeat the delete, or keep the boat: from 10 minutes "
+                             "after it `fb_boat.py sync` takes the mark away" % row["name"])
+    if len(row["runs"]) != len(before["runs"]) or row["state"] in OVER:
         raise FirstboatError(REFUSED, "%s changed while this call ran (it is %s now); run `fb_boat.py sync`" % (row["name"], row["state"]))
     return row
 
@@ -882,7 +886,7 @@ def _delete_now(client, row, reason):
         now = _row(state, token)
         if now["work"] != row["work"] or len(now["runs"]) != len(row["runs"]) or now["state"] in OVER:
             raise FirstboatError(REFUSED, "%s changed while this call ran (it is %s now); it is not deleted" % (name, now["state"]))
-        _put(now, call="delete", note=reason)
+        _put(now, call="delete", deleting=now_epoch(), note=reason)
     fb_common.log_event({"event": "delete", "boat": name, "id": ident, "task": row.get("task"), "why": reason})
     error, there = None, None
     try:
@@ -1002,6 +1006,8 @@ def _compare(state, row, lives, now):
     if len(mine) > 1:
         row["note"] = "MORE THAN ONE boat carries this label; not touched, look at: " + ", ".join(other["id"] for other in mine[1:])
     _ran_on(row, live, now)
+    if call == "delete" and now - row.get("deleting", 0) >= SETTLE_AGE:
+        _put(row, call=None, note="a delete was begun and did not happen; the boat is still there")
     if live["state"] == "stopped" and call == "resume" and now - row["runs"][-1]["from"] < SETTLE_AGE:
         return False   # the lost resume may still take effect
     if was == "stopping" and live["state"] == "running":

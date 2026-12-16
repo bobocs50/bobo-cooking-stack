@@ -851,6 +851,19 @@ class Work(Case):
         self.refused(3, fb_boat.delete_boat, "boat-1")
         self.assertEqual(("running", None), (self.row()["state"], self.row()["call"]))
 
+    def test_a_delete_that_was_cut_off_is_forgotten_after_10_minutes(self):
+        self.fetched()
+        with mock.patch.object(fb_boat.Client, "delete", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            fb_boat.delete_boat("boat-1")
+        fb_boat.sync()
+        self.assertEqual("delete", self.row()["call"], "it may be under way in another process")
+        self.assertIn("repeat the delete", self.refused(3, fb_boat.stop_boat, "boat-1"))
+        self.edit(deleting=int(time.time()) - 601)
+        self.assertEqual([None], [row["call"] for row in fb_boat.sync()])
+        self.commit("later work")
+        self.vanish()
+        self.assertEqual(("gone", 1), (lambda rows: (rows[0]["state"], len([row for row in rows if row.get("lost_work")])))(fb_boat.sync()))
+
     # ---- stop and resume
     def test_stop_with_fetched_work_allows_the_delete(self):
         self.fetched()
