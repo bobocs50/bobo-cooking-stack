@@ -90,11 +90,11 @@ A launched crewmate that died (the `gone` row of [watch.md](watch.md), or `never
 5. Uncommitted work in the worktree is kept. It belongs to the task, and the new session is told to continue from it.
 6. `python <skill>/scripts/fc_task.py state --repo "<repo root>" --slug <slug> --to working --note relaunched` (a row still `working`: `history --line relaunched`), so the watcher sees the task again (it watches only `sent` and `working`). Three relaunches of one task without progress: stop, and take the question to the user.
 
-## The watcher guard (on by default)
+## The watcher guard (added by `fc_install.py install`)
 
 Without a watcher nothing wakes you, and the watcher runs only if you start it after every dispatch and every event ([watch.md](watch.md)). `scripts/fc_watch_guard.py` takes the remembering away: as a Stop hook of your session it looks at the end of each of your turns, and when a task is `sent` or `working` (or a `reported` row has a pull request URL) and no live watcher holds `.firstclaude/watch.lock`, it keeps the turn from ending and tells you to start the watcher, with the command. Start it in the background as it says, then end the turn.
 
-`fc_install.py install` adds it to the config folder's `settings.json` as a Stop hook, beside the hooks already there, after a backup; `--no-guard` leaves it out. A hand copy of the skill needs this entry by hand:
+`fc_install.py install` adds it to the config folder's `settings.json` as a Stop hook, beside the hooks already there, after a backup; `--no-guard` leaves it out. It writes `python`, or `python3` on a machine that has only that. A hand copy of the skill, and a copy that came as a plugin (the plugin ships no hook), needs this entry by hand; where `python --version` fails and `python3 --version` works (plain Ubuntu or Debian, macOS), write `python3` in place of `python` in it:
 
 ```json
 {"hooks": {"Stop": [

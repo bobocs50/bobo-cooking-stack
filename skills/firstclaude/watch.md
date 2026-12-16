@@ -156,4 +156,4 @@ Install it with the other hooks (SKILL.md step 1.8), at user level in `~/.claude
 ]}}
 ```
 
-It writes only that marker, prints nothing, exits 0 on every input and never answers a dialog. `~/.claude/sessions/*.json` was checked as a signal and rejected: Claude Code does not document it, and its `status` field showed only `busy` and `idle` on this machine.
+Where `python --version` fails and `python3 --version` works (plain Ubuntu or Debian, macOS), write `python3` in place of `python` in that line. It writes only that marker, prints nothing, exits 0 on every input and never answers a dialog. `~/.claude/sessions/*.json` was checked as a signal and rejected: Claude Code does not document it, and its `status` field showed only `busy` and `idle` on this machine.
