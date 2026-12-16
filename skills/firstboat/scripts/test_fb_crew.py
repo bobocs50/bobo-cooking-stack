@@ -314,13 +314,40 @@ class Claude(Case):
         self.assertEqual([row["answer"] for row in self.log("dialog")], ["Yes, I trust this folder"])
         start = self.log("start")
         self.assertEqual(start[0]["argv"][:4], ["--permission-mode", "auto", "--name", "boat-1"])
-        self.assertIn("/firstboat/brief.md", start[0]["argv"][4])
+        self.assertIn("/firstboat/brief.md", start[0]["argv"][-1])
         self.assertEqual(start[0]["cwd"], os.path.realpath(self.work()))
         self.assertEqual((self.task()["state"], self.task()["boat"]), ("sent", "boat-1"))
         self.assertEqual(self.boat()["claude"]["restarts"], 0)
         again = self.start()
         self.assertFalse(again["started"])
         self.assertEqual((len(self.log("start")), len(self.calls("new"))), (1, 1))
+
+    def styled(self):
+        """What the last start of Claude was given as the writing rule; None without one."""
+        argv = self.log("start")[-1]["argv"]
+        if "--append-system-prompt-file" not in argv:
+            return None
+        with open(argv[argv.index("--append-system-prompt-file") + 1], encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_a_crewmate_writes_short_unless_the_owner_set_normal(self):
+        with open(fb_crew.STYLE, encoding="utf-8") as handle:
+            rule = handle.read()
+        self.start()
+        self.assertEqual(self.styled(), rule)
+        fb_crew.tell("boat-1", "die 4")
+        self.until(lambda: fb_boat.probe(fb_boat.Client(), self.boat())["session"] == "dead", "claude is dead")
+        fb_crew.restart("boat-1")
+        self.assertEqual(self.styled(), rule)
+        for value, code in (("normal", 0), ("loud", 2)):
+            done = subprocess.run([sys.executable, os.path.join(HERE, "fb_crew.py"), "style", "--set", value], stdout=subprocess.PIPE)
+            self.assertEqual(done.returncode, code)
+        with fb_common.change() as state:
+            fb_common.find_boat(state, "boat-1")["claude"] = None
+        fb_crew.tell("boat-1", "die 4")
+        self.until(lambda: fb_boat.probe(fb_boat.Client(), self.boat())["session"] == "dead", "claude is dead again")
+        fb_crew.work("fix")
+        self.assertIsNone(self.styled())
 
     def test_the_bypass_warning_is_accepted(self):
         with fb_common.change() as state:

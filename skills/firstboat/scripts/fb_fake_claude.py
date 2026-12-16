@@ -212,7 +212,7 @@ def run(argv):
         unknown_dialog(typed)
     view = Screen()
     view.draw()
-    with_value = ("--permission-mode", "--name", "--model")
+    with_value = ("--permission-mode", "--name", "--model", "--append-system-prompt-file")
     words = [word for index, word in enumerate(argv)
              if not word.startswith("--") and (index == 0 or argv[index - 1] not in with_value)]
     if words:

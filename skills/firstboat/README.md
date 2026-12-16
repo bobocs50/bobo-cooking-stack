@@ -18,6 +18,10 @@ Tested on Windows 11 and on Boat's Ubuntu. macOS is not tested.
 - No project leaves the laptop before you allowed it. No boat gets a GitHub login. Nothing is pushed for you.
 - A boat is deleted only after its work was fetched and checked, and only if this skill started it.
 
+## Short writing
+
+Crewmates answer concisely on their screen ([boats.md](boats.md) "How a crewmate writes"). The idea came from [caveman](https://github.com/JuliusBrussee/caveman) by Julius Brussee; none of its text or code is used here. In a small test its voice rule cost more than it saved, and the plain sentence "Answer concisely." saved a little.
+
 ## Tests
 
 ```
