@@ -45,7 +45,7 @@ Git and logins:
 - Never read or print a credential file (`~/.claude/.credentials.json`, `~/.ascii`, `~/.config/gh`, `~/.ssh`, `.env`) or an environment variable that holds a login. Do not print the whole environment. Never write a login into a file, a commit or the report.
 
 Agents and memory:
-- A swarm is the default. Split the task into independent pieces and run one subagent per piece at once, checkers too. One writer per file. You check their work and report as one. Working alone needs a one-line reason in the report.
+- Use subagents only when the result gets better or faster, and only as few as that takes. Independent pieces only, one writer per file. You check their work and report as one. The report names the reason either way, for a swarm and for working alone.
 - Give each agent the limits of this brief word for word. It knows only the limits it was told.
 - Builds, test runs and browsers are heavy. Check `free -g` before each one. With less than 4 GB available, run them one at a time, yours and your agents' in one queue.
 
@@ -74,5 +74,5 @@ The report holds, in this order:
 2. Files changed (a scout: none)
 3. Checks run: each command, its last lines and its exit code
 4. Skipped or untested
-5. Swarm: `Swarm: <n> agents, <what each did>` or `Swarm: none, <why>`
+5. Swarm: `Swarm: <n> agents, <what each did>, <why that was better or faster>` or `Swarm: none, <why>`
 6. Proposals

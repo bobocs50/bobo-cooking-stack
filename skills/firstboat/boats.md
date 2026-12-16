@@ -38,6 +38,8 @@
 | Boats are copied from | the stopped template boat (`boat fork`) | the saved snapshot `firstboat`, as before |
 | Size of a boat | `default`, $0.036 an hour | `default`, or `large` at $0.072 on your word |
 
+Tried for real on 2026-12-16, on an account with the $100 plan, with `set from boat` and size `default`: the fork was ready in 14 seconds, Claude's login was in the copy, and the crewmate wrote its report (4 processors, 8 GB). A refusal by Boat on the $20 plan was not seen; the refusal paths are tested against the fake boat only.
+
 Boat's docs, quoted: "`large` needs the $100 plan or higher." (pricing, limits). "Below $100 you cannot save a new one." (pricing). "Automatic snapshots are on every plan." "Resume and fork always use the newest snapshot." "boat keeps the newest one for at least 14 days after the stop." (snapshots). "A stopped sandbox does not count as a concurrent sandbox." "Kept for at least 14 days after the stop, then eligible for automated retention cleanup." (limits). "A fork copies the newest snapshot of the source into a new sandbox." "`--type` sets the machine size. A fork gets the size of its source sandbox, unless you pass `--type`." "A fork of a no-env source is always no-env." (cli-reference). Accounts from before the December 2026 plan change keep saved snapshots on any plan.
 
 `fb_boat.py set from auto|snapshot|boat` chooses where boats are copied from. `auto` (the default) takes the snapshot, and the template boat where the template was saved as that boat or the snapshot cannot be used. Every start says which: `copied_from` in its JSON line. A refused size `large` becomes `default`, and `said` tells it; the setting stays.

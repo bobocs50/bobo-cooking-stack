@@ -38,6 +38,7 @@ DEFAULT_SETTINGS = {
     "template": "firstboat",  # the saved snapshot every boat is copied from (the $100 plan)
     "from": "auto",          # where boats are copied from: snapshot, boat (the stopped template boat, boat fork) or auto
     "mode": "auto",          # Claude's permission mode on a boat: auto or bypassPermissions
+    "view": "python",        # the live view: python (needs nothing extra) or wezterm (the nicer one, when installed)
 }
 LISTS = ("boats", "tasks", "decisions")
 

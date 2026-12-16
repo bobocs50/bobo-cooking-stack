@@ -3,7 +3,7 @@
 
   order --max N [--limit D] [--hours H]   the most boats at once (1 to 30), dollars in any 24 hours, hours until a
                                      boat stops by itself; not named: 5 dollars and 1 hour, whatever the last order said
-  set <key> <value> | settings       one setting (boat max limit ttl size template from mode) | show them
+  set <key> <value> | settings       one setting (boat max limit ttl size template from mode view) | show them
   allow --repo P --words W [--name N] | disallow --name N | projects
   start --task S [--wait SECONDS]    one new boat for one waiting task, copied from the template
   list [--all] | sync                the ledger | compare the ledger with the real boats
@@ -1478,6 +1478,8 @@ def check_setting(key, text):
         return _one_of(text, ("auto", "bypassPermissions"), key)
     if key == "from":
         return _one_of(text, WAYS, key)
+    if key == "view":
+        return _one_of(text, ("python", "wezterm"), key)
     if key == "template":
         if not PLAIN_NAME.fullmatch(text):
             raise FirstboatError(BAD_INPUT, "template is a plain name of letters, digits and -, not %r" % text)

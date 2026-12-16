@@ -368,6 +368,15 @@ class Claude(Case):
         self.assertTrue(self.refused(3, fb_crew.tell, "boat-1", "hello").extra["dialog"])
         self.assertEqual([row["dialog"] for row in self.log("dialog")], ["trust"])
 
+    def test_the_dialog_for_two_mcp_servers_is_a_question(self):
+        fb_boat.start_boat("fix", fb_boat.Client())
+        os.makedirs(self.home(".fake_claude"))
+        self.put(self.home(".fake_claude", "start-servers"), "")
+        error = self.refused(5, self.start)
+        self.assertTrue(error.extra["dialog"])
+        self.assertIn("2 new MCP servers", error.extra["pane"])
+        self.assertEqual([row["dialog"] for row in self.log("dialog")], ["trust"], "no key went to it")
+
     def test_a_claude_that_ends_at_once_is_a_failure_and_dispatch_continues(self):
         fb_boat.start_boat("fix", fb_boat.Client())
         os.makedirs(self.home(".fake_claude"))
@@ -464,6 +473,79 @@ class Claude(Case):
         self.assertNotIn(SECRET, json.dumps(fb_crew.look("boat-1")))
 
 
+class Terminal(Case):
+    """A terminal that a person opens on the boat, for example on Boat's own web page."""
+
+    def open(self, *argv, **env):
+        """A shell of the boat on a terminal of its own. Returns (its process, the terminal)."""
+        import pty
+        master, slave = pty.openpty()
+        with mock.patch.object(fb_fake_boat, "ROOT", self.fake):
+            box = fb_fake_boat.box_env(self.boats()[self.boat()["id"]])
+        clean = {key: value for key, value in box.items() if key not in ("CLAUDECODE", "FIRSTBOAT_SEEN")}
+        child = subprocess.Popen(list(argv) or ["bash", "-i"], stdin=slave, stdout=slave, stderr=slave, cwd=self.home(), start_new_session=True,
+                                 env=dict(clean, TERM="xterm-256color", PS1="prompt> ", **env))
+        os.close(slave)
+        self.addCleanup(lambda: (child.kill(), child.wait(), os.close(master)))
+        return child, master
+
+    def clients(self):
+        return int(fb_boat.Client().exec(self.boat()["id"], "tmux list-clients -t =boat-1 | grep -c ''; true")[1])
+
+    def shows(self, master, *words):
+        """Read the terminal until all words were there. Returns what it showed."""
+        import select
+        seen, end = b"", time.time() + 10
+        while time.time() < end:
+            if select.select([master], [], [], 0.2)[0]:
+                with contextlib.suppress(OSError):
+                    seen += os.read(master, 65536)
+            if all(word.encode() in seen for word in words):
+                return seen.decode("utf-8", "replace")
+        self.fail("%s not in %r" % (words, seen[-2000:]))
+
+    def test_a_new_terminal_shows_claude_and_is_no_trap(self):
+        fb_boat.start_boat("fix", fb_boat.Client())
+        self.put(self.home(".bashrc"), "PS1='prompt> '\nmine=1")    # no line break at its end
+        self.start()
+        for argv in ((), ("bash", "--rcfile", self.home(".bashrc"), "-i")):
+            child, master = self.open(*argv)
+            self.shows(master, "auto mode on")
+            self.assertEqual(self.clients(), 1)
+            self.assertTrue(fb_crew.tell("boat-1", "say hello")["told"], "the first mate is not disturbed")
+            os.write(master, b"\x02d")
+            self.shows(master, "Back to Claude", "prompt> ")
+            self.assertEqual((self.clients(), child.poll()), (0, None))
+            os.write(master, b"bash -i\n")
+            os.write(master, b"echo in-$((40+2))-$mine\n")
+            self.shows(master, "in-42-1")
+            self.assertEqual(self.clients(), 0, "a shell started there stays a shell")
+        fb_boat.stop_boat("boat-1")
+        fb_boat.resume_boat("boat-1")
+        self.shows(self.open()[1], "Claude does not run on this boat now", "prompt> ")
+        fb_crew.restart("boat-1")
+        with open(self.home(".bashrc"), encoding="utf-8") as handle:
+            self.assertEqual(handle.read().count("firstboat/shell.sh\" ]"), 1)
+        self.shows(self.open()[1], "auto mode on")
+
+    def test_scripts_and_claudes_own_shells_are_left_alone(self):
+        self.start()
+        self.assertTrue(os.path.isfile(self.home("firstboat", "shell.sh")))
+        for argv, env in ((("bash", "-ic", "echo out-$((40+2))"), {}), (("bash", "-lc", "echo out-$((40+2))"), {}),
+                          (("bash", "-c", ". ~/.bashrc; echo out-$((40+2))"), {})):
+            child, master = self.open(*argv, **env)
+            self.shows(master, "out-42")
+            self.assertEqual(child.wait(timeout=10), 0, argv)
+        for env in ({"CLAUDECODE": "1"}, {"TMUX": "/tmp/x,1,0"}):
+            child, master = self.open(**env)
+            os.write(master, b"echo out-$((40+2))\n")
+            self.assertNotIn("Claude", self.shows(master, "out-42"), env)
+            self.assertEqual(self.clients(), 0, env)
+        done = fb_boat.Client().exec(self.boat()["id"], "echo 'echo out-$((40+2))' | env -u CLAUDECODE bash -i 2>/dev/null")
+        self.assertIn("out-42", done[1], "no terminal")
+        self.assertEqual(self.clients(), 0)
+
+
 class Tell(Case):
     """The message arrives alone and whole, or tell says that it did not."""
 
@@ -488,6 +570,13 @@ class Tell(Case):
         told = fb_crew.tell("boat-1", "say hello")
         self.assertEqual((told["told"], told["removed"], self.lines()), (True, "/login", ["say hello"]))
         self.assertNotIn("Unknown command", fb_crew.read("boat-1"))
+
+    def test_a_grey_hint_under_the_cursor_is_no_typed_text(self):
+        self.switch("hint")
+        for text in ("say one", "say two"):
+            told = fb_crew.tell("boat-1", text)
+            self.assertEqual((told["told"], told["removed"]), (True, None))
+        self.assertEqual(self.lines(), ["say one", "say two"])
 
     def test_several_left_lines_are_cleared(self):
         self.type("-l 'one two'", "M-Enter", "-l three", "M-Enter", "-l four")
@@ -537,6 +626,18 @@ class Tell(Case):
                 real(self.boat()["id"], "tmux respawn-pane -k -t =boat-1: claude; sleep 0.7")
         self.assertEqual(self.lines(), [])
 
+    def test_the_mark_on_the_boat_sees_every_footer(self):
+        """The check on the boat that a question stands below the input box knows the same footers as screen()."""
+        box = self.home("box")
+        for footer in ("Enter to confirm", "enter to select", "space to select · esc to reject all", "Esc to cancel", "esc to exit"):
+            marks = []
+            for last in ("auto mode on", footer):
+                self.put(box, "─" * 60 + "\n❯ x\n" + "─" * 60 + "\n" + last + "\n")
+                script = fb_crew.SHOT.replace("@RULE@", fb_crew.RULE).replace("tmux capture-pane -e -p -t @PANE@", "cat " + shlex.quote(box))
+                marks.append(fb_boat.Client().exec(self.boat()["id"], script + "echo \"$mark\"")[1])
+            self.assertNotEqual(marks[0], marks[1], footer)
+            self.assertTrue(fb_crew.FOOTER.search(footer), footer)
+
     def test_a_question_after_enter_means_told(self):
         result = fb_crew.tell("boat-1", "dialog")
         self.assertEqual((result["told"], self.lines()), (True, ["dialog"]))
@@ -556,6 +657,12 @@ class Tell(Case):
         for text in texts:
             fb_crew.tell("boat-1", text)
         self.assertEqual(self.lines(), texts)
+
+    def test_markdown_in_a_message(self):
+        texts = ["say run `git merge x` and **stop**, *please*", "say 2 * 3 * 4 `", "`ls`"]
+        for text in texts:
+            self.assertTrue(fb_crew.tell("boat-1", text)["told"])
+        self.assertEqual(self.lines(), texts, "sent as it was written")
 
     def test_a_wrapped_message_and_a_long_one_arrive_whole(self):
         text = "say " + " ".join("word%d" % n for n in range(50))
@@ -578,7 +685,11 @@ class InputLine(unittest.TestCase):
 
     def test_what_is_typed(self):
         for shown, typed in (("\x1b[2mTry \"create a util...\"\x1b[0m", ""), ("", ""), ("/login", "/login"), ("\x1b[38;5;153m/login\x1b[39m", "/login"),
-                             ("one\n  two", "one\n  two"), ("\x1b[2mPress up to edit queued messages\x1b[22m", "")):
+                             ("one\n  two", "one\n  two"), ("\x1b[2mPress up to edit queued messages\x1b[22m", ""),
+                             # the cursor on the first letter of a hint, as tmux gave it on 2026-12-16 (2.1.348), and on typed text
+                             ("\x1b[7mO\x1b[0;2mnce fixed, resend your message\x1b[0m", ""),
+                             ("\x1b[7m\x1b[39mP\x1b[0;2mress up to edit queued messages\x1b[0m", ""),
+                             ("/lo\x1b[7mg\x1b[0;2min\x1b[0m", "/lo"), ("ab\x1b[7mc\x1b[0mde", "abcde"), ("abc\x1b[7m \x1b[0m", "abc")):
             self.assertEqual(fb_crew.input_box(self.box(shown)), typed)
         self.assertIsNone(fb_crew.input_box(" Accessing workspace:\n ❯ No, exit\n"))
 
@@ -594,6 +705,23 @@ class Answer(Case):
     def ask(self):
         self.start()
         self.say("ask Red or blue?")
+
+    def type(self, *keys):
+        fb_boat.Client().exec(self.boat()["id"], "; ".join("tmux send-keys -t =boat-1: " + key for key in keys))
+
+    def test_an_open_question_is_settled_by_answer_only(self):
+        self.ask()
+        self.commit("b.txt", "base two\n")
+        before = len(self.calls("files", "put"))
+        for call in (lambda: fb_crew.tell("boat-1", "Take blue"), lambda: fb_crew.base("fix")):
+            error = self.refused(3, call)
+            self.assertIn("fb_crew.py answer --task fix", str(error))
+            self.assertFalse(error.extra["told"])
+        self.assertTrue(self.question_is_open())
+        self.assertEqual((len(self.log("line")), len(self.calls("files", "put"))), (1, before), "nothing was sent")
+        fb_crew.answer("fix", "Blue")
+        self.assertTrue(fb_crew.tell("boat-1", "say go on")["told"])
+        self.assertTrue(fb_crew.base("fix")["sent"])
 
     def question_is_open(self):
         return os.path.isfile(self.home("firstboat", "question.md")) and not os.path.exists(self.home("firstboat", "question-1.md"))
@@ -619,17 +747,46 @@ class Answer(Case):
         self.assertTrue(argv[-1].endswith("answer.md. Read it and continue."))
         self.assertEqual((self.task()["state"], self.boat()["state"], len(self.calls("new"))), ("working", "running", 1))
 
+    def test_a_repeated_answer_never_takes_the_next_question(self):
+        """The answer arrived, its reply was lost, and the crewmate asked again before the same call was repeated."""
+        self.ask()
+        client = fb_boat.Client()
+        real = client.exec
+
+        def cut(ident, script, timeout=60):
+            out = real(ident, script, timeout)
+            if " Enter" in script and "send-keys" in script:
+                raise fb_boat.Unreachable("the reply is lost")
+            return out
+        client.exec = cut
+        self.refused(5, fb_crew.answer, "fix", "Blue", client=client)
+        self.until(lambda: "answer.md. Read it" in self.log("line")[-1]["text"], "told")
+        self.put(self.home("firstboat", "question.md"), "Delete the old table?\n")
+        self.put(self.home("firstboat", "answer.md"), "taken\n")
+        for _ in range(2):
+            self.assertIn("fb_crew.py question --task fix", str(self.refused(3, fb_crew.answer, "fix", "Blue")))
+        with open(self.home("firstboat", "answer.md")) as handle:
+            self.assertEqual(handle.read(), "taken\n", "the old answer is not put there again")
+        self.assertEqual(fb_crew.question("fix"), "Delete the old table?")
+        fb_crew.answer("fix", "No")
+        self.assertFalse(os.path.exists(self.home("firstboat", "question.md")))
+        self.assertIsNone(self.boat()["answering"])
+
     def test_a_failure_in_the_middle_leaves_the_question_open(self):
         self.ask()
         self.fault("files put", "cut")
         self.refused(5, fb_crew.answer, "fix", "Blue")
         self.assertTrue(self.question_is_open())
-        fb_crew.tell("boat-1", "dialog")
+        self.type("-l dialog", "Enter")
         self.until(lambda: "Do you want to proceed" in fb_crew.read("boat-1"), "dialog")
         self.refused(3, fb_crew.answer, "fix", "Blue")
         self.assertTrue(self.question_is_open())
         self.assertEqual(self.task()["state"], "question")
         self.assertEqual([row["dialog"] for row in self.log("dialog")], ["trust"])
+        self.type("Escape")
+        self.until(lambda: len(self.log("dialog")) == 2, "the dialog is closed")
+        fb_crew.answer("fix", "Blue")    # the same question: the same call goes on
+        self.assertEqual(self.task()["state"], "working")
 
 
 class Fetch(Case):
@@ -828,6 +985,58 @@ class Fetch(Case):
         self.git("worktree", "remove", tree)
         self.refused(3, fb_crew.fetch, "fix")    # changed by the owner
         self.assertEqual((self.git("rev-parse", "fb/fix"), self.boat()["work"]["fetched_head"]), (own, first))
+
+    def test_work_on_another_base_names_the_way_on(self):
+        old = self.git("rev-parse", "main")
+        self.commit("b.txt", "base two\n")
+        self.start()
+        sent = self.boat()["work"]["base_commit"]
+        self.say("sh git reset -q --hard " + old, "commit new.txt", "write-report Outcome: moved")
+        error = self.refused(3, fb_crew.fetch, "fix")
+        self.assertIn("does not stand on the commit", str(error))
+        self.assertIn("fb_crew.py tell --boat <boat>", error.extra["hint"])
+        merge = re.search(r"git merge [0-9a-f]{40}", error.extra["hint"]).group(0)
+        self.assertEqual(merge, "git merge " + sent)
+        self.say("sh %s -m merged" % merge, "write-report Outcome: merged")
+        self.assertEqual(fb_crew.fetch("fix")["commits"], 2)
+
+    def lose_the_boat(self):
+        subprocess.run([sys.executable, FAKE, "delete", self.boat()["id"], "--yes", "--json"], stdout=subprocess.DEVNULL)
+        fb_boat.sync()
+        with fb_common.change() as state:
+            self.assertEqual(state["boats"][0]["state"], "gone")
+            fb_task.set_state(state, "fix", "working", "a fix was sent back")
+            fb_task.set_state(state, "fix", "waiting", "boat lost")
+
+    def again(self):
+        """The task on a second boat, finished there. Returns its commit."""
+        self.start()
+        ident = fb_common.task_boat(fb_common.load(), "fix")["id"]
+        with mock.patch.object(Case, "boat", lambda case: fb_common.find_boat(fb_common.load(), fb_common.task_boat(fb_common.load(), "fix")["name"])):
+            self.assertEqual(self.boat()["id"], ident)
+            self.say("commit second.txt", "write-report Outcome: again")
+            return self.git("rev-parse", "HEAD", cwd=self.work())
+
+    def test_the_work_of_a_second_boat_after_the_first_vanished(self):
+        self.start()
+        self.finish()
+        first = fb_crew.fetch("fix")["commit"]
+        self.lose_the_boat()
+        second = self.again()
+        self.assertEqual(fb_crew.fetch("fix")["commit"], second)
+        self.assertEqual(self.git("rev-parse", "fb/fix"), second)
+        self.assertEqual(self.git("rev-parse", "refs/firstboat/fix.%s" % first[:12]), first, "the first work is kept")
+
+    def test_a_branch_the_owner_changed_after_the_first_boat_is_left_alone(self):
+        self.start()
+        self.finish()
+        fb_crew.fetch("fix")
+        self.lose_the_boat()
+        self.git("branch", "-f", "fb/fix", "main")
+        own = self.git("rev-parse", "fb/fix")
+        self.again()
+        self.refused(3, fb_crew.fetch, "fix")
+        self.assertEqual(self.git("rev-parse", "fb/fix"), own)
 
     def test_rewritten_history_is_refused(self):
         self.start()

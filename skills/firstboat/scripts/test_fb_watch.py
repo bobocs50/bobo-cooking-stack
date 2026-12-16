@@ -38,6 +38,9 @@ FAKE = os.path.join(HERE, "fb_fake_boat.py")
 RULES = "─" * 60
 IDLE = "● Ready.\n✻ Cooked for 22s\n%s\n❯\xa0\n%s\n  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents" % (RULES, RULES)
 WORKING = "✢ Shimmying… (8s · ↓ 190 tokens)\n%s\n❯\xa0\n%s\n  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt · ← for agents" % (RULES, RULES)
+# the end of a turn that the API refused, seen on 2026-12-16 (Claude Code 2.1.348) with a local server that answers 401
+REFUSED = ("❯ say hello\n∷ Please run /login · API Error: 401 Invalid authentication credentials\n%s%s\n❯\xa0Once fixed, resend your message\n%s\n"
+           "  ⏵⏵ auto mode on (shift+tab to cycle)")
 WORKING_ABOVE = "esc to interrupt\n" + IDLE
 
 
@@ -270,6 +273,12 @@ class Events(StandIn):
         self.assertEqual([self.see(), self.see()], [{}, {}])
         self.assertEqual([self.see(report="r2"), self.see()["event"]], [{}, "report"])
 
+    def test_a_fetched_report_is_not_told_while_its_fix_is_made(self):
+        self.change_task("working")    # sent back; no watcher ran when the report came, or its memory was lost
+        self.change_boat(work={"fetched_report": "r"})
+        self.assertEqual([self.see(report="r"), self.see()], [{}, {}])
+        self.assertEqual([self.see(report="r2"), self.see()["event"]], [{}, "report"])
+
     def test_deleted_boat_is_not_watched(self):
         self.change_boat(state="deleted")
         self.assertEqual((self.see(), self.left), ({}, 0))
@@ -299,6 +308,12 @@ class Events(StandIn):
                 break
         self.assertEqual(line.get("event"), "stalled")
 
+    def test_a_call_that_is_only_retried_is_no_change(self):
+        """The line as the real screen showed it on 2026-12-16 (Claude Code 2.1.348)."""
+        lines = [self.see(pane="✻ %s · retrying in %ds · attempt %d/10" % (("API Error: timed out", "No answer yet")[n // 10 % 2], n % 30, n // 10 + 1))
+                 for n in range(40)]
+        self.assertEqual([line["event"] for line in lines if line], ["stalled"])
+
     def test_text_that_grows_is_a_change(self):
         for count in range(60):
             self.assertEqual(self.see(pane="[%d/400] compiling" % count), {})
@@ -322,7 +337,12 @@ class Events(StandIn):
         self.looks["boat-1"] = self.sync_error = FirstboatError(5, "no network")
         self.assertEqual([self.see() for _ in range(4)], [{}] * 4)
         evidence = self.see()["evidence"]["boat-1"]
-        self.assertEqual((evidence["network"], evidence["list_answered"]), (True, False))
+        self.assertIs(evidence["network"], True)
+
+    def test_one_hung_boat_is_not_the_network(self):
+        self.looks["boat-1"] = FirstboatError(5, "no answer")
+        self.assertEqual([self.see() for _ in range(4)], [{}] * 4)
+        self.assertNotIn("network", self.see()["evidence"]["boat-1"], "the list of boats did answer")
 
     def test_several_events_in_one_line(self):
         self.looks["boat-2"] = look(session="dead")
@@ -457,6 +477,16 @@ class Heartbeat(StandIn):
         self.see()
         self.assertEqual(self.extended, [], "a server left running is no work")
 
+    def test_agents_below_the_footer_are_work_while_something_changes(self):
+        """The main turn has ended, its background agents work on: each has a row with a running clock."""
+        rows = "\n  ⏺ main\n  ◯ general-purpose  Review the parser   %s · ↓ %d.1k tokens"
+        self.assertEqual(self.renewed(pane=IDLE + rows % ("2m15s", 3)), ["boat-1"])
+        self.assertEqual(self.renewed(pane=IDLE.replace("Ready.", "◯ is a circle")), [], "only below the input line")
+        self.see(pane=IDLE + rows % ("2m15s", 3))
+        for count in range(64):
+            self.see(pane=IDLE + rows % ("%s%dm%02ds" % ("1h" if count > 40 else "", count % 60, count % 60), count))
+        self.assertEqual(self.renewed(pane=IDLE + rows % ("1h9m1s", 99)), [], "a hung agent whose clock runs is no work")
+
     def test_refused_for_money_is_told_once(self):
         self.left_over(2900)
         self.looks["boat-1"] = look(pane=WORKING)
@@ -469,6 +499,17 @@ class Heartbeat(StandIn):
         self.assertEqual(len(self.extended), 1)
         self.quiet(7)
         self.assertEqual(len(self.extended), 2, "asked again later, without a second event")
+
+    def test_a_long_order_is_asked_again_soon_after_a_refusal(self):
+        with fb_common.change() as state:
+            state["settings"]["ttl"] = 10 * 3600
+        self.left_over(3000)
+        self.looks["boat-1"] = look(pane=WORKING)
+        self.refuse = FirstboatError(fb_common.LIMIT_REACHED, "the limit of $5 is reached")
+        self.assertEqual(self.see()["event"], "limit")
+        self.refuse = None    # the user raised the limit at once
+        self.quiet(7)
+        self.assertGreaterEqual(len(self.extended), 2)
 
     def test_the_limit_is_told_again_when_it_is_reached_after_a_resume(self):
         self.left_over(2900)
@@ -496,6 +537,46 @@ class Heartbeat(StandIn):
         self.refuse = FirstboatError(5, "no answer")
         self.assertEqual([self.see(), self.see()], [{}, {}])
         self.assertEqual(len(self.extended), 2)
+
+
+class Login(StandIn):
+    def screen(self, above="", line=None):
+        return (REFUSED % (above, RULES, RULES)).replace("Please run /login · API Error: 401 Invalid authentication credentials", line or "Please run /login · API Error: 401 x")
+
+    def test_a_refused_login_is_told_once_per_refusal(self):
+        line = self.see(pane=REFUSED % ("", RULES, RULES))
+        self.assertEqual((line["event"], self.code), ("login", 19))
+        evidence = line["evidence"]["boat-1"]
+        self.assertEqual(evidence["claude"], "Please run /login · API Error: 401 Invalid authentication credentials")
+        for part in ("boat-1 is not signed in", "Start no more boats", "fb_boat.py view --boat boat-1"):
+            self.assertIn(part, evidence["say"])
+        self.restart()
+        notice = " " * 60 + "ctrl+y to paste deleted text\n"
+        self.assertEqual([self.see(), self.see(pane=REFUSED % (notice, RULES, RULES))], [{}, {}], "the same refusal")
+        again = "❯ go on\n∷ Please run /login · API Error: 401 Invalid authentication credentials\n"
+        self.assertEqual(self.see(pane=REFUSED % (again, RULES, RULES))["event"], "login", "a new refusal")
+        self.assertEqual(self.see(pane=IDLE), {})
+        self.assertEqual(self.see(pane=REFUSED % ("", RULES, RULES))["event"], "login")
+        self.restart()
+        self.watcher.tell_again()
+        self.assertEqual(self.see()["event"], "login", "a takeover tells it again")
+
+    def test_the_wordings(self):
+        for line in ("Login expired · Please run /login", "Not logged in · Please run /login", "OAuth token revoked · Please run /login",
+                     "Invalid API key · Fix external API key", "Session expired. Please run /login to sign in again."):
+            self.see(pane=IDLE)
+            self.assertIn("not signed in", self.see(pane=self.screen(line=line))["evidence"]["boat-1"]["say"], line)
+        self.see(pane=IDLE)
+        say = self.see(pane=self.screen(line="Credit balance too low · Add funds: https://x.invalid").replace("∷", "  ⎿ "))["evidence"]["boat-1"]["say"]
+        self.assertIn("no credit", say)
+
+    def test_what_is_no_refused_login(self):
+        refused = REFUSED % ("", RULES, RULES)
+        for pane in (refused + " · esc to interrupt", self.screen(line="Not logged in users now see the form"), self.screen("● Ready.\n"),
+                     self.screen("❯ Login expired\n"), "∷ Login expired · Please run /login", IDLE.replace("❯\xa0", "❯\xa0Login expired")):
+            self.assertEqual(self.see(pane=pane), {}, pane)
+        self.change_task("reported")
+        self.assertEqual(self.see(pane=refused), {})
 
 
 class TellAgain(StandIn):
@@ -689,6 +770,19 @@ class Program(Home):
         code, line = self.watch("--stall", "0.02")
         self.assertEqual((code, line["event"]), (14, "stalled"))
         self.assertIn("Do you want to proceed?", "\n".join(line["evidence"]["boat-1"]["pane"]))
+
+    def test_expired_login_and_the_way_on(self):
+        switch = os.path.join(self.fake, "boxes", list(self.fakes())[0], "home", ".fake_claude", "expired")
+        fb_common.write_text(switch, "")
+        self.assertTrue(fb_crew.tell("boat-1", "commit b.txt")["told"])
+        code, line = self.watch()
+        self.assertEqual((code, line["event"], line["evidence"]["boat-1"]["claude"]), (19, "login", "Login expired · Please run /login"))
+        self.assertEqual(self.watch("--max-minutes", "0.03")[0], 17, "told once")
+        # the user signs in at the boat's own screen
+        fb_boat.Client().exec(fb_common.load()["boats"][0]["id"], "tmux send-keys -t =boat-1: -l /login; tmux send-keys -t =boat-1: Enter")
+        self.until(lambda: not os.path.exists(switch))
+        self.assertTrue(fb_crew.tell("boat-1", "write-report all good")["told"])
+        self.assertEqual(self.watch()[0], 10)
 
     def test_network_away(self):
         self.fake_file("faults.json", [{"on": "exec", "kind": "cut", "times": 99}, {"on": "list", "kind": "cut", "times": 99}])
