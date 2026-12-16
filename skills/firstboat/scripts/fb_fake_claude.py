@@ -13,6 +13,7 @@ It needs a terminal (tmux). Its memory is $HOME/.fake_claude/:
   swallow         Enter empties the input line and the message is lost
   busy, shell     the footer of a Claude that works, or that has a program in the background
   hint            the empty input line shows a grey hint, with the cursor on its first letter
+  expired         every message is refused ("Login expired"), until /login is typed
 
 $HOME/claude.log gets one JSON line per event: {"event": "start", "argv": [...], "cwd": ..., "pid": n},
 {"event": "dialog", "dialog": "trust"|"bypass"|"other", "answer": ...}, {"event": "line", "text": ...},
@@ -37,6 +38,7 @@ HOME = os.path.expanduser("~")
 MEMORY = os.path.join(HOME, ".fake_claude")
 RULE = "─" * 60
 LEFT_TEXT = "/login"
+EXPIRED = "∷ Login expired · Please run /login"
 
 
 def install(home):
@@ -175,7 +177,7 @@ class Screen:
         self.talk, self.line = ["Claude Code (fake)"], ""
 
     def draw(self):
-        empty = "\x1b[7mP\x1b[0;2mress up to edit queued messages\x1b[0m" if has("hint") else "\x1b[2mTry \"create a util logging.py that...\"\x1b[0m"
+        empty = "\x1b[7mP\x1b[0;2mress up to edit queued messages\x1b[0m" if has("hint") or has("expired") else "\x1b[2mTry \"create a util logging.py that...\"\x1b[0m"
         typed = self.line.replace("\n", "\n  ") or empty
         busy = has("busy")
         footer = "  auto mode on" + (" · 1 shell" if has("shell") else "") + (" · esc to interrupt" if busy else " (shift+tab to cycle) · ← for agents")
@@ -218,7 +220,7 @@ def run(argv):
     words = [word for index, word in enumerate(argv)
              if not word.startswith("--") and (index == 0 or argv[index - 1] not in with_value)]
     if words:
-        view.talk += ["❯ " + words[-1], obey(words[-1], typed)]
+        view.talk += ["❯ " + words[-1], EXPIRED if has("expired") else obey(words[-1], typed)]
     view.line = LEFT_TEXT if has("left-text") else ""
     view.draw()
     for key in typed:
@@ -228,8 +230,13 @@ def run(argv):
             view.line = ""
         elif key == "enter":
             line, view.line = view.line, ""
-            if line.startswith("/"):
+            if line == "/login" and has("expired"):
+                os.remove(os.path.join(MEMORY, "expired"))
+                view.talk += ["❯ /login", "  ⎿  Login successful"]
+            elif line.startswith("/"):
                 view.talk.append("Unknown command: " + line.split()[0])
+            elif line and has("expired"):
+                view.talk += ["❯ " + line, EXPIRED]
             elif line:
                 log(event="line", text=line)
                 view.talk += ["❯ " + line.replace("`", "").replace("*", ""), obey(line, typed)]   # the real one shows Markdown without its marks
