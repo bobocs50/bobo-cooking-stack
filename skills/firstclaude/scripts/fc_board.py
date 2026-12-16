@@ -48,8 +48,8 @@ used percentage, with its tokens and the point where the session compacts when t
 record has them. Health is one verdict:
 
   waiting on the owner?  the crewmate's terminal shows a dialog only the user can
-           answer: fc_dialog.py's marker (Notification hook) is newer than the row's
-           Since and the session's transcript has not moved past it; the note says
+           answer: fc_dialog.py's marker (Notification hook) is newer than the task's
+           last dispatch and the session's transcript has not moved past it; the note says
            what it asks and for how long. It wins over every other verdict
   waiting  a wait the crewmate declared (fc_wait.py) still holds
   alive    a sign is younger than 5 minutes
@@ -239,7 +239,7 @@ def health_row(project, repo, fc_dir, row, now, stall_s):
     if wait and now < wait["until"]:
         notes.append("waits on %s" % (wait.get("reason") or "something"))
     dialog = fc_watch.read_dialog(fc_dir, slug)
-    since = fc_watch.row_since(row)
+    since = fc_watch.dialog_floor(fc_dir, row)
     if dialog and (since is None or dialog["time"] >= since) and fc_watch.dialog_open(dialog):
         out["health"] = DIALOG_HEALTH
         waited = int(round(max(0.0, now - dialog["time"]) / 60.0))

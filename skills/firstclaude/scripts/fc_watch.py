@@ -54,8 +54,8 @@ Without gh, without a login or on any error it skips that row for the sample, ne
 fails, never fires and keeps the last health. The hidden option --gh-command, a
 JSON list, replaces the `gh` command; only the tests use it, to inject a fake.
 
-A `dialog` fires once per marker time, for a marker written after the row's Since,
-while the dialog still looks open: the transcript the marker names was last written
+A `dialog` fires once per marker time, for a marker written after the task last went to
+its crewmate (its History; a "started" booked later does not hide it), while the dialog still looks open: the transcript the marker names was last written
 no later than DIALOG_SLACK_S seconds after the marker (an answered dialog lets the
 session go on, and its transcript grows; that is observed, not documented). A
 transcript that cannot be read cannot show the dialog answered, so it fires. The
@@ -759,6 +759,7 @@ def sample_task(repo, fc_dir, row, now=None):
         "wait": wait,
         "wait_broken": wait_broken,
         "dialog": read_dialog(fc_dir, slug),
+        "dialog_floor": dialog_floor(fc_dir, row),
         "sheets": task_sheets(fc_dir, slug, row_since(row)) if SAFE_SLUG.fullmatch(slug) else [],
     }
     try:
@@ -954,7 +955,7 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S, 
 
     dialog = sample.get("dialog")
     if dialog and st.get("dialog_time") != dialog["time"]:
-        fresh = sample["since"] is None or dialog["time"] >= sample["since"]
+        fresh = sample["dialog_floor"] is None or dialog["time"] >= sample["dialog_floor"]
         if fresh and dialog_open(dialog):
             st["dialog_time"] = dialog["time"]
             events.append(
@@ -1024,9 +1025,15 @@ def read_lines(path):
         return []
 
 
-def dispatched_at(fc_dir, slug):
-    """The time of the task's first History line in crew.md (its dispatch), or None."""
+# A History line that gives the task to a crewmate (fc_task.py): its first sending, or a
+# return to work from another state. "sent -> working" is only the "started" of that crewmate.
+HANDED = re.compile(r"- [0-9-]{10} [0-9:]{5} (?:sent to |(?:reported|orphaned|taken back) -> (?:sent|working)(?![a-z]))")
+
+
+def history_of(fc_dir, slug):
+    """The lines under the task's "## <slug>" heading in crew.md's History, stripped."""
     section = None
+    found = []
     for line in read_lines(os.path.join(fc_dir, "crew.md")):
         text = line.strip()
         if text.startswith("# "):
@@ -1034,13 +1041,31 @@ def dispatched_at(fc_dir, slug):
         elif section and text.startswith("## "):
             section = "task" if text[3:].strip() == slug else "history"
         elif section == "task":
-            found = HISTORY_TIME.match(text)
-            if found:
-                try:
-                    return time.mktime(time.strptime(found.group(1), "%Y-%m-%d %H:%M"))
-                except (ValueError, OverflowError):
-                    return None
-    return None
+            found.append(text)
+    return found
+
+
+def history_time(line):
+    """The time a History line opens with, or None."""
+    found = HISTORY_TIME.match(line)
+    try:
+        return time.mktime(time.strptime(found.group(1), "%Y-%m-%d %H:%M")) if found else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def dispatched_at(fc_dir, slug):
+    """The time of the task's first History line in crew.md (its dispatch), or None."""
+    return next((history_time(line) for line in history_of(fc_dir, slug) if HISTORY_TIME.match(line)), None)
+
+
+def dialog_floor(fc_dir, row):
+    """A dialog older than this is old news: the time the task last went to its crewmate, or
+    the row's Since when that is earlier or History does not say. The Since alone is too late:
+    a dialog raised just before the first mate books the row as working is still open."""
+    since = row_since(row)
+    handed = [history_time(line) for line in history_of(fc_dir, row.get("task", "")) if HANDED.match(line)]
+    return since if since is None or not handed or handed[-1] is None else min(since, handed[-1])
 
 
 def expected_minutes(fc_dir, slug):

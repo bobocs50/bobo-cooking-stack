@@ -1134,6 +1134,42 @@ def case_dialog():
         check("a marker with %s is ignored (timeout, no error)" % label, code == 15, (code, data))
 
 
+def case_dialog_before_working():
+    print("\n[dialog] raised just before the first mate books the row as working")
+    repo = make_repo([])
+    base = time.time() - 7200
+    base = base - base % 60
+
+    def at(seconds):
+        return time.strftime("%Y-%m-%d %H:%M", time.localtime(base + seconds))
+
+    def crew(*history):
+        write_crew(repo, [("delta", "ship", "working", False)])
+        set_row_time(repo, "delta", history[-1][0])
+        with open(fc(repo, "crew.md"), "a", encoding="utf-8") as fh:
+            fh.write("\n# History\n\n## delta\n%s\n" % "\n".join("- %s %s" % line for line in history))
+
+    def mark(seconds):
+        os.makedirs(fc(repo, "dialogs"), exist_ok=True)
+        with open(fc(repo, "dialogs", "delta.json"), "w", encoding="utf-8") as fh:
+            json.dump({"slug": "delta", "crewmate": "one", "type": "permission_prompt", "message": "m", "time": base + seconds}, fh)
+
+    def board():
+        out = subprocess.run([sys.executable, os.path.join(HERE, "fc_board.py"), "--health", "--json", "--repo", repo, "--test-clock", repr(base + 400)], stdout=subprocess.PIPE)
+        return json.loads(out.stdout.decode("utf-8"))["rows"][0]["health"]
+
+    crew((at(0), "sent to one"), (at(300), "sent -> working"))
+    mark(290)
+    check("the board shows it", board() == "waiting on the owner?", board())
+    code, data, _ = run(repo, "--max-minutes", "0.5", clock=base + 400)
+    check("it fires dialog (17)", code == 17, (code, data))
+    crew((at(0), "sent to two"), (at(60), "sent -> working"), (at(240), "working -> taken back"), (at(300), "taken back -> working; now one"))
+    mark(200)
+    check("a dialog of the crewmate before a hand-over is old news on the board", board() != "waiting on the owner?", board())
+    code, data, _ = run(repo, "--max-minutes", "0.02", clock=base + 420)
+    check("and fires nothing (timeout)", code == 15, (code, data))
+
+
 def case_report_refire():
     print("\n[report] a rewritten report file fires again; an unchanged one does not")
     # Every run sits on an explicit clock placed from one base time, and no sample lands
@@ -1811,6 +1847,7 @@ def main():
         case_handed_on()
         case_report_refire()
         case_dialog()
+        case_dialog_before_working()
         case_pr()
         case_health_pure()
         case_pr_health()
