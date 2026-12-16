@@ -277,6 +277,12 @@ class Events(StandIn):
                 break
         self.assertEqual(line.get("event"), "stalled")
 
+    def test_a_call_that_is_only_retried_is_no_change(self):
+        """The line as the real screen showed it on 2026-12-16 (Claude Code 2.1.348)."""
+        lines = [self.see(pane="✻ %s · retrying in %ds · attempt %d/10" % (("API Error: timed out", "No answer yet")[n // 10 % 2], n % 30, n // 10 + 1))
+                 for n in range(40)]
+        self.assertEqual([line["event"] for line in lines if line], ["stalled"])
+
     def test_text_that_grows_is_a_change(self):
         for count in range(60):
             self.assertEqual(self.see(pane="[%d/400] compiling" % count), {})

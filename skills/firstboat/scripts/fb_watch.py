@@ -14,7 +14,7 @@ Exit codes: 10 report, 11 question, 12 gone (the boat vanished or is broken, or 
 3 another watcher runs, 4 the state cannot be read, 5 another watcher took over.
 
 What counts as a change (it restarts the quiet clock): the branch head, the number of uncommitted files, or the
-text on Claude's screen WITHOUT spinner lines ("esc to interrupt"), tips, the leading bullet, clock times,
+text on Claude's screen WITHOUT spinner lines ("esc to interrupt"), retries ("attempt 3/10"), tips, the leading bullet, clock times,
 durations and token counts. So a long command that shows only a running clock does stall, and the pane lines in
 the evidence tell which it is. A commit is a change, never an event.
 
@@ -60,7 +60,7 @@ STATE_TRIES = 3
 
 # ---------------------------------------------------------------- what is on the screen
 
-NOISE_LINE = re.compile(r"(?i)esc to interrupt|^\W*tip:|^\s*[^\w\s]\s*\w+(?:…|\.\.\.)\s*(?:\(.*)?$")
+NOISE_LINE = re.compile(r"(?i)esc to interrupt|\bretrying\b.*\battempt \d+/\d+|^\W*tip:|^\s*[^\w\s]\s*\w+(?:…|\.\.\.)\s*(?:\(.*)?$")
 NOISE_PART = re.compile(r"(?i)\b\d{1,2}:\d\d(?::\d\d)?(?:\s?[ap]m)?\b|\b(?:\d+[dhm])+\d+[hms]\b|\b\d+(?:\.\d+)?\s?(?:ms|s|sec|m|min|h)\b"
                         r"|\b\d+(?:\.\d+)?k?\s+tokens\b|[⠀-⣿]")
 
