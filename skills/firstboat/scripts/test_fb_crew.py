@@ -856,6 +856,44 @@ class Fetch(Case):
         self.refused(3, fb_crew.fetch, "fix")    # changed by the owner
         self.assertEqual((self.git("rev-parse", "fb/fix"), self.boat()["work"]["fetched_head"]), (own, first))
 
+    def lose_the_boat(self):
+        subprocess.run([sys.executable, FAKE, "delete", self.boat()["id"], "--yes", "--json"], stdout=subprocess.DEVNULL)
+        fb_boat.sync()
+        with fb_common.change() as state:
+            self.assertEqual(state["boats"][0]["state"], "gone")
+            fb_task.set_state(state, "fix", "working", "a fix was sent back")
+            fb_task.set_state(state, "fix", "waiting", "boat lost")
+
+    def again(self):
+        """The task on a second boat, finished there. Returns its commit."""
+        self.start()
+        ident = fb_common.task_boat(fb_common.load(), "fix")["id"]
+        with mock.patch.object(Case, "boat", lambda case: fb_common.find_boat(fb_common.load(), fb_common.task_boat(fb_common.load(), "fix")["name"])):
+            self.assertEqual(self.boat()["id"], ident)
+            self.say("commit second.txt", "write-report Outcome: again")
+            return self.git("rev-parse", "HEAD", cwd=self.work())
+
+    def test_the_work_of_a_second_boat_after_the_first_vanished(self):
+        self.start()
+        self.finish()
+        first = fb_crew.fetch("fix")["commit"]
+        self.lose_the_boat()
+        second = self.again()
+        self.assertEqual(fb_crew.fetch("fix")["commit"], second)
+        self.assertEqual(self.git("rev-parse", "fb/fix"), second)
+        self.assertEqual(self.git("rev-parse", "refs/firstboat/fix.%s" % first[:12]), first, "the first work is kept")
+
+    def test_a_branch_the_owner_changed_after_the_first_boat_is_left_alone(self):
+        self.start()
+        self.finish()
+        fb_crew.fetch("fix")
+        self.lose_the_boat()
+        self.git("branch", "-f", "fb/fix", "main")
+        own = self.git("rev-parse", "fb/fix")
+        self.again()
+        self.refused(3, fb_crew.fetch, "fix")
+        self.assertEqual(self.git("rev-parse", "fb/fix"), own)
+
     def test_rewritten_history_is_refused(self):
         self.start()
         self.say("sh git checkout -q --orphan x && git commit -q -m new && git branch -M fb/fix", "write-report Outcome: odd")

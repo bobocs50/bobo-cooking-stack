@@ -748,8 +748,9 @@ def check_objects(repo, path, head):
             raise FirstboatError(REFUSED, "git finds broken or unsafe objects in the bundle; it is not used: %s" % cut(done.stderr, 300))
 
 
-def take_commits(repo, slug, job, path, head):
-    """Check the bundle, bring its commits into refs/firstboat/<slug>, then move the branch fb/<slug>."""
+def take_commits(repo, slug, job, path, head, earlier=()):
+    """Check the bundle, bring its commits into refs/firstboat/<slug>, then move the branch fb/<slug>. earlier: the commits
+    that were fetched from earlier boats of this task."""
     branch = "refs/heads/" + job["branch"]
     done = git(repo, "bundle", "verify", path, check=False)
     if done.returncode != 0:
@@ -767,7 +768,12 @@ def take_commits(repo, slug, job, path, head):
         raise FirstboatError(REFUSED, "the fetched commit is not the one the boat shows; it is not used")
     if not is_ancestor(repo, job["base_commit"], head):
         raise FirstboatError(REFUSED, "the work does not stand on the commit it was sent from; it stays in %s and is not used" % private)
-    move_branch(repo, branch, head, job["fetched_head"])
+    old = git(repo, "rev-parse", "-q", "--verify", branch, check=False).stdout.strip()
+    if old in earlier and old != job["fetched_head"]:    # the work of a boat that is gone: kept under its own name
+        git(repo, "update-ref", "-m", "firstboat: an earlier boat's work", "%s.%s" % (private, old[:12]), old)
+        move_branch(repo, branch, head, old)
+    else:
+        move_branch(repo, branch, head, job["fetched_head"])
 
 
 def move_branch(repo, branch, head, fetched_before):
@@ -790,6 +796,8 @@ def fetch(slug, client=None):
     boat = running(boat_of(state, slug))
     job = sent_work(boat)
     client = client or fb_boat.Client()
+    earlier = {(row.get("work") or {}).get("fetched_head") for row in state["boats"]
+               if row.get("task") == slug and row["token"] != boat["token"]} - {None}
     head, count = pack_result(client, boat, task["kind"])
     seen = fb_boat.probe(client, boat)
     if seen["head"] != head:
@@ -800,7 +808,7 @@ def fetch(slug, client=None):
     if count:
         with transit(slug + ".result") as path:
             client.get(boat["id"], REMOTE + "/result.bundle", path)
-            take_commits(repo, slug, job, path, head)
+            take_commits(repo, slug, job, path, head, earlier)
             fb_common.retry_permission(lambda: os.replace(path, os.path.join(fb_common.folder("bundles"), slug + ".bundle")))
     elif not is_ancestor(repo, head, job["base_commit"]):
         raise FirstboatError(REFUSED, "the commit on %s is not known here" % boat["name"])
