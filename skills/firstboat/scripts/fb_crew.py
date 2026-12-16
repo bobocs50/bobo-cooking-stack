@@ -522,10 +522,13 @@ def clear_input(client, boat):
 
 
 def said(styled, text):
-    """For every place above the input box where this message starts, after Claude's mark: all that stands above it."""
+    """For every place above the input box where this message starts, after Claude's mark: all that stands above it.
+    Claude shows a message without the marks of its Markdown, so ` and * are left out on both sides."""
+    def bare(words):
+        return re.sub(r"[`*]", "", squeezed(words))
     lines = [fb_common.plain(line) for line in (split_box(styled) or ((), (), ()))[0]]
     return [squeezed("".join(lines[:index])) for index, line in enumerate(lines)
-            if line.lstrip()[:1] == "❯" and squeezed("".join(lines[index:])).startswith("❯" + squeezed(text))]
+            if line.lstrip()[:1] == "❯" and bare("".join(lines[index:])).startswith("❯" + bare(text))]
 
 
 def arrived(before, styled, text):

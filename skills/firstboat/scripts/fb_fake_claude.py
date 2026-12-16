@@ -232,7 +232,7 @@ def run(argv):
                 view.talk.append("Unknown command: " + line.split()[0])
             elif line:
                 log(event="line", text=line)
-                view.talk += ["❯ " + line, obey(line, typed)]
+                view.talk += ["❯ " + line.replace("`", "").replace("*", ""), obey(line, typed)]   # the real one shows Markdown without its marks
                 log(event="done", text=line)
         elif key == "newline":
             view.line += "\n"

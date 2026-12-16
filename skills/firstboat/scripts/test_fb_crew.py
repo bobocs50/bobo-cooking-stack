@@ -530,6 +530,12 @@ class Tell(Case):
             fb_crew.tell("boat-1", text)
         self.assertEqual(self.lines(), texts)
 
+    def test_markdown_in_a_message(self):
+        texts = ["say run `git merge x` and **stop**, *please*", "say 2 * 3 * 4 `", "`ls`"]
+        for text in texts:
+            self.assertTrue(fb_crew.tell("boat-1", text)["told"])
+        self.assertEqual(self.lines(), texts, "sent as it was written")
+
     def test_a_wrapped_message_and_a_long_one_arrive_whole(self):
         text = "say " + " ".join("word%d" % n for n in range(50))
         self.assertLess(len(text), fb_crew.TEXT_MAX)
