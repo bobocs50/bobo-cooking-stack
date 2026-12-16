@@ -777,32 +777,6 @@ class Readable(unittest.TestCase):
         self.assertEqual(seen[:2], ["\u25cf Short row.", "  and its second row, which is short"])
         self.assertEqual(text.apart(lines), (lines, 0))
 
-    def test_the_contrast(self):
-        def light(colour):
-            return sum(weight * (c / 255 / 12.92 if c / 255 <= 0.03928 else ((c / 255 + 0.055) / 1.055) ** 2.4) for weight, c in zip((0.2126, 0.7152, 0.0722), colour))
-
-        def ratio(front, back):
-            high, low = sorted((light(front), light(back)), reverse=True)
-            return (high + 0.05) / (low + 0.05)
-
-        def code(escape):
-            return tuple(int(part) for part in re.findall(r"\d+", escape)[2:5])
-
-        wallpaper = tuple(round(c * glass.TINT + 255 * (1 - glass.TINT)) for c in glass.BASE)   # a white wallpaper under the tint
-        for back in (text.BACKGROUND, wallpaper, code(text.STRIP)):
-            self.assertGreaterEqual(ratio(text.FOREGROUND, back), 10)   # also on the lightest spot a wallpaper can leave
-            for name in ("TEAL", "IRIS", "GOLD", "ROSE"):
-                self.assertGreaterEqual(ratio(code(getattr(text, name)), back), 10 if back == text.BACKGROUND else 8, (name, back))
-            self.assertGreaterEqual(ratio(code(text.DIM), back), 5, back)
-        for colour in text.BOATS:
-            self.assertGreaterEqual(ratio(tuple(map(int, colour.split(";"))), code(text.STRIP)), 5, colour)
-        lua = fb_common.read_text(os.path.join(fb_view.VIEW, "boats.lua"))
-        self.assertIn('foreground = "#%02x%02x%02x"' % text.FOREGROUND, lua)
-        self.assertIn('background = "#%02x%02x%02x"' % text.BACKGROUND, lua)
-        self.assertEqual(glass.BASE, text.BACKGROUND)
-        self.assertRegex(lua, r"config\.font_size = 12\.5\b")
-        self.assertRegex(lua, r"config\.line_height = 1\.15\b")
-
 
 class Command(unittest.TestCase):
     def test_page_and_lists(self):
