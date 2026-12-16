@@ -248,6 +248,12 @@ class Events(StandIn):
         self.assertEqual([self.see(), self.see()], [{}, {}])
         self.assertEqual([self.see(report="r2"), self.see()["event"]], [{}, "report"])
 
+    def test_a_fetched_report_is_not_told_while_its_fix_is_made(self):
+        self.change_task("working")    # sent back; no watcher ran when the report came, or its memory was lost
+        self.change_boat(work={"fetched_report": "r"})
+        self.assertEqual([self.see(report="r"), self.see()], [{}, {}])
+        self.assertEqual([self.see(report="r2"), self.see()["event"]], [{}, "report"])
+
     def test_deleted_boat_is_not_watched(self):
         self.change_boat(state="deleted")
         self.assertEqual((self.see(), self.left), ({}, 0))

@@ -410,7 +410,7 @@ class Watcher:
             return False
         if digest == "unreadable" or entry["reported"].get(name) == digest:
             return False
-        if name == "report" and task["state"] == "reported" and digest == (boat.get("work") or {}).get("fetched_report"):
+        if name == "report" and digest == (boat.get("work") or {}).get("fetched_report"):
             entry["reported"][name] = digest    # the first mate has it already
             return False
         if alive and entry["seen"].get(name) != digest:
