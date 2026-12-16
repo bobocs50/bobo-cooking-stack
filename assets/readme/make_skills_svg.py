@@ -1,11 +1,12 @@
-"""Writes skills.svg: the five skills as glass panels on the banner's sea, a banner tug at each name.
+"""Writes skills.svg: the five skills as a list of glass panels on the banner's sea, a banner tug at each name,
+beside one stage where their scenes take turns (compact: 900x640, readable on a phone).
 
     python3 make_skills_svg.py [<banner.svg> [<out_dir> [freeze_seconds]]]
 
 Needs what family.py needs (Pillow, fontTools, uharfbuzz, brotli, the Bricolage Grotesque font).
 Set FONT_DIR to the folder with the font files (default: ./node_modules/@fontsource-variable/bricolage-grotesque/files; npm i --ignore-scripts @fontsource-variable/bricolage-grotesque).
 With freeze_seconds every animation is paused at that second of the loop, for single frames.
-Without motion (prefers-reduced-motion) every drawing is shown finished.
+Without motion (prefers-reduced-motion) the stage holds the first scene, finished, and the list stays as it is.
 """
 import os, sys, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
@@ -32,13 +33,14 @@ GLASSFILL = f'fill="{NAVY}" fill-opacity=".8" stroke="{FOAM}" stroke-opacity=".3
 # ---- animation: every drawing is finished in the plain svg; a class replays it on the loop
 CSS = []
 _seen = {}
-T = [1.0, 5.4, 9.8, 14.2, 18.6]   # when each scene starts; it is wiped 0.9 s before its turn comes round again
+L = 42                              # the scenes' loop: one at a time needs more time than the sea's 28 s
+T = [0.8, 7.6, 14.4, 21.2, 29.0]   # when each scene starts on the stage; it is wiped 0.9 s before its turn comes round again
 EASE = "cubic-bezier(.45,0,.25,1)"
 
 def anim(sc, t_in, frm, shown, dur=0.6, exit=None, kind="pop"):
     """-> class. Finished at rest; at the loop: wiped before T[sc], plays at t_in, holds (or exits), wiped again."""
     r = T[sc] - 0.9; wipe = 0.45
-    if sc == 0: r = 27.0
+    if sc == 0: r = L - 1.0
     pts = []
     if kind == "draw":
         enter = [(t_in - 0.01, frm), (t_in, frm.replace("opacity:0", "opacity:1")), (t_in + dur, shown)]
@@ -52,11 +54,11 @@ def anim(sc, t_in, frm, shown, dur=0.6, exit=None, kind="pop"):
     pts.sort(key=lambda p: p[0])
     if r > t_in: start = frm      # sc 0: the wipe comes late in the loop
     else: start = held
-    pts = [(0, start)] + pts + [(28, pts[-1][1])]
+    pts = [(0, start)] + pts + [(L, pts[-1][1])]
     key = tuple(pts)
     if key in _seen: return _seen[key]
     n = f"a{len(_seen)+1}"; _seen[key] = f"k {n}"
-    body = "".join(f"{t/28*100:.3f}%{{{c}}}" for t, c in pts)
+    body = "".join(f"{t/L*100:.3f}%{{{c}}}" for t, c in pts)
     CSS.append(f"@keyframes {n}{{{body}}}.{n}{{animation-name:{n}}}")
     return _seen[key]
 
@@ -69,13 +71,13 @@ def draw(sc, t, dur=0.7):
 
 def travel(sc, t, dx, dy, dur=1.2):
     """A small paper that goes dx,dy and is gone; invisible when nothing moves."""
-    r = T[sc] - 0.9 if sc else 27.0
+    r = T[sc] - 0.9 if sc else L - 1.0
     pts = [(0, "opacity:0;transform:translate(0,0)"), (t, "opacity:0;transform:translate(0,0)"), (t + 0.25, "opacity:1;transform:translate(0,0)"),
-           (t + dur - 0.25, f"opacity:1;transform:translate({dx:g}px,{dy:g}px)"), (t + dur, f"opacity:0;transform:translate({dx:g}px,{dy:g}px)"), (28, "opacity:0;transform:translate(0,0)")]
+           (t + dur - 0.25, f"opacity:1;transform:translate({dx:g}px,{dy:g}px)"), (t + dur, f"opacity:0;transform:translate({dx:g}px,{dy:g}px)"), (L, "opacity:0;transform:translate(0,0)")]
     key = tuple(pts)
     if key in _seen: return _seen[key]
     n = f"a{len(_seen)+1}"; _seen[key] = f"k {n}"
-    CSS.append(f"@keyframes {n}{{{''.join(f'{t/28*100:.3f}%{{{c}}}' for t, c in pts)}}}.{n}{{animation-name:{n}}}")
+    CSS.append(f"@keyframes {n}{{{''.join(f'{t/L*100:.3f}%{{{c}}}' for t, c in pts)}}}.{n}{{animation-name:{n}}}")
     return _seen[key]
 
 # ---- small drawing helpers
@@ -114,8 +116,11 @@ def wobbly(x, y, bw, bh):
     return (f"M{x+5} {y+4}Q{x+bw/2} {y-2} {x+bw-4} {y+5}Q{x+bw+2} {y+bh/2} {x+bw-5} {y+bh-3}"
             f"Q{x+bw/2} {y+bh+3} {x+4} {y+bh-4}Q{x-3} {y+bh/2} {x+6} {y+3}")
 
-# ---- the picture
-PW, PH, GAP, X0, Y0 = 840, 282, 18, 30, 214
+# ---- the picture: a list of the five on the left, one stage on the right where their scenes take turns
+LX, LW, RH, RG, Y0 = 30, 270, 88, 10, 136          # list panels
+SX, SW = LX + LW + 16, 900 - 30 - (LX + LW + 16)      # the stage
+SH = 5 * RH + 4 * RG
+SCALE = 1.12                                          # scenes are drawn in a 470 x 242 box, a little larger here
 SKILLS = [
     ("glendonize", "You check proof, not code."),
     ("grilling", "Nothing gets built by guess."),
@@ -123,24 +128,26 @@ SKILLS = [
     ("firstclaude", "One session, a whole crew."),
     ("firstboat", "The same crew on rented machines. Their work comes back, the boats go."),
 ]
-H = Y0 + 5 * PH + 4 * GAP + 30
+H = Y0 + SH + 24
 body = []
-body.append(w("WHAT EACH SKILL DOES", 56, 40, 88, F_TITLE, INK, track=1.5))
-sub = wrap("Five Claude Code skills for building real software with AI agents.", 34, 820, F_BODY)
-for i, ln in enumerate(sub): body.append(w(ln, 34, 40, 138 + i * 42, F_BODY, FOAM))
+body.append(w("WHAT EACH SKILL DOES", 44, 40, 76, F_TITLE, INK, track=1.2))
+body.append(w("Five Claude Code skills for building real software with AI agents.", 26, 40, 114, F_BODY, FOAM))
+body.append(f'<rect x="{SX}" y="{Y0}" width="{SW}" height="{SH}" rx="22" {GLASSFILL}/>')
 
 for i, (name, cap) in enumerate(SKILLS):
-    px, py = X0, Y0 + i * (PH + GAP)
+    px, py = LX, Y0 + i * (RH + RG)
     t0 = T[i]
-    on = anim(i, t0 - 0.3, "opacity:0", "opacity:1", 0.5, exit=(T[i + 1] - 1.4 if i < 4 else 26.6, "opacity:0", 0.5))
-    body.append(f'<rect x="{px}" y="{py}" width="{PW}" height="{PH}" rx="22" {GLASSFILL}/>')
-    body.append(f'<rect class="{on}" style="opacity:0" x="{px}" y="{py}" width="{PW}" height="{PH}" rx="22" fill="none" stroke="{SUN}" stroke-width="3"/>')
-    body.append(f'<g transform="translate({px+10} {py+6}) scale(1.12)"><use href="#tugi" class="bob"/></g>')
-    body.append(w(name, 33, px + 140, py + 60, F_NAME, INK))
-    for j, ln in enumerate(wrap(cap, 27, 285, F_BODY)):
-        body.append(w(ln, 27, px + 26, py + 122 + j * 35, F_BODY, FOAM))
-    body.append(f'<path d="M{px+330} {py+22}v{PH-44}" stroke="{FOAM}" stroke-opacity=".18" stroke-width="2"/>')
-    scene = []; sx, sy = px + 354, py + 20
+    on = anim(i, t0 - 0.3, "opacity:0", "opacity:1", 0.5, exit=(T[i + 1] - 1.4 if i < 4 else L - 1.6, "opacity:0", 0.4))
+    hide = "" if i == 0 else " rmh"      # without motion only the first scene is on the stage
+    body.append(f'<rect x="{px}" y="{py}" width="{LW}" height="{RH}" rx="20" {GLASSFILL}/>')
+    body.append(f'<g class="{on}{" rms" if i == 0 else hide}" style="opacity:0"><rect x="{px}" y="{py}" width="{LW}" height="{RH}" rx="20" fill="{SUN}" fill-opacity=".12" stroke="{SUN}" stroke-width="3"/>'
+                f'<path d="M{px+LW+3} {py+RH/2-9}l9 9-9 9" fill="{SUN}"/></g>')
+    body.append(f'<g transform="translate({px+8} {py+17}) scale(.66)"><use href="#tugi" class="bob" style="animation-delay:-{i*.7:.1f}s"/></g>')
+    body.append(w(name, 30, px + 92, py + RH / 2 + 10, F_NAME, INK))
+    stage = []
+    for j, ln in enumerate(wrap(cap, 28, SW - 46, F_BODY)):
+        stage.append(w(ln, 28, SX + 28, Y0 + 52 + j * 36, F_BODY, FOAM))
+    scene = []; sx, sy = 0, 0
     sc = scene.append
     if i == 0:   # notes, checks, harness; the code cites D-014; the shield
         groups = [("notes", ["AGENTS.md", "decision log"]), ("checks", ["drills", "boundary checks"]), ("harness", ["push pipeline", "guards"])]
@@ -172,7 +179,7 @@ for i, (name, cap) in enumerate(SKILLS):
             sc(f'<g class="{anim(1, t, "opacity:1", "opacity:0", 0.4)}">' + w("?", 26, nx, ny + 9, F_NAME, FOAM, anchor=.5) + "</g>")
             sc(check(nx, ny, 19, zoom(1, t + 0.1)))
     elif i == 2:   # whiteboard
-        sc(f'<rect x="{sx}" y="{sy+2}" width="470" height="{PH-44}" rx="16" fill="{FOAM}" fill-opacity=".07" stroke="{FOAM}" stroke-opacity=".3" stroke-width="2"/>')
+        sc(f'<rect x="{sx}" y="{sy+2}" width="470" height="{238}" rx="16" fill="{FOAM}" fill-opacity=".07" stroke="{FOAM}" stroke-opacity=".3" stroke-width="2"/>')
         bw, bh = 150, 60
         boxes = [(sx + 28, sy + 30, "form"), (sx + 292, sy + 30, "validate"), (sx + 165, sy + 146, "charge")]
         arrows = [f"M{sx+186} {sy+60}q42 -8 84 1m-14 -12l15 12 -16 11", f"M{sx+372} {sy+96}c4 28 -40 40 -70 50m4 -17l-6 18 18 2"]
@@ -198,7 +205,7 @@ for i, (name, cap) in enumerate(SKILLS):
         sc(check(cx + 64, ty + 66, 17, zoom(3, t0 + 4.6)))
     else:   # the laptop sends tasks to boats, the work comes back, the boats go
         lx, ly = sx + 6, sy + 56
-        GONE = t0 + 6.0
+        GONE = t0 + 5.6
         boats = [(sx + 270, sy + k * 78) for k in range(3)]
         for bx, by in boats:
             sc(f'<path d="M{lx+130} {ly+50}L{bx+4} {by+34}" stroke="{ROPE}" stroke-width="3" stroke-dasharray="3 9" stroke-linecap="round" opacity=".8"/>')
@@ -209,24 +216,27 @@ for i, (name, cap) in enumerate(SKILLS):
         for k, (bx, by) in enumerate(boats):
             t = t0 + 0.3 + k * 0.3
             there = anim(4, t, "opacity:0;transform:translateX(40px)", "opacity:1;transform:translateX(0)", 1.0,
-                         exit=(GONE + k * 0.3, "opacity:0;transform:translateX(60px)", 1.4))
+                         exit=(GONE + k * 0.3, "opacity:0;transform:translateX(30px)", 1.4))
             sc(f'<g class="{there}"><g transform="translate({bx} {by}) scale(.95)"><use href="#tugi" class="bob" style="animation-delay:-{k*1.1:.1f}s"/></g>'
                + w(f"boat-{k+1}", 25, bx + 112, by + 46, F_LAB, INK)
                + check(bx + 92, by + 8, 14, zoom(4, t0 + 3.9 + k * 0.3)) + "</g>")
             dx, dy = bx - 8 - (lx + 148), by + 38 - (ly + 50)
             sc(paper(lx + 148, ly + 50, SUN, travel(4, t0 + 1.6 + k * 0.3, dx, dy, 1.4)))
             sc(paper(bx - 8, by + 38, INK, travel(4, t0 + 4.4 + k * 0.3, -dx, -dy, 1.4)))
-    body.append("<g>" + "".join(scene) + "</g>")
+    ox, oy = SX + (SW - 470 * SCALE) / 2, Y0 + 104 + (SH - 104 - 16 - 242 * SCALE) / 2
+    stage.append(f'<g transform="translate({ox:.1f} {oy:.1f}) scale({SCALE})">' + "".join(scene) + "</g>")
+    body.append(f'<g class="{on}{hide}">' + "".join(stage) + "</g>")
 
 defs_sea, sea_g = sea(A, W, H, r=22)
 defs_sea = defs_sea.replace('.62', '.3').replace('stop-opacity=".22"', 'stop-opacity=".08"')   # the veil of the banner, lighter: panels give the shade here
-ALT = ("Five scenes: glendonize (You check proof, not code) gives a repo notes, checks and a harness, the code cites a numbered decision, and it ends in a shield; "
+ALT = ("Five skills in a list, glendonize, grilling, whiteboard, firstclaude and firstboat, beside one stage where their scenes take turns: "
+       "glendonize (You check proof, not code) gives a repo notes, checks and a harness, the code cites a numbered decision, and it ends in a shield; "
        "grilling (Nothing gets built by guess) settles the open nodes of a decision tree; whiteboard (You draw, Claude reads it back) draws boxes and arrows by hand; "
        "firstclaude (One session, a whole crew) hands tasks from one terminal to three and gets their reports back; "
-       "firstboat (The same crew on rented machines) sends tasks from one laptop to three boats, the work comes back and the boats are gone.")
+       "firstboat (The same crew on rented machines. Their work comes back, the boats go) sends tasks from one laptop to three boats, the work comes back and the boats are gone.")
 frz = "" if FREEZE is None else f"*{{animation-play-state:paused!important;animation-delay:-{FREEZE}s!important}}"
-style = (sea_css() + bob_css() + ".k{animation-duration:28s;animation-timing-function:" + EASE + ";animation-iteration-count:infinite}.bx{transform-box:fill-box;transform-origin:center}"
-         + "".join(CSS) + frz + "@media (prefers-reduced-motion:reduce){.k,.bob,.sw,.fo{animation:none!important}}")
+style = (sea_css() + bob_css() + ".k{animation-duration:" + str(L) + "s;animation-timing-function:" + EASE + ";animation-iteration-count:infinite}.bx{transform-box:fill-box;transform-origin:center}"
+         + "".join(CSS) + frz + "@media (prefers-reduced-motion:reduce){.k,.bob,.sw,.fo{animation:none!important}.rmh{display:none}.rms{opacity:1!important}}")
 svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="{html.escape(ALT)}">'
        f'<title>{html.escape(ALT)}</title><style>{style}</style><defs>{defs_sea}<image id="tugi" width="110" height="82.5" href="{A["tug"]}"/></defs>'
        + sea_g + "".join(body) + "</svg>")

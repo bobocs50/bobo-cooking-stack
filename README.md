@@ -12,7 +12,7 @@ Five Claude Code skills for building real software with AI agents.
 
 <br>
 
-<img src="assets/readme/skills.svg" width="100%" alt="What each skill does, in five scenes played one after the other. glendonize: a repo gets its notes (AGENTS.md, decision log), its checks (drills, boundary checks) and its harness (push pipeline, guards), a source file cites decision D-014 from the log, and a shield with a check comes last. grilling: the open nodes of a decision tree are settled one by one. whiteboard: three boxes and their arrows are drawn by hand. firstclaude: one terminal hands tasks to three terminals, they get a check and report back. firstboat: one laptop sends tasks to three boats, the work comes back and the boats are gone.">
+<img src="assets/readme/skills.svg" width="100%" alt="Five skills in a list, glendonize, grilling, whiteboard, firstclaude and firstboat, beside one stage where their scenes take turns. glendonize: a repo gets its notes (AGENTS.md, decision log), its checks (drills, boundary checks) and its harness (push pipeline, guards), a source file cites decision D-014 from the log, and a shield comes last. grilling: the open nodes of a decision tree are settled one by one. whiteboard: boxes and their arrows are drawn by hand. firstclaude: one terminal hands tasks to three terminals, they get a check and report back. firstboat: one laptop sends tasks to three boats, the work comes back and the boats are gone.">
 
 <table>
 <tr>
