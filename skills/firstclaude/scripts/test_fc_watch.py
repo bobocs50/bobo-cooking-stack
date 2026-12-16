@@ -1406,8 +1406,10 @@ def case_pr_health():
     answer("FAIL")
     code, data, _ = quiet()
     check("red, then a gh error: no event, health stays red", code == 15 and entry().get("health") == "red", (code, data, entry()))
+    check("the timeout names the pull request that could not be read", data.get("evidence", {}).get("prs_not_read") == ["hotel"], data)
     answer(gh_body(checks=RED))
     code, data, _ = quiet()
+    check("read again: the timeout no longer names it", "prs_not_read" not in data.get("evidence", {"prs_not_read": 1}), data)
     check("red after the error: still no second event (an error is no ok)", code == 15, (code, data))
 
     answer(gh_body(checks=GREEN))

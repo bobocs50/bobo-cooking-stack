@@ -51,7 +51,8 @@ first mate's ruling: a rebase is not a test fix, so a new kind is a new wake-up)
 once more after the row's time changed (a fix was sent back and reported again); the
 evidence then carries `state: OPEN`, `health` and `failed_checks` (at most 10 names).
 Without gh, without a login or on any error it skips that row for the sample, never
-fails, never fires and keeps the last health. The hidden option --gh-command, a
+fails, never fires and keeps the last health; a `timeout` names the rows whose last
+reading failed under `prs_not_read`. The hidden option --gh-command, a
 JSON list, replaces the `gh` command; only the tests use it, to inject a fake.
 
 A `dialog` fires once per marker time, for a marker written after the task last went to
@@ -1629,6 +1630,7 @@ def check_prs(rows, state, now, pr_interval, gh_override=None, resets=None, touc
         fields = pr_fields(url, gh_override)
         if touch is not None:
             touch()
+        entry["unread"] = fields is None
         if fields is None:
             continue
         current = fields["state"].upper()
@@ -1646,6 +1648,14 @@ def check_prs(rows, state, now, pr_interval, gh_override=None, resets=None, touc
         if reading != "ok" and reading != before:
             fired[slug] = {"url": url, "state": "OPEN", "health": reading, "failed_checks": failed}
     return fired
+
+
+def unread_prs(rows, state):
+    """Slugs of the watched pull requests whose last gh call gave nothing: no gh, no login, no network."""
+    book = state.get("_pr") if isinstance(state, dict) else None
+    if not isinstance(book, dict):
+        return []
+    return sorted(r["task"] for r in rows if isinstance(book.get(r["task"]), dict) and book[r["task"]].get("unread") is True)
 
 
 def emit(record):
@@ -1893,6 +1903,9 @@ def run_watch(args, repo, fc_dir, lock_path):
                 if late:
                     evidence["past_expected"] = late
                     evidence["check"] = SLOW_CHECK
+                unread = unread_prs(open_prs, load_json(state_path, {}))
+                if unread:
+                    evidence["prs_not_read"] = unread
                 rec = {"event": "timeout", "time": stamp(now), "slugs": slugs, "evidence": evidence}
                 rec["watcher_pid"] = os.getpid()
                 append_event(fc_dir, rec)
