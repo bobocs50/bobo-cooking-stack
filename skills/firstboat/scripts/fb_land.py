@@ -19,6 +19,9 @@ A program with a slash in its name (tools/check.sh) is the file in the merged co
 file needs its program in front: "python tools/check.py". The code comes from a
 boat, so git and the proof see only the environment variables in KEEP; a failed proof names the others in
 "held_back". It is no sandbox: the proof still runs as the owner.
+Commits that were taken off the base (a reset, an amend) come back with a task that was sent before. Check and land refuse
+that and list them in "would_return". On the owner's word: --returns <commit> for check and land, which also allows the
+older ones below it. Found in git's own log of the base branch and the commit the task was sent from.
 A proof that changes a committed file is refused, because the changed file would not be what lands. New files
 may stay; "left_behind" names those git does not ignore, since a later proof may have passed only through them.
 
@@ -641,6 +644,29 @@ def merge(job, tree, base_tip):
     return git(tree, "rev-parse", "HEAD"), how
 
 
+def would_return(job, base_tip, allowed):
+    """The commits in the task's branch that were on the base once and are not any more, newest first, without the allowed ones."""
+    project = job["project"]
+    new = git(project, "rev-list", job["tip"], "^" + base_tip).split()
+    once = git(project, "log", "-g", "--no-show-signature", "--format=%H", "refs/heads/" + job["base"], "--", check=False).stdout.split()
+    heads = set(new) & set(once + [job["sent"]])
+    if not heads:
+        return []
+    gone = git(project, "rev-list", *sorted(heads), "^" + base_tip).split()
+    allowed = [commit for commit in gone if any(commit.startswith(name.lower()) for name in allowed)]   # never a commit that is not one of them
+    return git(project, "rev-list", "--topo-order", *sorted(heads), "^" + base_tip, *("^" + commit for commit in allowed)).split()
+
+
+def check_returns(job, base_tip, allowed):
+    gone = would_return(job, base_tip, allowed)
+    if gone:
+        newest = git(job["project"], "merge-base", "--independent", *gone[:200]).split()   # naming these allows the others too
+        rows = [{"commit": commit, "subject": git(job["project"], "log", "-1", "--no-show-signature", "--format=%s", commit)} for commit in gone[:20]]
+        refuse("%d commits that were taken off %s would come back with this task; the base was not changed" % (len(gone), job["base"]), would_return=rows,
+               hint="ask the owner. Only reworded, or they may come back: run it again with --returns %s. They must stay away: drop the task and "
+                    "add a new one" % " --returns ".join(commit[:12] for commit in newest))
+
+
 def scripts_changed(project, old, new, path):
     """Did the scripts of this changed package.json change? Yes also when it cannot be read: then somebody must look."""
     scripts = []
@@ -699,7 +725,7 @@ def push_command(project, base):
 # ---------------------------------------------------------------- the three commands
 
 def read_task(state, slug):
-    """What a check or land works on: {"task", "project", "base", "tip", "message"}; refuses a task that is not ready."""
+    """What a check or land works on: {"task", "project", "base", "tip", "sent", "message"}; refuses a task that is not ready."""
     task = fb_common.find_task(state, fb_common.check_slug(slug))
     if task["kind"] != "ship":
         refuse("%s is a scout: it has a report and nothing to land" % slug)
@@ -719,12 +745,13 @@ def read_task(state, slug):
     if tip == work.get("base_commit"):
         refuse("%s has no commit of its own: there is nothing to land" % branch)
     first = next((line.strip() for line in str(task.get("ask") or "").splitlines() if line.strip()), slug)
-    return {"task": slug, "project": row["path"], "base": work["base"], "tip": tip, "message": "Merge %s: %s" % (branch, fb_common.scrub(first))}
+    return {"task": slug, "project": row["path"], "base": work["base"], "tip": tip, "sent": work["base_commit"], "message": "Merge %s: %s" % (branch, fb_common.scrub(first))}
 
 
-def prove(job, proofs, links, timeout):
+def prove(job, proofs, links, timeout, returns=()):
     """Merge and run the proofs in a temporary worktree. Returns the record of what passed."""
     project, base_tip = job["project"], tip_of(job["project"], job["base"])
+    check_returns(job, base_tip, returns)
     with worktree(project, base_tip, links) as (tree, output):
         commit, how = merge(job, tree, base_tip)
         record = {"base": job["base"], "base_commit": base_tip, "tip": job["tip"], "commit": commit, "merge": how, "proof": [],
@@ -762,10 +789,10 @@ def write_state(slug, tip, to, note):
     return state
 
 
-def prove_again(slug, job, proofs, links, timeout):
+def prove_again(slug, job, proofs, links, timeout, returns=()):
     """prove(); a task that was checked and fails now, because the base moved, is only reported again."""
     try:
-        return prove(job, proofs, links, timeout)
+        return prove(job, proofs, links, timeout, returns)
     except FirstboatError as error:
         if error.code == fb_common.REFUSED:
             with fb_common.change() as state:
@@ -785,10 +812,10 @@ def files_of(slug):
     return {"task": slug, "base": job["base"], "from": fork, "commit": job["tip"], "files": files, "look_at": found}
 
 
-def check(slug, proofs, links, timeout):
+def check(slug, proofs, links, timeout, returns=()):
     job = read_task(fb_common.load(), slug)
     links = [check_link(job["project"], name) for name in links]
-    record = prove_again(slug, job, proofs, links, timeout)
+    record = prove_again(slug, job, proofs, links, timeout, returns)
     write_state(slug, job["tip"], "checked", proof_note(record))
     return dict({"task": slug, "state": "checked"}, **record)
 
@@ -818,7 +845,7 @@ def check_yes(slug, tip, commit):
         refuse("%s is at %s, and the owner's yes is for %s; nothing was changed. Read and check it again, and ask again" % (slug, tip, commit), tip=tip)
 
 
-def land(slug, proofs, links, timeout, words, commit):
+def land(slug, proofs, links, timeout, words, commit, returns=()):
     if not words.strip():
         raise FirstboatError(BAD_INPUT, "--words is empty: landing needs the owner's yes, in the owner's words")
     if not re.fullmatch(r"[0-9a-fA-F]{7,64}", commit):
@@ -827,12 +854,13 @@ def land(slug, proofs, links, timeout, words, commit):
     check_yes(slug, job["tip"], commit)
     links = [check_link(job["project"], name) for name in links]
     check_main(job["project"], job["base"])   # before a long proof; looked at again before the base moves
-    record = prove_again(slug, job, proofs, links, timeout)
+    record = prove_again(slug, job, proofs, links, timeout, returns)
+    back = "; back on the base: " + " ".join(returns) if returns else ""
     with land_lock(job["project"]):
         check_yes(slug, read_task(fb_common.load(), slug)["tip"], job["tip"])   # fetched again while the proof ran
         move_base(job, record)
         try:
-            state = write_state(slug, job["tip"], "landed", "%s; the owner: %s" % (proof_note(record), words))
+            state = write_state(slug, job["tip"], "landed", "%s%s; the owner: %s" % (proof_note(record), back, words))
         except FirstboatError as error:
             raise FirstboatError(error.code, "%s is at %s now, but the task could not be set to landed: %s; run land again"
                                  % (job["base"], record["commit"], error))
@@ -863,6 +891,8 @@ def main(argv=None):
         part.add_argument("--proof", action="append", required=True, help="a command without shell operators; may be repeated")
         part.add_argument("--link", action="append", default=[], help="an ignored folder of the main checkout, such as node_modules")
         part.add_argument("--timeout", type=float, default=900, help="seconds for each proof (default 900)")
+        part.add_argument("--returns", action="append", default=[], metavar="COMMIT",
+                          help="a commit under would_return that may come back, on the owner's word; may be repeated")
         if name == "land":
             part.add_argument("--words", required=True, help="the owner's yes, in the owner's words")
             part.add_argument("--commit", required=True, help="the task's commit the owner said yes to: \"tip\" in the output of check")
@@ -876,14 +906,16 @@ def main(argv=None):
     for line in args.proof:
         split_proof(line)
     check_installs(args.proof, args.link)
+    if not all(re.fullmatch(r"[0-9a-fA-F]{7,64}", name) for name in args.returns):
+        raise FirstboatError(BAD_INPUT, "--returns takes a commit under would_return, at least 7 characters of it")
     for name in ("SIGTERM", "SIGBREAK"):   # so that the temporary worktree is removed then too; SIGBREAK: Ctrl-Break on Windows
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), stopped)
     try:
         if args.command == "check":
-            record = check(args.task, args.proof, args.link, args.timeout)
+            record = check(args.task, args.proof, args.link, args.timeout, args.returns)
         else:
-            record = land(args.task, args.proof, args.link, args.timeout, args.words, args.commit)
+            record = land(args.task, args.proof, args.link, args.timeout, args.words, args.commit, args.returns)
     except FirstboatError as error:
         if "output" in error.extra and held_back:
             error.extra["held_back"] = held_back

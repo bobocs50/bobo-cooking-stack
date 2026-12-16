@@ -433,6 +433,74 @@ class Refusals(Case):
         self.assert_clean()
 
 
+class Returns(Case):
+    """Commits that the owner took off the base after the task was sent."""
+
+    def sent_then(self, *undo):
+        """The owner commits a password, sends a task, and undoes the commit."""
+        self.write("password.txt", "hunter\n")
+        self.first = self.commit("add the passwrod")
+        tip = self.task("one", {"b.txt": "b\n"})
+        self.git(*undo)
+        return self.first, tip
+
+    def refused(self, run, *more):
+        with self.unchanged("one"):
+            exit_code, out = run("one", *more)
+        self.assertEqual(exit_code, 3, out)
+        return [row["commit"] for row in out["would_return"]], out
+
+    def test_a_removed_commit_does_not_come_back_unasked(self):
+        gone, _ = self.sent_then("reset", "-q", "--hard", "HEAD~1")
+        for run in (self.check, self.land):
+            found, out = self.refused(run)
+            self.assertEqual((found, out["would_return"][0]["subject"]), ([gone], "add the passwrod"))
+            self.assertIn("--returns " + gone[:12], out["hint"])
+        self.assertFalse(os.path.exists(os.path.join(self.repo, "password.txt")))
+
+    def test_a_reworded_commit_has_a_way_on(self):
+        gone, tip = self.sent_then("commit", "-q", "--amend", "-m", "add the password")
+        self.assertEqual(self.refused(self.check)[0], [gone])
+        for other in (tip, self.tip(), "0" * 40):   # only a commit that was listed counts
+            self.assertEqual(self.refused(self.check, "--returns", other)[0], [gone])
+        self.assertEqual(self.check("one", "--returns", "HEAD")[0], 2)
+        self.assertEqual(self.check("one", "--returns", gone[:12])[0], 0)
+        self.assertEqual(self.refused_after_check()[0], [gone])
+        self.assertEqual(self.land("one", "--returns", gone[:12])[0], 0)
+        self.assertIn(gone[:12], self.row("one")["history"][-1])
+
+    def refused_after_check(self):
+        exit_code, out = self.land("one")
+        self.assertEqual(exit_code, 3)
+        return [row["commit"] for row in out["would_return"]], out
+
+    def test_a_base_that_was_sent_later(self):
+        """fb_crew.py base sent it, the crewmate merged it, the owner took it off."""
+        self.task("one", {"b.txt": "b\n"})
+        self.write("c.txt", "c\n")
+        older = self.commit("older")
+        self.write("password.txt", "hunter\n")
+        newer = self.commit("newer")
+        self.git("checkout", "-q", "fb/one")
+        self.git("merge", "-q", "--no-edit", "main")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "main")
+        with fb_common.change() as state:
+            fb_common.find_task(state, "one")["commit"] = tip
+        self.assertEqual(self.check("one")[0], 0)
+        self.git("reset", "-q", "--hard", self.first)
+        self.assertEqual(self.refused_after_check()[0], [newer, older])
+        self.assertEqual(self.refused(self.check, "--returns", older)[0], [newer])
+        self.assertEqual(self.check("one", "--returns", newer)[0], 0)   # with everything below it
+
+    def test_a_removed_commit_that_the_task_never_had(self):
+        self.task("one", {"b.txt": "b\n"})
+        self.write("c.txt", "c\n")
+        self.commit("the owner's")
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.assertEqual(self.land("one")[0], 0)
+
+
 class Proof(Case):
     def child_proof(self, own_session, wait="time.sleep(60)"):
         """A proof that starts a child, notes the child's pid, and then waits for a minute. own_session: the child is
