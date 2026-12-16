@@ -51,6 +51,11 @@ class Pages(unittest.TestCase):
             seen += 1
         self.assertGreater(seen, 30)
 
+    def test_a_failed_proof_on_a_moved_base_sends_the_base(self):
+        """Without the new base the proof passes on the boat, and the round was for nothing."""
+        failed = next(line for line in read(os.path.join(SKILL, "landing.md")).splitlines() if line.strip().startswith("- Failed:"))
+        self.assertRegex(failed, r"`merge commit`.*`fb_crew\.py base --task <name>`")
+
     def test_links(self):
         for page in PAGES:
             for target in re.findall(r"\]\((?!https?:)([^)#]+)", read(page)):

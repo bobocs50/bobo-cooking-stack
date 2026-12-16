@@ -2,14 +2,15 @@
 """fb_land.py - prove a fetched task on the newest base, and land it there. Runs on the laptop, calls no boat.
 
   python fb_land.py check --task S --proof "<command>" [--proof ..] [--link <folder> ..] [--timeout <seconds>]
-  python fb_land.py land  --task S --proof "<command>" --words "<the owner's yes>" [the same options]
+  python fb_land.py land  --task S --commit <tip> --proof "<command>" --words "<the owner's yes>" [the same options]
   python fb_land.py files --task S
 
 files lists what the branch changed and "look_at"; it runs and merges nothing. Read it before check.
 check merges fb/<slug> into the present base in a temporary worktree outside the project and runs the proof
 there. Passed: exit 0, the task is checked. A conflict or a failed proof: exit 3, the base stays as it is.
 land does the same again from the base as it is now, then fast-forwards the base in the main checkout to the
-very commit the proof ran on. It never pushes: "push" in its output is the command for the owner.
+very commit the proof ran on. --commit is the task's own commit that the owner said yes to ("tip" in the output of check,
+"commit" in that of fetch and files): work that was fetched after the yes is refused. It never pushes: "push" in its output is the command for the owner.
 
 The proof is a program with arguments, run without a shell: no pipe, &&, ;, redirect, variable or wildcard.
 Give --proof several times instead; they run in order. --timeout (default 900) counts for each of them.
@@ -18,15 +19,27 @@ A program with a slash in its name (tools/check.sh) is the file in the merged co
 file needs its program in front: "python tools/check.py". The code comes from a
 boat, so git and the proof see only the environment variables in KEEP; a failed proof names the others in
 "held_back". It is no sandbox: the proof still runs as the owner.
+What a proof leaves running is ended with it, so that no old server answers for the next version. On macOS a process that
+started a session of its own (a daemon) gets away.
+Commits that were taken off the base (a reset, an amend) come back with a task that was sent before. Check and land refuse
+that and list them in "would_return". On the owner's word: --returns <commit> for check and land, which also allows the
+older ones below it. Found in git's own log of the base branch and the commit the task was sent from.
 A proof that changes a committed file is refused, because the changed file would not be what lands. New files
 may stay; "left_behind" names those git does not ignore, since a later proof may have passed only through them.
 
+"git_changed" names the project's own git settings that are different after the proof (config, hooks, info, replace refs): the
+copy shares them with the main checkout, so what a proof sets there stays, also when it failed or the task is dropped.
+
 --link node_modules: the temporary worktree has only committed files. This links an ignored folder of the main
 checkout into it. Only the link is removed afterwards. What the proof writes there, it writes in the owner's folder.
+A folder with links back to the project's own files (npm workspaces) is refused: the proof would test the main checkout.
+An editable install of Python does the same and is not noticed: --proof "env PYTHONPATH=src python -m pytest".
 
 After a landing the boats are cleaned up (fb_boat.housekeep); "cleaned" says what went, or null when nothing could go.
 
-"look_at" names changed files that can run something by themselves, and links: read them before the owner says yes.
+"look_at" names changed files that can run something by themselves, and links: read them before the owner says yes. It also
+names files that git calls binary (one zero byte is enough, and the diff shows nothing of them), except media files, and files
+that only the branch's history holds, added and taken back later: the diff does not show them, a push sends them.
 Exit codes: fb_common.py. 3 also covers: conflict, failed proof, main checkout not ready, base moved meanwhile.
 """
 
@@ -74,7 +87,9 @@ RUNS_BY_ITSELF = re.compile(   # compared in lower case
     r"(^|/)(\.claude/.*|claude(\.local)?\.md|agents\.md|\.mcp\.json|\.vscode/(tasks|settings|launch)\.json|\.githooks/.*|\.husky/.*"
     r"|\.github/(workflows|actions)/.*|\.devcontainer/.*|\.devcontainer\.json|\.envrc|\.npmrc|\.yarnrc(\.yml)?|\.pnpmfile\.c?js|bunfig\.toml"
     r"|\.?lefthook(-local)?\.(yml|yaml|toml|json)|\.pre-commit-config\.yaml|\.?mise(\.local)?\.toml|\.tool-versions|\.cargo/config(\.toml)?"
-    r"|\.gitmodules|\.gitattributes|\.lfsconfig)$")
+    r"|\.gitlab-ci\.yml|\.circleci/.*|jenkinsfile|\.claude-plugin/.*|hooks/hooks\.json|binding\.gyp"
+    r"|\.gitmodules|\.gitattributes|\.lfsconfig)$", re.S)   # re.S: a name may hold a line break
+MEDIA = re.compile(r"\.(png|jpe?g|gif|webp|avif|heic|ico|icns|bmp|tiff?|psd|mp[34]|m4[av]|wav|ogg|flac|aac|web[am]|mov|avi|mkv|woff2?|ttf|otf|eot|pdf)$")
 IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_LOG")
 
 
@@ -215,6 +230,48 @@ def descendants(pid):
     return found
 
 
+def adopt_orphans():
+    """Linux: a process below this one whose parent ends becomes a child of this one, and not of process 1."""
+    if sys.platform.startswith("linux"):
+        with contextlib.suppress(OSError, AttributeError, ImportError):
+            import ctypes
+            ctypes.CDLL(None, use_errno=True).prctl(36, 1, 0, 0, 0)   # PR_SET_CHILD_SUBREAPER
+
+
+def processes_below():
+    """Linux: {(pid, start time): the parent's pid} of every process below this one; empty elsewhere."""
+    rows = {}
+    for name in os.listdir("/proc") if sys.platform.startswith("linux") and os.path.isdir("/proc") else ():
+        if name.isdigit():
+            with contextlib.suppress(OSError, IndexError, ValueError):
+                with open("/proc/%s/stat" % name, "rb") as handle:
+                    words = handle.read().rpartition(b")")[2].split()   # the name before it may hold anything
+                rows[int(name), int(words[19])] = int(words[1])
+    below, ours = {}, {os.getpid()}
+    while True:
+        more = {key: parent for key, parent in rows.items() if parent in ours and key not in below}
+        if not more:
+            return below
+        below.update(more)
+        ours |= {pid for pid, _ in more}
+
+
+def end_orphans(before, seconds=10.0):
+    """End what the proof left running: the children of this process that are new. What was below it before the proof, and what
+    those processes start, is the owner's. The children of an ended one come to this process and are found in the next round."""
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        new = [pid for (pid, start), parent in processes_below().items() if parent == os.getpid() and (pid, start) not in before]
+        if not new:
+            return
+        for pid in new:
+            with contextlib.suppress(OSError):
+                os.kill(pid, signal.SIGKILL)
+            with contextlib.suppress(OSError):
+                os.waitpid(pid, os.WNOHANG)
+        time.sleep(0.01)
+
+
 class Job:
     """A Windows job object: every process of a proof is in it, and all of them end with close(), or when this process
     ends in any way. Looking for children by their parent's number is not enough: Ctrl-C can end the parent first."""
@@ -299,7 +356,8 @@ def stop_later():
 def run_proof(line, folder, output, timeout):
     """Run one command in folder. Returns {"command", "exit", "seconds"}; exit is None after a timeout."""
     words = resolve(split_proof(line), folder)
-    started, job, process = time.monotonic(), None, None
+    adopt_orphans()
+    started, job, process, before = time.monotonic(), None, None, processes_below()
     with open(output, "wb") as out:   # a file, not a pipe: a program left behind cannot keep us waiting
         try:
             try:
@@ -324,9 +382,11 @@ def run_proof(line, folder, output, timeout):
         finally:
             if job:
                 job.close()   # also what the proof left running in the background
-    if not WINDOWS:
-        with contextlib.suppress(OSError):
-            os.killpg(process.pid, signal.SIGKILL)   # what the proof left running in the background
+            elif process:
+                with stop_later():
+                    with contextlib.suppress(OSError):
+                        os.killpg(process.pid, signal.SIGKILL)   # what the proof left running in the background
+                    end_orphans(before)   # and what had left its group
     return {"command": line, "exit": code, "seconds": round(time.monotonic() - started, 1)}
 
 
@@ -341,6 +401,28 @@ def is_link(path):
         return False
 
 
+def way_back(project, name):
+    """The first link in the linked folder that leads to the project's own files, as (link, target), or None. npm makes one for
+    each workspace: the proof would then test the main checkout and not the branch. Installed packages may link to each other."""
+    root, top = os.path.realpath(project), os.path.join(project, *name.split("/"))
+    own, todo = os.path.realpath(top), [top]
+    while todo:
+        path = todo.pop()
+        if is_link(path):
+            target = os.path.realpath(path)
+            inside = [os.path.normcase(item) for item in (target, root, own)]
+            if inside[0] == inside[1] or inside[1].startswith(inside[0].rstrip(os.sep) + os.sep):
+                return path, target   # the project itself, or a folder that holds it
+            if (inside[0].startswith(inside[1] + os.sep) and "node_modules" not in os.path.relpath(target, root).split(os.sep)
+                    and (path == top or not inside[0].startswith(inside[2] + os.sep))):
+                return path, target
+            if path != top:
+                continue
+        with contextlib.suppress(OSError), os.scandir(path) as rows:
+            todo += [row.path for row in rows if row.is_symlink() or row.is_dir(follow_symlinks=False)]
+    return None
+
+
 def check_link(project, name):
     """The relative path of a folder that may be linked, with / between its parts."""
     parts = name.replace("\\", "/").rstrip("/").split("/")
@@ -350,12 +432,18 @@ def check_link(project, name):
         raise FirstboatError(BAD_INPUT, "--link: no such folder in the main checkout: %s" % name)
     if git(project, "check-ignore", "-q", "--", "/".join(parts), check=False).returncode != 0:
         raise FirstboatError(BAD_INPUT, "--link: %s is not ignored by git, so the branch has its own version of it" % name)
+    back = way_back(project, "/".join(parts))
+    if back:
+        raise FirstboatError(BAD_INPUT, "--link %s: %s in it leads back to %s, so the proof would test the main checkout and not the branch"
+                             % (name, os.path.relpath(back[0], project), back[1]),
+                             hint="leave this --link out and install in the copy: --proof \"npm ci\" before the other proofs")
     return "/".join(parts)
 
 
 def check_installs(proofs, links):
-    """An install would empty or rewrite the linked folder, which is the owner's."""
-    for line in proofs if links else ():
+    """An install would empty or rewrite a linked node_modules, which is the owner's. Another linked folder is not its business."""
+    packages = any("node_modules" in re.split(r"[/\\]", name.lower()) for name in links)
+    for line in proofs if packages else ():
         words = split_proof(line)
         name = os.path.splitext(os.path.basename(words[0].replace("\\", "/")))[0].lower()
         if name in ("npm", "pnpm", "yarn", "bun") and (len(words) == 1 and name == "yarn" or any(
@@ -548,6 +636,48 @@ def check_unchanged(tree, commit, before, line, record):
         refuse("the proof changed committed files, so it did not prove what would land: %s" % line, files=files[:50], **record)
 
 
+def git_settings(project):
+    """{name: value} of what the temporary copy shares with the main checkout and a proof can change for good."""
+    folder = os.path.join(project, git(project, "rev-parse", "--git-common-dir"))
+    found = {}
+    for name in ("config", "config.worktree"):
+        listed = git(project, "config", "--file", os.path.join(folder, name), "--no-includes", "--list", "-z", check=False).stdout
+        for row in filter(None, listed.split("\0")):
+            key, _, value = row.partition("\n")
+            found.setdefault("%s: %s" % (name, key), []).append(value)
+    for name in ("hooks", "info"):
+        for path in (os.path.join(top, file) for top, _, files in os.walk(os.path.join(folder, name)) for file in files):
+            with contextlib.suppress(OSError):
+                data = os.readlink(path) if os.path.islink(path) else not os.path.isfile(path)
+                if not data:
+                    with open(path, "rb") as handle:
+                        data = hashlib.sha256(handle.read()).hexdigest()
+                found[os.path.relpath(path, folder).replace("\\", "/")] = (data, not WINDOWS and os.lstat(path).st_mode & 0o111)
+    for row in git(project, "for-each-ref", "--format=%(refname) %(objectname)", "refs/replace", check=False).stdout.splitlines():
+        found[row.split()[0]] = row.split()[1]
+    return found
+
+
+def git_changed(project, before):
+    """The settings that are new, gone or different, by name only: a value may hold a login."""
+    after = git_settings(project)
+    names = ["%s (%s)" % (name, "new" if name not in before else "gone" if name not in after else "changed")
+             for name in sorted(set(before) | set(after)) if before.get(name) != after.get(name)]
+    return names[:50] + (["and %d more" % (len(names) - 50)] if len(names) > 50 else [])
+
+
+@contextlib.contextmanager
+def watch_settings(project, record):
+    """Put git_changed into the record, and into any refusal or stop that comes out of this block."""
+    before = git_settings(project)
+    try:
+        yield
+        record["git_changed"] = git_changed(project, before)
+    except (FirstboatError, KeyboardInterrupt) as error:
+        error.extra = dict(getattr(error, "extra", {}), git_changed=git_changed(project, before))
+        raise
+
+
 def left_behind(tree, links):
     """The new files the proofs wrote that git does not ignore."""
     names = git(tree, "ls-files", "--others", "--exclude-standard", "-z", check=False).stdout.split("\0")
@@ -613,6 +743,29 @@ def merge(job, tree, base_tip):
     return git(tree, "rev-parse", "HEAD"), how
 
 
+def would_return(job, base_tip, allowed):
+    """The commits in the task's branch that were on the base once and are not any more, newest first, without the allowed ones."""
+    project = job["project"]
+    new = git(project, "rev-list", job["tip"], "^" + base_tip).split()
+    once = git(project, "log", "-g", "--no-show-signature", "--format=%H", "refs/heads/" + job["base"], "--", check=False).stdout.split()
+    heads = set(new) & set(once + [job["sent"]])
+    if not heads:
+        return []
+    gone = git(project, "rev-list", *sorted(heads), "^" + base_tip).split()
+    allowed = [commit for commit in gone if any(commit.startswith(name.lower()) for name in allowed)]   # never a commit that is not one of them
+    return git(project, "rev-list", "--topo-order", *sorted(heads), "^" + base_tip, *("^" + commit for commit in allowed)).split()
+
+
+def check_returns(job, base_tip, allowed):
+    gone = would_return(job, base_tip, allowed)
+    if gone:
+        newest = git(job["project"], "merge-base", "--independent", *gone[:200]).split()   # naming these allows the others too
+        rows = [{"commit": commit, "subject": git(job["project"], "log", "-1", "--no-show-signature", "--format=%s", commit)} for commit in gone[:20]]
+        refuse("%d commits that were taken off %s would come back with this task; the base was not changed" % (len(gone), job["base"]), would_return=rows,
+               hint="ask the owner. Only reworded, or they may come back: run it again with --returns %s. They must stay away: drop the task and "
+                    "add a new one" % " --returns ".join(commit[:12] for commit in newest))
+
+
 def scripts_changed(project, old, new, path):
     """Did the scripts of this changed package.json change? Yes also when it cannot be read: then somebody must look."""
     scripts = []
@@ -634,15 +787,49 @@ def scripts_changed(project, old, new, path):
         return True
 
 
-def changes(project, old, new):
-    """(the changed files, the ones among them that somebody must read before the owner says yes)"""
+def raw_changes(project, old, new):
+    """[(path, status, old mode, new mode, new blob)] of the files that differ"""
     done = git(project, "diff", "--raw", "-z", "--no-renames", "--no-abbrev", "--no-ext-diff", "--ignore-submodules=none",
                old, new, check=False)
     if done.returncode != 0:
         refuse("git could not list what the branch changes: %s" % last_lines(done.stderr))
-    fields, files, found = done.stdout.split("\0"), [], []
-    for info, path in zip(fields[0::2], fields[1::2]):
-        _, mode, _, blob, status = info.split()
+    fields = done.stdout.split("\0")
+    rows = [(path, info.split()) for info, path in zip(fields[0::2], fields[1::2])]
+    return [(path, info[4], info[0].lstrip(":"), info[1], info[3]) for path, info in rows]
+
+
+def replaced_submodules(rows):
+    """{a new file or link: the submodules whose folder git would delete to make room for it}"""
+    placed = {path for path, _, _, mode, _ in rows if mode[:2] in ("10", "12")}
+    found = {}
+    for path, _, before, mode, _ in rows:
+        if before == "160000" and mode != "160000":
+            parts = path.split("/")
+            for place in ("/".join(parts[:count]) for count in range(1, len(parts) + 1)):
+                if place in placed:
+                    found.setdefault(place, []).append(path)
+    return found
+
+
+def keep_submodules(project, old, new):
+    """Refuse when moving the main checkout from old to new would delete a submodule's folder with everything the owner has in
+    it. git does that without a word, ignored files and an embedded .git too. A submodule that is only removed keeps its folder."""
+    gone = sorted(path for paths in replaced_submodules(raw_changes(project, old, new)).values() for path in paths)
+    full = []
+    for path in gone:
+        with contextlib.suppress(OSError):   # no such folder: nothing to lose
+            if os.listdir(os.path.join(project, *path.split("/"))):
+                full.append(path)
+    if full:
+        refuse("the branch puts a file where a submodule is, and git would delete the submodule's folder with all that is in it; "
+               "nothing was changed", submodules=full, hint="the owner moves the folder away first, or the task goes back")
+
+
+def changes(project, old, new):
+    """(the changed files, the ones among them that somebody must read before the owner says yes)"""
+    rows, files, found = raw_changes(project, old, new), [], []
+    replaced, binary = replaced_submodules(rows), binary_files(project, old, new)
+    for path, status, _, mode, blob in rows:
         files.append({"path": path, "status": status})
         name, why = path.lower(), None
         if mode == "120000":
@@ -653,9 +840,31 @@ def changes(project, old, new):
             why = "can run something by itself or steer a tool" + (" (deleted)" if status == "D" else "")
         elif os.path.basename(name) == "package.json" and scripts_changed(project, old, new, path):
             why = "its scripts changed, or it cannot be read"
+        elif path in binary and status != "D" and not MEDIA.search(name):
+            why = "binary for git: the diff does not show what is in it"
+        if path in replaced:
+            why = "takes the place of the submodule %s, whose folder git would delete%s" % (", ".join(replaced[path]), "; " + why if why else "")
         if why:
             found.append({"path": path, "why": why})
-    return files, found
+    return files, found + only_in_history(project, old, new, {row["path"] for row in files})
+
+
+def binary_files(project, old, new):
+    done = git(project, "diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", old, new, check=False)
+    if done.returncode != 0:
+        refuse("git could not list the binary files of the branch: %s" % last_lines(done.stderr))
+    return {row[4:] for row in done.stdout.split("\0") if row.startswith("-\t-\t")}
+
+
+def only_in_history(project, old, new, shown):
+    """Files that a commit between old and new changed and the diff of the two does not show. -c: a merge counts only with what
+    it made itself, so a newer base that was merged in adds nothing."""
+    done = git(project, "-c", "log.showRoot=true", "log", "--no-show-signature", "--format=", "--name-only", "--no-renames", "--no-ext-diff",
+               "--ignore-submodules=none", "-c", "-z", "%s..%s" % (old, new), "--", check=False)
+    if done.returncode != 0:
+        refuse("git could not list what the commits of the branch change: %s" % last_lines(done.stderr))
+    return [{"path": path, "why": "only in the history of the branch, not in the diff: a commit changed it and a later one took that back; "
+             "a push sends it too"} for path in sorted(set(done.stdout.split("\0")) - shown - {""})]
 
 
 def push_command(project, base):
@@ -671,7 +880,7 @@ def push_command(project, base):
 # ---------------------------------------------------------------- the three commands
 
 def read_task(state, slug):
-    """What a check or land works on: {"task", "project", "base", "tip", "message"}; refuses a task that is not ready."""
+    """What a check or land works on: {"task", "project", "base", "tip", "sent", "message"}; refuses a task that is not ready."""
     task = fb_common.find_task(state, fb_common.check_slug(slug))
     if task["kind"] != "ship":
         refuse("%s is a scout: it has a report and nothing to land" % slug)
@@ -691,26 +900,29 @@ def read_task(state, slug):
     if tip == work.get("base_commit"):
         refuse("%s has no commit of its own: there is nothing to land" % branch)
     first = next((line.strip() for line in str(task.get("ask") or "").splitlines() if line.strip()), slug)
-    return {"task": slug, "project": row["path"], "base": work["base"], "tip": tip, "message": "Merge %s: %s" % (branch, fb_common.scrub(first))}
+    return {"task": slug, "project": row["path"], "base": work["base"], "tip": tip, "sent": work["base_commit"], "message": "Merge %s: %s" % (branch, fb_common.scrub(first))}
 
 
-def prove(job, proofs, links, timeout):
+def prove(job, proofs, links, timeout, returns=()):
     """Merge and run the proofs in a temporary worktree. Returns the record of what passed."""
     project, base_tip = job["project"], tip_of(job["project"], job["base"])
+    check_returns(job, base_tip, returns)
     with worktree(project, base_tip, links) as (tree, output):
         commit, how = merge(job, tree, base_tip)
-        record = {"base": job["base"], "base_commit": base_tip, "commit": commit, "merge": how, "proof": [],
+        record = {"base": job["base"], "base_commit": base_tip, "tip": job["tip"], "commit": commit, "merge": how, "proof": [],
                   "look_at": changes(project, base_tip, commit)[1]}
+        keep_submodules(project, base_tip, commit)
         for name in links:
             make_link(project, tree, name)
         before = picture(tree, commit)
-        for line in proofs:
-            result = run_proof(line, tree, output, timeout)
-            record["proof"].append(result)
-            if result["exit"] != 0:
-                why = "ran longer than %g s and was stopped" % timeout if result["exit"] is None else "ended with exit code %d" % result["exit"]
-                refuse("the proof %s: %s; the base was not changed" % (why, line), output=tail(output), **record)
-            check_unchanged(tree, commit, before, line, record)
+        with watch_settings(project, record):
+            for line in proofs:
+                result = run_proof(line, tree, output, timeout)
+                record["proof"].append(result)
+                if result["exit"] != 0:
+                    why = "ran longer than %g s and was stopped" % timeout if result["exit"] is None else "ended with exit code %d" % result["exit"]
+                    refuse("the proof %s: %s; the base was not changed" % (why, line), output=tail(output), **record)
+                check_unchanged(tree, commit, before, line, record)
         record["left_behind"] = left_behind(tree, links)
     return record
 
@@ -734,10 +946,10 @@ def write_state(slug, tip, to, note):
     return state
 
 
-def prove_again(slug, job, proofs, links, timeout):
+def prove_again(slug, job, proofs, links, timeout, returns=()):
     """prove(); a task that was checked and fails now, because the base moved, is only reported again."""
     try:
-        return prove(job, proofs, links, timeout)
+        return prove(job, proofs, links, timeout, returns)
     except FirstboatError as error:
         if error.code == fb_common.REFUSED:
             with fb_common.change() as state:
@@ -757,10 +969,10 @@ def files_of(slug):
     return {"task": slug, "base": job["base"], "from": fork, "commit": job["tip"], "files": files, "look_at": found}
 
 
-def check(slug, proofs, links, timeout):
+def check(slug, proofs, links, timeout, returns=()):
     job = read_task(fb_common.load(), slug)
     links = [check_link(job["project"], name) for name in links]
-    record = prove_again(slug, job, proofs, links, timeout)
+    record = prove_again(slug, job, proofs, links, timeout, returns)
     write_state(slug, job["tip"], "checked", proof_note(record))
     return dict({"task": slug, "state": "checked"}, **record)
 
@@ -777,6 +989,7 @@ def move_base(job, record):
     if tip_of(project, base) != record["base_commit"]:
         refuse("%s moved while the proof ran; nothing was changed, run land again" % base)
     check_main(project, base)
+    keep_submodules(project, record["base_commit"], record["commit"])   # again: the proof took a while
     done = git(project, *PLAIN, *MERGE, "--ff-only", "--no-overwrite-ignore", record["commit"], check=False)
     if done.returncode != 0:
         refuse("git did not move %s: %s" % (base, last_lines(done.stderr or done.stdout)))
@@ -784,19 +997,32 @@ def move_base(job, record):
         raise FirstboatError(BAD_STATE, "%s is not at the proven commit %s after the merge; look at the project" % (base, record["commit"]))
 
 
-def land(slug, proofs, links, timeout, words):
+def check_yes(slug, tip, commit):
+    """The owner said yes to one commit of the task. Newer work needs a new look and a new yes."""
+    if not tip.startswith(commit.lower()):
+        refuse("%s is at %s, and the owner's yes is for %s; nothing was changed. Read and check it again, and ask again" % (slug, tip, commit), tip=tip)
+
+
+def land(slug, proofs, links, timeout, words, commit, returns=()):
     if not words.strip():
         raise FirstboatError(BAD_INPUT, "--words is empty: landing needs the owner's yes, in the owner's words")
+    if not re.fullmatch(r"[0-9a-fA-F]{7,64}", commit):
+        raise FirstboatError(BAD_INPUT, "--commit is the task's commit that the owner said yes to, at least 7 characters of it: %r" % commit)
     job = read_task(fb_common.load(), slug)
+    check_yes(slug, job["tip"], commit)
     links = [check_link(job["project"], name) for name in links]
     check_main(job["project"], job["base"])   # before a long proof; looked at again before the base moves
-    record = prove_again(slug, job, proofs, links, timeout)
+    record = prove_again(slug, job, proofs, links, timeout, returns)
+    back = "; back on the base: " + " ".join(returns) if returns else ""
     with land_lock(job["project"]):
-        if read_task(fb_common.load(), slug)["tip"] != job["tip"]:
-            refuse("the task %s was fetched again while the proof ran; run land again" % slug)
-        move_base(job, record)
         try:
-            state = write_state(slug, job["tip"], "landed", "%s; the owner: %s" % (proof_note(record), words))
+            check_yes(slug, read_task(fb_common.load(), slug)["tip"], job["tip"])   # fetched again while the proof ran
+            move_base(job, record)
+        except FirstboatError as error:
+            error.extra.setdefault("git_changed", record["git_changed"])
+            raise
+        try:
+            state = write_state(slug, job["tip"], "landed", "%s%s; the owner: %s" % (proof_note(record), back, words))
         except FirstboatError as error:
             raise FirstboatError(error.code, "%s is at %s now, but the task could not be set to landed: %s; run land again"
                                  % (job["base"], record["commit"], error))
@@ -837,8 +1063,11 @@ def main(argv=None):
         part.add_argument("--proof", action="append", required=True, help="a command without shell operators; may be repeated")
         part.add_argument("--link", action="append", default=[], help="an ignored folder of the main checkout, such as node_modules")
         part.add_argument("--timeout", type=float, default=900, help="seconds for each proof (default 900)")
+        part.add_argument("--returns", action="append", default=[], metavar="COMMIT",
+                          help="a commit under would_return that may come back, on the owner's word; may be repeated")
         if name == "land":
             part.add_argument("--words", required=True, help="the owner's yes, in the owner's words")
+            part.add_argument("--commit", required=True, help="the task's commit the owner said yes to: \"tip\" in the output of check")
     args = parser.parse_args(argv)
     whole = dict(os.environ)
     held_back = hold_back()
@@ -850,20 +1079,22 @@ def main(argv=None):
     for line in args.proof:
         split_proof(line)
     check_installs(args.proof, args.link)
+    if not all(re.fullmatch(r"[0-9a-fA-F]{7,64}", name) for name in args.returns):
+        raise FirstboatError(BAD_INPUT, "--returns takes a commit under would_return, at least 7 characters of it")
     for name in ("SIGTERM", "SIGBREAK"):   # so that the temporary worktree is removed then too; SIGBREAK: Ctrl-Break on Windows
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), stopped)
     try:
         if args.command == "check":
-            record = check(args.task, args.proof, args.link, args.timeout)
+            record = check(args.task, args.proof, args.link, args.timeout, args.returns)
         else:
-            record = land(args.task, args.proof, args.link, args.timeout, args.words)
+            record = land(args.task, args.proof, args.link, args.timeout, args.words, args.commit, args.returns)
     except FirstboatError as error:
         if "output" in error.extra and held_back:
             error.extra["held_back"] = held_back
         raise
-    except KeyboardInterrupt:
-        refuse("stopped before the end; run %s again" % args.command)
+    except KeyboardInterrupt as stop:
+        refuse("stopped before the end; run %s again" % args.command, **getattr(stop, "extra", {}))
     if args.command == "land":
         record["cleaned"] = tidy_up(whole)
     fb_common.emit(dict({"ok": True}, **record))
