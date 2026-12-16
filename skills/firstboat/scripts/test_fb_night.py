@@ -349,12 +349,12 @@ class Night(test_fb_crew.Case):
         import ast
         skills = os.path.dirname(os.path.dirname(HERE))
         texts = [os.path.join(skills, "firstboat", "night.md"), os.path.join(skills, "firstboat", "SKILL.md"), os.path.join(skills, "night-boat", "SKILL.md")]
-        old = ("night captain", "/firstboat-afk", "/firstboat-ahoy", "firstboat-afk", "firstboat night-boat")
+        old = ("night captain", "/firstboat" + "-afk", "/firstboat" + "-ahoy", "firstboat" + "-afk", "firstboat night-boat")
         for path in texts:
             text = open(path, encoding="utf-8").read().lower()
             for word in old + ("captain",):    # the user is the captain; the boat is the night boat
                 self.assertNotIn(word, text, (path, word))
-        for gone in ("firstboat-afk", "firstboat-ahoy"):
+        for gone in ("firstboat" + "-afk", "firstboat" + "-ahoy"):
             self.assertFalse(os.path.exists(os.path.join(skills, gone)), gone)
         self.assertIn("name: night-boat", open(texts[2], encoding="utf-8").read())    # /night-boat is a skill of its own
         self.assertIn("night boat", open(texts[2], encoding="utf-8").read().split("---")[1])
