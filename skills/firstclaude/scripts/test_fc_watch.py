@@ -981,6 +981,54 @@ def case_gone():
     check("dead pid with a report older than the row (review 2, finding 3): gone (12), not silence", code == 12 and data.get("event") == "gone", (code, data))
 
 
+def case_fix_sent_back():
+    print("\n[fix sent back] a report from before the brief's last dated section is not the crewmate's end")
+    base = time.time() - 7200
+
+    def brief(repo, slug, at):
+        os.makedirs(fc(repo, "briefs"), exist_ok=True)
+        path = fc(repo, "briefs", slug + ".md")
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write("# %s\n\n## Steps\n1. x\n" % slug)
+            if at is not None:
+                fh.write("\n## Fix sent back (%s)\nthe proof failed\n" % time.strftime("%Y-%m-%d %H:%M", time.localtime(at)))
+        os.utime(path, (at or base, at or base))
+
+    def report(repo, slug, at):
+        with open(fc(repo, "reports", slug + ".md"), "w") as fh:
+            fh.write("# report\n")
+        os.utime(fc(repo, "reports", slug + ".md"), (at, at))
+
+    # the middle of a minute, so that "the same minute" below is one
+    base = base - base % 60 + 30
+    for label, report_at, fix_at, want in (
+        ("no fix sent back: the report stands for the end, no gone", base, None, 15),
+        ("a fix sent back after the report, then it dies: gone", base, base + 600, 12),
+        ("the fix was sent back in the minute of the report: gone", base, base + 20, 12),
+        ("a report newer than the fix sent back: no gone", base + 900, base + 600, 15),
+    ):
+        repo = make_repo([("alpha", "ship", "working", True)])
+        report(repo, "alpha", report_at)
+        brief(repo, "alpha", None)
+        with open(fc(repo, "pids", "alpha.json"), "w") as fh:
+            json.dump({"pid": os.getpid()}, fh)
+        code, _, _ = run(repo, "--max-minutes", "0.5", clock=base + 1200)
+        check("the report fires first (10)", code == 10, code)
+        brief(repo, "alpha", fix_at)
+        with open(fc(repo, "pids", "alpha.json"), "w") as fh:
+            json.dump({"pid": dead_pid()}, fh)
+        code, data, _ = run(repo, "--max-minutes", "0.5", clock=base + 1300)
+        check(label, code == want, (code, data))
+
+    for label, fix_at, want in (("a scout that reported is not stalled", None, 15), ("a scout quiet after a fix sent back is: stalled", base + 600, 11)):
+        repo = make_repo([("scout", "scout", "working", False)])
+        report(repo, "scout", base)
+        brief(repo, "scout", fix_at)
+        run(repo, "--max-minutes", "0.5", clock=base + 700)
+        code, data, _ = run(repo, "--stall", "15", "--max-minutes", "20", clock=base + 1800)
+        check(label, code == want, (code, data))
+
+
 def case_pid_record():
     print("\n[gone] pid token and deliberate stops, as fc_launch records them")
     repo = make_repo([("alpha", "ship", "working", True)])
@@ -1731,6 +1779,7 @@ def main():
         case_old_report()
         case_never_started()
         case_gone()
+        case_fix_sent_back()
         case_pid_record()
         case_report_refire()
         case_dialog()

@@ -24,7 +24,8 @@ Exit codes:
                      expected_minutes and past_expected from the brief's "Expected
                      minutes:" line, the crewmate's log lines and a fixed `check`
                      hint; a timeout names the tasks past their time under past_expected)
-  12  gone           the recorded pid is dead and there is no report file
+  12  gone           the recorded pid is dead and there is no report file newer than the
+                     row's time and the brief's last dated section ("Fix sent back")
   13  never-started  a sent task changed nothing for --start-grace minutes
   14  no-tasks       no task is in state sent or working
   15  timeout        --max-minutes passed with nothing to report
@@ -659,6 +660,33 @@ NO_SHEET = re.compile(r"\s*(?:[-*]\s*)?SHEET:\s*none\b", re.IGNORECASE)
 SECTION_TIME = re.compile(r"#+ .*\((\d{4}-\d{2}-\d{2} \d{2}:\d{2})\)\s*")
 
 
+def brief_changed_at(fc_dir, slug):
+    """When the first mate last appended a dated section to the task's brief ("Fix sent back"),
+    or None. The heading has the minute only: the file's own time is taken when it lies in
+    that minute, else the minute's end, so a report of that same minute is not read as newer."""
+    if not fc_text.whole(SAFE_SLUG, slug or ""):
+        return None
+    path = os.path.join(fc_dir, "briefs", slug + ".md")
+    try:
+        written = os.stat(path).st_mtime
+    except OSError:
+        return None
+    last = None
+    for line in read_lines(path):
+        heading = fc_text.whole(SECTION_TIME, line.strip())
+        if not heading:
+            continue
+        try:
+            when = time.mktime(time.strptime(heading.group(1), "%Y-%m-%d %H:%M"))
+        except (ValueError, OverflowError):
+            continue
+        if when <= written:
+            last = max(last or 0, when)
+    if last is None:
+        return None
+    return min(written, last + 60)
+
+
 def task_sheets(fc_dir, slug, since):
     """The images the task's brief or report names by absolute path and that were
     written after the row's Since and after the minute of the dated section that names
@@ -726,6 +754,7 @@ def sample_task(repo, fc_dir, row, now=None):
         "pid_stopped": False,
         "pid_ended": None,
         "pid_exit_code": None,
+        "brief_changed": brief_changed_at(fc_dir, slug),
         "wait": wait,
         "wait_broken": wait_broken,
         "dialog": read_dialog(fc_dir, slug),
@@ -942,9 +971,10 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S, 
     # to another crewmate, or relaunched under a new pid, is watched again.
     dead_here = dead and st.get("dead_key") == [sample["pid"], sample["crewmate"]]
     deliberate = dead and sample["pid_stopped"]
-    # A report file older than the row (old_report) is old news and does not stand in
-    # for the crewmate's end, so it never silences `gone`.
-    reported = sample["report"] and not old_report
+    # A report file older than the row (old_report), or than the brief's last dated section
+    # (a fix sent back), is old news and does not stand in for the crewmate's end, so it
+    # never silences `gone`.
+    reported = sample["report"] and not old_report and sample["report_mtime"] > (sample.get("brief_changed") or 0)
     if dead and not deliberate and not reported and st.get("gone_pid") != sample["pid"]:
         st["gone_pid"] = sample["pid"]
         events.append(
@@ -1053,8 +1083,9 @@ def quiet_checks(sample, st, now, stall_s, grace_s, quiet, wait):
         life = sample["life"]
         if wait and now < wait["until"]:
             return events
-        if life["signs"]["report"] is not None and not sample["worktree"]:
-            # A scout that reported after its Since: the next move is the first mate's.
+        if life["signs"]["report"] is not None and not sample["worktree"] and life["signs"]["report"] > (sample.get("brief_changed") or 0):
+            # A scout that reported after its Since and after the brief's last dated section:
+            # the next move is the first mate's.
             # A ship's announced report does not hide a stall (case_old_report).
             return events
         newest = max(life["newest"], st.get("seen_change") or 0)
