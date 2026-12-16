@@ -350,6 +350,98 @@ def test_wrapper(tmp):
     wrappers[-1].wait(timeout=30)
 
 
+def test_late_terminal(tmp):
+    print("-- a terminal that opens late, and two launches of one slug: never two sessions")
+    state = os.path.join(tmp, "late", ".firstclaude")
+    work = os.path.join(tmp, "latework")
+    os.makedirs(work)
+    brief = os.path.join(tmp, "brief3.md")
+    open(brief, "w").write("# t\n")
+    started = os.path.join(tmp, "late-started.txt")
+    sleeper = '"%s" -c "import sys, time; f = open(sys.argv[1], \'a\'); f.write(\'x\'); f.close(); time.sleep(60)" "%s"' % (sys.executable, started.replace("\\", "/"))
+    options = dict(command=sleeper, platform="linux", which=which_from({"xterm": "xterm"}), env={"DISPLAY": ":0"})
+    late, wrappers = [], []
+
+    def slow(terminal, argv, inner, worktree):
+        late.append((inner, worktree))
+        return None
+
+    def headless(terminal, argv, inner, worktree):
+        wrappers.append(subprocess.Popen(inner, cwd=worktree))
+        return None
+
+    def sessions():
+        return os.path.getsize(started) if os.path.isfile(started) else 0
+
+    def open_late(index):
+        """The terminal opens now: True when its wrapper ended by itself, having started nothing."""
+        before = sessions()
+        wrapper = subprocess.Popen(late[index][0], cwd=late[index][1], stdout=subprocess.DEVNULL)
+        try:
+            return wrapper.wait(timeout=8) == 0 and sessions() == before
+        except subprocess.TimeoutExpired:
+            fc.kill_tree(wrapper.pid, force=True)
+            wrapper.wait()
+            return False
+
+    refused("the terminal takes longer than the check-in time: unconfirmed", fc.EXIT_UNCONFIRMED, lambda: fc.spawn(state, "l1", work, brief, opener=slow, check_in_seconds=0.5, **options))
+    stopped = fc.stop(state, "l1", clear=True)
+    check("stop then leaves a stop request", stopped["stopped"] is False and bool(fc.read_record(state, "l1").get("stop_requested")), json.dumps(stopped))
+    check("the terminal that opens after the stop starts nothing", open_late(0) and fc.status(state, "l1")["state"] == "gone", str(fc.read_record(state, "l1")))
+
+    refused("a second slow launch: unconfirmed", fc.EXIT_UNCONFIRMED, lambda: fc.spawn(state, "l2", work, brief, opener=slow, check_in_seconds=0.5, **options))
+    result = fc.relaunch(state, "l2", opener=headless, **{k: v for k, v in options.items() if k != "command"})
+    check("the relaunch runs", result["launched"] is True and fc.status(state, "l2")["state"] == "alive")
+    check("the first launch's terminal opens after the relaunch: it starts nothing, the record still names the running one", open_late(1) and fc.read_record(state, "l2")["pid"] == result["pid"], str(fc.read_record(state, "l2")))
+    again = fc.read_record(state, "l2")["terminal_command"][4:]
+    late.append((again, work))
+    check("a second terminal of the same launch starts nothing either", open_late(2) and fc.read_record(state, "l2")["pid"] == result["pid"])
+    fc.stop(state, "l2")
+    wrappers[-1].wait(timeout=10)
+
+    inside = []
+
+    def spawn_again(terminal, argv, inner, worktree):
+        try:
+            fc.spawn(state, "l3", work, brief, opener=headless, **options)
+            inside.append("launched")
+        except fc.LaunchError as error:
+            inside.append(error.code)
+        return headless(terminal, argv, inner, worktree)
+
+    try:
+        fc.spawn(state, "l3", work, brief, opener=spawn_again, **options)
+    except fc.LaunchError as error:
+        inside.append(error.message)
+    check("a spawn while one for that slug is in flight: exit 7, the first one launches", inside == [fc.EXIT_CONFLICT], str(inside))
+    fc.stop(state, "l3")
+    for wrapper in wrappers:
+        if wrapper.poll() is None:
+            fc.kill_tree(wrapper.pid, force=True)
+            wrapper.wait()
+
+    tried = []
+
+    def opened_but_failed(terminal, argv, inner, worktree):
+        tried.append(terminal)
+        headless(terminal, argv, inner, worktree)
+        wait_file_record(state, "l4")
+        return "timed out"
+
+    result = fc.spawn(state, "l4", work, brief, opener=opened_but_failed, **dict(options, platform="win32", which=which_from({"wt": "wt.exe"})))
+    check("a terminal that reports a failure but checked in: no second terminal is opened", tried == ["windows-terminal"] and result["launched"] is True, str(tried))
+    fc.stop(state, "l4")
+    wrappers[-1].wait(timeout=10)
+    left = [name for name in os.listdir(os.path.join(state, "pids")) if not name.endswith(".json")]
+    check("no lock and no temp file is left beside the records", left == [], str(left))
+
+
+def wait_file_record(state, slug, seconds=15):
+    end = time.time() + seconds
+    while time.time() < end and not (fc.read_record(state, slug) or {}).get("pid"):
+        time.sleep(0.1)
+
+
 def test_slug_paths(tmp):
     print("\n[slug] status, stop and relaunch check --slug as spawn does: nothing outside pids/")
     state = os.path.join(tmp, "slugs", "st", ".firstclaude")
@@ -397,6 +489,7 @@ def main():
         test_records(tmp)
         test_refusals(tmp)
         test_wrapper(tmp)
+        test_late_terminal(tmp)
         test_slug_paths(tmp)
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
