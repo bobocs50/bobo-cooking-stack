@@ -1056,6 +1056,33 @@ def case_pid_record():
     check("ended without stop_requested is still gone, with ended and exit_code as evidence", code == 12 and ev.get("ended") == "2026-01-01 10:00:01" and ev.get("exit_code") == 3, (code, data))
 
 
+def case_handed_on():
+    print("\n[handed on] the dead process of the crewmate before is not held against the new one")
+    for how, extra in (("stopped", {"stop_requested": "2026-01-01 10:00:00", "ended": "2026-01-01 10:00:01"}), ("crashed, no stop", {})):
+        repo = make_repo([])
+        with open(fc(repo, "pids", "alpha.json"), "w") as fh:
+            json.dump(dict({"name": "fc-alpha", "pid": dead_pid()}, **extra), fh)
+        write_crew(repo, [("alpha", "ship", "sent", False)], crewmate="two")
+        code, data, _ = run(repo, "--start-grace", "0.05", "--max-minutes", "0.5")
+        check("%s: the new crewmate never starts: never-started" % how, code == 13, (code, data))
+        write_crew(repo, [("alpha", "ship", "working", False)], crewmate="two")
+        sessions = os.path.join(os.path.dirname(repo), "config", "firstclaude", "fill")
+        os.makedirs(sessions)
+        with open(os.path.join(sessions, "two.json"), "w") as fh:
+            json.dump({"name": "two", "time": time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(time.time() - 3600)), "used_percentage": 5}, fh)
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=os.path.join(os.path.dirname(repo), "config"))
+        code, data, _ = finish(start(repo, "--interval", "15", "--test-clock", repr(time.time()), "--stall", "15", "--max-minutes", "20", env=env))
+        check("%s: the new crewmate goes quiet: stalled, not gone" % how, code == 11 and data.get("event") == "stalled" and "other" not in data, (code, data))
+
+    for crewmate, recorded in (("fc-alpha", "fc-alpha"), ("fc-alpha", "builder"), ("builder", "builder")):
+        repo = make_repo([])
+        with open(fc(repo, "pids", "alpha.json"), "w") as fh:
+            json.dump({"name": recorded, "pid": dead_pid()}, fh)
+        write_crew(repo, [("alpha", "ship", "working", False)], crewmate=crewmate)
+        code, data, _ = run(repo, "--max-minutes", "0.5")
+        check("the launched crewmate's own record (%s, cell %s) still fires gone" % (recorded, crewmate), code == 12, (code, data))
+
+
 def case_dialog():
     print("\n[dialog] a crewmate waiting at a dialog only the user can answer (fc_dialog.py's marker)")
     # Every run sits on an explicit clock from one base time, and every mtime is set by
@@ -1781,6 +1808,7 @@ def main():
         case_gone()
         case_fix_sent_back()
         case_pid_record()
+        case_handed_on()
         case_report_refire()
         case_dialog()
         case_pr()

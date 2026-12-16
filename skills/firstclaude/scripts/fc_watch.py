@@ -315,6 +315,7 @@ def read_pid_record(fc_dir, slug):
     except (TypeError, ValueError):
         pid = None
     return {
+        "name": data.get("name") if isinstance(data.get("name"), str) else None,
         "pid": pid,
         "pid_token": data.get("pid_token"),
         "stop_requested": data.get("stop_requested"),
@@ -766,6 +767,10 @@ def sample_task(repo, fc_dir, row, now=None):
     except OSError:
         pass
     record = read_pid_record(fc_dir, slug)
+    if record is not None and record["name"] and sample["crewmate"].strip() not in (record["name"], "fc-" + slug):
+        # the task was handed on: the process of the crewmate before says nothing about this one
+        # (fc-<slug> is the cell of a launched crewmate until its "started" names it)
+        record = None
     if record is not None:
         sample["pid"] = record["pid"]
         sample["pid_stopped"] = bool(record["stop_requested"])

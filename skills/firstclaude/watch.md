@@ -48,7 +48,7 @@ A report file older than the row's last state change (its Time cell, minute prec
 
 A report fires again only when a new commit lands on the task branch, or the report file or a sheet is rewritten, so a task sent back for a fix can report again. A report file counts once it has been unchanged for the settle window, and after a report file fired, a rewrite fires again at most once per settle window. The window is 2 seconds or one `--interval`, whichever is longer (30 seconds by default). A crewmate that writes its report and then edits it within the window wakes you once; an edit after the window wakes you a second time.
 
-After a deliberate `fc_launch.py stop` or a dead pid, the task fires no `stalled` and no `never-started` for that pid and that crewmate. When the row is `sent` or `working` again with a new pid in its record (a relaunch) or another name in its Crewmate cell, it is watched again as usual.
+After a deliberate `fc_launch.py stop` or a dead pid, the task fires no `stalled` and no `never-started` for that pid and that crewmate. When the row is `sent` or `working` again with a new pid in its record (a relaunch) or another name in its Crewmate cell, it is watched again as usual. A pid record that names another crewmate than the row does (the task was handed on) is ignored, whether that process was stopped or crashed.
 
 `stalled` and `never-started` fire once per quiet stretch and then again only after another full limit without change, with `repeat` one higher. Any change in the task resets the count.
 
