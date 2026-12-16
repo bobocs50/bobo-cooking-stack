@@ -11,6 +11,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TASK = os.path.join(HERE, "fc_task.py")
@@ -83,6 +84,52 @@ def repo_with(base, name, text, newline="\n"):
 
 def crew_path(repo):
     return os.path.join(repo, ".firstclaude", "crew.md")
+
+
+def overlapped(path, argv, env, change):
+    """(exit code, JSON, text) of a writer started while another one, which has read the file already, is about to write."""
+    with open(path, encoding="utf-8", newline="") as fh:
+        seen = fh.read()
+    with open(path + ".lock", "w") as fh:
+        fh.write("999999 held\n")
+    proc = subprocess.Popen([sys.executable] + argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    time.sleep(0.8)
+    with open(path, "w", encoding="utf-8", newline="") as fh:
+        fh.write(change(seen))
+    os.remove(path + ".lock")
+    out, _ = proc.communicate()
+    with open(path, encoding="utf-8", newline="") as fh:
+        return proc.returncode, out.decode("utf-8", "replace"), fh.read()
+
+
+def two_writers(run, base):
+    print("\n[two writers] at the same moment, nothing is lost")
+    repo = repo_with(base, "two-writers", FULL)
+    path = crew_path(repo)
+    other = "| other | scout | api | - | - | sent | 2026-12-08 09:59 | |\n"
+    for args, wanted in ((["add", "--slug", "mine", "--kind", "ship", "--crewmate", "api"], "| mine | ship |"), (["state", "--slug", "old", "--to", "dropped"], "reported -> dropped"),
+                         (["set", "--slug", "old", "--note", "a set note"], "a set note"), (["history", "--slug", "old", "--line", "a history line"], "a history line"),
+                         (["backlog-add", "--item", "new item", "--kind", "ship", "--from", "the order"], "| new item |"), (["backlog-wait", "--item", "tune it", "--waits-on", "rain"], "| rain |"),
+                         (["backlog-take", "--item", "write the docs", "--slug", "docs", "--crewmate", "api"], "| docs | ship |")):
+        write(path, FULL)
+        code, out, text = overlapped(path, [TASK, args[0], "--repo", repo, "--time", T1] + args[1:], run.env, lambda seen: seen.replace("| old | scout", other + "| old | scout"))
+        check("%s beside another writer: both changes are there" % args[0], code == 0 and wanted in text and other in text and not os.path.exists(path + ".lock"), out + text)
+    write(path, FULL)
+    procs = [subprocess.Popen([sys.executable, TASK, "add", "--repo", repo, "--slug", "s%d" % n, "--kind", "ship", "--crewmate", "api"], stdout=subprocess.DEVNULL, env=run.env) for n in range(8)]
+    codes = [proc.wait() for proc in procs]
+    text = read(path)
+    check("eight adds at once: every one that says it was saved is there", set(codes) <= {0, 6} and 0 in codes and all(("| s%d |" % n in text) == (codes[n] == 0) for n in range(8)), str(codes) + text)
+    write(path + ".lock", "999999 held\n")
+    before = read(path)
+    code, data = run(repo, "history", "--slug", "old", "--line", "late")
+    check("a lock that stays: exit 6, nothing written", code == 6 and read(path) == before and "another writer" in data.get("error", ""), data)
+    code, data = run(repo, "list")
+    check("list takes no lock", code == 0, data)
+    os.remove(path + ".lock")
+    bare = os.path.join(base, "bare-folder")
+    os.makedirs(bare)
+    code, data = run(bare, "history", "--slug", "old", "--line", "x")
+    check("a folder without .firstclaude: exit 4, and none is made", code == 4 and os.listdir(bare) == [], data)
 
 
 def main():
@@ -356,6 +403,7 @@ def main():
         code, data = run(empty, "add", "--slug", "e", "--kind", "ship", "--crewmate", "api")
         check("no crew.md: exit 4, nothing created", code == 4 and not os.path.exists(crew_path(empty)), data)
 
+        two_writers(run, tmp)
         leftovers = [n for n in os.listdir(os.path.join(repo, ".firstclaude")) if n.endswith(".tmp")]
         check("no temp file is left behind", leftovers == [], leftovers)
 

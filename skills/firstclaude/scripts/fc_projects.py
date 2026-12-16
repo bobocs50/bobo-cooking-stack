@@ -219,7 +219,7 @@ def describe(project):
 
 
 def open_tasks(path):
-    """Slugs of the tasks in <path>/.firstclaude/crew.md that are not landed or dropped.
+    """Slugs of the tasks in <path>/.firstclaude/crew.md that are not landed or dropped, nor a scout at reported.
 
     Reads the first Tasks table; a heading after it ends it. No crew.md: no tasks.
     A crew.md that is there but cannot be read raises Unreadable: its tasks are
@@ -248,6 +248,8 @@ def open_tasks(path):
         if all(set(c) <= set("-: ") for c in cells):
             continue
         row = dict(zip(header, cells))
+        if row.get("state", "").lower() == "reported" and row.get("kind", "").lower() == "scout":
+            continue  # a scout ends at reported
         if row.get("task") and row.get("state", "").lower() not in CLOSED_STATES:
             slugs.append(row["task"])
     return slugs

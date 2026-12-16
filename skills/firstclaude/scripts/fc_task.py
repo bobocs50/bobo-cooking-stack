@@ -75,6 +75,9 @@ Exit codes:
      a UTF-8 BOM is fine and kept), or a table in it is damaged
      (wrong columns, a row with another number of cells, a slug twice);
      nothing was changed
+  6  another writer held crew.md.lock for more than 2 s; nothing was changed, run
+     the call again. Every changing command holds that lock from its read to its
+     rename (fc_text.py locked), so two at once both count; list takes none
 
 Python 3, standard library only.
 """
@@ -99,6 +102,7 @@ EXIT_OK = 0
 EXIT_BAD_INPUT = 2
 EXIT_REFUSED = 3
 EXIT_FILE = 4
+EXIT_LOCKED = 6
 
 TASK_COLUMNS = ("Task", "Kind", "Crewmate", "Worktree", "Branch", "State", "Time", "PR")
 BACKLOG_COLUMNS = ("Item", "Kind", "From", "Waits on")
@@ -178,11 +182,18 @@ def check_kind(kind):
 # ------------------------------------------------------------------ the file
 
 
+def crew_path(repo):
+    return os.path.join(repo, ".firstclaude", "crew.md")
+
+
+one_writer = fc_text.one_writer(crew_path, lambda busy, text: TaskError(EXIT_LOCKED if busy else EXIT_FILE, text))
+
+
 class CrewFile(object):
     """crew.md as a list of [text, ending] pairs, so unchanged lines are written back as they were."""
 
     def __init__(self, repo):
-        self.path = os.path.join(repo, ".firstclaude", "crew.md")
+        self.path = crew_path(repo)
         try:
             with open(self.path, "rb") as handle:
                 raw = handle.read()
@@ -441,9 +452,11 @@ def expected_minutes(repo, slug):
     return None
 
 
+@one_writer
 def add(repo, slug, kind, crewmate, worktree, branch, from_backlog, stamp, note=None):
     check_slug(slug)
-    check_kind(kind)
+    if kind is not None or from_backlog is None:
+        check_kind(kind)
     crewmate = crew_cell(crewmate)
     if not crewmate:
         raise TaskError(EXIT_BAD_INPUT, "--crewmate is required")
@@ -456,6 +469,9 @@ def add(repo, slug, kind, crewmate, worktree, branch, from_backlog, stamp, note=
         if item[3].strip().lower() not in ("nothing", "-", ""):
             raise TaskError(EXIT_REFUSED, "Backlog item %r still waits on %s" % (item[0], item[3]))
         taken = item
+        if kind is None:
+            kind = item[1]
+            check_kind(kind)
         del crew.lines[index]
     cells = [slug, kind, crewmate, worktree, branch, "sent", stamp, ""]
     crew.add_task(cells)
@@ -546,7 +562,8 @@ def open_sheet(path, opener):
     return None
 
 
-def state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp, sheets=(), no_sheet=False, opener=None, shows=None):
+@one_writer
+def change_state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp, sheets, no_sheet, shows):
     check_slug(slug)
     if to not in STATES:
         raise TaskError(EXIT_BAD_INPUT, "state must be one of %s, got %r" % (", ".join(STATES), to))
@@ -592,12 +609,20 @@ def state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp, she
     if to in POINTER_STATES:
         record["pointers"] = pointers_for(repo, slug)
     if paths:
+        record["sheets"] = paths
+    return record
+
+
+def state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp, sheets=(), no_sheet=False, opener=None, shows=None):
+    record = change_state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp, sheets, no_sheet, shows)
+    paths = record.get("sheets")
+    if paths:
+        # after the lock is gone: a viewer may take its time
         failed = {}
         for path in paths:
             problem = open_sheet(path, opener)
             if problem is not None:
                 failed[path] = problem
-        record["sheets"] = paths
         record["shows"] = (shows or "").strip()
         record["note"] = SHEET_NOTE
         if failed:
@@ -605,6 +630,7 @@ def state(repo, slug, to, note, kind, crewmate, worktree, branch, pr, stamp, she
     return record
 
 
+@one_writer
 def set_cells(repo, slug, crewmate, worktree, branch, pr, note, stamp):
     check_slug(slug)
     crew = CrewFile(repo)
@@ -621,6 +647,7 @@ def set_cells(repo, slug, crewmate, worktree, branch, pr, note, stamp):
     return {"command": "set", "file": crew.path, "task": task_record(cells), "changed": changed, "history": line}
 
 
+@one_writer
 def history(repo, slug, text, stamp):
     check_slug(slug)
     text = cell("--line", text)
@@ -634,6 +661,7 @@ def history(repo, slug, text, stamp):
     return {"command": "history", "file": crew.path, "slug": slug, "history": line}
 
 
+@one_writer
 def backlog_add(repo, item, kind, source, waits_on):
     item = cell("--item", item)
     if not item or item.isdigit():
@@ -652,6 +680,7 @@ def backlog_add(repo, item, kind, source, waits_on):
     return {"command": "backlog-add", "file": crew.path, "item": dict(zip([c.lower() for c in BACKLOG_COLUMNS], cells))}
 
 
+@one_writer
 def backlog_wait(repo, item, waits_on):
     waits_on = cell("--waits-on", waits_on)
     if not waits_on:
@@ -785,10 +814,7 @@ def main(argv=None):
         elif args.command == "backlog-wait":
             emit(backlog_wait(repo, args.item, args.waits_on))
         elif args.command == "backlog-take":
-            kind = args.kind
-            if kind is None:
-                kind = CrewFile(repo).find_item(args.item)[1][1]
-            emit(add(repo, args.slug, kind, args.crewmate, args.worktree, args.branch, args.item, stamp, args.note))
+            emit(add(repo, args.slug, args.kind, args.crewmate, args.worktree, args.branch, args.item, stamp, args.note))
         else:
             emit(list_all(repo))
         return EXIT_OK

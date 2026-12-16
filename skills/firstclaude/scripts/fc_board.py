@@ -10,7 +10,8 @@ plus the repo given by --repo or the one holding the current folder (a
 boards without any registry, and, in each project, .firstclaude/crew.md and .firstclaude/decisions.md. Prints a
 count line and one table with a Project column, in this order:
 
-  1. the open tasks (every Tasks row not landed or dropped): kind, state,
+  1. the open tasks (every Tasks row not landed or dropped, and no scout at
+     reported, which is a scout's end state): kind, state,
      crewmate, age of the state, and the pull request URL in Note;
   2. the Backlog items: kind, "ready" or "waits on <what>", who it came from;
   3. the decisions that are open or held: state, age since asked, the question;
@@ -48,8 +49,8 @@ used percentage, with its tokens and the point where the session compacts when t
 record has them. Health is one verdict:
 
   waiting on the owner?  the crewmate's terminal shows a dialog only the user can
-           answer: fc_dialog.py's marker (Notification hook) is newer than the row's
-           Since and the session's transcript has not moved past it; the note says
+           answer: fc_dialog.py's marker (Notification hook) is newer than the task's
+           last dispatch and the session's transcript has not moved past it; the note says
            what it asks and for how long. It wins over every other verdict
   waiting  a wait the crewmate declared (fc_wait.py) still holds
   alive    a sign is younger than 5 minutes
@@ -135,7 +136,7 @@ def read_project(project, now):
 
     tasks = []
     for row in fc_digest.table(lines, "tasks"):
-        if row.get("task") and row.get("state", "").lower() not in CLOSED:
+        if row.get("task") and row.get("state", "").lower() not in CLOSED and not fc_digest.scout_done(row):
             tasks.append(entry(name, "task", row["task"], row.get("kind"), row.get("state", "").lower(), row.get("crewmate"),
                                fc_digest.age(row.get("time", ""), now), row.get("pr", "")))
     backlog = []
@@ -239,7 +240,7 @@ def health_row(project, repo, fc_dir, row, now, stall_s):
     if wait and now < wait["until"]:
         notes.append("waits on %s" % (wait.get("reason") or "something"))
     dialog = fc_watch.read_dialog(fc_dir, slug)
-    since = fc_watch.row_since(row)
+    since = fc_watch.dialog_floor(fc_dir, row)
     if dialog and (since is None or dialog["time"] >= since) and fc_watch.dialog_open(dialog):
         out["health"] = DIALOG_HEALTH
         waited = int(round(max(0.0, now - dialog["time"]) / 60.0))

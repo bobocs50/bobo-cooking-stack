@@ -221,6 +221,17 @@ def main():
         check("a project whose crew.md lists an open task is not removed (exit 3)", code == 3 and data["removed"] is False and data["open_tasks"] == ["flag"], str(data))
         code, data, _ = run(config, "remove", "--name", "shop-web")
         check("landed and dropped tasks do not hold a project: removed", code == 0 and data["removed"] is True and data["open_tasks"] == [], str(data))
+        looked = make_checkout(work, "looked", tasks=[("scan", "reported")])
+        crew = os.path.join(looked, ".firstclaude", "crew.md")
+        with open(crew, encoding="utf-8") as fh:
+            as_ship = fh.read()
+        run(config, "add", "--path", looked)
+        code, data, _ = run(config, "remove", "--name", "looked")
+        check("a ship at reported still holds its project (exit 3)", code == 3 and data["open_tasks"] == ["scan"], str(data))
+        with open(crew, "w", encoding="utf-8") as fh:
+            fh.write(as_ship.replace("| ship |", "| scout |"))
+        code, data, _ = run(config, "remove", "--name", "looked")
+        check("a scout at reported has ended: the project is removed", "| ship |" in as_ship and code == 0 and data["removed"] is True and data["open_tasks"] == [], str(data))
         code, data, _ = run(config, "remove", "--name", "nobody")
         check("an unknown name is bad input (exit 2)", code == 2, str(data))
         code, data, _ = run(config, "list")

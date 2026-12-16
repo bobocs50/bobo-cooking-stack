@@ -285,15 +285,35 @@ def main():
 
         cfg = os.path.join(tmp, "guard-missing")
         guard_path = os.path.join(cfg, "skills", "firstclaude", "scripts", "fc_watch_guard.py")
-        wanted = 'python "%s"' % guard_path
+        word = "python" if shutil.which("python") or not shutil.which("python3") else "python3"
+        wanted = word + ' "%s"' % guard_path
         code, data, out = guard_run(cfg)
         settings_file = os.path.join(cfg, "settings.json")
-        check("no settings.json: guard added, and the file holds just the Stop hook, command python plus the quoted installed path, timeout 10",
+        check("no settings.json: guard added, and the file holds just the Stop hook, command python (python3 where there is no python) plus the quoted installed path, timeout 10",
               code == 0 and data.get("guard") == "added" and os.path.isfile(settings_file) and json.loads(read(settings_file)) == {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": wanted, "timeout": 10}]}]}}, out[:300])
         check("a settings.json that did not exist has nothing to back up", backups(cfg) == [])
         once = read(settings_file)
         code, data, out = guard_run(cfg)
         check("a second install: guard present, settings.json byte for byte as it was, no backup", code == 0 and data.get("guard") == "present" and read(settings_file) == once and backups(cfg) == [], out[:300])
+
+        import fc_install  # type: ignore[import-not-found]
+
+        real_which, real_config = shutil.which, os.environ.get("CLAUDE_CONFIG_DIR")
+        try:
+            for there, word_wanted in ((("python", "python3"), "python"), (("python",), "python"), (("python3",), "python3"), ((), "python")):
+                cfg = os.path.join(tmp, "guard-word-" + "-".join(there))
+                os.makedirs(os.path.join(cfg, "skills"))
+                os.environ["CLAUDE_CONFIG_DIR"] = cfg
+                shutil.which = lambda name, there=there: "/bin/" + name if name in there else None
+                states = [fc_install.add_guard(os.path.join(cfg, "skills"))[0] for _ in range(2)]
+                command = stop_commands(json.loads(read(os.path.join(cfg, "settings.json"))))
+                check("on PATH %s: the hook runs %s, and a second install leaves it" % (", ".join(there) or "neither", word_wanted), states == ["added", "present"] and len(command) == 1 and command[0].startswith(word_wanted + ' "'), str((states, command)))
+        finally:
+            shutil.which = real_which
+            if real_config is None:
+                os.environ.pop("CLAUDE_CONFIG_DIR", None)
+            else:
+                os.environ["CLAUDE_CONFIG_DIR"] = real_config
 
         cfg = os.path.join(tmp, "guard-beside")
         settings_file = os.path.join(cfg, "settings.json")
@@ -307,7 +327,7 @@ def main():
         after = json.loads(read(settings_file)) if code == 0 else {}
         check("beside other keys and another Stop hook: guard added, every other key and hook kept, the old Stop hook first",
               code == 0 and data.get("guard") == "added" and after.get("model") == "opus" and after.get("permissions") == other["permissions"] and after["hooks"]["PreToolUse"] == other["hooks"]["PreToolUse"]
-              and stop_commands(after) == ["echo other stop hook", 'python "%s"' % guard_path], out[:300] + str(stop_commands(after)))
+              and stop_commands(after) == ["echo other stop hook", word + ' "%s"' % guard_path], out[:300] + str(stop_commands(after)))
         saved = backups(cfg)
         check("a backup settings.json.fc-backup-<YYYYMMDD-HHMMSS> holds the file as it was before the change", len(saved) == 1 and re.fullmatch(r"settings\.json\.fc-backup-\d{8}-\d{6}", saved[0]) and read(os.path.join(cfg, saved[0])) == before_text, str(saved))
         check("no temp file is left beside settings.json", not [n for n in os.listdir(cfg) if n.endswith(".tmp")], str(os.listdir(cfg)))
@@ -320,7 +340,7 @@ def main():
         code, data, out = guard_run(cfg)
         after = json.loads(read(settings_file)) if code == 0 else {}
         check("an entry naming an older path of fc_watch_guard.py: guard updated to the installed path, not duplicated",
-              code == 0 and data.get("guard") == "updated" and stop_commands(after) == ['python "%s"' % guard_path] and len(backups(cfg)) == 1, out[:300] + str(stop_commands(after)))
+              code == 0 and data.get("guard") == "updated" and stop_commands(after) == [word + ' "%s"' % guard_path] and len(backups(cfg)) == 1, out[:300] + str(stop_commands(after)))
 
         cfg = os.path.join(tmp, "guard-bad-json")
         settings_file = os.path.join(cfg, "settings.json")

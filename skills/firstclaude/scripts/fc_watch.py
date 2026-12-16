@@ -24,7 +24,8 @@ Exit codes:
                      expected_minutes and past_expected from the brief's "Expected
                      minutes:" line, the crewmate's log lines and a fixed `check`
                      hint; a timeout names the tasks past their time under past_expected)
-  12  gone           the recorded pid is dead and there is no report file
+  12  gone           the recorded pid is dead and there is no report file newer than the
+                     row's time and the brief's last dated section ("Fix sent back")
   13  never-started  a sent task changed nothing for --start-grace minutes
   14  no-tasks       no task is in state sent or working
   15  timeout        --max-minutes passed with nothing to report
@@ -46,14 +47,16 @@ request is OPEN its health is `ok`, `red` (a check failed, was cancelled, timed 
 or needs action), `conflict` (mergeable CONFLICTING or merge state DIRTY) or
 `changes-requested`; pending checks count as ok. A bad health fires when the last
 reading was ok, another bad kind, or none; the same kind staying bad fires once (the
-first mate's ruling: a rebase is not a test fix, so a new kind is a new wake-up); the
+first mate's ruling: a rebase is not a test fix, so a new kind is a new wake-up), and
+once more after the row's time changed (a fix was sent back and reported again); the
 evidence then carries `state: OPEN`, `health` and `failed_checks` (at most 10 names).
 Without gh, without a login or on any error it skips that row for the sample, never
-fails, never fires and keeps the last health. The hidden option --gh-command, a
+fails, never fires and keeps the last health; a `timeout` names the rows whose last
+reading failed under `prs_not_read`. The hidden option --gh-command, a
 JSON list, replaces the `gh` command; only the tests use it, to inject a fake.
 
-A `dialog` fires once per marker time, for a marker written after the row's Since,
-while the dialog still looks open: the transcript the marker names was last written
+A `dialog` fires once per marker time, for a marker written after the task last went to
+its crewmate (its History; a "started" booked later does not hide it), while the dialog still looks open: the transcript the marker names was last written
 no later than DIALOG_SLACK_S seconds after the marker (an answered dialog lets the
 session go on, and its transcript grows; that is observed, not documented). A
 transcript that cannot be read cannot show the dialog answered, so it fires. The
@@ -313,6 +316,7 @@ def read_pid_record(fc_dir, slug):
     except (TypeError, ValueError):
         pid = None
     return {
+        "name": data.get("name") if isinstance(data.get("name"), str) else None,
         "pid": pid,
         "pid_token": data.get("pid_token"),
         "stop_requested": data.get("stop_requested"),
@@ -658,6 +662,33 @@ NO_SHEET = re.compile(r"\s*(?:[-*]\s*)?SHEET:\s*none\b", re.IGNORECASE)
 SECTION_TIME = re.compile(r"#+ .*\((\d{4}-\d{2}-\d{2} \d{2}:\d{2})\)\s*")
 
 
+def brief_changed_at(fc_dir, slug):
+    """When the first mate last appended a dated section to the task's brief ("Fix sent back"),
+    or None. The heading has the minute only: the file's own time is taken when it lies in
+    that minute, else the minute's end, so a report of that same minute is not read as newer."""
+    if not fc_text.whole(SAFE_SLUG, slug or ""):
+        return None
+    path = os.path.join(fc_dir, "briefs", slug + ".md")
+    try:
+        written = os.stat(path).st_mtime
+    except OSError:
+        return None
+    last = None
+    for line in read_lines(path):
+        heading = fc_text.whole(SECTION_TIME, line.strip())
+        if not heading:
+            continue
+        try:
+            when = time.mktime(time.strptime(heading.group(1), "%Y-%m-%d %H:%M"))
+        except (ValueError, OverflowError):
+            continue
+        if when <= written:
+            last = max(last or 0, when)
+    if last is None:
+        return None
+    return min(written, last + 60)
+
+
 def task_sheets(fc_dir, slug, since):
     """The images the task's brief or report names by absolute path and that were
     written after the row's Since and after the minute of the dated section that names
@@ -725,9 +756,11 @@ def sample_task(repo, fc_dir, row, now=None):
         "pid_stopped": False,
         "pid_ended": None,
         "pid_exit_code": None,
+        "brief_changed": brief_changed_at(fc_dir, slug),
         "wait": wait,
         "wait_broken": wait_broken,
         "dialog": read_dialog(fc_dir, slug),
+        "dialog_floor": dialog_floor(fc_dir, row),
         "sheets": task_sheets(fc_dir, slug, row_since(row)) if SAFE_SLUG.fullmatch(slug) else [],
     }
     try:
@@ -736,6 +769,10 @@ def sample_task(repo, fc_dir, row, now=None):
     except OSError:
         pass
     record = read_pid_record(fc_dir, slug)
+    if record is not None and record["name"] and sample["crewmate"].strip() not in (record["name"], "fc-" + slug):
+        # the task was handed on: the process of the crewmate before says nothing about this one
+        # (fc-<slug> is the cell of a launched crewmate until its "started" names it)
+        record = None
     if record is not None:
         sample["pid"] = record["pid"]
         sample["pid_stopped"] = bool(record["stop_requested"])
@@ -919,7 +956,7 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S, 
 
     dialog = sample.get("dialog")
     if dialog and st.get("dialog_time") != dialog["time"]:
-        fresh = sample["since"] is None or dialog["time"] >= sample["since"]
+        fresh = sample["dialog_floor"] is None or dialog["time"] >= sample["dialog_floor"]
         if fresh and dialog_open(dialog):
             st["dialog_time"] = dialog["time"]
             events.append(
@@ -941,9 +978,10 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S, 
     # to another crewmate, or relaunched under a new pid, is watched again.
     dead_here = dead and st.get("dead_key") == [sample["pid"], sample["crewmate"]]
     deliberate = dead and sample["pid_stopped"]
-    # A report file older than the row (old_report) is old news and does not stand in
-    # for the crewmate's end, so it never silences `gone`.
-    reported = sample["report"] and not old_report
+    # A report file older than the row (old_report), or than the brief's last dated section
+    # (a fix sent back), is old news and does not stand in for the crewmate's end, so it
+    # never silences `gone`.
+    reported = sample["report"] and not old_report and sample["report_mtime"] > (sample.get("brief_changed") or 0)
     if dead and not deliberate and not reported and st.get("gone_pid") != sample["pid"]:
         st["gone_pid"] = sample["pid"]
         events.append(
@@ -988,9 +1026,15 @@ def read_lines(path):
         return []
 
 
-def dispatched_at(fc_dir, slug):
-    """The time of the task's first History line in crew.md (its dispatch), or None."""
+# A History line that gives the task to a crewmate (fc_task.py): its first sending, or a
+# return to work from another state. "sent -> working" is only the "started" of that crewmate.
+HANDED = re.compile(r"- [0-9-]{10} [0-9:]{5} (?:sent to |(?:reported|orphaned|taken back) -> (?:sent|working)(?![a-z]))")
+
+
+def history_of(fc_dir, slug):
+    """The lines under the task's "## <slug>" heading in crew.md's History, stripped."""
     section = None
+    found = []
     for line in read_lines(os.path.join(fc_dir, "crew.md")):
         text = line.strip()
         if text.startswith("# "):
@@ -998,13 +1042,31 @@ def dispatched_at(fc_dir, slug):
         elif section and text.startswith("## "):
             section = "task" if text[3:].strip() == slug else "history"
         elif section == "task":
-            found = HISTORY_TIME.match(text)
-            if found:
-                try:
-                    return time.mktime(time.strptime(found.group(1), "%Y-%m-%d %H:%M"))
-                except (ValueError, OverflowError):
-                    return None
-    return None
+            found.append(text)
+    return found
+
+
+def history_time(line):
+    """The time a History line opens with, or None."""
+    found = HISTORY_TIME.match(line)
+    try:
+        return time.mktime(time.strptime(found.group(1), "%Y-%m-%d %H:%M")) if found else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def dispatched_at(fc_dir, slug):
+    """The time of the task's first History line in crew.md (its dispatch), or None."""
+    return next((history_time(line) for line in history_of(fc_dir, slug) if HISTORY_TIME.match(line)), None)
+
+
+def dialog_floor(fc_dir, row):
+    """A dialog older than this is old news: the time the task last went to its crewmate, or
+    the row's Since when that is earlier or History does not say. The Since alone is too late:
+    a dialog raised just before the first mate books the row as working is still open."""
+    since = row_since(row)
+    handed = [history_time(line) for line in history_of(fc_dir, row.get("task", "")) if HANDED.match(line)]
+    return since if since is None or not handed or handed[-1] is None else min(since, handed[-1])
 
 
 def expected_minutes(fc_dir, slug):
@@ -1052,8 +1114,9 @@ def quiet_checks(sample, st, now, stall_s, grace_s, quiet, wait):
         life = sample["life"]
         if wait and now < wait["until"]:
             return events
-        if life["signs"]["report"] is not None and not sample["worktree"]:
-            # A scout that reported after its Since: the next move is the first mate's.
+        if life["signs"]["report"] is not None and not sample["worktree"] and life["signs"]["report"] > (sample.get("brief_changed") or 0):
+            # A scout that reported after its Since and after the brief's last dated section:
+            # the next move is the first mate's.
             # A ship's announced report does not hide a stall (case_old_report).
             return events
         newest = max(life["newest"], st.get("seen_change") or 0)
@@ -1528,6 +1591,7 @@ def valid_pr_entry(entry):
         and (entry.get("checked") is None or isinstance(entry.get("checked"), NUMBER))
         and (entry.get("fired") is None or isinstance(entry.get("fired"), str))
         and (entry.get("health") is None or entry.get("health") in PR_HEALTHS)
+        and isinstance(entry.get("since", ""), str)
         and (
             entry.get("failed_checks") is None
             or (isinstance(entry.get("failed_checks"), list) and all(isinstance(n, str) for n in entry["failed_checks"]))
@@ -1555,12 +1619,18 @@ def check_prs(rows, state, now, pr_interval, gh_override=None, resets=None, touc
         if not valid_pr_entry(entry) or entry.get("url") != url:
             entry = {"url": url, "checked": None, "fired": None}
             book[slug] = entry
+        since = (row.get("since") or row.get("time") or "").strip()
+        if entry.setdefault("since", since) != since:
+            # the row was sent back for a fix and is reported again: a pull request still bad is news
+            entry["since"] = since
+            entry["health"] = None
         if entry["checked"] is not None and now - entry["checked"] < pr_interval:
             continue
         entry["checked"] = now
         fields = pr_fields(url, gh_override)
         if touch is not None:
             touch()
+        entry["unread"] = fields is None
         if fields is None:
             continue
         current = fields["state"].upper()
@@ -1578,6 +1648,14 @@ def check_prs(rows, state, now, pr_interval, gh_override=None, resets=None, touc
         if reading != "ok" and reading != before:
             fired[slug] = {"url": url, "state": "OPEN", "health": reading, "failed_checks": failed}
     return fired
+
+
+def unread_prs(rows, state):
+    """Slugs of the watched pull requests whose last gh call gave nothing: no gh, no login, no network."""
+    book = state.get("_pr") if isinstance(state, dict) else None
+    if not isinstance(book, dict):
+        return []
+    return sorted(r["task"] for r in rows if isinstance(book.get(r["task"]), dict) and book[r["task"]].get("unread") is True)
 
 
 def emit(record):
@@ -1825,6 +1903,9 @@ def run_watch(args, repo, fc_dir, lock_path):
                 if late:
                     evidence["past_expected"] = late
                     evidence["check"] = SLOW_CHECK
+                unread = unread_prs(open_prs, load_json(state_path, {}))
+                if unread:
+                    evidence["prs_not_read"] = unread
                 rec = {"event": "timeout", "time": stamp(now), "slugs": slugs, "evidence": evidence}
                 rec["watcher_pid"] = os.getpid()
                 append_event(fc_dir, rec)

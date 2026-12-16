@@ -159,7 +159,7 @@ def main():
         check("a forgotten pointer does not make a busy crewmate look free: the Tasks row counts", code == 1 and "cart in shop (sent)" in out, "exit %d %s" % (code, out))
         crew_md(shop, [("cart", "ship", "two", "reported")])
         code, out, _ = run(FILL, "--free", "two")
-        check("a ship that is reported but not landed is still held", code == 1 and "cart in shop (reported)" in out, "exit %d %s" % (code, out))
+        check("a ship that is reported and only waits for the merge does not hold its crewmate: free", code == 0 and out == "two is free: no open task in any project", "exit %d %s" % (code, out))
         crew_md(shop, [("cart", "scout", "two", "reported")])
         code, out, _ = run(FILL, "--free", "two")
         check("a reported scout is over: free", code == 0, "exit %d %s" % (code, out))

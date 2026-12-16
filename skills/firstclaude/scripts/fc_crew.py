@@ -34,10 +34,10 @@ and the line is "Launch up to <N>". fc_fill.py, fc_digest.py and fc_launch.py re
 Every subcommand prints one JSON line with the crew and the cap as they now
 stand. A missing global file is created by add or set-cap; a repo's crew.md never is. Lines of the file that are
 not the Crew table or the Launch line are kept as they are. The file is
-replaced in one step. The global file is shared by every first mate, so add,
-remove and set-cap hold <file>.lock from the read to the rename (fc_text.py
-locked: 2 s of waiting, a lock older than 30 s taken over with a "lock_note");
-a repo's crew.md takes no lock.
+replaced in one step. The global file is shared by every first mate and a repo's
+is also written by fc_task.py, so add, remove and set-cap hold <file>.lock from
+the read to the rename (fc_text.py locked: 2 s of waiting, a lock older than
+30 s taken over with a "lock_note").
 
 Exit codes:
   0  done
@@ -45,7 +45,7 @@ Exit codes:
      --repo on a crew.md without a Crew table
   3  remove refused: the crewmate holds an open task, or that cannot be told
   4  the file cannot be read or written; --repo on a repo without .firstclaude/crew.md
-  6  the global file is locked by another writer for more than 2 s; nothing written
+  6  the file is locked by another writer for more than 2 s; nothing written
 
 Python 3, standard library only.
 """
@@ -233,8 +233,9 @@ def cell(label, value):
 
 @contextlib.contextmanager
 def guard(path):
-    """The global crew.md is locked from its read to its rename, since every first mate shares it; a repo's is not."""
-    if not fc_fill.same_path(path, fc_fill.global_crew_path()):
+    """crew.md is locked from its read to its rename: every first mate shares the global one, and fc_task.py writes a repo's."""
+    if not fc_fill.same_path(path, fc_fill.global_crew_path()) and not os.path.isfile(path):
+        # a repo without one is refused by the read; no folder is made for its lock
         yield None
         return
     try:
@@ -242,6 +243,8 @@ def guard(path):
             yield note
     except fc_text.LockBusy as error:
         raise CrewError(EXIT_LOCKED, str(error))
+    except OSError as error:
+        raise CrewError(EXIT_NO_FILE, "cannot lock or write %s: %s" % (path, error))
 
 
 def noted(record, note):

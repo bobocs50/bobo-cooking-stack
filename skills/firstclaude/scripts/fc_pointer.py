@@ -25,8 +25,8 @@ launches; for a crewmate in a terminal the user opened, the first mate runs:
 A crewmate holds one open task across all projects. set refuses a second one: it
 reads the crewmate's present pointer and the Tasks table of every registered
 project (fc_fill.py's free check), leaving out the task being set, which may
-already stand as sent in its own table. A pointer for a task that is over
-(landed, dropped, taken back, a reported scout) is replaced without a word.
+already stand as sent in its own table. A pointer for a task that no longer holds
+its crewmate (reported, landed, dropped, taken back) is replaced without a word.
 
 Every subcommand prints one JSON line. The file is written in one step
 (a temp file, then a rename), so a reader never sees half of it.

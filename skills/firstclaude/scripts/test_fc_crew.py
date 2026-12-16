@@ -341,8 +341,14 @@ def main():
         odd_lock = odd_file + ".lock"
         write(odd_lock, "999999 held\n")
         code, data, out, _ = run(CREW, "set-cap", "2", "--repo", odd)
-        check("a repo's crew.md takes no lock: set-cap --repo is exit 0 beside a lock file", code == 0 and "lock_note" not in data, out)
+        check("a repo's crew.md is locked too, since fc_task.py writes it: set-cap --repo is exit 6 while the lock is held", code == 6, out)
         os.remove(odd_lock)
+        code, data, out, _ = run(CREW, "set-cap", "2", "--repo", odd)
+        check("and exit 0 once it is gone, no lock left", code == 0 and not os.path.exists(odd_lock), out)
+        bare = os.path.join(tmp, "work", "bare-folder")
+        os.makedirs(bare)
+        code, data, out, _ = run(CREW, "set-cap", "2", "--repo", bare)
+        check("a folder without .firstclaude: exit 4, and none is made", code == 4 and os.listdir(bare) == [], out)
     spaced_names()
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0

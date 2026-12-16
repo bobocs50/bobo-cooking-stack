@@ -45,6 +45,8 @@ Exit codes:
      refuses, no --mode for a repo with a remote, no --base on a detached HEAD,
      no --first-mate for a repo without crew.md
   4  a file could not be written
+  6  another writer held crew.md.lock for more than 2 s, so the First mate line was
+     not rewritten; run the call again
 
 Python 3, standard library only. It runs git only to read (rev-parse, remote,
 branch, check-ignore) and never commits. A linked worktree is refused: the
@@ -69,6 +71,7 @@ import fc_text  # type: ignore[import-not-found]  # noqa: E402
 EXIT_OK = 0
 EXIT_BAD_INPUT = 2
 EXIT_FAILED = 4
+EXIT_LOCKED = 6
 SAFE_REF = re.compile(r"^[A-Za-z0-9._-]{1,40}$")
 FIRST_MATE = re.compile(r"^First mate:", re.IGNORECASE)
 CONFIG_OPTIONS = ("mode", "yolo", "branch-prefix", "base", "merge-method", "launch-mode", "fresh-at", "fresh-hard", "wait-cap", "validate", "ship-command")
@@ -134,6 +137,7 @@ def write_new(path, lines):
     return True
 
 
+@fc_text.one_writer(lambda path: path, lambda busy, text: InitError(EXIT_LOCKED if busy else EXIT_FAILED, text))
 def replace_first_mate(path, line):
     """Rewrite only the First mate line of an existing crew.md. Returns True when it changed."""
     try:
