@@ -36,7 +36,7 @@ Your task:
 - Read AGENTS.md and CLAUDE.md in the work folder first, if present: they are this project's rules. Where they differ from this brief, the brief wins.
 - Before the first step, check that `git -C /home/user/work/{project} branch --show-current` prints `fb/{slug}`. If not, write question.md and end your turn.
 - Do nothing outside the ask. A better idea goes into the report as a proposal.
-?ship - Commit on the branch fb/{slug}. Everything is committed before the report: work that is not committed does not count. What your agents made on other branches, in other worktrees or in a stash is merged into fb/{slug} or removed first (`git stash list`, `git worktree list`, `git branch`).
+?ship - Commit on the branch fb/{slug}, after every finished step: one logical change with its test per commit, never one big commit at the end, and no empty or split commits to raise the number. A commit passes its own tests. Everything is committed before the report: work that is not committed does not count. What your agents made on other branches, in other worktrees or in a stash is merged into fb/{slug} or removed first (`git stash list`, `git worktree list`, `git branch`).
 ?scout - You are a scout: change no project file and commit nothing. Your findings are the report. It may recommend a change; it does not start one.
 - A proof says what it does not prove (a headless browser is not the device). List the gap under "Skipped or untested".
 
