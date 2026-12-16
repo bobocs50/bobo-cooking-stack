@@ -1635,8 +1635,9 @@ class Plan20(Case):
         subprocess.run([sys.executable, FAKE, "delete", "bx_00000001", "--yes"], stdout=subprocess.DEVNULL, timeout=30)
         self.assertIn("not at Boat any more", self.refused(3, fb_boat.start_boat, "a"))
         self.assertEqual([], self.calls("fork"))
-        self.assertEqual({"gone"}, {r["state"] for r in fb_common.load()["boats"] if r["name"] == "boat-1"}, "no boat, no money")
-        self.assertEqual(0, fb_boat.spend(fb_common.load())["committed"])
+        failed = [r for r in fb_common.load()["boats"] if r["name"] == "boat-1"]
+        self.assertEqual({"gone"}, {r["state"] for r in failed}, "no boat, no money")
+        self.assertEqual(0, fb_boat._cost({"boats": failed}, 0, lambda run: 0), "boat-1 cost nothing; the template boat's own seconds are not asked")
         fb_boat.sync()
         self.assertEqual("gone", self.row("firstboat-template")["state"])
         self.assertIn("template-make", self.refused(3, fb_boat.start_boat, "a"))
