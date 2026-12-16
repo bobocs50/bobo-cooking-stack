@@ -768,17 +768,19 @@ def _stop_now(client, row, clean):
         read, state = True, live["state"] if live else None
         if state == "stopped":
             return _stopped(row)
-        if error and state == "running" and isinstance(error, Declined):
+        if state in ("running", "error") and isinstance(error, Declined):
             break
-    if error and (state == "running" or not read):
+    still = error is not None and read and state in ("running", "error")
+    if still or error and not read:
         with fb_common.change() as ledger:
             now = _same_run(ledger, row)
             if read:
-                _put(now, False, state="running", call=None, note="the stop failed: %s" % short(str(error)))
+                _put(now, False, state=state, call=None, note="the stop failed: %s" % short(str(error)))
             else:
                 _put(now, False, state="unknown")
-    if error and read and state == "running":
-        raise FirstboatError(error.code, "%s was not stopped and still runs: %s" % (row["name"], error))
+    if still:
+        raise FirstboatError(error.code, "%s was not stopped, it %s and still costs money: %s" % (
+            row["name"], "still runs" if state == "running" else "is broken (error)", error))
     if error and not read:
         raise FirstboatError(UNREACHABLE, "it is not known whether %s stopped: %s; run `fb_boat.py sync`" % (row["name"], error))
     return _update(token)   # still stopping: the run stays open until sync sees it stopped
@@ -852,6 +854,9 @@ def _check_fetched(client, row, live):
         if not same:
             raise FirstboatError(REFUSED, "%s has changes that were not fetched, perhaps on another branch, in a stash or in another worktree "
                                  "(`fb_crew.py look`: dirty, elsewhere); it is not deleted. %s" % (name, ways))
+    elif live["state"] == "error":
+        raise FirstboatError(REFUSED, "%s is broken (error), so nobody can look whether its work is here; it is not deleted. To give up what is "
+                             "still on it, pass --discard with the owner's words" % name)
     elif live["state"] != "stopped":
         raise FirstboatError(REFUSED, "%s is %s; it is not deleted. Run `fb_boat.py sync` and try again" % (name, live["state"]))
     elif row["state"] != "stopped" or work.get("clean_at_stop") is not True:

@@ -929,6 +929,18 @@ class Work(Case):
         self.fault("stop", "lost")
         self.assertEqual("stopped", fb_boat.stop_boat("boat-1")["state"])
 
+    def test_a_broken_boat_that_cannot_be_stopped_says_so(self):
+        self.fetched()
+        boxes = self.boxes()
+        boxes[self.boat["id"]]["state"] = "error"
+        self.put_json("boats.json", boxes)
+        for kind, code in (("plan", 3), ("cut", 5)):
+            self.fault("stop", kind)
+            self.assertIn("still costs money", self.refused(code, fb_boat.stop_boat, "boat-1"))
+            self.assertEqual(("error", None, None), (self.row()["state"], self.row()["call"], self.row()["runs"][-1]["until"]))
+        self.assertIn("--discard", self.kept())
+        self.assertEqual("deleted", fb_boat.delete_boat("boat-1", "it is broken")["state"])
+
     def test_resume_takes_a_place_and_money(self):
         self.refused(3, fb_boat.resume_boat, "boat-1")
         fb_boat.stop_boat("boat-1")
