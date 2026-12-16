@@ -162,6 +162,19 @@ class Secrets(Base):
 
 
 class Small(Base):
+    def test_git_shows_a_commit_as_it_is(self):
+        """A replace ref puts other files under the name of a commit, and git status stays clean."""
+        repo, ids = os.path.join(self.temp.name, "repo"), []
+        os.makedirs(repo)
+        common.git(repo, "init", "-q")
+        for text in ("good", "evil"):
+            common.write_text(os.path.join(repo, "a.txt"), text)
+            common.git(repo, "add", "a.txt")
+            common.git(repo, "-c", "user.name=o", "-c", "user.email=o@e", "-c", "commit.gpgSign=false", "commit", "-q", "-m", text)
+            ids.append(common.git(repo, "rev-parse", "HEAD"))
+        common.git(repo, "replace", ids[0], ids[1])
+        self.assertEqual(common.git(repo, "show", ids[0] + ":a.txt"), "good")
+
     def test_slug(self):
         self.assertEqual(common.check_slug("fix-1"), "fix-1")
         for bad in ("", "-a", "A", "a b", "a/b", "a\n", "a" * 41, None):

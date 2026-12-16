@@ -697,6 +697,37 @@ class Proof(Case):
             self.assertEqual(out["files"], ["the index"])
         self.assertEqual(self.land("one", proof=code(git + "g('status')"))[0], 0)
 
+    def test_git_settings_that_a_proof_changed_are_named(self):
+        self.task("one", {"b.txt": "b\n"})
+        self.git("config", "user.nickname", "before")
+        run = "import subprocess, os; g = lambda *a: subprocess.check_call(('git',) + a); "
+        hooks = os.path.join(self.repo, ".git", "hooks").replace("\\", "/")
+        setup = code(run + "g('config', 'core.hooksPath', '.husky/_'); g('config', 'http.extraHeader', 'X: hunter22')")
+        exit_code, out = self.check("one", "--proof", code("raise SystemExit(1)"), proof=setup)
+        self.assertEqual((exit_code, out["git_changed"]), (3, ["config: core.hookspath (new)", "config: http.extraheader (new)"]))
+        more = code(run + "g('config', 'user.nickname', 'after'); g('config', '--unset', 'http.extraHeader'); g('replace', 'HEAD', 'HEAD~1'); "
+                    "os.makedirs('%s', exist_ok=True); open('%s/pre-push', 'w').close()" % (hooks, hooks))
+        exit_code, out = self.check("one", proof=more)
+        self.assertEqual((exit_code, out["git_changed"]), (0, ["config: http.extraheader (gone)", "config: user.nickname (changed)",
+                                                               "hooks/pre-push (new)", "refs/replace/%s (new)" % self.tip("fb/one")]))
+        exit_code, out = self.land("one", proof=code(run + "g('config', 'user.nickname', 'x'); open('%s/b.txt', 'w').close()"
+                                                     % self.repo.replace("\\", "/")))
+        self.assertEqual((exit_code, out["git_changed"]), (3, ["config: user.nickname (changed)"]))   # git refuses b.txt, after the proof
+        os.remove(os.path.join(self.repo, "b.txt"))
+        exit_code, out = self.land("one")
+        self.assertEqual((exit_code, out["git_changed"]), (0, []))
+        self.assertEqual(fb_common.read_text(os.path.join(self.repo, "b.txt")), "b\n")   # not what the replace ref shows
+
+    def test_git_settings_are_named_after_a_stop_by_hand(self):
+        self.task("one", {"b.txt": "b\n"})
+
+        def stopped(*_):
+            self.git("config", "core.hooksPath", ".husky/_")
+            raise KeyboardInterrupt
+        with mock.patch.object(fb_land, "run_proof", stopped), self.assertRaises(KeyboardInterrupt) as caught:
+            fb_land.check("one", [PASS], [], 30)
+        self.assertEqual(caught.exception.extra["git_changed"], ["config: core.hookspath (new)"])
+
     def test_a_filter_sees_no_login(self):
         seen = os.path.join(self.root, "seen.txt")
         self.git("config", "filter.fmt.smudge", "./tools/fmt.sh")

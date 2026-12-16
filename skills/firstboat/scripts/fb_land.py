@@ -25,6 +25,9 @@ older ones below it. Found in git's own log of the base branch and the commit th
 A proof that changes a committed file is refused, because the changed file would not be what lands. New files
 may stay; "left_behind" names those git does not ignore, since a later proof may have passed only through them.
 
+"git_changed" names the project's own git settings that are different after the proof (config, hooks, info, replace refs): the
+copy shares them with the main checkout, so what a proof sets there stays, also when it failed or the task is dropped.
+
 --link node_modules: the temporary worktree has only committed files. This links an ignored folder of the main
 checkout into it. Only the link is removed afterwards. What the proof writes there, it writes in the owner's folder.
 A folder with links back to the project's own files (npm workspaces) is refused: the proof would test the main checkout.
@@ -580,6 +583,48 @@ def check_unchanged(tree, commit, before, line, record):
         refuse("the proof changed committed files, so it did not prove what would land: %s" % line, files=files[:50], **record)
 
 
+def git_settings(project):
+    """{name: value} of what the temporary copy shares with the main checkout and a proof can change for good."""
+    folder = os.path.join(project, git(project, "rev-parse", "--git-common-dir"))
+    found = {}
+    for name in ("config", "config.worktree"):
+        listed = git(project, "config", "--file", os.path.join(folder, name), "--no-includes", "--list", "-z", check=False).stdout
+        for row in filter(None, listed.split("\0")):
+            key, _, value = row.partition("\n")
+            found.setdefault("%s: %s" % (name, key), []).append(value)
+    for name in ("hooks", "info"):
+        for path in (os.path.join(top, file) for top, _, files in os.walk(os.path.join(folder, name)) for file in files):
+            with contextlib.suppress(OSError):
+                data = os.readlink(path) if os.path.islink(path) else not os.path.isfile(path)
+                if not data:
+                    with open(path, "rb") as handle:
+                        data = hashlib.sha256(handle.read()).hexdigest()
+                found[os.path.relpath(path, folder).replace("\\", "/")] = (data, not WINDOWS and os.lstat(path).st_mode & 0o111)
+    for row in git(project, "for-each-ref", "--format=%(refname) %(objectname)", "refs/replace", check=False).stdout.splitlines():
+        found[row.split()[0]] = row.split()[1]
+    return found
+
+
+def git_changed(project, before):
+    """The settings that are new, gone or different, by name only: a value may hold a login."""
+    after = git_settings(project)
+    names = ["%s (%s)" % (name, "new" if name not in before else "gone" if name not in after else "changed")
+             for name in sorted(set(before) | set(after)) if before.get(name) != after.get(name)]
+    return names[:50] + (["and %d more" % (len(names) - 50)] if len(names) > 50 else [])
+
+
+@contextlib.contextmanager
+def watch_settings(project, record):
+    """Put git_changed into the record, and into any refusal or stop that comes out of this block."""
+    before = git_settings(project)
+    try:
+        yield
+        record["git_changed"] = git_changed(project, before)
+    except (FirstboatError, KeyboardInterrupt) as error:
+        error.extra = dict(getattr(error, "extra", {}), git_changed=git_changed(project, before))
+        raise
+
+
 def left_behind(tree, links):
     """The new files the proofs wrote that git does not ignore."""
     names = git(tree, "ls-files", "--others", "--exclude-standard", "-z", check=False).stdout.split("\0")
@@ -808,13 +853,14 @@ def prove(job, proofs, links, timeout, returns=()):
         for name in links:
             make_link(project, tree, name)
         before = picture(tree, commit)
-        for line in proofs:
-            result = run_proof(line, tree, output, timeout)
-            record["proof"].append(result)
-            if result["exit"] != 0:
-                why = "ran longer than %g s and was stopped" % timeout if result["exit"] is None else "ended with exit code %d" % result["exit"]
-                refuse("the proof %s: %s; the base was not changed" % (why, line), output=tail(output), **record)
-            check_unchanged(tree, commit, before, line, record)
+        with watch_settings(project, record):
+            for line in proofs:
+                result = run_proof(line, tree, output, timeout)
+                record["proof"].append(result)
+                if result["exit"] != 0:
+                    why = "ran longer than %g s and was stopped" % timeout if result["exit"] is None else "ended with exit code %d" % result["exit"]
+                    refuse("the proof %s: %s; the base was not changed" % (why, line), output=tail(output), **record)
+                check_unchanged(tree, commit, before, line, record)
         record["left_behind"] = left_behind(tree, links)
     return record
 
@@ -907,8 +953,12 @@ def land(slug, proofs, links, timeout, words, commit, returns=()):
     record = prove_again(slug, job, proofs, links, timeout, returns)
     back = "; back on the base: " + " ".join(returns) if returns else ""
     with land_lock(job["project"]):
-        check_yes(slug, read_task(fb_common.load(), slug)["tip"], job["tip"])   # fetched again while the proof ran
-        move_base(job, record)
+        try:
+            check_yes(slug, read_task(fb_common.load(), slug)["tip"], job["tip"])   # fetched again while the proof ran
+            move_base(job, record)
+        except FirstboatError as error:
+            error.extra.setdefault("git_changed", record["git_changed"])
+            raise
         try:
             state = write_state(slug, job["tip"], "landed", "%s%s; the owner: %s" % (proof_note(record), back, words))
         except FirstboatError as error:
@@ -970,8 +1020,8 @@ def main(argv=None):
         if "output" in error.extra and held_back:
             error.extra["held_back"] = held_back
         raise
-    except KeyboardInterrupt:
-        refuse("stopped before the end; run %s again" % args.command)
+    except KeyboardInterrupt as stop:
+        refuse("stopped before the end; run %s again" % args.command, **getattr(stop, "extra", {}))
     fb_common.emit(dict({"ok": True}, **record))
     return 0
 

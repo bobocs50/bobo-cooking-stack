@@ -370,8 +370,8 @@ def stamp(when=None):
 
 
 def git(repo, *args, timeout=300, check=True):
-    """Run git in repo without prompts or hooks. Returns stripped stdout, or the CompletedProcess with check=False."""
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", LC_ALL="C")
+    """Run git in repo without prompts, hooks or replace refs (they show other files under a commit's name). Returns stripped stdout, or the CompletedProcess with check=False."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_NO_REPLACE_OBJECTS="1", LC_ALL="C")
     for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
         env.pop(name, None)
     command = ["git", "-c", "core.hooksPath=" + os.devnull, "-C", repo] + list(args)
