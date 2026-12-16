@@ -13,8 +13,9 @@ Exit codes:
    4  error: .firstclaude/crew.md is missing, is not UTF-8 (a UTF-16 file, a Latin-1
      byte) or has no Tasks table, or a row in state sent or working has a slug outside
      the rule (letters, digits, . _ -, at most 64; listed under "refused"); the error
-     says which. At the start and while it runs; --once gives 4 for a refused row too,
-     after its sample line
+     says which. At the start and while it runs (a file that cannot be read, or has no
+     Tasks table, READ_FAILS_MAX samples in a row; one failed read is tolerated);
+     --once gives 4 for a refused row too, after its sample line
    5  superseded: another watcher took the lock over (--takeover); no event
   10  report         a report file appeared or a new commit is on the task branch
   11  stalled        a working task changed nothing for --stall minutes, outside a
@@ -118,6 +119,7 @@ PR_FIELDS = "state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision"
 PR_HEALTHS = ("ok", "red", "conflict", "changes-requested")
 CHECK_BAD = ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "ERROR")
 FAILED_CHECKS_MAX = 10
+READ_FAILS_MAX = 3  # failed reads of crew.md in a row that end the watch with exit 4
 # A report file counts once it has not changed for this long: a file still being
 # written would otherwise fire once half-written and again when finished.
 REPORT_SETTLE_S = 2.0
@@ -1788,6 +1790,7 @@ def run_watch(args, repo, fc_dir, lock_path):
         emit(record)
         return EXIT[primary]
 
+    read_fails = 0
     try:
         while True:
             if not lock_is_mine(lock_path):
@@ -1803,6 +1806,14 @@ def run_watch(args, repo, fc_dir, lock_path):
                 problem = {"event": "error", "error": errors[0], "repo": repo}
             elif refused_slugs(rows):
                 problem = refused_error(rows, repo)
+            elif rows is None:
+                # Gone or without a Tasks table: one failed read can be a save in progress.
+                read_fails += 1
+                if read_fails >= READ_FAILS_MAX:
+                    reason = "is missing" if not os.path.isfile(os.path.join(fc_dir, "crew.md")) else "has no Tasks table"
+                    problem = {"event": "error", "error": ".firstclaude/crew.md %s (%d reads in a row)" % (reason, read_fails), "repo": repo}
+            else:
+                read_fails = 0
             if problem is not None:
                 problem["time"] = stamp(now)
                 problem["watcher_pid"] = os.getpid()

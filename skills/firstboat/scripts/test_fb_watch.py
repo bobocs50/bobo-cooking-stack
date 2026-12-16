@@ -5,6 +5,7 @@ First part: stand-ins for the boat calls and a clock the test moves. Second part
 command, with the real fb_boat.py and the fake boat (needs bash and tmux, else skipped).
 """
 
+import argparse
 import contextlib
 import io
 import json
@@ -161,6 +162,16 @@ class Events(StandIn):
         self.assertEqual([self.see(), self.see()], [{}, {}])
         self.assertEqual([self.see(report="r-2"), self.see()["event"]], [{}, "report"])
         self.assertEqual(self.task_state(), "working")
+
+    def test_a_finished_report_is_told_after_a_second_look_3_seconds_later(self):
+        sleeps = []
+        self.patch(mock.patch.object(fb_watch.time, "sleep", sleeps.append))
+        self.looks["boat-1"] = look(report="r")
+        args = argparse.Namespace(interval=30, stall=15, max_minutes=120, takeover=False)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = fb_watch.watch(args)
+        self.assertEqual((code, json.loads(out.getvalue())["event"], sleeps), (10, "report", [3]))
 
     def test_same_report_after_it_was_taken_away_is_new(self):
         self.see(report="r")
@@ -499,6 +510,26 @@ class Heartbeat(StandIn):
         self.refuse = None    # the user raised the limit at once
         self.quiet(7)
         self.assertGreaterEqual(len(self.extended), 2)
+
+    def test_the_limit_is_told_again_when_it_is_reached_after_a_resume(self):
+        self.left_over(2900)
+        self.looks["boat-1"] = look(pane=WORKING)
+        self.refuse = FirstboatError(fb_common.LIMIT_REACHED, "the limit of $5 is reached")
+        self.assertEqual(self.see()["event"], "limit")
+        self.change_boat(state="stopped")
+        self.see()
+        self.change_boat(state="running", runs=[{"from": self.now, "until": None, "deadline": self.now + 2900}])
+        self.assertEqual(self.see()["event"], "limit", "a new run, a new warning")
+
+    def test_three_due_boats_are_renewed_once_each(self):
+        with fb_common.change() as state:
+            state["boats"] = [boat_row(name, task, now=self.now, left=600) for name, task in (("boat-1", "one"), ("boat-2", "two"), ("boat-3", "three"))]
+            state["tasks"] = [task_row(task, boat=name) for name, task in (("boat-1", "one"), ("boat-2", "two"), ("boat-3", "three"))]
+        self.looks = {name: look(pane=WORKING) for name in ("boat-1", "boat-2", "boat-3")}
+        self.restart()
+        self.now += 30
+        self.watcher.sample()
+        self.assertEqual(sorted(self.extended), ["boat-1", "boat-2", "boat-3"])
 
     def test_other_failure_is_tried_again(self):
         self.left_over(2900)

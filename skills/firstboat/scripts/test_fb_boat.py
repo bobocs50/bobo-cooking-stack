@@ -310,6 +310,14 @@ class Projects(Case):
         self.assertIsNone(base)
         self.assertIn("on no branch", warning)
 
+    def test_every_kind_of_login_file_is_pointed_out(self):
+        logins = ("id_ed25519", "id_ecdsa", "id_ecdsa.pub", "prod.env", ".env.production", "web/.npmrc", ".netrc", ".git-credentials",
+                  "certs/Client.P12", "service-account.json", "service-account-prod.json", "id_rsa", "x.pfx")
+        for name in logins:
+            self.write(os.path.join(self.repo, *name.split("/")), "x")
+        self.git("add", *logins)
+        self.assertEqual({".env.local", "keys/server.pem", "keys/Credentials-x.json"} | set(logins), set(fb_boat.allow(self.repo, "yes")["look_at"]))
+
     def test_allow_a_worktree_on_the_base_stores_the_main_checkout(self):
         tree = self.path("tree")
         self.git("worktree", "add", "-q", "--force", tree, "main")
@@ -521,10 +529,24 @@ class Start(Case):
             self.assertEqual("running", fb_boat.start_boat(kind)["state"])
             self.assertEqual((number, number), (len(self.calls("new")), len(self.live())))
 
+    def hang_ends_once_the_boat_is_there(self):
+        """Popen whose wait for the answer of `new` runs out as soon as the fake has made the boat, however slow this machine is."""
+        case = self
+
+        class Cut(subprocess.Popen):
+            def communicate(self, input=None, timeout=None):
+                if timeout != fb_boat.NEW_TIMEOUT:
+                    return super().communicate(input, timeout)
+                limit = time.time() + timeout
+                while not case.live() and time.time() < limit:
+                    time.sleep(0.02)
+                raise subprocess.TimeoutExpired(self.args, timeout)
+        return Cut
+
     def test_a_hanging_start_is_one_boat(self):
         self.add_tasks("a")
         self.fault("new", "hang")
-        with mock.patch.object(fb_boat, "NEW_TIMEOUT", 1):
+        with mock.patch.object(fb_boat, "NEW_TIMEOUT", 120), mock.patch.object(fb_boat.subprocess, "Popen", self.hang_ends_once_the_boat_is_there()):
             self.assertEqual("running", fb_boat.start_boat("a")["state"])
         self.assertEqual((1, 1), (len(self.calls("new")), len(self.live())))
 
@@ -1244,6 +1266,29 @@ class Clean(OnBoat):
         self.fetched()
         fb_boat.stop_boat("boat-1")
         self.task_is(to)
+
+    def test_a_boat_whose_resume_was_refused_keeps_unfetched_work(self):
+        fb_boat.stop_boat("boat-1")
+        self.task_is("landed")
+        self.fault("resume", "plan")
+        self.refused(3, fb_boat.resume_boat, "boat-1")
+        self.assertEqual(("stopped", True), (self.row()["state"], fb_common.unfetched(self.row())))
+        self.stays("left over", "never fetched")
+        self.assertEqual([], self.calls("delete"))
+
+    def test_a_boat_resumed_by_hand_keeps_unfetched_work(self):
+        fb_boat.stop_boat("boat-1")
+        self.task_is("landed")
+        fb_boat.resume_boat("boat-1")
+        self.assertEqual(("running", True), (self.row()["state"], fb_common.unfetched(self.row())))
+        self.stays("left over", "never fetched")
+        self.assertEqual(([], 1), (self.calls("delete"), len(self.live())))
+
+    def test_a_boat_resumed_by_hand_keeps_work_changed_after_the_fetch(self):
+        self.left_over()
+        fb_boat.resume_boat("boat-1")
+        self.write(os.path.join(self.work, "new.txt"), "x")
+        self.stays("left over", "has changes that were not fetched")
 
     def test_a_left_over_stopped_boat_is_deleted(self):
         self.left_over()

@@ -1650,6 +1650,39 @@ def case_crew_turns_bad():
           code == 4 and data.get("refused") == ["fix date"], (code, data))
 
 
+def case_crew_vanishes():
+    print("\n[crew.md vanishes while the watcher runs] exit 4 after a few failed reads in a row, one failed read is tolerated")
+    repo = make_repo([("alpha", "ship", "working", True)])
+    crew = fc(repo, "crew.md")
+    proc = start(repo, "--interval", "1", "--max-minutes", "0.5")
+    wait_for(fc(repo, "watch-state.json"))  # the first sample is done
+    os.remove(crew)
+    code, data, _ = finish(proc, WAIT_LIMIT)
+    check("crew.md deleted mid-run: exit 4 naming crew.md, not a 30 s timeout",
+          code == 4 and "crew.md" in data.get("error", ""), (code, data))
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    crew = fc(repo, "crew.md")
+    proc = start(repo, "--interval", "1", "--max-minutes", "0.5")
+    wait_for(fc(repo, "watch-state.json"))
+    with open(crew, "w", encoding="utf-8") as fh:
+        fh.write("# Crew\n\nnothing here any more\n")
+    code, data, _ = finish(proc, WAIT_LIMIT)
+    check("crew.md without a Tasks table mid-run: exit 4 naming the Tasks table, not a 30 s timeout",
+          code == 4 and "Tasks table" in data.get("error", ""), (code, data))
+    check("the error is in events.log too", "error" in [e.get("event") for e in log_events(repo)], log_events(repo))
+
+    repo = make_repo([("alpha", "ship", "working", True)])
+    crew = fc(repo, "crew.md")
+    proc = start(repo, "--interval", "1", "--max-minutes", "0.1")
+    wait_for(fc(repo, "watch-state.json"))
+    os.rename(crew, crew + ".away")
+    time.sleep(0.3)  # at most one sample falls in the gap
+    os.rename(crew + ".away", crew)
+    code, data, _ = finish(proc, WAIT_LIMIT)
+    check("one failed read: tolerated, the watcher runs on to its timeout (15)", code == 15, (code, data))
+
+
 def case_slug_paths():
     print("\n[slug paths] a slug outside the rule never becomes a path (fixes-review, still open)")
     sys.path.insert(0, HERE)
@@ -1884,6 +1917,7 @@ def main():
         case_ascii_digits()
         case_slug_paths()
         case_crew_turns_bad()
+        case_crew_vanishes()
     finally:
         cleanup()
     print("\n%d failed, %.0f s" % (len(FAILS), time.time() - started))

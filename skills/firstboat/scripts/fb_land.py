@@ -440,14 +440,36 @@ def check_link(project, name):
     return "/".join(parts)
 
 
+NO_VALUE_FLAGS = {"-s", "-q", "-d", "-g", "-f", "-y", "--silent", "--quiet", "--verbose", "--frozen-lockfile", "--bun", "--offline",
+                  "--ignore-scripts", "--force", "--global", "--dev", "--json", "--yes", "--production", "--prod"}
+
+
+def changes_packages(program, args):
+    """Whether npm, pnpm, yarn or bun with these arguments installs or removes packages.
+    A word behind a flag without = may be that flag's value (--prefix test, --cwd start), so it cannot end the search for the
+    command: only a word behind no flag, or behind a flag known to take no value (--silent), is a running command (run, exec,
+    test...). Every other word is looked at too: too careful is better than an emptied node_modules."""
+    words, after_flag = [], False
+    for arg in args:
+        if arg.startswith("-"):
+            after_flag = "=" not in arg and arg.lower() not in NO_VALUE_FLAGS and not arg.lower().startswith("--no-")
+            continue
+        word, may_be_value, after_flag = arg.lower(), after_flag, False
+        words.append(word)
+        if word in ("run", "run-script", "exec", "x", "dlx", "test", "start", "t") and not may_be_value:
+            return False
+        if word in ("ci", "i", "install", "add", "update", "remove", "uninstall", "prune", "clean-install"):
+            return True
+    return program == "yarn" and not words   # a bare yarn installs
+
+
 def check_installs(proofs, links):
     """An install would empty or rewrite a linked node_modules, which is the owner's. Another linked folder is not its business."""
     packages = any("node_modules" in re.split(r"[/\\]", name.lower()) for name in links)
     for line in proofs if packages else ():
         words = split_proof(line)
         name = os.path.splitext(os.path.basename(words[0].replace("\\", "/")))[0].lower()
-        if name in ("npm", "pnpm", "yarn", "bun") and (len(words) == 1 and name == "yarn" or any(
-                word in ("ci", "i", "install", "add", "update", "remove", "uninstall", "prune", "clean-install") for word in words[1:2])):
+        if name in ("npm", "pnpm", "yarn", "bun") and changes_packages(name, words[1:]):
             raise FirstboatError(BAD_INPUT, "%r changes installed packages, and --link would let it do that in the owner's folder: "
                                  "leave out one of the two" % line)
 

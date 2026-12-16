@@ -128,6 +128,17 @@ def windows_processes():
     return procs
 
 
+# A macOS program lives in "<name>.app/Contents/MacOS/<program>", and both names may hold spaces.
+APP_PROGRAM = re.compile(r"(/.*?\.app/Contents/MacOS/)(.+?)(?=\s+-|\s+/|\s*$)")
+EDITOR_APPS = ("visual studio code", "vscodium", "cursor")
+
+
+def program_name(cmd):
+    """The program's file name: the first word of the command line, or the whole name of a macOS app program."""
+    found = APP_PROGRAM.match(cmd)
+    return found.group(2) if found else os.path.basename(cmd.split()[0])
+
+
 def posix_processes():
     text = run_text(["env", "LC_ALL=C", "ps", "-axww", "-o", "pid=,ppid=,rss=,lstart=,command="])
     if text is None:
@@ -146,7 +157,7 @@ def posix_processes():
             cwd = os.readlink("/proc/%d/cwd" % pid)
         except OSError:
             cwd = None
-        procs[pid] = {"pid": pid, "ppid": int(parts[1]), "name": os.path.basename(parts[8].split()[0]), "cmd": parts[8],
+        procs[pid] = {"pid": pid, "ppid": int(parts[1]), "name": program_name(parts[8]), "cmd": parts[8],
                       "start": start, "bytes": int(parts[2]) * 1024, "cwd": cwd}
     return procs
 
@@ -259,6 +270,14 @@ def words(cmd):
     return [a or b for a, b in re.findall(r'"([^"]*)"|(\S+)', cmd)]
 
 
+def is_editor(proc):
+    """VS Code and its kin, also as a macOS app, whose program is called Electron."""
+    if stem(proc) in EDITORS:
+        return True
+    app = APP_PROGRAM.match(proc["cmd"])
+    return app is not None and any(app.group(1).lower().rsplit("/", 4)[-4].startswith(name) for name in EDITOR_APPS)
+
+
 def is_claude(proc):
     return stem(proc) == "claude" or "@anthropic-ai/claude-code" in proc["cmd"].replace("\\", "/")
 
@@ -315,7 +334,7 @@ def memory_kind(proc):
         return "Claude sessions"
     if is_headless(proc):
         return "headless browsers"
-    if stem(proc) in EDITORS:
+    if is_editor(proc):
         return "VS Code"
     if stem(proc) in BROWSERS:
         return "the user's browser"
@@ -532,7 +551,7 @@ def protections(procs, ports, state, keep, own_pid):
         for one in [proc] + above:
             if one["pid"] in claude:
                 break
-            if stem(one) in EDITORS:
+            if is_editor(one):
                 why.setdefault(pid, "VS Code or a program it started")
                 break
             if stem(one) in BROWSERS and not any(is_headless(p) for p in [one] + ancestors(one, procs)):
@@ -642,11 +661,18 @@ def classify(procs, ports, state, keep, own_pid, now):
     return sorted(programs, key=lambda e: (not e["stop"], -e["mb"]))
 
 
-SECRET = re.compile(r"(?i)((?:token|secret|password|passwd|api[_-]?key|auth)[\w-]*[=:\s]\s*)\S+")
+# A word that names a login; the value after it goes, and after an Authorization scheme (Bearer, Basic) too.
+SECRET = re.compile(r"(?i)((?:token|secret|password|passwd|api[_-]?key|auth)[\w-]*[=:\s]\s*(?:(?:bearer|basic|digest|token|negotiate)\s+)?)[^\s\"']+")
+# scheme://user:password@host - the password goes.
+URL_PASSWORD = re.compile(r"(://[^\s:/@]+:)[^\s@/]+(?=@)")
+# A key on its own: a known prefix, or a long run of letters and digits that is no path.
+BARE_KEY = re.compile(r"(?<![\w/.-])(?:sk-[\w-]{8,}|gh[pousr]_\w{20,}|github_pat_\w{20,}|AKIA[0-9A-Z]{16}|xox[abposr]-[\w-]{10,}"
+                      r"|(?=[\w-]*\d)(?=[\w-]*[A-Za-z])[\w-]{32,})(?![\w/.-])")
 
 
 def shown(cmd):
-    text = SECRET.sub(r"\1***", " ".join(cmd.split()))
+    text = " ".join(cmd.split())
+    text = BARE_KEY.sub("***", URL_PASSWORD.sub(r"\1***", SECRET.sub(r"\1***", text)))
     return text if len(text) <= SHOWN_CHARS else text[: SHOWN_CHARS - 3] + "..."
 
 
