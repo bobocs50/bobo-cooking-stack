@@ -22,6 +22,7 @@ Python 3, standard library only.
 """
 
 import argparse
+import base64
 import contextlib
 import hashlib
 import os
@@ -878,6 +879,111 @@ def fetch(slug, client=None):
             fb_task.set_state(state, task, "reported", "%d commits fetched" % count)
     return {"task": slug, "boat": boat["name"], "commits": count, "commit": head if count else None,
             "branch": job["branch"] if count else None, "report": report_path}
+
+
+# ---------------------------------------------------------------- a proof on the boat
+
+PROOF_POLL = 5.0       # seconds between two looks at a running proof
+PROOF_LOOK_FAILS = 3   # looks in a row that get no answer: then there is no verdict
+PROOF_NO_PID = 60.0    # seconds a proof may take to write its first note before it counts as never started
+PROOF_TAIL = 20        # lines of output that come back
+
+
+def proof_runner(commit, commands, timeout):
+    """The shell script that runs on the boat, in the background (its argument is the work folder): a clean clone of exactly commit, the commands one after
+    another (the first failure stops), then what they changed. It writes `result` last, in one move."""
+    rows = " ".join(quote(line) for line in commands)
+    return """#!/bin/bash
+cd "$(dirname "$0")" || exit 1
+echo $$ > pid.tmp && mv pid.tmp pid
+folder=$1
+finish() {{ printf '%s\\n' "$@" > result.tmp && mv result.tmp result; exit 0; }}
+{{ git clone -q --no-checkout --no-hardlinks "$folder" copy && git -C copy checkout -q --detach {commit} \
+  && [ "$(git -C copy rev-parse HEAD)" = {commit} ]; }} > out.log 2>&1 || finish "setup 1"
+rows=()
+for line in {rows}; do
+  echo "\\$ $line" >> out.log
+  ( cd copy && exec timeout --kill-after=10 {timeout} bash -c "$line" ) >> out.log 2>&1 < /dev/null
+  code=$?
+  rows+=("exit $code")
+  [ "$code" -eq 0 ] || break
+done
+head=$(git -C copy rev-parse HEAD)
+git -C copy status --porcelain --untracked-files=no > changed.txt 2>&1
+git -C copy ls-files --others --exclude-standard > left.txt 2>&1
+finish "setup 0" "${{rows[@]}}" "head $head"
+""".format(commit=quote(commit), rows=rows, timeout=int(timeout))
+
+
+def prove_in_clean_copy(client, boat, folder, commit, commands, timeout=900.0, poll=None):
+    """Run the commands on the boat, in a clean clone of exactly commit made from the work folder, in the background, and look
+    until they are done: a proof may take longer than the 600 s that one exec call allows. Nothing is written in the work folder.
+    Returns {"commit", "command", "proof": [{"command", "exit"}], "exit", "passed", "why", "last_lines", "changed", "left_behind",
+    "time"}; passed only when every command ended with 0, the copy is still at commit and no committed file changed.
+    The boat's own word is the output of this run and nothing else; no answer is an error (exit 5), never a pass.
+    The caller keeps the record (the state file); a later change may share this function."""
+    if not SHA.fullmatch(commit):
+        raise FirstboatError(BAD_INPUT, "not a full commit: %r" % commit)
+    poll = PROOF_POLL if poll is None else poll
+    folder_here = "%s/proofs/%s" % (REMOTE, hashlib.sha256(("%s %s %s" % (commit, time.time(), os.getpid())).encode()).hexdigest()[:16])
+    script = proof_runner(commit, commands, timeout)
+    start = ("set -e; mkdir -p {dir}; echo {blob} | base64 -d > {dir}/run.sh; cd {dir}; "
+             "setsid nohup bash run.sh {folder} > /dev/null 2>&1 < /dev/null & echo started").format(
+                 dir=quote(folder_here), folder=quote(folder), blob=base64.b64encode(script.encode()).decode())
+    if "started" not in run(client, boat, start, "starting the proof", 60):
+        raise FirstboatError(UNREACHABLE, "the proof did not start on %s; no verdict" % boat["name"])
+    looks = ("cd {dir} || exit 1; if [ -f result ]; then echo DONE; elif [ ! -f pid ]; then echo NOPID; "
+             "elif kill -0 \"$(cat pid)\" 2>/dev/null; then echo RUNNING; else echo DEAD; fi; echo ---; "
+             "if [ -f result ]; then cat result; echo ---; cat changed.txt; echo ==left==; cat left.txt; echo ---; fi; tail -n {lines} out.log").format(
+                 dir=quote(folder_here), lines=PROOF_TAIL + 30)
+    begun, fails, until = time.time(), 0, time.time() + (timeout + 40) * len(commands) + 600
+    while True:
+        try:
+            code, out, err = client.exec(boat["id"], looks, timeout=60)
+            if code != 0:
+                raise FirstboatError(UNREACHABLE, "looking at the proof failed (exit %s)" % code)
+            fails = 0
+        except FirstboatError as error:
+            fails += 1
+            if fails >= PROOF_LOOK_FAILS:
+                raise FirstboatError(UNREACHABLE, "%s did not answer while the proof ran: %s. There is no verdict, and no pass. The proof may "
+                                     "still run there; run check again when the boat answers" % (boat["name"], cut(str(error), 200)))
+            time.sleep(poll)
+            continue
+        status = out.split("\n", 1)[0].strip()
+        if status == "DONE":
+            break
+        if status == "DEAD" or (status == "NOPID" and time.time() - begun > PROOF_NO_PID):
+            raise FirstboatError(UNREACHABLE, "the proof on %s ended without a result (the boat was restarted?); there is no verdict" % boat["name"])
+        if time.time() > until:
+            raise FirstboatError(UNREACHABLE, "the proof on %s did not end in time; there is no verdict" % boat["name"])
+        time.sleep(poll)
+    parts = out.split("\n---\n")
+    if len(parts) != 4:
+        raise FirstboatError(UNREACHABLE, "the answer of %s about the proof was not understood; there is no verdict" % boat["name"])
+    result, changes, tail = [part.splitlines() for part in parts[1:4]]
+    exits = [int(line[5:]) for line in result if re.fullmatch(r"exit -?[0-9]{1,9}", line)]
+    head = next((line[5:] for line in result if re.fullmatch(r"head %s" % SHA.pattern, line)), "")
+    if "setup 0" not in result or not head:
+        raise FirstboatError(REFUSED, "the clean copy of %s could not be made on %s; there is no verdict: %s"
+                             % (commit[:12], boat["name"], cut("\n".join(tail), 300)))
+    cut_at = changes.index("==left==") if "==left==" in changes else len(changes)
+    changed, left = [row[3:] for row in changes[:cut_at]][:50], changes[cut_at + 1:][:50]   # git status rows, then the new files
+    ran = [{"command": line, "exit": code} for line, code in zip(commands, exits)]
+    why = ""
+    if len(exits) != len(commands) and (not exits or exits[-1] == 0):
+        why = "not every command ran"
+    elif exits and exits[-1] == 124:
+        why = "ran longer than %g s and was stopped" % timeout
+    elif exits and exits[-1] != 0:
+        why = "ended with exit code %d" % exits[-1]
+    elif head != commit:
+        why = "the proof moved the copy to another commit, so it did not prove this one"
+    elif changed:
+        why = "the proof changed committed files, so it did not prove what would land"
+    lines = [cut(line, 300) for line in tail if line.strip()][-PROOF_TAIL:]
+    return {"commit": commit, "command": list(commands), "proof": ran, "exit": exits[-1] if exits else None, "passed": not why, "why": why,
+            "last_lines": lines, "changed": changed, "left_behind": left, "time": fb_common.stamp()}
 
 
 # ---------------------------------------------------------------- base, dispatch
