@@ -250,6 +250,17 @@ def main():
         doc = fc_text.parse("a\r\nb\r\nc")
         check("a line added at the end of a file without a final newline: the old last line gets the file's ending, the new one none", doc.render(["a", "b", "c", "d"]) == "a\r\nb\r\nc\r\nd", doc.render(["a", "b", "c", "d"]))
         check("an empty file gets LF lines", fc_text.parse("").render(["x", "y"]) == "x\ny\n", fc_text.parse("").render(["x", "y"]))
+        print("-- a git in /usr/bin makes no folder of every name that starts with /")
+        real_which, real_homes = shutil.which, list(fc_text._HOMES)
+        try:
+            for git in ("/usr/bin/git", "C:/Tools/Git/cmd/git.exe"):
+                shutil.which = lambda name, git=git: git
+                del fc_text._HOMES[:]
+                check("git at %s: no empty folder is taken for its home" % git, "" not in fc_text.git_homes() and fc_text.is_name("/crew two"), str(fc_text.git_homes()))
+            check("a name Git Bash turned into a path is still refused", not fc_text.is_name("C:/Program Files/Git/crew two"))
+        finally:
+            shutil.which = real_which
+            fc_text._HOMES[:] = real_homes
         print("-- decode and whole")
         check("decode: UTF-8 bytes give their text", fc_text.decode("# Crew\r\nné\n".encode("utf-8")) == "# Crew\r\nné\n")
         check("decode: a UTF-8 BOM is taken as none", fc_text.decode(b"\xef\xbb\xbf# Crew\n") == "# Crew\n")

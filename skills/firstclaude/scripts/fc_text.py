@@ -180,7 +180,9 @@ def git_homes():
             if os.path.basename(folder).lower() in ("cmd", "bin", "mingw64", "usr"):
                 folder = os.path.dirname(folder)
         found.append(folder)
-    _HOMES.append([home.replace("\\", "/").rstrip("/").lower() for home in found if home])
+    homes = [home.replace("\\", "/").rstrip("/").lower() for home in found if home]
+    # /usr/bin/git gives the root folder, and every name with a leading / would lie in it
+    _HOMES.append([home for home in homes if home])
     return _HOMES[0]
 
 
