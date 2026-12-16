@@ -48,6 +48,7 @@ Agents and memory:
 - A swarm is the default. Split the task into independent pieces and run one subagent per piece at once, checkers too. One writer per file. You check their work and report as one. Working alone needs a one-line reason in the report.
 - Give each agent the limits of this brief word for word. It knows only the limits it was told.
 - Builds, test runs and browsers are heavy. Check `free -g` before each one. With less than 4 GB available, run them one at a time, yours and your agents' in one queue.
+- Your helpers' models: Opus or Fable for planning, splitting, briefs, design decisions and the check of a report; Sonnet first for building, Opus when the piece is hard or Sonnet failed at it once, Fable last. Name the model (`sonnet`, `opus` or `fable`) at every start of a helper. A model whose limit is used up (Claude prints: You've hit your Fable limit, resets ...) is replaced by the next one at once, Fable by Opus, Opus by Sonnet; say so in the report.
 
 This boat:
 - Do not stop, delete or resize this boat, and start no other boats. Never change its automatic stop.

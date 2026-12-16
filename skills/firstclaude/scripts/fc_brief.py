@@ -100,6 +100,7 @@ EXIT_NOT_SET_UP = 6
 
 SAFE_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
+MODELS = ("sonnet", "opus", "fable")    # the aliases `claude --model` takes (claude --help)
 CONDITIONS = ("ship", "scout", "ship-command", "no-ship-command", "validate", "model", "expect")
 AGENTS_LINE = "Read AGENTS.md and CLAUDE.md in "
 REREAD_LINE = "read this brief again from the top"
@@ -294,7 +295,7 @@ def new(args):
     out_of_scope = [one_line("--out-of-scope", s) for s in (args.out_of_scope or [])]
     done_when = one_line("--done-when", args.done_when)
     proof = proof_value(args.proof)
-    model = one_line("--model", args.model) if args.model else None
+    model = args.model or ("opus" if kind == "scout" else "sonnet")
     expect = args.expect_minutes
     if expect is not None and not 1 <= expect <= 9999:
         raise BriefError(EXIT_BAD_INPUT, "--expect-minutes must be 1 to 9999, got %r" % expect)
@@ -545,7 +546,8 @@ def main(argv=None):
     part.add_argument("--proof", required=True, help="the proving command")
     part.add_argument("--worktree", help="absolute; required for a ship")
     part.add_argument("--branch")
-    part.add_argument("--model", help="the model the crewmate's agents use")
+    part.add_argument("--model", choices=MODELS, help="the model of the crewmate and its agents; default sonnet for a ship, opus for a scout "
+                      "(name opus or fable for a look or design task)")
     part.add_argument("--report-file", help="absolute; a scout's report")
     part.add_argument("--expect-minutes", type=int, help="the time said at dispatch, in minutes; the watcher says when the task is past it")
 

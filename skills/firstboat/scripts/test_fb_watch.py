@@ -372,6 +372,34 @@ class Events(StandIn):
             self.assertEqual(self.see(), {})
 
 
+class UsedUp(StandIn):
+    LINE = "You've hit your Fable limit, resets 3pm (Europe/Berlin)"
+
+    def test_a_used_up_model_is_told_once_with_exit_20(self):
+        self.assertEqual(self.see(), {})
+        line = self.see(pane="Working\n" + self.LINE + "\n❯ ")
+        self.assertEqual((line["event"], self.code), ("usedup", 20))
+        self.assertEqual(line["evidence"]["boat-1"]["line"], self.LINE)
+        self.assertEqual(line["evidence"]["boat-1"]["model"], "sonnet")
+        self.assertEqual(self.logged()[-1]["event"], "usedup")
+        self.assertEqual(self.quiet(5, pane="Working\n" + self.LINE), [], "told once")
+        self.restart()
+        self.assertEqual(self.quiet(5, pane="Working\n" + self.LINE), [], "also after a restart of the watcher")
+
+    def test_a_later_limit_after_the_line_went_is_new(self):
+        self.see(pane=self.LINE)
+        self.see(pane="Reading files")
+        self.assertEqual(self.see(pane=self.LINE.replace("Fable", "Opus"))["event"], "usedup")
+
+    def test_a_boat_without_the_line_says_nothing(self):
+        self.assertEqual(self.quiet(5, pane="I read the text 'hit your limit' in a file"), [])
+
+    def test_usedup_is_more_urgent_than_a_report_and_less_than_a_question(self):
+        self.assertLess(fb_watch.URGENCY.index("usedup"), fb_watch.URGENCY.index("report"))
+        self.assertLess(fb_watch.URGENCY.index("question"), fb_watch.URGENCY.index("usedup"))
+        self.assertEqual(fb_watch.EXIT["usedup"], 20)
+
+
 class Housekeeping(StandIn):
     def test_every_10_minutes_and_not_without_the_service(self):
         swept = []

@@ -1,6 +1,7 @@
 # {slug}
 
 Kind: {kind}
+Model: {model}
 Report to: {report_to}
 Worktree: {worktree}
 Branch: {branch}
@@ -32,6 +33,7 @@ Read back to the user: {read_back}
 - A swarm is the default: before you start, split the task into independent pieces and run one subagent per piece at once, checkers in parallel too, whenever that gives a better or faster result. Working alone needs a one-line reason in the report. Independent pieces only, one writer per file; you check their work and report as one. Agents are cheap; browsers, builds and test runs are not: check free memory before each one (Windows PowerShell, in GB: `(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory/1MB`; Linux: `free -g`; macOS: `memory_pressure`) and, with less than 4 GB free, run them one at a time, yours and your agents' in one queue. Give each agent the limits this brief sets you (what you may not change, run, push, merge, remove or open) word for word into its own prompt; it keeps only the limits it was told, and a documented way around one is still not allowed.
 ?model - Your agents use {model}.
 ?ship - A proof says what it does not test (an emulator or headless browser is not the device; list the gap under Skipped); pair any visual tolerance with a content check (element counts, text present) in each engine; every browser you launch runs muted.
+- Your agents' models: Opus or Fable for planning, splitting, briefs, design decisions and the check of a report; Sonnet first for building, Opus when the piece is hard or Sonnet failed at it once, Fable last. Name the model (`sonnet`, `opus` or `fable`) at every start of an agent. A model whose limit is used up (Claude prints: You've hit your Fable limit, resets ...) is replaced by the next one at once, Fable by Opus, Opus by Sonnet; say so in the report.
 ?ship - After your report the first mate may remove your worktree when it lands the task; a missing worktree after landing is expected, your commits are on the branch.
 - Follow the user's memory while you work: the MEMORY.md index of this project's memory folder and the notes it points to, as your session loads them; a note there wins over a habit of yours, the brief wins over a note.
 - Be ambitious: beside the task asked for, aim for its bold version (10x to 100x faster, safer or simpler, every past failure caught by a check) and prove it with a free check; a bold goal with no check is not claimed. Anything beyond this brief's scope goes to the first mate as a proposal with its check, not built unasked.

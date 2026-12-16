@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -321,6 +322,50 @@ class Claude(Case):
         again = self.start()
         self.assertFalse(again["started"])
         self.assertEqual((len(self.log("start")), len(self.calls("new"))), (1, 1))
+
+    def set_model(self, model):
+        with fb_common.change() as state:
+            if model:
+                state["tasks"][0]["model"] = model
+            else:
+                state["tasks"][0].pop("model", None)
+
+    def test_claude_starts_on_the_model_of_the_task(self):
+        self.set_model(None)    # a task row from before the option: sonnet for a ship
+        self.start()
+        argv = self.log("start")[-1]["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
+        self.assertEqual(argv[:4], ["--permission-mode", "auto", "--name", "boat-1"])
+
+    def test_claude_starts_and_restarts_on_the_model_named_for_the_task(self):
+        self.set_model("opus")
+        self.start()
+        argv = self.log("start")[-1]["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "opus")
+        fb_boat.stop_boat("boat-1")
+        fb_boat.resume_boat("boat-1")
+        fb_crew.restart("boat-1")
+        argv = self.log("start")[-1]["argv"]
+        self.assertEqual((argv[0], argv[argv.index("--model") + 1]), ("--continue", "opus"), "the kept value at a restart")
+        fb_task.cmd_model(types.SimpleNamespace(task="fix", to="fable"))
+        fb_boat.stop_boat("boat-1")
+        fb_boat.resume_boat("boat-1")
+        fb_crew.restart("boat-1")
+        argv = self.log("start")[-1]["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "fable")
+
+    def test_a_scout_without_a_model_starts_on_opus(self):
+        with fb_common.change() as state:
+            state["tasks"][0]["kind"] = "scout"
+        self.set_model(None)
+        self.start()
+        argv = self.log("start")[-1]["argv"]
+        self.assertEqual(argv[argv.index("--model") + 1], "opus")
+
+    def test_a_model_claude_does_not_know_is_not_passed(self):
+        self.set_model("gpt-9")
+        error = self.refused(2, self.start)
+        self.assertIn("gpt-9", str(error))
 
     def styled(self):
         """What the last start of Claude was given as the writing rule; None without one."""

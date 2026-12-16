@@ -10,7 +10,8 @@ it to events.log. Several events in one sample: the most urgent is "event", the 
 
 Exit codes: 10 report, 11 question, 12 gone (the boat vanished or is broken, or Claude ended without a report),
 13 stopped (by itself: the files are safe, resume it), 14 stalled, 15 unreachable (5 samples in a row),
-16 limit (a renewal was refused for money), 17 timeout, 18 nothing to watch. Others: 0 --once, 2 bad input,
+16 limit (a renewal was refused for money), 17 timeout, 18 nothing to watch, 20 usedup (the boat's own Claude
+prints "You've hit your Fable limit, resets ...": the first mate restarts it on the next model, Fable by Opus, Opus by Sonnet). Others: 0 --once, 2 bad input,
 3 another watcher runs, 4 the state cannot be read, 5 another watcher took over.
 
 What counts as a change (it restarts the quiet clock): the branch head, the number of uncommitted files, or the
@@ -50,8 +51,8 @@ import fb_task
 from fb_common import FirstboatError
 
 EXIT = {"report": 10, "question": 11, "gone": 12, "stopped": 13, "stalled": 14, "unreachable": 15, "limit": 16,
-        "timeout": 17, "nothing": 18}
-URGENCY = ("gone", "question", "limit", "stopped", "report", "stalled", "unreachable")
+        "timeout": 17, "nothing": 18, "usedup": 20}
+URGENCY = ("gone", "question", "usedup", "limit", "stopped", "report", "stalled", "unreachable")
 BUSY = ("sent", "working")
 WAITING = ("question", "reported")
 ENDED = ("stopped", "gone", "error")   # boat states
@@ -102,6 +103,15 @@ def works(task, boat, entry, look, now):
     rules = [index for index, line in enumerate(lines) if RULE.search(line)]
     footer = "\n".join(lines[rules[-1] + 1:] if rules else lines[-2:])    # below the input line, never the talk above it
     return bool(TURN.search(footer) or HELPERS.search(footer) and now - entry["changed"] < BACKGROUND)
+
+
+USED_UP = re.compile(r"(?i)you(?:'|’)ve hit your (\w+) limit[^\n]*")
+
+
+def used_up(look):
+    """The line of Claude's screen that says a model's limit is used up, or ''."""
+    found = USED_UP.search(look.get("pane") or "")
+    return found.group(0).strip() if found else ""
 
 
 def last_lines(look, count=15):
@@ -393,6 +403,13 @@ class Watcher:
             if changed and alive and task["state"] == "sent":
                 self.move(task, "working")
         self.session(task, boat, entry, look, alive, writing)
+        line = used_up(look) if alive and task["state"] in BUSY else ""
+        if not line:
+            entry["reported"].pop("usedup", None)    # gone from the screen: a later one is new
+        elif entry["reported"].get("usedup") != line:
+            entry["reported"]["usedup"] = line
+            self.add("usedup", boat, task=task["slug"], line=fb_common.scrub(line), model=fb_task.model_of(task),
+                     pane=last_lines(look))
         if alive and task["state"] in BUSY and not writing and now - entry["quiet"] >= self.stall:
             entry["stalls"] += 1
             entry["quiet"] = now
