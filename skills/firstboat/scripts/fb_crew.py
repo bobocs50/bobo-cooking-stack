@@ -915,6 +915,20 @@ finish "setup 0" "${{rows[@]}}" "head $head"
 """.format(commit=quote(commit), rows=rows, timeout=int(timeout))
 
 
+def proof_look(folder_here, lines):
+    """The shell text that looks at a proof on the boat: one status line (DONE, RUNNING, NOPID or DEAD), ---, and when it is DONE
+    the result, the changed files and the new files, then the tail of the output. The status is decided once and used for both.
+    The runner writes `result` (and a pid file) in one move and `result` last, before it exits: so a pid that is not alive, or a
+    pid file that is not there yet, is looked at once more before the answer is DEAD or NOPID; a dead pid and still no result
+    is then final."""
+    return ("cd {dir} || exit 1; "
+            "st() {{ if [ -f result ]; then echo DONE; elif [ ! -f pid ]; then echo NOPID; "
+            "elif kill -0 \"$(cat pid)\" 2>/dev/null; then echo RUNNING; else echo DEAD; fi; }}; "
+            "S=$(st); case $S in DEAD|NOPID) S=$(st);; esac; echo $S; echo ---; "
+            "if [ \"$S\" = DONE ]; then cat result; echo ---; cat changed.txt; echo ==left==; cat left.txt; echo ---; fi; "
+            "tail -n {lines} out.log").format(dir=quote(folder_here), lines=lines)
+
+
 def prove_in_clean_copy(client, boat, folder, commit, commands, timeout=900.0, poll=None):
     """Run the commands on the boat, in a clean clone of exactly commit made from the work folder, in the background, and look
     until they are done: a proof may take longer than the 600 s that one exec call allows. Nothing is written in the work folder.
@@ -932,10 +946,7 @@ def prove_in_clean_copy(client, boat, folder, commit, commands, timeout=900.0, p
                  dir=quote(folder_here), folder=quote(folder), blob=base64.b64encode(script.encode()).decode())
     if "started" not in run(client, boat, start, "starting the proof", 60):
         raise FirstboatError(UNREACHABLE, "the proof did not start on %s; no verdict" % boat["name"])
-    looks = ("cd {dir} || exit 1; if [ -f result ]; then echo DONE; elif [ ! -f pid ]; then echo NOPID; "
-             "elif kill -0 \"$(cat pid)\" 2>/dev/null; then echo RUNNING; else echo DEAD; fi; echo ---; "
-             "if [ -f result ]; then cat result; echo ---; cat changed.txt; echo ==left==; cat left.txt; echo ---; fi; tail -n {lines} out.log").format(
-                 dir=quote(folder_here), lines=PROOF_TAIL + 30)
+    looks = proof_look(folder_here, PROOF_TAIL + 30)
     begun, fails, until = time.time(), 0, time.time() + (timeout + 40) * len(commands) + 600
     while True:
         try:

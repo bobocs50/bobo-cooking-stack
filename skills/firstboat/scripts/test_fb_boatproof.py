@@ -286,6 +286,58 @@ class Check(OnBoat):
         self.assertEqual([row["path"] for row in out["look_at"]], [".github/workflows/x.yml"])
 
 
+class LookRace(unittest.TestCase):
+    """The shell text that looks at a proof, run against a prepared folder, with the runner ending exactly between two looks."""
+
+    def run_look(self, hook, pid_text):
+        bash = fb_fake_boat.bash()
+        if not bash:
+            self.skipTest("needs bash (on Windows: Git's)")
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            for name, text in (("out.log", "output line\n"), ("changed.txt", ""), ("left.txt", "")):
+                with open(os.path.join(folder, name), "w", newline="\n") as handle:
+                    handle.write(text)
+            if pid_text is not None:
+                with open(os.path.join(folder, "pid"), "w", newline="\n") as handle:
+                    handle.write(pid_text)
+            marker = os.path.join(folder, "marker")
+            text = hook.format(dir=folder, marker=marker) + fb_crew.proof_look(folder, 50)
+            done = subprocess.run([bash, "-c", text], capture_output=True, encoding="utf-8", timeout=60)
+            return done.stdout
+
+    # the runner writes `result` before it exits: the hook writes it at the moment that `kill -0` says the pid is gone
+    KILL = ("kill() {{ if [ ! -e {marker} ]; then : > {marker}; printf 'setup 0\\nexit 0\\nhead abc\\n' > {dir}/result; return 1; fi; "
+            "builtin kill \"$@\"; }}; ")
+    # the pid file appears just after the first look said it is not there: a live pid (this shell's own)
+    PIDFILE = ("[() {{ if builtin [ \"$2\" = -f ] && builtin [ \"$3\" = pid ] && builtin [ ! -e {marker} ]; then : > {marker}; echo $$ > {dir}/pid; return 0; fi; "
+               "builtin [ \"$@\"; }}; ")
+
+    def test_a_pid_that_ends_with_its_result_is_done_and_prints_the_result(self):
+        out = self.run_look(self.KILL, "999999\n")
+        self.assertEqual(out.split("\n", 1)[0], "DONE", out)
+        self.assertIn("head abc", out)
+        self.assertEqual(len(out.split("\n---\n")), 4, out)
+
+    def test_a_pid_file_that_appears_late_is_not_nopid(self):
+        out = self.run_look(self.PIDFILE, None)
+        self.assertEqual(out.split("\n", 1)[0], "RUNNING", out)
+
+    def test_a_dead_pid_and_no_result_is_final(self):
+        out = self.run_look("", "999999\n")
+        self.assertEqual(out.split("\n", 1)[0], "DEAD", out)
+        self.assertEqual(len(out.split("\n---\n")), 2, out)
+
+    def test_no_pid_and_no_result_is_nopid(self):
+        out = self.run_look("", None)
+        self.assertEqual(out.split("\n", 1)[0], "NOPID", out)
+
+    def test_a_result_that_is_there_is_done_with_all_parts(self):
+        out = self.run_look("printf 'setup 0\\nexit 0\\nhead abc\\n' > {dir}/result; ", "999999\\n")
+        self.assertEqual(out.split("\n", 1)[0], "DONE", out)
+        self.assertEqual(len(out.split("\n---\n")), 4, out)
+
+
 class Land(OnBoat):
     def test_land_moves_to_the_proven_commit_and_runs_nothing_here(self):
         tip = self.boat_task("one", {"b.txt": "b\n"})
