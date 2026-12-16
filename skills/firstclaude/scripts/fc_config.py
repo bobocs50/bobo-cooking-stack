@@ -33,7 +33,8 @@ The keys, what a value must be, and the default a missing row stands for:
   ship-command   a command line that runs without a shell; optional
   keep           what fc_clean.py never stops: "port <n>", a folder, a text found in
                  the program's command line, or "none"; one row each: add and
-                 remove, never set. Without a row fc_clean.py stop refuses to run
+                 remove, never set. A local address (localhost:5180) is stored as
+                 its port, a leading ~ as the home folder. Without a row fc_clean.py stop refuses to run
 
 A command line may hold none of & | < > ^ % ; ` $ anywhere, inside a word or
 inside quotes, since a .bat or .cmd program would hand it to cmd.exe; whitespace
@@ -80,6 +81,8 @@ EXIT_NO_FILE = 4
 PREFIX_RE = re.compile(r"^[A-Za-z0-9._/-]{1,40}$")
 BRANCH_RE = re.compile(r"^(?!-)(?!.*\.\.)(?!.*//)[A-Za-z0-9._/-]{1,200}(?<![./])$")
 KEEP_PORT = re.compile(r"(?i)port\s+([0-9]{1,5})")
+# A program of the user's own machine named by its address: localhost:5180, http://127.0.0.1:5180/x
+KEEP_ADDRESS = re.compile(r"(?i)(?:https?://)?(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]):([0-9]{1,5})(?:[/?#]\S*)?")
 SHELL_MARKS = ("&", "|", "<", ">", "^", "%", ";", "`", "$")
 LINE_BREAKS = ("\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", " ", " ")
 KEYS = {
@@ -141,12 +144,13 @@ def check_value(key, value):
     if kind == "keep":
         if value.lower() == "none":
             return "none"
-        port = KEEP_PORT.fullmatch(value)
+        port = KEEP_PORT.fullmatch(value) or KEEP_ADDRESS.fullmatch(value)
         if port and 1 <= int(port.group(1)) <= 65535:
             return "port %d" % int(port.group(1))
-        if re.match(r"(?i)ports?\b", value) or re.fullmatch(r"[\d\s,:]+", value):
+        if port or re.match(r"(?i)ports?\b", value) or re.fullmatch(r"[\d\s,:]+", value):
             raise ConfigError(EXIT_BAD_INPUT, "a kept port is one row like: port 5180; not %r" % value)
-        return value
+        # fc_clean.py compares with full paths and command lines, which hold no ~
+        return os.path.expanduser(value) if value.startswith("~") else value
     try:
         argv = shlex.split(value, posix=True)
     except ValueError as error:
@@ -319,6 +323,9 @@ def remove_command(repo, key, value):
     path = config_path(repo)
     lines, doc, rows, _ = load(path)
     hits = [index for index, name, current in rows if name == key and words(current) == words(value)]
+    if not hits and key == "keep" and value:
+        # localhost:5180 and ~/demo are stored in another spelling: find them by it
+        hits = [index for index, name, current in rows if name == key and words(current) == words(check_value(key, value))]
     if not hits:
         raise ConfigError(EXIT_BAD_INPUT, "no %s row %r" % (key, value))
     del lines[hits[0]]

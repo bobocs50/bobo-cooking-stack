@@ -27,6 +27,12 @@ def check(label, condition, detail=""):
         FAILED.append(label)
 
 
+def fc_config_value(value):
+    import fc_config  # type: ignore[import-not-found]
+
+    return fc_config.check_value("keep", value)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         repo = os.path.join(tmp, "repo")
@@ -111,8 +117,18 @@ def main():
         check("fc_clean.py reads them: a port as a number, a folder as text", fc_clean.keep_list(repo) == ([5180, "C:/work/demo site"], None), str(fc_clean.keep_list(repo)))
         code, data, out, _ = run("add", "keep", "port 5180", "--repo", repo)
         check("add the same keep row: changed false", code == 0 and data.get("changed") is False, out)
+        home = os.path.expanduser("~/demo")
+        for given, stored, read in (("localhost:5181", "port 5181", 5181), ("http://127.0.0.1:5182", "port 5182", 5182), ("http://LOCALHOST:5183/app?x=1", "port 5183", 5183), ("[::1]:5184", "port 5184", 5184), ("~/demo", home, home)):
+            code, data, out, _ = run("add", "keep", given, "--repo", repo)
+            check("add keep %s: stored as %s, and fc_clean.py reads it so" % (given, stored), code == 0 and stored in data["config"]["keep"] and read in fc_clean.keep_list(repo)[0], out)
+            code, data, out, _ = run("remove", "keep", given, "--repo", repo)
+            check("remove keep %s finds that row" % given, code == 0 and stored not in data["config"]["keep"], out)
+        check("a kept ~/demo protects a program in that folder", fc_clean.keeps(fc_config_value("~/demo"), os.path.join(os.path.expanduser("~"), "demo", "server.js")))
+        code, data, out, _ = run("add", "keep", "https://example.test:5180/x", "--repo", repo)
+        check("an address of another machine stays a text", code == 0 and "https://example.test:5180/x" in data["config"]["keep"], out)
+        run("remove", "keep", "https://example.test:5180/x", "--repo", repo)
         before = text()
-        for bad in ("5180", "port", "port 70000", "port 5180, 5181", "ports 5180", "a | b", ""):
+        for bad in ("localhost:70000", "5180", "port", "port 70000", "port 5180, 5181", "ports 5180", "a | b", ""):
             code, _, out, _ = run("add", "keep", bad, "--repo", repo)
             check("add keep %r: exit 2, nothing written" % bad, code == 2 and text() == before, out)
         code, _, out, _ = run("set", "keep", "none", "--repo", repo)
