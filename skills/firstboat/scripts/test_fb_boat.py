@@ -679,6 +679,10 @@ class Start(Case):
         self.assertEqual(("running", False), (self.row()["state"], self.row()["checked"]))
         self.assertEqual([], fb_boat.sync())
         self.age(601)
+        self.fault("exec", "cut")
+        tries = len(self.calls("exec"))
+        fb_boat.sync()
+        self.assertEqual((1, False), (len(self.calls("exec")) - tries, self.row()["checked"]), "one try in each sync")
         fb_boat.sync()
         self.assertTrue(self.row()["checked"])
 

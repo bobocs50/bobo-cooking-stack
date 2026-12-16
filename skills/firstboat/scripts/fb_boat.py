@@ -627,15 +627,15 @@ def start_boat(slug, client=None, wait=DEFAULT_WAIT):
     return _check_copy(client, _start("crew", slug, client, wait))
 
 
-def _check_copy(client, row):
+def _check_copy(client, row, pauses=ANSWER_PAUSES):
     """The check of the template, on a boat that just started: no GitHub login, and Claude is logged in."""
-    for number, seconds in enumerate(ANSWER_PAUSES, 1):
+    for number, seconds in enumerate(pauses, 1):
         pause(seconds)
         try:
             seen = probe(client, row)
             break
         except Unreachable as error:
-            if number == len(ANSWER_PAUSES):
+            if number == len(pauses):
                 raise FirstboatError(UNREACHABLE, "%s runs and counts, but it does not answer yet: %s. `fb_boat.py sync` checks it again"
                                      % (row["name"], error), boat=shown(row))
     advice = "Make a good template with `fb_boat.py template-make`, log Claude in there, then `fb_boat.py template-save`"
@@ -945,7 +945,7 @@ def sync(client=None):
                 unchecked.append(dict(row))
     for row in unchecked:
         try:
-            _check_copy(client, row)
+            _check_copy(client, row, pauses=(0,))   # one try: a watcher's look must not wait for a boat that does not answer
         except FirstboatError as error:
             _update(row["token"], note=short(str(error)))
         changed.append(row["token"])
