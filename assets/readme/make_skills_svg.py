@@ -223,8 +223,12 @@ for i, (name, cap) in enumerate(SKILLS):
             dx, dy = bx - 8 - (lx + 148), by + 38 - (ly + 50)
             sc(paper(lx + 148, ly + 50, SUN, travel(4, t0 + 1.6 + k * 0.3, dx, dy, 1.4)))
             sc(paper(bx - 8, by + 38, INK, travel(4, t0 + 4.4 + k * 0.3, -dx, -dy, 1.4)))
-    ox, oy = SX + (SW - 470 * SCALE) / 2, Y0 + 104 + (SH - 104 - 16 - 242 * SCALE) / 2
-    stage.append(f'<g transform="translate({ox:.1f} {oy:.1f}) scale({SCALE})">' + "".join(scene) + "</g>")
+    SC = SCALE
+    ox, oy = SX + (SW - 470 * SC) / 2, Y0 + 104 + (SH - 104 - 16 - 242 * SC) / 2
+    if i in (0, 2):   # drawn from the left edge: fill the width of the caption's margins (28 each side), so its left edge lines up with the caption
+        SC = (SW - 56) / (402 if i == 0 else 470)
+        ox, oy = SX + 28, Y0 + 104 + (SH - 104 - 16 - 242 * SC) / 2
+    stage.append(f'<g transform="translate({ox:.1f} {oy:.1f}) scale({SC:.4f})">' + "".join(scene) + "</g>")
     body.append(f'<g class="{on}{hide}">' + "".join(stage) + "</g>")
 
 defs_sea, sea_g = sea(A, W, H, r=22)
