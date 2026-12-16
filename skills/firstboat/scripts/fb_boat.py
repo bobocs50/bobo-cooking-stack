@@ -854,6 +854,10 @@ def delete_boat(name, discard=None, client=None):
     elif discard is not None:
         reason = "unfetched work discarded, the owner's words: %s" % fb_common.scrub(discard.strip())
     else:
+        task = next((task for task in fb_common.load()["tasks"] if task["slug"] == row["task"]), None)
+        if task and task["state"] in ("sent", "working", "question"):
+            raise FirstboatError(REFUSED, "the task %s on %s is %s, perhaps with a fix that was just sent; it is not deleted. Fetch its result or "
+                                 "drop the task first, or pass --discard with the owner's words" % (task["slug"], name, task["state"]))
         _check_fetched(client, row, live)
         reason = "its commits and its report were fetched"
     return _delete_now(client, row, reason)

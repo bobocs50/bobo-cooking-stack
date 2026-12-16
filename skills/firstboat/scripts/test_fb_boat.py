@@ -801,6 +801,18 @@ class Work(Case):
         fb_common.git(self.work, "update-ref", "refs/remotes/laptop/main", self.base)
         self.assertEqual("deleted", fb_boat.delete_boat("boat-1")["state"])
 
+    def task_is(self, to, **fields):
+        with fb_common.change() as state:
+            state["tasks"][0].update(fields, state=to)
+
+    def test_a_boat_with_a_task_under_way_is_not_deleted(self):
+        self.fetched()
+        for to in ("sent", "working", "question"):
+            self.task_is(to)
+            self.assertIn("a fix that was just sent", self.kept())
+        self.task_is("landed")
+        self.assertEqual("deleted", fb_boat.delete_boat("boat-1")["state"])
+
     def test_a_probe_that_fails_is_a_refusal(self):
         self.fetched()
         self.fault("exec", "cut")
