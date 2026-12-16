@@ -17,6 +17,7 @@ What counts as a change (it restarts the quiet clock): the branch head, the numb
 text on Claude's screen WITHOUT spinner lines ("esc to interrupt"), tips, the leading bullet, clock times,
 durations and token counts. So a long command that shows only a running clock does stall, and the pane lines in
 the evidence tell which it is. A commit is a change, never an event.
+A new report or question is told when a second look 3 seconds later shows the same text (it may be half written).
 
 It is also the heartbeat of the boats: while Claude works on a boat, its automatic stop is moved to ttl seconds
 from now (setting ttl, 1 hour unless the order named another time), at the latest when 10 minutes of it are used.
@@ -57,6 +58,7 @@ ENDED = ("stopped", "gone", "error")   # boat states
 MISSES = 5               # samples in a row without an answer
 CLEAN_AGAIN = 600        # seconds until a boat that could not be cleaned up is looked at again
 USED = 600               # seconds of the automatic stop that may be used up before it is renewed
+LOOK_AGAIN = 3           # seconds until the second look at a report or question that was just seen
 BACKGROUND = 1800        # seconds without any change after which programs in the background no longer count as work
 JUMP = 300               # seconds between two samples, at least, that mean the laptop slept
 SUPERSEDED = 5
@@ -262,6 +264,7 @@ class Watcher:
         self.last, self.boats = read_memory()
         self.first = True
         self.events = {}
+        self.second = False   # a report or question was seen for the first time: look again soon
         self.swept = {}   # {token: when the cleaner last looked at this boat}
 
     def tell_again(self):
@@ -298,6 +301,7 @@ class Watcher:
         """One look at everything. Returns {event: {boat: evidence}} and the number of boats still to be watched."""
         now = self.clock()
         self.events = {}
+        self.second = False
         self.skip_gap(now)
         listed, fell = self.sync()
         state = steady(fb_common.load)
@@ -359,6 +363,7 @@ class Watcher:
     def ended(self, task, boat, entry, fell):
         """The boat does not run. Each end of a run is told once. A stop on purpose is not told: it is a stop by itself
         when this watcher saw a running boat fall, or when the run lasted to its deadline."""
+        entry["refused"] = 0.0   # the next run may reach the spending limit again, and that is told again
         run = "%s %d" % (boat["state"], len(boat.get("runs") or []))
         if entry["over"] == run:
             return
@@ -407,7 +412,8 @@ class Watcher:
             entry["reported"][name] = digest    # the first mate has it already
             return False
         if alive and entry["seen"].get(name) != digest:
-            entry["seen"][name] = digest        # perhaps half written: the next sample decides
+            entry["seen"][name] = digest        # perhaps half written: the second look decides
+            self.second = True
             return True
         entry["reported"][name] = digest
         self.move(task, "working")
@@ -477,7 +483,7 @@ def watch(args):
             if events:
                 return speak(events, lock.beat, watcher.save)
             watcher.save()
-            time.sleep(args.interval)
+            time.sleep(LOOK_AGAIN if watcher.second else args.interval)
     finally:
         lock.drop()
 

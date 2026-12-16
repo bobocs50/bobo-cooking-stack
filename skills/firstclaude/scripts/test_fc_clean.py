@@ -330,6 +330,56 @@ def case_kinds(clean):
         check("%s -> %s" % (cmd[-60:], kind), found == kind, found)
     hidden = clean.shown("node x --token=abc123 --api-key s3cret end")
     check("the shown command line hides a token and a key", "abc123" not in hidden and "s3cret" not in hidden and hidden.endswith("end"), hidden)
+    case_logins(clean)
+
+
+def case_logins(clean):
+    """Logins in a command line: an Authorization header, a password in an address, a bare key."""
+    for label, cmd, secret in (
+        ("a Bearer header", 'curl -H "Authorization: Bearer abc123def" https://x.example/api', "abc123def"),
+        ("a Basic header", "curl -H 'Authorization: Basic dXNlcjpwdw==' https://x.example", "dXNlcjpwdw=="),
+        ("a lower-case header", 'curl -H "authorization: bearer zzz999yyy" https://x.example', "zzz999yyy"),
+        ("a password in an address", "node app.js postgres://admin:hunter2pw@db.example:5432/shop", "hunter2pw"),
+        ("a password in a mysql address", "node app.js mysql://root:p4ssw0rd@127.0.0.1/db", "p4ssw0rd"),
+        ("an sk- key", "node app.js --model x sk-ant-api03-AbCdEfGh1234567890", "AbCdEfGh1234567890"),
+        ("a ghp_ token", "git clone https://x ghp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789", "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"),
+        ("an AWS key id", "aws s3 ls AKIAIOSFODNN7EXAMPLE", "AKIAIOSFODNN7EXAMPLE"),
+        ("a long token-looking string", "node app.js 9f8e7d6c5b4a39281706f5e4d3c2b1a0aabbccdd", "9f8e7d6c5b4a39281706f5e4d3c2b1a0aabbccdd"),
+    ):
+        hidden = clean.shown(cmd)
+        check("the shown command line hides " + label, secret not in hidden, hidden)
+    plain_cmd = "node /work/proj-fc-a/node_modules/next/dist/bin/next start -p 3100 postgres://admin@db.example/shop"
+    check("a command line without a login stays readable", clean.shown(plain_cmd) == plain_cmd, clean.shown(plain_cmd))
+    check("the header and the scheme stay readable", clean.shown('curl -H "Authorization: Bearer abc123def" u').startswith('curl -H "Authorization: Bearer'))
+
+
+def case_macos_paths(world):
+    print("\n[macos] a program path with a space")
+    clean = world.clean
+    code = "/Applications/Visual Studio Code.app/Contents"
+    lines = [
+        "  40     1  90000 Mon Dec 15 09:00:00 2026 %s/MacOS/Electron --crash-reporter-id=1" % code,
+        "  41    40  50000 Mon Dec 15 09:01:00 2026 %s/Frameworks/Code Helper (Renderer).app/Contents/MacOS/Code Helper (Renderer) --type=renderer" % code,
+        "  42    40  20000 Mon Dec 15 09:02:00 2026 /usr/local/bin/node /work/proj-fc-a/node_modules/next/dist/bin/next start -p 3100",
+        "  43     1  20000 Mon Dec 15 09:02:00 2026 /Applications/Google Chrome.app/Contents/MacOS/Google Chrome --headless=new",
+    ]
+    real = clean.run_text
+    clean.run_text = lambda argv, timeout=120: "\n".join(lines) + "\n"
+    try:
+        found = clean.posix_processes()
+    finally:
+        clean.run_text = real
+    names = dict((pid, p["name"]) for pid, p in found.items())
+    check("the program name is not cut at the space", names.get(40) == "Electron" and names.get(41) == "Code Helper (Renderer)"
+          and names.get(43) == "Google Chrome" and names.get(42) == "node", names)
+    check("the arguments stay in the command line", "--type=renderer" in found[41]["cmd"], found[41]["cmd"])
+    world.procs = {1: proc(1, 0, "launchd", "/sbin/launchd"), 999: proc(999, 1, "python", "python fc_clean.py stop")}
+    for pid, item in found.items():
+        world.add(dict(item, cwd=None, start=NOW - 18000))
+    world.own = 999
+    entry = world.entry(42)
+    check("a server started from VS Code on macOS is never named to stop", not entry.get("stop"), entry)
+    check("the reason is VS Code", "VS Code" in entry.get("reason", ""), entry)
 
 
 def case_stop_rereads(world):
@@ -538,7 +588,7 @@ def main():
     try:
         import fc_clean  # type: ignore[import-not-found]
 
-        for case in (case_qualifies, case_sessions, case_tasks, case_never_programs, case_never_keep, case_never_foreign, case_never_unassigned, case_stop_rereads):
+        for case in (case_qualifies, case_sessions, case_tasks, case_never_programs, case_never_keep, case_never_foreign, case_never_unassigned, case_stop_rereads, case_macos_paths):
             case(World(fc_clean, os.path.join(base, case.__name__)))
         case_skill_text()
         case_kinds(fc_clean)

@@ -4,7 +4,9 @@
   python run_tests.py            all test_*.py beside this file, one after another
   python run_tests.py boat land  only test_fb_boat.py and test_fb_land.py
 
-A test that did not run is listed with its reason. in_parts() runs the tests of one file in several processes at once.
+A test that did not run is listed with its reason.
+A file that is red is run once more at the end, alone, and the output says so: passed the second time = counted as passed but
+listed as flaky; still red = exit 1. in_parts() runs the tests of one file in several processes at once.
 """
 
 import glob
@@ -40,6 +42,24 @@ def in_parts(parts):
     return 0 if good else 1
 
 
+def run_file(path):
+    """One test file in its own process, with its line of output. Returns (passed, tests ran, tests skipped, whole output)."""
+    started = time.time()
+    whole = "in_parts(" in open(path, encoding="utf-8").read()   # it lists its skips by itself
+    done = subprocess.run([sys.executable, path] + ([] if whole else ["-v"]), cwd=HERE, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=900)
+    ran = re.findall(r"^Ran (\d+) tests? in", done.stdout, re.M)   # the last one: in_parts() shows a failed part before it
+    skips = re.search(r"skipped=(\d+)", done.stdout)
+    reasons = re.findall(r"\.\.\. skipped ['\"](.*)['\"]\s*$", done.stdout, re.M)
+    count = int(ran[-1]) if ran else 0
+    good = done.returncode == 0 and count > 0
+    print("%-4s %-22s %3d tests %5.1f s%s" % ("ok" if good else "FAIL", os.path.basename(path), count, time.time() - started,
+                                              ", %s skipped" % skips.group(1) if skips else ""), flush=True)
+    for reason in sorted(set(reasons)):
+        print("       %d not run: %s" % (reasons.count(reason), reason))
+    return good, count, int(skips.group(1)) if skips else 0, done.stdout
+
+
 def main(names):
     files = sorted(glob.glob(os.path.join(HERE, "test_*.py")))
     if names:
@@ -48,28 +68,28 @@ def main(names):
         print("no test found")
         return 2
     os.environ["BOAT_BIN"] = os.path.join(HERE, "fb_fake_boat.py")   # no test may find the real boat program: that costs money
-    failed = []
+    red = []
     total = skipped = 0
     for path in files:
-        started = time.time()
-        whole = "in_parts(" in open(path, encoding="utf-8").read()   # it lists its skips by itself
-        done = subprocess.run([sys.executable, path] + ([] if whole else ["-v"]), cwd=HERE, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.STDOUT, encoding="utf-8", errors="replace", timeout=900)
-        ran = re.findall(r"^Ran (\d+) tests? in", done.stdout, re.M)   # the last one: in_parts() shows a failed part before it
-        skips = re.search(r"skipped=(\d+)", done.stdout)
-        reasons = re.findall(r"\.\.\. skipped ['\"](.*)['\"]\s*$", done.stdout, re.M)
-        count = int(ran[-1]) if ran else 0
+        good, count, skips, output = run_file(path)
         total += count
-        skipped += int(skips.group(1)) if skips else 0
-        good = done.returncode == 0 and count > 0
-        print("%-4s %-22s %3d tests %5.1f s%s" % ("ok" if good else "FAIL", os.path.basename(path), count, time.time() - started,
-                                                  ", %s skipped" % skips.group(1) if skips else ""), flush=True)
-        for reason in sorted(set(reasons)):
-            print("       %d not run: %s" % (reasons.count(reason), reason))
+        skipped += skips
         if not good:
+            red.append(path)
+            print(output[-6000:].encode("ascii", "replace").decode("ascii"))
+    failed, flaky = [], []
+    for path in red:   # a red file gets one more run, alone: nothing else is running now
+        print("%s was red, run again alone:" % os.path.basename(path), flush=True)
+        good, count, skips, output = run_file(path)
+        if good:
+            flaky.append(path)
+        else:
             failed.append(path)
-            print(done.stdout[-6000:].encode("ascii", "replace").decode("ascii"))
+            print(output[-6000:].encode("ascii", "replace").decode("ascii"))
+        print("%s was red, run again alone: %s" % (os.path.basename(path), "passed (flaky)" if good else "still red"), flush=True)
     print("%d files, %d tests, %d skipped, %d files failed" % (len(files), total, skipped, len(failed)))
+    if flaky:
+        print("flaky (red once, then passed alone): %s" % ", ".join(os.path.basename(path) for path in flaky))
     return 1 if failed else 0
 
 

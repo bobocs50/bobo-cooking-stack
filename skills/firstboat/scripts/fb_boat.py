@@ -72,7 +72,8 @@ LIVE_STATES = {"stopping": "stopping", "archiving": "stopping", "stopped": "stop
 LIVE_STATES.update(dict.fromkeys(("ready", "idle", "running", "cloning", "init", "provisioning", "provisioned"), "running"))
 BOAT_ID = re.compile(r"bx_[A-Za-z0-9_-]{1,80}")
 PLAIN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,63}")
-LOGIN_FILES = (".env*", "*.pem", "id_rsa*", "*.key", "credentials*.json", "*.pfx")
+LOGIN_FILES = (".env*", "*.env", "*.pem", "id_rsa*", "id_ed25519*", "id_ecdsa*", "*.key", "credentials*.json", "service-account*.json",
+               "*.pfx", "*.p12", ".npmrc", ".netrc", ".git-credentials")
 
 
 def pause(seconds):

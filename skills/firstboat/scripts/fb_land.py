@@ -440,14 +440,26 @@ def check_link(project, name):
     return "/".join(parts)
 
 
+def changes_packages(program, args):
+    """Whether npm, pnpm, yarn or bun with these arguments installs or removes packages.
+    Flags come first and some take a value (--prefix .), which cannot be told from the command, so every word up to
+    the first running command (run, exec, test...) counts: too careful is better than an emptied node_modules."""
+    words = [word.lower() for word in args if not word.startswith("-")]
+    for word in words:
+        if word in ("run", "run-script", "exec", "x", "dlx", "test", "start", "t"):
+            return False
+        if word in ("ci", "i", "install", "add", "update", "remove", "uninstall", "prune", "clean-install"):
+            return True
+    return program == "yarn" and not words   # a bare yarn installs
+
+
 def check_installs(proofs, links):
     """An install would empty or rewrite a linked node_modules, which is the owner's. Another linked folder is not its business."""
     packages = any("node_modules" in re.split(r"[/\\]", name.lower()) for name in links)
     for line in proofs if packages else ():
         words = split_proof(line)
         name = os.path.splitext(os.path.basename(words[0].replace("\\", "/")))[0].lower()
-        if name in ("npm", "pnpm", "yarn", "bun") and (len(words) == 1 and name == "yarn" or any(
-                word in ("ci", "i", "install", "add", "update", "remove", "uninstall", "prune", "clean-install") for word in words[1:2])):
+        if name in ("npm", "pnpm", "yarn", "bun") and changes_packages(name, words[1:]):
             raise FirstboatError(BAD_INPUT, "%r changes installed packages, and --link would let it do that in the owner's folder: "
                                  "leave out one of the two" % line)
 
