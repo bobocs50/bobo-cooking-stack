@@ -1,15 +1,21 @@
 ---
 name: ahoy
-description: firstclaude's catch-up command. Use when the user types /ahoy or says "ahoy" to a first mate running a firstclaude crew. The first time in a session it shows the board; after that it recaps what happened since the user's last message and walks the open decisions one at a time.
+description: The catch-up command for both crews, a firstclaude crew of terminals and a firstboat order on rented boats. Use when the user types /ahoy or says "ahoy" to a first mate. The first time in a session it shows the board; after that it recaps what happened since the user's last message and walks the open decisions one at a time.
 ---
 
 # /ahoy
 
 The user is back at the first mate and wants to know what happened and what waits on them. You answer with a board or a recap, then put the open decisions to them, one per message, the weightiest first.
 
-## Needs a crew
+## Which crew
 
-Read `.firstclaude/crew.md`, and the one crew of several projects with `python ${CLAUDE_SKILL_DIR}/../firstclaude/scripts/fc_crew.py list` (it reads `~/.claude/firstclaude/crew.md`; a project set up with `--crew global` has no Crew table of its own). If no `crew.md` exists, or neither lists a crewmate and neither has a `Launch up to` line above `0`, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. If no firstclaude crew runs but a firstboat order is open (`python3 "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_task.py" board` shows a task), say in one line that `/ahoy` is firstclaude's and that the firstboat command is `/firstboat-ahoy`. Stop there.
+A first mate can have a firstclaude crew (terminals on this machine), a firstboat order (rented boats), or both. Look only at what is installed: the folder `${CLAUDE_SKILL_DIR}/../firstclaude` is firstclaude, `${CLAUDE_SKILL_DIR}/../firstboat` is firstboat.
+
+- **firstclaude** is there when `.firstclaude/crew.md` lists a crewmate or has a `Launch up to` line above `0`, or the one crew of several projects does (`python ${CLAUDE_SKILL_DIR}/../firstclaude/scripts/fc_crew.py list`; it reads `~/.claude/firstclaude/crew.md`; a project set up with `--crew global` has no Crew table of its own). Do "What to do" below.
+- **firstboat** is there when python3 "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_task.py" board` shows a boat, a task or an open question. Do the firstboat part: [firstboat's Step 6](../firstboat/SKILL.md#step-6-after-a-restart-a-compaction-or-ahoy), `python3 "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_boat.py" sync`, then the board in plain words, what happened since the last message, and the open decisions one per message, the weightiest first. Handle a report, a stopped boat or a watcher that does not run as [watch.md](../firstboat/watch.md) and [landing.md](../firstboat/landing.md) say; talk as [talk.md](../firstboat/talk.md) says (open with "Ahoy, captain.").
+- **Both:** both, each under its own heading, "firstclaude" and "firstboat", the decisions of both in one walk, the weightiest first.
+- **Neither runs:** say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` (only firstclaude installed), `/firstboat <what the crew should do>` (only firstboat installed) or both (both installed) starts one. Stop there.
+- Say nothing about a crew type that is not installed.
 
 ## What to do
 

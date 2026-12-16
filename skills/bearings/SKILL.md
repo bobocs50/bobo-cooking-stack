@@ -1,15 +1,21 @@
 ---
 name: bearings
-description: firstclaude's status board on demand. Use when the user types /bearings (optionally "file" and/or "include PRs") or asks a firstclaude first mate for a status report, "where are we" or "what is in the works". Builds a fresh board from disk and git, not from the chat.
+description: The status board on demand for both crews, a firstclaude crew of terminals and a firstboat order on rented boats. Use when the user types /bearings (optionally "file" and/or "include PRs") or asks a first mate for a status report, "where are we" or "what is in the works". Builds a fresh board from disk and git, not from the chat.
 ---
 
 # /bearings
 
 A full picture of the crew right now, read from `.firstclaude/`, the worktrees and, when asked, GitHub. Unlike a later ahoy it never recaps the chat; it reads the current state every time.
 
-## Needs a crew
+## Which crew
 
-Read `.firstclaude/crew.md`, and the one crew of several projects with `python ${CLAUDE_SKILL_DIR}/../firstclaude/scripts/fc_crew.py list` (it reads `~/.claude/firstclaude/crew.md`; a project set up with `--crew global` has no Crew table of its own). If no `crew.md` exists, or neither lists a crewmate and neither has a `Launch up to` line above `0`, say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` starts one. If no firstclaude crew runs but a firstboat order is open (`python3 "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_task.py" board` shows a task), say in one line that `/bearings` is firstclaude's and that the firstboat command is `/firstboat-bearings`. Stop there.
+A first mate can have a firstclaude crew, a firstboat order, or both. Look only at what is installed: `${CLAUDE_SKILL_DIR}/../firstclaude` is firstclaude, `${CLAUDE_SKILL_DIR}/../firstboat` is firstboat.
+
+- **firstclaude** is there when `.firstclaude/crew.md` lists a crewmate or has a `Launch up to` line above `0`, or the one crew of several projects does (`python ${CLAUDE_SKILL_DIR}/../firstclaude/scripts/fc_crew.py list`; it reads `~/.claude/firstclaude/crew.md`; a project set up with `--crew global` has no Crew table of its own). Build its board as below.
+- **firstboat** is there when python3 "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_task.py" board` shows a boat, a task or an open question. Run `python3 "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_boat.py" sync`, then `fb_task.py board`, and show it in plain words ([talk.md](../firstboat/talk.md)): boats and when each stops, what needs the captain, what runs, what waits, what is done, the money. It changes nothing: no merge, no answer, no boat started or deleted. `file` and `include PRs` are firstclaude's.
+- **Both:** both boards, each under its own heading, "firstclaude" and "firstboat".
+- **Neither runs:** say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` (only firstclaude installed), `/firstboat <what the crew should do>` (only firstboat installed) or both (both installed) starts one. Stop there.
+- Say nothing about a crew type that is not installed.
 
 ## Plain `/bearings`
 

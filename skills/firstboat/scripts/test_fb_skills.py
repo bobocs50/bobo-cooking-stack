@@ -30,7 +30,7 @@ class Skills(unittest.TestCase):
 
     def test_every_script_a_small_skill_names_exists(self):
         """`<skill>` is defined only in firstclaude: the small skills reach its scripts through ${CLAUDE_SKILL_DIR}/../."""
-        for name in ("ahoy", "afk", "bearings", "quiet", "stow", "firstboat-ahoy", "firstboat-bearings"):
+        for name in ("ahoy", "afk", "bearings", "quiet", "stow"):
             with open(os.path.join(SKILLS, name, "SKILL.md"), encoding="utf-8") as handle:
                 text = handle.read()
             self.assertNotIn("<skill>", text, name)
@@ -39,11 +39,34 @@ class Skills(unittest.TestCase):
             for folder, script in found:
                 self.assertTrue(os.path.exists(os.path.join(SKILLS, name, "..", folder, "scripts", script)), (name, script))
 
-    def test_the_short_commands_stay_firstclaudes_and_name_the_firstboat_ones(self):
-        for name, said in (("ahoy", "/firstboat-ahoy"), ("bearings", "/firstboat-bearings"), ("afk", "no such mode"),
-                           ("quiet", "no such mode"), ("stow", "no such mode")):
+    def test_ahoy_and_bearings_answer_for_both_crews_and_the_others_stay_firstclaudes(self):
+        for name in ("ahoy", "bearings"):
             with open(os.path.join(SKILLS, name, "SKILL.md"), encoding="utf-8") as handle:
-                self.assertIn(said, handle.read(), name)
+                text = handle.read()
+            description = re.search(r"^description: (.*)$", text, re.M).group(1)
+            self.assertTrue("firstclaude" in description and "firstboat" in description, name)
+            self.assertIn("../firstboat/scripts/fb_task.py", text, name)
+        for name in ("afk", "quiet", "stow"):
+            with open(os.path.join(SKILLS, name, "SKILL.md"), encoding="utf-8") as handle:
+                self.assertIn("no such mode", handle.read(), name)
+
+    def test_no_shipped_file_names_the_two_dropped_commands(self):
+        """One command per name for both crews: /ahoy and /bearings. (Written in parts so that this file does not hold them.)"""
+        words = ["/firstboat" + "-ahoy", "/firstboat" + "-bearings", "skills/firstboat" + "-ahoy", "skills/firstboat" + "-bearings"]
+        root = os.path.abspath(os.path.join(SKILLS, ".."))
+        found = []
+        for folder, dirs, names in os.walk(root):
+            dirs[:] = [d for d in dirs if d not in (".git", "__pycache__")]
+            for name in names:
+                path = os.path.join(folder, name)
+                try:
+                    with open(path, encoding="utf-8") as handle:
+                        text = handle.read()
+                except (UnicodeDecodeError, OSError):
+                    continue
+                found += [os.path.relpath(path, root) for word in words if word in text]
+        self.assertEqual(found, [])
+        self.assertFalse(os.path.exists(os.path.join(SKILLS, "firstboat" + "-ahoy")))
 
     def test_every_skill_folder_is_in_the_plugin(self):
         import json
