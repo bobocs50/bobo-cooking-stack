@@ -326,9 +326,9 @@ class Watcher:
             elif boat["state"] in ENDED:
                 self.ended(task, boat, entry, boat["id"] in fell)
         self.renew([row for row in running if works(*row, looks[row[1]["id"]], now)], float(state["settings"]["ttl"]), now)
-        if running and all(isinstance(look, Exception) for look in looks.values()):
+        if running and not listed and all(isinstance(look, Exception) for look in looks.values()):
             for evidence in self.events.get("unreachable", {}).values():
-                evidence.update(network=True, list_answered=listed)
+                evidence.update(network=True)
         # kept while the boat is there, also when its task is checked: it may be sent back
         there = {boat.get("id") for boat in state["boats"] if boat["state"] != "deleted"}
         self.boats = {ident: entry for ident, entry in self.boats.items() if ident in there}

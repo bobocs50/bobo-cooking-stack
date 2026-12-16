@@ -306,7 +306,12 @@ class Events(StandIn):
         self.looks["boat-1"] = self.sync_error = FirstboatError(5, "no network")
         self.assertEqual([self.see() for _ in range(4)], [{}] * 4)
         evidence = self.see()["evidence"]["boat-1"]
-        self.assertEqual((evidence["network"], evidence["list_answered"]), (True, False))
+        self.assertIs(evidence["network"], True)
+
+    def test_one_hung_boat_is_not_the_network(self):
+        self.looks["boat-1"] = FirstboatError(5, "no answer")
+        self.assertEqual([self.see() for _ in range(4)], [{}] * 4)
+        self.assertNotIn("network", self.see()["evidence"]["boat-1"], "the list of boats did answer")
 
     def test_several_events_in_one_line(self):
         self.looks["boat-2"] = look(session="dead")
