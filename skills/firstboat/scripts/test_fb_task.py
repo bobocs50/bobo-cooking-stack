@@ -253,13 +253,14 @@ class Template(Case):
         self.assertNotRegex(text, r"(?m)^\?|\{[a-z_]+\}")
         self.assertNotRegex(text, "[\u2013\u2014]")
         for part in ("AGENTS.md and CLAUDE.md", "Commit on the branch fb/one", "Never push", "never log in to GitHub", "credential file",
-                     "A swarm is the default", "free -g", "4 GB", "word for word", "AskUserQuestion", "question.md", "answer.md",
+                     "Use subagents only when the result gets better or faster, and only as few as that takes", "The report names the reason either way", "free -g", "4 GB", "word for word", "AskUserQuestion", "question.md", "answer.md",
                      "do everything else first", "Do not stop, delete or resize this boat", "start no other boats",
                      "Never change its automatic stop", "git status", "git log", "Open no public port", "muted", "does not prove",
                      "report.md.tmp", "Swarm:", "exit code", "Proposals",
                      "Only the commits on your branch and the text of report.md leave this boat; everything else is deleted with it."):
             self.assertIn(part, text)
         self.assertNotIn("You are a scout", text)
+        self.assertNotIn("swarm is the default", text)
 
     def test_rules_of_a_scout(self):
         self.add("one", kind="scout")

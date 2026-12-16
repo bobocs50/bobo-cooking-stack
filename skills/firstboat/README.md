@@ -18,7 +18,7 @@ Each task gets its own cloud computer, the work comes back to you, and the compu
 
 ## What it does
 
-You type `/firstboat max 5: <what should be done>`. The first mate splits the order, starts one Boat VM per task (`boat-1`, `boat-2`, ..., never more than you said), runs Claude Code on each, checks what comes back, merges it when you say yes, and deletes the boats.
+You type `/firstboat max 5: <what should be done>`. The first mate splits the order, starts a Boat VM for each task that gains from its own (`boat-1`, `boat-2`, ..., never more than you said; small related tasks share one), runs Claude Code on each, checks what comes back, merges it when you say yes, and deletes the boats.
 
 ## Commands
 
@@ -62,6 +62,17 @@ The sessions are shown in [WezTerm](https://wezterm.org), a free terminal progra
 - **Python alone, in the terminal you are in**: `python scripts/fb_view.py --here` from this skill's folder. `--plain` instead of `--here` opens it in a window of its own, although WezTerm is there.
 
 The WezTerm window is tested on Windows 11 only. Of the Python view, the part that runs in a terminal was tested in a Windows console; opening a window for it, and macOS and Linux, are not tested yet.
+
+## How to look at a boat
+
+The live view only shows. To look at one boat and type to its Claude, for example to answer a dialog:
+
+- **Ask the first mate** to show you `boat-2`. It opens the boat's desktop in your browser, with Claude's screen in a terminal.
+- **On Boat's own web page**, open a terminal on the boat. It goes to that boat's Claude by itself. So does any other new terminal there, on its desktop or over SSH.
+- What you type there goes to Claude. To leave without stopping it, press Ctrl-B, then D: you get a normal shell on the boat, and `tmux attach` takes you back. Closing the tab does no harm either.
+- "Claude does not run on this boat now" means that the boat was resumed or is still starting. Ask the first mate.
+
+This works on a boat from the moment its Claude was started (or started again) by this version. Only a new terminal that you type into is taken there: scripts, single commands, a tmux inside and Claude's own shells are left alone. It needs `bash`, the shell a boat has.
 
 ## What it guards
 
