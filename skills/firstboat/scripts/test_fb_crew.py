@@ -455,6 +455,13 @@ class Tell(Case):
         self.assertEqual((told["told"], told["removed"], self.lines()), (True, "/login", ["say hello"]))
         self.assertNotIn("Unknown command", fb_crew.read("boat-1"))
 
+    def test_a_grey_hint_under_the_cursor_is_no_typed_text(self):
+        self.switch("hint")
+        for text in ("say one", "say two"):
+            told = fb_crew.tell("boat-1", text)
+            self.assertEqual((told["told"], told["removed"]), (True, None))
+        self.assertEqual(self.lines(), ["say one", "say two"])
+
     def test_several_left_lines_are_cleared(self):
         self.type("-l 'one two'", "M-Enter", "-l three", "M-Enter", "-l four")
         fb_crew.tell("boat-1", "say hello")
@@ -544,7 +551,11 @@ class InputLine(unittest.TestCase):
 
     def test_what_is_typed(self):
         for shown, typed in (("\x1b[2mTry \"create a util...\"\x1b[0m", ""), ("", ""), ("/login", "/login"), ("\x1b[38;5;153m/login\x1b[39m", "/login"),
-                             ("one\n  two", "one\n  two"), ("\x1b[2mPress up to edit queued messages\x1b[22m", "")):
+                             ("one\n  two", "one\n  two"), ("\x1b[2mPress up to edit queued messages\x1b[22m", ""),
+                             # the cursor on the first letter of a hint, as tmux gave it on 2026-12-16 (2.1.348), and on typed text
+                             ("\x1b[7mO\x1b[0;2mnce fixed, resend your message\x1b[0m", ""),
+                             ("\x1b[7m\x1b[39mP\x1b[0;2mress up to edit queued messages\x1b[0m", ""),
+                             ("/lo\x1b[7mg\x1b[0;2min\x1b[0m", "/lo"), ("ab\x1b[7mc\x1b[0mde", "abcde"), ("abc\x1b[7m \x1b[0m", "abc")):
             self.assertEqual(fb_crew.input_box(self.box(shown)), typed)
         self.assertIsNone(fb_crew.input_box(" Accessing workspace:\n ❯ No, exit\n"))
 

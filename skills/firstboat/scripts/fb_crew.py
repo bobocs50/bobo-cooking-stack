@@ -162,6 +162,8 @@ def message_line(text):
 
 RULE = "\u2500" * 20    # a line that starts with it, at column 0, is one of Claude's own long rules
 DIM = re.compile(r"\x1b\[(?:[0-9;]*;)?2m.*?(?=\x1b\[(?:0|22)?m|\n|\Z)")
+# Claude's own cursor stands on the first letter of a grey hint: that letter is shown inverted, not dim
+HINT_CURSOR = re.compile(r"\x1b\[(?:[0-9;]*;)?7m(?:\x1b\[[0-9;]*m)*[^\x1b\n](?=(?:\x1b\[[0-9;]*m)*?\x1b\[(?:[0-9;]*;)?2m)")
 FOOTER = re.compile(r"(?i)\b(enter to (confirm|select)|esc to (cancel|exit))\b")
 MARKED = re.compile(r"^[\s│]*❯\s*(?:\d+[.)]\s|(?:Yes|No)\b)")
 OPTION = re.compile(r"^[\s│]*(❯)?\s*(?:\d+[.)]\s*)?((?:Yes|No)\b.*?)[\s│]*$")
@@ -451,7 +453,7 @@ def input_box(styled):
     parts = split_box(styled)
     if parts is None:
         return None
-    return fb_common.plain(DIM.sub("", "\n".join(parts[1])))[1:].replace("\xa0", " ").strip()
+    return fb_common.plain(DIM.sub("", HINT_CURSOR.sub("", "\n".join(parts[1]))))[1:].replace("\xa0", " ").strip()
 
 
 def squeezed(text):

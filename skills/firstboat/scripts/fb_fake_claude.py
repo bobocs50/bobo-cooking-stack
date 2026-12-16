@@ -12,6 +12,7 @@ It needs a terminal (tmux). Its memory is $HOME/.fake_claude/:
   stuck           Ctrl-U does nothing          lost-enter   Enter does nothing
   swallow         Enter empties the input line and the message is lost
   busy, shell     the footer of a Claude that works, or that has a program in the background
+  hint            the empty input line shows a grey hint, with the cursor on its first letter
 
 $HOME/claude.log gets one JSON line per event: {"event": "start", "argv": [...], "cwd": ..., "pid": n},
 {"event": "dialog", "dialog": "trust"|"bypass"|"other", "answer": ...}, {"event": "line", "text": ...},
@@ -174,7 +175,8 @@ class Screen:
         self.talk, self.line = ["Claude Code (fake)"], ""
 
     def draw(self):
-        typed = self.line.replace("\n", "\n  ") or "\x1b[2mTry \"create a util logging.py that...\"\x1b[0m"
+        empty = "\x1b[7mP\x1b[0;2mress up to edit queued messages\x1b[0m" if has("hint") else "\x1b[2mTry \"create a util logging.py that...\"\x1b[0m"
+        typed = self.line.replace("\n", "\n  ") or empty
         busy = has("busy")
         footer = "  auto mode on" + (" · 1 shell" if has("shell") else "") + (" · esc to interrupt" if busy else " (shift+tab to cycle) · ← for agents")
         write("\x1b[2J\x1b[H" + "\n".join(self.talk[-25:]) + "\n%s\n❯\xa0%s\n%s\n%s" % (RULE, typed, RULE, footer))
