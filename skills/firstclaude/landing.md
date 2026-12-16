@@ -54,7 +54,7 @@ Firstmate's `no-mistakes` mode is not included. It runs a separate tool that rev
 
 A task may land only when all of this holds:
 1. Its row is `reported`: the crewmate reported, and you read the diff and ran the proving command yourself, and it passed (step 6.4 of SKILL.md). A report you have not checked yet leaves the row at `working`.
-2. `git -C "<worktree>" status --short` prints nothing. Uncommitted changes are not landed work; send them back to the crewmate.
+2. `git -C "<worktree>" status --short` prints nothing. Uncommitted changes are not landed work; send them back to the crewmate. The one exception is untracked Python byte code (`__pycache__/`, `*.pyc`): your own proof run leaves it, it is no work, and `cleanup` deletes it (step 8.2).
 3. Note the commit you proved: `git -C "<worktree>" rev-parse HEAD`. If the branch moves afterwards, prove it again.
 4. Every proof on this page runs inside the task's worktree: `cd "<worktree>" && <proving command>`, never from the main checkout, which holds the base branch and not the change.
 5. If `config.md` has `validate` rows or a `ship-command`, [validate.md](validate.md) comes before any landing: the repo's checks run on the committed branch tip in a clean copy, and a repo's own push pipeline is run by the crewmate and is the landing.
