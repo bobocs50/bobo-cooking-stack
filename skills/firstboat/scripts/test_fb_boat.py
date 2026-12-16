@@ -168,6 +168,15 @@ class Pure(Case):
         self.assertEqual({"max": 5, "limit": 10.0, "hours": 10.0}, out["previous"])
         self.assertIn("were running under max 5", out["warning"])
 
+    def test_a_missing_boat_program_names_where_to_get_it(self):
+        with mock.patch.object(fb_boat.shutil, "which", return_value=None), \
+                mock.patch.dict(os.environ, {"HOME": self.path("nohome"), "USERPROFILE": self.path("nohome")}), \
+                mock.patch.dict(os.environ):
+            os.environ.pop("BOAT_BIN", None)
+            with self.assertRaises(fb_common.FirstboatError) as caught:
+                fb_boat.find_program()
+        self.assertIn("https://docs.boat.dev/quickstart", str(caught.exception))
+
     def test_hours_belong_to_one_order(self):
         for words, hours in ((["--hours", "10"], 10), ([], 1), (["--hours", "0.5"], 0.5)):
             code, out = self.cli("order", "--max", "3", *words)

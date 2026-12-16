@@ -130,7 +130,7 @@ def find_program(wanted=None):
     for path in places:
         if os.path.isfile(path):
             return path
-    raise FirstboatError(BAD_INPUT, "the boat program was not found. Looked in: the setting boat, BOAT_BIN, PATH, %s" % ", ".join(places))
+    raise FirstboatError(BAD_INPUT, "the boat program was not found. Where to get it and how to sign in: https://docs.boat.dev/quickstart . Looked in: the setting boat, BOAT_BIN, PATH, %s" % ", ".join(places))
 
 
 def read_records(text):
