@@ -46,10 +46,11 @@ def wrap(s, size, maxw, fc):
 
 class Pic:
     """One picture: collects keyframes. Everything is finished in the plain svg; a class plays it in on the loop."""
-    def __init__(self, h):
-        self.h = h; self.css = []; self.seen = {}; self.body = []; self.defs = ""
+    def __init__(self, h, still=False):
+        self.still = still; self.h = h; self.css = []; self.seen = {}; self.body = []; self.defs = ""
     def anim(self, t_in, t_out=None, dy=10, dur=0.5):
         """class: hidden, pops in at t_in, holds, (leaves at t_out), hidden again for the wrap."""
+        if self.still: return ""
         key = (round(t_in, 2), t_out, dy, dur)
         if key in self.seen: return self.seen[key]
         n = f"a{len(self.seen)+1}"; self.seen[key] = f"k {n}"
@@ -69,8 +70,12 @@ class Pic:
         frz = "" if FREEZE is None else f"*{{animation-play-state:paused!important;animation-delay:-{FREEZE}s!important}}"
         style = (sea_css() + bob_css() + f".k{{animation-duration:{LP}s;animation-timing-function:cubic-bezier(.45,0,.25,1);animation-iteration-count:infinite}}.bx{{transform-box:fill-box;transform-origin:center}}"
                  + "".join(self.css) + frz + "@media (prefers-reduced-motion:reduce){.k,.bob,.sw,.fo{animation:none!important}}")
+        if self.still:   # a still picture: no animation anywhere in the file
+            sea_g = sea_g.replace(' class="sw"', '').replace(' class="fo"', '')
+            self.body = [b.replace(' class=""', '') for b in self.body]
+            style = ""
         return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {self.h}" width="{W}" height="{self.h}" role="img" aria-label="{html.escape(alt)}">'
-                f'<title>{html.escape(alt)}</title><style>{style}</style><defs>{defs_sea}<image id="tugi" width="110" height="82.5" href="{A["tug"]}"/>{extra_defs}</defs>'
+                f'<title>{html.escape(alt)}</title>{('<style>' + style + '</style>') if style else ''}<defs>{defs_sea}<image id="tugi" width="110" height="82.5" href="{A["tug"]}"/>{extra_defs}</defs>'
                 + sea_g + "".join(self.body) + "</svg>")
 
 def card(p, x, y, ww, hh, cls, rx=18, hot=False):
@@ -126,7 +131,7 @@ SKILLS = {
     "grilling": "Nothing gets built by guess.",
     "whiteboard": "Draw it instead of typing it.",
     "firstclaude": "One session, a whole crew.",
-    "firstboat": "One session on your laptop, a crew on rented machines.",
+    "firstboat": "A crew on rented machines.",
 }
 ALT_HEAD = {n: f"{n}. {t}" for n, t in SKILLS.items()}   # the name and the promise, as the picture says them
 
@@ -152,27 +157,27 @@ def header(name):
 
 # ---------------------------------------------------------------- 2. the drawings
 def pyramid():
-    p = Pic(410)
+    p = Pic(410, still=True)
     layers = [("Codebase", "one entry function per step, clear module boundaries", "#2f8fe0"),
               ("Static analysis", "a drill for every function, lint, types, boundary checks, CI", "#3aa0c8"),
               ("Verification", "push-pipeline verifier, revert-and-rerun, Playwright, TLA+", "#e8b02c"),
               ("Prose", "AGENTS.md, every decision logged, notes", "#ef8a3a"),
               ("Human", "judges proof you can see", "#e2573c")]
-    y0, rh, gap = 40, 64, 4
-    p.add(w("cheapest and most automatic at the top", 22, 30, 28, F_BODY, FOAM))
+    y0, rh, gap = 58, 56, 4
+    p.add(w("cheapest and most automatic at the top", 22, 30, 46, F_BODY, FOAM))
     for k, (nm, ds, col) in enumerate(layers):
         y = y0 + k * (rh + gap); t = 0.5 + k * 0.7
         c = p.anim(t, dy=10)
         # pyramid slice: narrow at the top, wide at the bottom
-        wt, wb = 36 + k * 40, 36 + (k + 1) * 40
+        wt, wb = 20 + k * 36, 20 + (k + 1) * 36
         xl_t, xl_b = 30 + (200 - wt) / 2, 30 + (200 - wb) / 2
         g = [f'<path d="M{xl_t:.0f} {y}H{xl_t+wt:.0f}L{xl_b+wb:.0f} {y+rh}H{xl_b:.0f}Z" fill="{col}" stroke="{FOAM}" stroke-opacity=".7" stroke-width="2" stroke-linejoin="round"/>',
              f'<rect x="250" y="{y}" width="620" height="{rh}" rx="14" {GLASSFILL}/>',
-             w(nm, 26, 266, y + 40, F_NAME, INK)]
+             w(nm, 26, 266, y + 36, F_NAME, INK)]
         for j, ln in enumerate(wrap(ds, 22, 396, F_BODY)):
-            g.append(w(ln, 22, 466, y + 28 + j * 26 - (6 if len(wrap(ds, 22, 396, F_BODY)) > 1 else -6), F_BODY, FOAM))
+            g.append(w(ln, 22, 466, y + 24 + j * 26 + (0 if len(wrap(ds, 22, 396, F_BODY)) > 1 else 10), F_BODY, FOAM))
         p.add(f'<g class="{c}">' + "".join(g) + "</g>")
-    p.add(f'<g class="{p.anim(4.6)}">' + w("most expensive at the bottom: human time", 22, 30, y0 + 5 * (rh + gap) + 24, F_BODY, FOAM) + "</g>")
+    p.add(f'<g class="{p.anim(4.6)}">' + w("most expensive at the bottom: human time", 22, 30, 380, F_BODY, FOAM) + "</g>")
     return p.svg("trust-pyramid", "The trust pyramid with five layers, cheapest and most automatic at the top, human time at the bottom: codebase (one entry function per step, clear module boundaries), static analysis (a drill for every function, lint, types, boundary checks, CI), verification (push-pipeline verifier, revert-and-rerun, Playwright, TLA+), prose (AGENTS.md, every decision logged, notes) and human (judges proof you can see).")
 
 def grilling():
