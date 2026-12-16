@@ -91,7 +91,6 @@ local toggle = wezterm.action_callback(report(function(window, pane)
 end))
 
 -- Alt+M: a normal window of two thirds of the screen, in the middle of it (as it opens), or maximized
-local maximized = false
 local function normal_size(gui)
   local screen = wezterm.gui.screens().active
   local width, height = math.floor(screen.width * 2 / 3), math.floor(screen.height * 2 / 3)
@@ -99,14 +98,15 @@ local function normal_size(gui)
   gui:set_position(screen.x + (screen.width - width) // 2, screen.y + (screen.height - height) // 2)
 end
 local change_size = wezterm.action_callback(report(function(window)
-  local gui = window:gui_window()
-  if maximized then
-    gui:restore()
-    normal_size(gui)
+  -- the callback's window is the GUI window itself, not the mux window's. Ask the window, not a flag of ours:
+  -- the title bar's own button changes the size too. Maximized: as wide as the screen.
+  local screen = wezterm.gui.screens().active
+  if window:get_dimensions().pixel_width >= screen.width * 0.97 then
+    window:restore()
+    normal_size(window)
   else
-    gui:maximize()
+    window:maximize()
   end
-  maximized = not maximized
 end))
 
 config.keys = {

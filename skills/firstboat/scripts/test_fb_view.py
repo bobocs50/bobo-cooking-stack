@@ -730,7 +730,11 @@ class Configuration(unittest.TestCase):
         lua = fb_common.read_text(os.path.join(fb_view.VIEW, "boats.lua"))
         self.assertIn('key = "m", mods = "ALT"', lua)
         self.assertIn('window_decorations = "TITLE | RESIZE"', lua)
-        self.assertNotIn("window:gui_window():maximize()", lua)   # it opens as a normal window
+        self.assertNotIn("window:gui_window():maximize()", lua)
+        callback = lua[lua.index("local change_size"):lua.index("config.keys")]
+        self.assertNotIn("gui_window", callback)   # the callback's window is a GUI window already
+        self.assertIn("get_dimensions().pixel_width", callback)
+        self.assertNotIn("maximized =", lua)   # it opens as a normal window
         self.assertIn('format-window-title", function() return "firstboat"', lua)
 
     def test_no_reload(self):
