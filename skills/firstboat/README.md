@@ -2,8 +2,6 @@
 
 <img src="../../assets/readme/page-firstboat.svg" width="100%" alt="firstboat. A crew on rented machines.">
 
-One Claude Code session on your laptop runs a crew of Claude Code agents on rented [Boat](https://boat.dev) machines, each in tmux, and shows them live.
-
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../../LICENSE) [![Claude Code skill](https://img.shields.io/badge/Claude%20Code-skill-orange.svg)](SKILL.md)
 
 </div>
@@ -12,42 +10,65 @@ One Claude Code session on your laptop runs a crew of Claude Code agents on rent
 
 <p align="center"><img src="../../assets/firstboat-flow.svg" width="100%" alt="A laptop on a pier gets one order with a maximum of three. Three boats sail in, boat-1 to boat-3. Each gets a task and runs Claude Code, the work comes back to the laptop, and after it was checked and merged the boats sail off, deleted."></p>
 
+## What it is
+
+One Claude Code session on your laptop hands tasks to Claude Code agents on rented cloud computers ([Boat](https://boat.dev) machines). Each agent works in its own tmux (a terminal that keeps running), and you watch them all live. A rented machine is called a boat.
+
+## What it does for you
+
+- Several tasks run at once, on machines that are not your laptop.
+- Your laptop tests the merged result before anything merges.
+- Finished boats are deleted by themselves; a stopped boat costs nothing.
+- Boats keep working if the laptop sleeps, for one hour or the hours you name in the order.
+- Nothing is pushed for you.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/firstboat make the template` | Once, before the first order: the first mate makes the template, the boat that every other boat is copied from ([boats.md](boats.md)) |
+| `/firstboat max 5: <order>` | Starts the crew, at most 5 boats at once; without a number 3. Add a time ("for the night, 10 hours") or a spending limit in dollars if you want one |
+| `/firstboat ahoy` | Shows where every task stands, then the open questions one by one |
+| `/firstboat-view` | Opens the live window with one pane per running boat |
+
 ## Start in three steps
 
 1. Once: type `/firstboat make the template`. A boat's desktop opens: log in to Claude there (not to GitHub), install what your projects need, and say when you are done.
 2. In your repo, start `claude` and type `/firstboat max 3: <what should be done>`.
 3. Say yes when it asks to copy your project, with its git history, to the boats.
 
-## Commands
-
-| Command | What it does |
-|---|---|
-| `/firstboat make the template` | Once: makes the boat that every other boat is copied from |
-| `/firstboat max 5: <order>` | Starts the crew, at most 5 boats at once; without a number 3. Add a time ("for the night, 10 hours") or a spending limit in dollars if you want one |
-| `/firstboat ahoy` | Shows where every task stands, then the open questions one by one |
-| `/firstboat-view` | Opens the live window with one pane per running boat |
-
 ## How it works
 
 | Part | What it does |
 |---|---|
-| First mate | Splits the order, checks, merges; never builds |
-| Boats | One machine per task, only as many as useful |
+| First mate | Your session: splits the order, checks, merges; never builds |
+| Crew (boats) | One machine per task, only as many as useful |
 | Watcher | Runs in the background, costs no tokens; wakes the first mate on a report, a question, a stall, a used-up limit or a stopped boat, and keeps working boats alive |
-| Live window | Python, or WezTerm when switched on |
+| Live window | One pane per running boat: a plain Python window, or WezTerm (a terminal app) when switched on |
 | Landing | Tests the merged result on your laptop before it merges |
 | Cleaner | Deletes finished boats, never unsaved work |
-| Limits | A maximum of boats, $5 in 24 hours, automatic stop after one hour without the laptop |
+| Limits | A maximum of boats, a spending limit, and an automatic stop for every boat |
 | Models | Opus or Fable plan and check, Sonnet builds |
 
-## When you are away
+## Example
 
-Boats work on without your laptop for one hour, or for the hours you name in the order. A question waits for you.
+```
+You:    /firstboat max 3: add rate limiting to the API, and tests for it
+Claude: May I copy this project, with its full git history, to rented VMs at Boat?
+You:    yes
+Claude: boat-1 builds the limiter, boat-2 writes the tests.
+        (two boats, not three: the work needs two)
+Claude: Both reported. Merged in a test copy on your laptop, the tests pass.
+        Land them?
+You:    yes
+Claude: Landed, the boats are deleted. Push with the line below (you run it).
+```
 
-## What you need
+## Needs, cost, limits
 
 - The `boat` program signed in, a Boat plan of $20 or more, Python 3.8 or newer and git.
 - A boat of the size `default` costs $0.036 an hour, a stopped one nothing ([boats.md](boats.md)).
+- The default spending limit is $5 in any 24 hours; boats stop by themselves after one hour without the laptop.
 - **Never share the saved template.** It holds your Claude login.
 
 ## Install
@@ -56,6 +77,6 @@ Boats work on without your laptop for one hour, or for the hours you name in the
 npx skills@latest add bobocs50/bobo-cooking-stack --skill firstboat
 ```
 
-Plugin install: see the [root README](../../README.md#install). The live window's keys, looking at one boat, the guards, the tests and what was taken from firstclaude are in [details.md](details.md); the boats and the money in [boats.md](boats.md); the rules in [SKILL.md](SKILL.md).
+Plugin install: see the [root README](../../README.md#install). More in [details.md](details.md) (the live window's keys, looking at one boat, the guards, tests), [boats.md](boats.md) (boats and money) and [SKILL.md](SKILL.md) (the rules).
 
 firstboat is a fork of [firstclaude](../firstclaude/README.md), which follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen (MIT). Both are under the MIT License ([LICENSE](../../LICENSE)).
