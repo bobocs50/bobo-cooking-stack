@@ -392,6 +392,27 @@ def found_work(client, boat, folder, branch):
     return tuple(lines[1:3])
 
 
+def laptop_identity(repo):
+    """(name, email) of the owner's git in this project on the laptop; None when one of them is missing there (or holds a line break).
+    Only these two values; nothing else of the laptop's git config goes to a boat."""
+    values = [git(repo, "config", "--get", key, check=False).stdout.strip() for key in ("user.name", "user.email")]
+    return tuple(values) if all(values) and not any(re.search(r"[\r\n\0]", one) for one in values) else None
+
+
+NO_IDENTITY = ("git has no user.name and user.email in this project on the laptop, so the commits of the boat are signed with the boat's name "
+               "and are not the owner's; set both with git config in the project and send again")
+
+
+def set_identity(client, boat, folder, identity):
+    """user.name and user.email in the work folder on the boat (that repository only). The values travel in a file, not in a command line,
+    so quotes and umlauts need no quoting and the address is in no command, log or output."""
+    with transit(boat["name"] + ".identity") as path:
+        fb_common.write_text(path, "%s\n%s\n" % identity)
+        client.put(boat["id"], path, REMOTE + "/identity")
+    run(client, boat, "cd {folder} && git config user.name \"$(sed -n 1p {file})\" && git config user.email \"$(sed -n 2p {file})\"; "
+        "code=$?; rm -f {file}; exit $code".format(folder=quote(folder), file=quote(REMOTE + "/identity")), "setting the name of the commits")
+
+
 def clone_script(boat, folder, base, commit, branch):
     temp = "%s/.send.%s" % (WORK, os.path.basename(folder))
     values = dict(bundle=quote(REMOTE + "/project.bundle"), temp=quote(temp), folder=quote(folder), base=quote(base), commit=quote(commit),
@@ -431,6 +452,11 @@ def send(slug, client=None):
         result.update(project_sent=True, not_sent=len(left.splitlines()))
     else:
         result["project_sent"] = False
+    identity = laptop_identity(repo)
+    if identity:
+        set_identity(client, boat, folder, identity)    # also on a folder that was sent before: the next send sets it
+    else:
+        result["warning"] = NO_IDENTITY
     client.put(boat["id"], brief, REMOTE + "/brief.md")
     result["brief_sent"] = True
     if there is not None and not boat.get("work"):
@@ -505,8 +531,7 @@ def input_box(styled):
     parts = split_box(styled)
     if parts is None:
         return None
-    typed = fb_common.plain(DIM.sub("", HINT_CURSOR.sub("", "\n".join(parts[1]))))[1:].replace("\xa0", " ")
-    return "\n".join(re.sub(r"[ ]*\u2502\s*$", "", line) for line in typed.split("\n")).strip()    # the border of the window is not typed text
+    return fb_common.plain(DIM.sub("", HINT_CURSOR.sub("", "\n".join(parts[1]))))[1:].replace("\xa0", " ").strip()
 
 
 def squeezed(text):
@@ -579,6 +604,7 @@ def said(styled, text):
     Claude shows a message without the marks of its Markdown, so ` and * are left out on both sides."""
     def bare(words):
         return re.sub(r"[`*]", "", squeezed(words))
+    text = re.sub(r"[\s\xa0]*\u2502\s*$", "", text)    # a message that itself ends with the border character is compared as the screen shows it
     # Claude's window has a border at the right edge (U+2502, blanks before it): at a line's end it is not part of the message
     lines = [re.sub(r"[\s\xa0]*\u2502\s*$", "", fb_common.plain(line)) for line in (split_box(styled) or ((), (), ()))[0]]
     return [squeezed("".join(lines[:index])) for index, line in enumerate(lines)
@@ -1026,6 +1052,9 @@ def base(slug, client=None):
     if out.strip() != newest:
         raise FirstboatError(UNREACHABLE, "the new base on %s is not the one that was sent" % boat["name"])
     remove_quietly(client, boat, "base.bundle")
+    identity = laptop_identity(repo)
+    if identity:
+        set_identity(client, boat, job["dir"], identity)    # a boat that runs already gets it with the base
     merge = "git merge " + quote("laptop/" + job["base"])
     told = tell_or_restart(client, boat, ("The project's base moved on. In the work folder run `%s`, solve the conflicts, run the proof again, commit. "
                             "Then read the brief again from its end: %s Write a new full report as the last step.") % (merge, BRIEF_END))

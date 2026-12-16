@@ -97,6 +97,14 @@ class Night(test_fb_crew.Case):
         fb_boat.resume_boat("boat-1", fb_boat.Client())
         self.assertTrue(fb_land.check_on_boat("fix", ["true"], 60, poll=0.1)["passed"])
 
+    def test_what_the_night_boat_commits_itself_is_signed_with_the_owners_name(self):
+        self.git("config", "user.name", "Ada Lovelace")
+        self.git("config", "user.email", "ada@mail.example.invalid")
+        self.give()
+        repo = os.path.join(self.captain_box(), "projects", "demo")
+        self.assertEqual((self.git("config", "user.name", cwd=repo), self.git("config", "user.email", cwd=repo)), ("Ada Lovelace", "ada@mail.example.invalid"))
+        self.assertNotIn("ada@", json.dumps(self.status_of()))     # not in what the night boat tells
+
     # ---- helpers
     def give(self, hours=2):
         return fb_night.give(hours, wait=30)

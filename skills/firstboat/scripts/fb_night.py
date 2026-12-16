@@ -199,9 +199,12 @@ def hand_over(client, date, number, hours, ttl, wait):
         for task in tasks:
             if os.path.isfile(fb_task.brief_path(task["slug"])):
                 shutil.copyfile(fb_task.brief_path(task["slug"]), os.path.join(box, "home", "briefs", task["slug"] + ".md"))
+        who = {}
         for name in package["projects"]:
             repo = fb_crew.checked_project(state, name)
+            who[name] = fb_crew.laptop_identity(repo)    # the owner's name for what the night boat commits itself; kept on its own disk only
             fb_crew.bundle_base(repo, "night", os.path.join(box, "bundles", name + ".bundle"))
+        fb_common.write_text(os.path.join(box, "home", "identity.json"), json.dumps({name: one for name, one in who.items() if one}))
         tar = os.path.join(box, "night.tar")
         with tarfile.open(tar, "w") as pack:
             for name in ("skill", "home", "bundles"):
@@ -578,6 +581,11 @@ def init():
     date = state["night"]["date"]
     branch = "night/" + date
     base = os.path.join(night_dir(), "projects")
+    try:
+        with open(os.path.join(home, "identity.json"), encoding="utf-8") as handle:
+            who = json.load(handle)
+    except (OSError, ValueError):
+        who = {}
     os.makedirs(base, exist_ok=True)
     for name, row in state["projects"].items():
         target = os.path.join(base, name)
@@ -587,8 +595,9 @@ def init():
             first = heads[1][len("refs/heads/"):]
             git(night_dir(), "clone", "-q", "--no-tags", "-b", first, bundle, target)
             git(target, "remote", "remove", "origin")
-            git(target, "config", "user.name", "night boat")
-            git(target, "config", "user.email", "night@firstboat.invalid")
+            one = who.get(name) or ("night boat", "night@firstboat.invalid")
+            git(target, "config", "user.name", one[0])
+            git(target, "config", "user.email", one[1])
             git(target, "checkout", "-q", "--no-track", "-b", branch)
         row["path"] = target
     with fb_common.change() as change:

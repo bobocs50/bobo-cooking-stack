@@ -220,8 +220,70 @@ class Send(Case):
         found = subprocess.run(["grep", "-rE", "uncommitted-words|untracked-words", self.home()], stdout=subprocess.PIPE)
         self.assertEqual(found.stdout, b"")
         self.assertEqual(self.boat()["work"]["base_commit"], base)
-        self.assertEqual(self.git("config", "--local", "user.email", cwd=self.work()), "boat-1@firstboat.invalid")
+        self.assertEqual(self.git("config", "--local", "user.email", cwd=self.work()), "owner@example.invalid")    # the owner's, from the laptop
         self.assertEqual(glob.glob(os.path.join(fb_common.home(), "bundles", "*")), [])
+
+    # ---- the commits of a boat are signed with the owner's git name and address
+    def who(self):
+        return (self.git("config", "--local", "user.name", cwd=self.work()), self.git("config", "--local", "user.email", cwd=self.work()))
+
+    def test_the_boat_gets_the_owners_name_and_address_in_that_repository_only(self):
+        self.git("config", "user.name", "Ada Lovelace")
+        self.git("config", "user.email", "ada@mail.example.invalid")
+        self.git("config", "core.hooksPath", "/laptop/hooks")      # nothing else of the laptop's git config goes along
+        self.git("config", "alias.zz", "status")
+        result = fb_crew.dispatch("fix")
+        self.assertEqual(self.who(), ("Ada Lovelace", "ada@mail.example.invalid"))
+        self.assertNotIn("warning", result)
+        local = self.git("config", "--local", "--list", cwd=self.work())
+        self.assertNotIn("hooksPath", local)
+        self.assertNotIn("alias.zz", local)
+        self.assertEqual(self.boat()["name"], "boat-1")             # which boat made a commit stays known: the state has it
+        self.assertNotIn("global", subprocess.run(["git", "config", "--global", "--list"], cwd=self.work(), capture_output=True, text=True,
+                                                 env=dict(os.environ, GIT_CONFIG_GLOBAL=os.path.join(self.root, "boatglobal"))).stdout)
+
+    def test_a_name_with_quotes_and_an_umlaut_arrives_as_it_is(self):
+        name = "Zoë \"Q\" O'Neil $(x) `y` \\"
+        self.git("config", "user.name", name)
+        self.git("config", "user.email", "zoe+git@mail.example.invalid")
+        fb_crew.dispatch("fix")
+        self.assertEqual(self.who(), (name, "zoe+git@mail.example.invalid"))
+
+    def one_missing(self, line):
+        fb_common.write_text(os.path.join(self.root, "gitconfig"), "[user]\n" + line + "\n")
+        result = fb_crew.dispatch("fix")
+        self.assertEqual(self.who(), ("boat-1", "boat-1@firstboat.invalid"))    # the old name and address of the boat
+        self.assertIn("warning", result)
+        self.assertNotIn("Only Name", json.dumps(result))
+        self.assertNotIn("only-address", json.dumps(result))
+        self.assertNotIn("@", result["warning"])
+
+    def test_a_missing_name_keeps_the_boats_own_and_warns_without_the_address(self):
+        self.one_missing(" email = only-address@mail.example.invalid")
+
+    def test_a_missing_address_keeps_the_boats_own_and_warns_without_the_name(self):
+        self.one_missing(" name = Only Name")
+
+    def test_the_address_is_in_no_output_log_or_state(self):
+        self.git("config", "user.name", "Ada Lovelace")
+        self.git("config", "user.email", "ada-secret@mail.example.invalid")
+        out = json.dumps(fb_crew.dispatch("fix")) + json.dumps(fb_crew.base("fix"))
+        self.assertNotIn("ada-secret", out)
+        found = subprocess.run(["grep", "-rl", "--exclude=config", "ada-secret", self.home()], stdout=subprocess.PIPE)    # the boat's own git config holds it, as it must
+        self.assertEqual(found.stdout, b"")
+        with open(os.path.join(self.fake, "calls.jsonl"), encoding="utf-8") as handle:
+            self.assertNotIn("ada-secret", handle.read())          # no command line of the boat program holds it
+
+    def test_a_running_boat_gets_the_name_with_the_next_send_and_with_the_base(self):
+        fb_crew.dispatch("fix")
+        self.assertEqual(self.who()[0], "Owner")
+        self.git("config", "user.name", "Ada Two")
+        fb_crew.send("fix")
+        self.assertEqual(self.who()[0], "Ada Two")
+        self.git("config", "user.name", "Ada Three")
+        self.commit("b.txt", "base two\n")
+        self.assertTrue(fb_crew.base("fix")["sent"])
+        self.assertEqual(self.who()[0], "Ada Three")
 
     def test_a_second_send_keeps_the_crewmates_work(self):
         fb_boat.start_boat("fix", fb_boat.Client())
@@ -736,7 +798,6 @@ class InputLine(unittest.TestCase):
                              ("\x1b[7m\x1b[39mP\x1b[0;2mress up to edit queued messages\x1b[0m", ""),
                              ("/lo\x1b[7mg\x1b[0;2min\x1b[0m", "/lo"), ("ab\x1b[7mc\x1b[0mde", "abcde"), ("abc\x1b[7m \x1b[0m", "abc")):
             self.assertEqual(fb_crew.input_box(self.box(shown)), typed)
-        self.assertEqual(fb_crew.input_box(self.box("one two  \u2502\n  three  \u2502")), "one two\n  three")    # the border of the window
         self.assertIsNone(fb_crew.input_box(" Accessing workspace:\n ❯ No, exit\n"))
 
     def test_arrived(self):
@@ -752,6 +813,9 @@ class InputLine(unittest.TestCase):
                 "  git merge laptop/main, solve the conflicts, run the proof  \u2502\n  again, commit.\x1b[39m  \u2502\n  ⎿  Queued\n")
         text = "The project's base moved on. In the work folder run git merge laptop/main, solve the conflicts, run the proof again, commit."
         self.assertTrue(fb_crew.arrived(self.box("The"), sent + self.box(""), text))
+        # a message that itself ends with the border character
+        edge = "\x1b[48;5;237m❯ \x1b[38;5;231m\u2502 x \u2502  \u2502\x1b[39m\n"
+        self.assertTrue(fb_crew.arrived(self.box("\u2502"), edge + self.box(""), "\u2502 x \u2502"))
         # the same message that stands only in the input box did not arrive
         self.assertFalse(fb_crew.arrived(self.box("The"), "talk\n" + self.box(text), text))
         # a message that is another one does not arrive because of the border
