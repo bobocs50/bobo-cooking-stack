@@ -83,6 +83,16 @@ def test_commands():
     check("permission mode and --continue are passed when asked", argv == ["claude", "--name", "n", "--permission-mode", "acceptEdits", "--continue", "p"])
     for mode in ("bypassPermissions", "dontAsk", "nonsense"):
         refused("permission mode %s is refused" % mode, fc.EXIT_BAD_INPUT, lambda m=mode: fc.build_claude_argv("claude", "n", "p", permission_mode=m))
+    argv = fc.build_claude_argv("claude", "n", "p", "plan", False, "opus")
+    check("a model is passed as --model after the permission mode", argv == ["claude", "--name", "n", "--permission-mode", "plan", "--model", "opus", "p"], argv)
+    for model in ("sonnet", "opus", "fable"):
+        check("model %s is accepted" % model, "--model" in fc.build_claude_argv("claude", "n", "p", model=model))
+    refused("a model claude does not take is refused", fc.EXIT_BAD_INPUT, lambda: fc.build_claude_argv("claude", "n", "p", model="gpt-9"))
+    tmpbrief = os.path.join(tempfile.mkdtemp(prefix="fcmodel"), "b.md")
+    open(tmpbrief, "w").write("# t\n\nKind: scout\nModel: fable\nReport to: m\n")
+    check("the model is read from the brief's header", fc.brief_model(tmpbrief) == "fable")
+    open(tmpbrief, "w").write("# t\n\nKind: ship\n")
+    check("a brief without a model line gives none", fc.brief_model(tmpbrief) is None)
 
 
 def test_refusal_routes():
@@ -101,6 +111,8 @@ def test_refusal_routes():
     check("accepted: claude with exactly the launcher's flags", accepts(["claude", "--name", "fc-t1", "--permission-mode", "plan", "--continue", "do the task"]))
     built = fc.build_claude_argv("C:/x/claude.exe", "fc-t1", fc.build_prompt("C:/b/t1.md", "C:/w"), "acceptEdits", True)
     check("accepted: the argv build_claude_argv writes", accepts(built))
+    check("accepted: --model with a known alias", accepts(["claude", "--name", "n", "--model", "opus", "do it"]))
+    check("refused: --model with an unknown name", not accepts(["claude", "--name", "n", "--model", "gpt-9", "do it"]))
     shell_routes = (
         'claude --dangerously-skip-"permissions"',
         "claude --dangerously-skip-perm^issions",
@@ -319,10 +331,12 @@ def test_wrapper(tmp):
     marker = os.path.join(tmp, "argv-ran.txt")
     stub = [sys.executable, "-c", "import sys, time; open(sys.argv[1], 'w').write('ran'); time.sleep(60)", marker]
     real_build = fc.build_claude_argv
-    built = []
+    built, models = [], []
+    open(brief, "w").write("# t\n\nKind: scout\nModel: opus\n")
 
-    def stub_build(claude, name, prompt, permission_mode=None, continue_session=False):
-        built.append(real_build(claude, name, prompt, permission_mode, continue_session))
+    def stub_build(claude, name, prompt, permission_mode=None, continue_session=False, model=None):
+        built.append(real_build(claude, name, prompt, permission_mode, continue_session, model))
+        models.append(model)
         return stub
 
     fc.build_claude_argv = stub_build
@@ -335,6 +349,7 @@ def test_wrapper(tmp):
     record = fc.read_record(state, "t7")
     check("spawn without --command records argv and no command", record["command"] is None and record["argv"] == stub)
     check("the claude argv was built from which('claude'), the name and the prompt", bool(built) and built[0][:3] == ["/bin/claude", "--name", "fc-t7"] and os.path.abspath(brief) in built[0][-1], str(built)[:120])
+    check("spawn starts the crewmate on the model of its brief", models == ["opus"] and "--model" in built[0] and built[0][built[0].index("--model") + 1] == "opus", str(built)[:160])
     launched = result["launched"] is True and bool(record.get("child_pid"))
     check("the wrapper started the recorded argv as its child", launched and fc.probe(record["child_pid"])[0] is True and wait_file(marker), json.dumps(result)[:120])
     if launched:

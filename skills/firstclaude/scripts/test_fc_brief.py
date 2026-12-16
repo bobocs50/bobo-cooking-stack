@@ -174,6 +174,17 @@ def main():
               and "a bold goal with no check is not claimed" in text
               and "goes to the first mate as a proposal with its check, not built unasked" in text, text)
         check("model: the agents line", "Your agents use sonnet." in text)
+        check("model: the header names it, for the launcher", "\nModel: sonnet\n" in text, text[:300])
+        check("model: the rule for the agents' models, at every start, with the limit line",
+              "Opus or Fable for planning, splitting, briefs, design decisions and the check of a report; Sonnet first for building, Opus when the piece is hard or Sonnet failed at it once, Fable last." in text
+              and "Name the model (`sonnet`, `opus` or `fable`) at every start of an agent." in text
+              and "You've hit your Fable limit, resets ..." in text and "Fable by Opus, Opus by Sonnet; say so in the report." in text, text)
+        code, data = new_ship(conf, "x2")
+        check("model: a ship without --model gets sonnet", "\nModel: sonnet\n" in read(brief_file(conf, "x2")), data)
+        code, data = new_ship(conf, "x3", "--model", "opus")
+        check("model: --model opus is kept", "\nModel: opus\n" in read(brief_file(conf, "x3")), data)
+        code, data = new_ship(conf, "x4", "--model", "gpt-9")
+        check("model: a name claude does not take is refused", code == 2, data)
 
         # --- the ask carries the read-back; the rules from today's mistakes
         check("read-back: written into The ask as its own line", "## The ask\nmake the date test stable\nRead back to the user: %s\n" % READ_BACK in text, text)
@@ -196,6 +207,7 @@ def main():
         text = read(brief_file(repo, "tz"))
         check("scout: exit 0 and passes check", code == 0 and data.get("check", {}).get("ok"), data)
         check_swarm("scout", text)
+        check("scout: model defaults to opus", "\nModel: opus\n" in text, text[:200])
         check("scout: worktree none, read only in the repo", "Worktree: none, read only in %s" % repo in text)
         check("scout: branch -", "Branch: -\n" in text)
         check("scout: report file defaults under reports/", "Report file: %s/.firstclaude/reports/tz.md" % repo in text)

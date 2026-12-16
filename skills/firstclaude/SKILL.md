@@ -105,6 +105,7 @@ History is what a recap is built from after a compaction or a restart, so write 
 4. A task with an open decision is not dispatched. Settle it yourself if it is yours to settle (see Escalation), otherwise put it to the user and send the rest meanwhile.
 5. Two independent tasks that touch the same file are both dispatched. Name the overlap as a risk in both briefs (the file and the other task's slug); do not merge or serialise them. Whichever lands second rebases.
 6. Everything the order implies that is not sent now goes into the Backlog: `fc_task.py backlog-add --repo "<repo root>" --item <what> --kind ship|scout --from <source> --waits-on <slug or nothing>` ([crew-busy.md](crew-busy.md)).
+7. **Models.** Opus or Fable plan, split, write briefs, take design decisions and check a report. Building goes to Sonnet first, to Opus when the piece is hard or Sonnet failed at it once, to Fable last (fable < opus < sonnet for execution). A crewmate itself starts on the `--model` of `fc_brief.py new` (`sonnet`, `opus` or `fable`; default sonnet for a ship, opus for a scout; name `--model opus` for a look or design task); `fc_launch.py spawn` starts a launched terminal on the model of its brief. The model is named at every start of a helper. A model whose limit is used up (Claude prints: You've hit your Fable limit, resets ...) is replaced by the next one at once, Fable by Opus, Opus by Sonnet, and the report says so.
 
 ## Step 3: One worktree per ship task
 
@@ -119,7 +120,7 @@ A crewmate has none of your conversation. Everything it needs goes into its brie
 ```
 python <skill>/scripts/fc_brief.py new --repo "<repo root>" --slug <slug> --kind ship|scout --report-to <your session name>
   --read-back "<your reading of the order, one line>" --worktree <abs worktree> --ask "<the user's own words>" --step "<concrete, with exact paths>" ... --out-of-scope "<what not to touch>" ...
-  --done-when "<the condition>" --proof "<command>" [--model <model for its agents>] [--report-file <abs path>] [--expect-minutes <n>]
+  --done-when "<the condition>" --proof "<command>" [--model sonnet|opus|fable] [--report-file <abs path>] [--expect-minutes <n>]
 ```
 
 It fills the header and the Rules and Report blocks from one template, [scripts/fc_brief_template.md](scripts/fc_brief_template.md). It refuses a repo without `.firstclaude/crew.md` and `config.md` (exit 6, with the `fc_init.py` call to run) and never overwrites a brief (exit 5). Its JSON says whether `fc_brief.py check` passes; a brief that does not pass is not dispatched. Put its `read_back` line, word for word, in your message to the user that announces the dispatch.

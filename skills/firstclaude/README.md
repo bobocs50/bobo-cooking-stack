@@ -16,7 +16,7 @@ You talk to one Claude Code session, the first mate. It splits your request into
 
 <p align="center"><img src="../../assets/firstclaude-flow.svg" width="760" alt=""></p>
 
-It is [firstmate](https://github.com/kunchenguid/firstmate) without tmux: it reaches the other terminals with Claude Code's own `ListAgents` and `SendMessage`, so it also runs on Windows. The first mate never does a task itself; the work happens in the crew's terminals.
+It is [firstmate](https://github.com/kunchenguid/firstmate) without tmux: it reaches the other terminals with Claude Code's own `ListAgents` and `SendMessage`, so it also runs on Windows. Opus or Fable plan and check, Sonnet builds first (then Opus, then Fable), and every brief names the model. The first mate never does a task itself; the work happens in the crew's terminals.
 
 ## Start in three steps
 

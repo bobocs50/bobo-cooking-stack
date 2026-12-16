@@ -297,14 +297,16 @@ def set_style(value):
     return {"style": value}
 
 
-def launch(client, boat, mode, prompt, resume):
+def launch(client, boat, mode, prompt, resume, model="sonnet"):
     """Start tmux with Claude in the work folder; a dead session of that name is used again, a living one is left alone."""
     if mode not in MODES:
         raise FirstboatError(BAD_INPUT, "the setting mode is %r; it must be one of %s" % (mode, ", ".join(MODES)))
     if prompt.startswith("-") or " " not in prompt:
         prompt = " " + prompt    # never an option or a subcommand of claude
-    claude = "exec claude %s--permission-mode %s --name %s %s%s" % (
-        "--continue " if resume else "", quote(mode), quote(boat["name"]), style_option(client, boat), quote(prompt))
+    if model not in fb_task.MODELS:
+        raise FirstboatError(BAD_INPUT, "the model is %r; it must be one of %s" % (model, ", ".join(fb_task.MODELS)))
+    claude = "exec claude %s--permission-mode %s --name %s --model %s %s%s" % (
+        "--continue " if resume else "", quote(mode), quote(boat["name"]), quote(model), style_option(client, boat), quote(prompt))
     name, folder = quote("=" + boat["name"]), quote(sent_work(boat)["dir"])
     # A dead session is filled again, never killed: the server ends with its last session, and a new one can hit the ending server.
     script = ("test -d {folder} || {{ echo 'the work folder is gone' >&2; exit 1; }}; "
@@ -448,6 +450,14 @@ def is_ancestor(repo, old, new):
 
 # ---------------------------------------------------------------- Claude on the boat
 
+def model_for(state, boat):
+    """The model kept with the boat's task, at every start and restart of its Claude."""
+    for task in state["tasks"]:
+        if task["slug"] == boat.get("task"):
+            return fb_task.model_of(task)
+    return fb_task.model_of({"kind": "ship"})
+
+
 def work(slug, client=None):
     state = fb_common.load()
     fb_common.find_task(state, slug)
@@ -458,7 +468,7 @@ def work(slug, client=None):
     if boat.get("claude") and not alive:
         return restart(boat["name"], client=client)
     mode = state["settings"]["mode"]
-    confirmed = wait_for_claude(client, boat) if alive else launch(client, boat, mode, BRIEF_PROMPT, False)
+    confirmed = wait_for_claude(client, boat) if alive else launch(client, boat, mode, BRIEF_PROMPT, False, model_for(state, boat))
     if not boat.get("claude"):
         save_claude(boat, mode, False)
     return {"boat": boat["name"], "task": slug, "started": not alive, "confirmed": confirmed}
@@ -478,12 +488,12 @@ def restart(name, note="", client=None):
     mode = state["settings"]["mode"]
     continued = True
     try:
-        confirmed = launch(client, boat, mode, note or RESTART_PROMPT, True)
+        confirmed = launch(client, boat, mode, note or RESTART_PROMPT, True, model_for(state, boat))
     except FirstboatError as error:
         if not error.extra.get("ended"):
             raise
         continued = False    # no conversation to continue: a fresh one
-        confirmed = launch(client, boat, mode, (BRIEF_PROMPT + " " + note).strip(), False)
+        confirmed = launch(client, boat, mode, (BRIEF_PROMPT + " " + note).strip(), False, model_for(state, boat))
     return {"boat": name, "restarted": True, "continued": continued, "confirmed": confirmed, "restarts": save_claude(boat, mode, True)}
 
 
