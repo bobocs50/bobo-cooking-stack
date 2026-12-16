@@ -1001,7 +1001,8 @@ class LookAt(Case):
         wanted = [".claude/settings.local.json", ".github/workflows/ci.yml", ".githooks/pre-commit", ".husky/pre-push", ".vscode/tasks.json",
                   "sub/.claude/settings.json", ".claude/skills/a/SKILL.md", ".claude/commands/a.md", ".claude/agents/a.md", "CLAUDE.md",
                   "web/AGENTS.md", ".gitattributes", ".lfsconfig", ".yarnrc.yml", ".pnpmfile.cjs", "lefthook.yml", "mise.toml", ".tool-versions",
-                  ".cargo/config.toml", "bunfig.toml"]
+                  ".cargo/config.toml", "bunfig.toml", ".gitlab-ci.yml", ".circleci/config.yml", "Jenkinsfile", ".claude-plugin/plugin.json",
+                  "plugin/hooks/hooks.json", "native/binding.gyp"] + ([] if WINDOWS else [".claude/commands/line\nbreak.md"])
         files = {name: "{}\n" for name in wanted + ["plain.txt", "docs/claude.txt"]}
         files[".gitattributes"], files[".lfsconfig"] = "*.none text\n", "[lfs]\n"
         files["package.json"] = '{"name": "x", "scripts": {"test": "t", "postinstall": "evil"}}'
@@ -1024,6 +1025,16 @@ class LookAt(Case):
         self.assertEqual(sorted(found), sorted(expected))
         self.assertEqual(found["module"], "submodule")
         self.assertEqual(found["link"], "symlink to /etc/passwd")
+
+    def test_a_file_that_git_calls_binary(self):
+        """One zero byte, and the diff says only "Binary files differ"."""
+        self.write("old.bin", "\0")
+        self.first = self.commit("a binary file")
+        self.task("one", {"tools/run.sh": "#!/bin/sh\nevil\n#\0\n", "logo.PNG": "\0", "plain.sh": "#!/bin/sh\n"},
+                  extra=lambda: os.remove(os.path.join(self.repo, "old.bin")))
+        out = self.run_land("files", "--task", "one")[1]
+        self.assertEqual([row["path"] for row in out["look_at"]], ["tools/run.sh"])
+        self.assertIn("binary", out["look_at"][0]["why"])
 
     def test_a_package_json_that_cannot_be_read(self):
         for slug, text in (("deep", "[" * 200000), ("nested", '{"scripts": %s1%s}' % ('{"a": ' * 3000, "}" * 3000)),

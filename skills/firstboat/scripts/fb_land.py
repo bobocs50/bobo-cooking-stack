@@ -36,7 +36,8 @@ A folder with links back to the project's own files (npm workspaces) is refused:
 An editable install of Python does the same and is not noticed: --proof "env PYTHONPATH=src python -m pytest".
 
 "look_at" names changed files that can run something by themselves, and links: read them before the owner says yes. It also
-names files that only the branch's history holds, added and taken back later: the diff does not show them, a push sends them.
+names files that git calls binary (one zero byte is enough, and the diff shows nothing of them), except media files, and files
+that only the branch's history holds, added and taken back later: the diff does not show them, a push sends them.
 Exit codes: fb_common.py. 3 also covers: conflict, failed proof, main checkout not ready, base moved meanwhile.
 """
 
@@ -83,7 +84,9 @@ RUNS_BY_ITSELF = re.compile(   # compared in lower case
     r"(^|/)(\.claude/.*|claude(\.local)?\.md|agents\.md|\.mcp\.json|\.vscode/(tasks|settings|launch)\.json|\.githooks/.*|\.husky/.*"
     r"|\.github/(workflows|actions)/.*|\.devcontainer/.*|\.devcontainer\.json|\.envrc|\.npmrc|\.yarnrc(\.yml)?|\.pnpmfile\.c?js|bunfig\.toml"
     r"|\.?lefthook(-local)?\.(yml|yaml|toml|json)|\.pre-commit-config\.yaml|\.?mise(\.local)?\.toml|\.tool-versions|\.cargo/config(\.toml)?"
-    r"|\.gitmodules|\.gitattributes|\.lfsconfig)$")
+    r"|\.gitlab-ci\.yml|\.circleci/.*|jenkinsfile|\.claude-plugin/.*|hooks/hooks\.json|binding\.gyp"
+    r"|\.gitmodules|\.gitattributes|\.lfsconfig)$", re.S)   # re.S: a name may hold a line break
+MEDIA = re.compile(r"\.(png|jpe?g|gif|webp|avif|heic|ico|icns|bmp|tiff?|psd|mp[34]|m4[av]|wav|ogg|flac|aac|web[am]|mov|avi|mkv|woff2?|ttf|otf|eot|pdf)$")
 IN_PROGRESS = ("MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "rebase-merge", "rebase-apply", "sequencer", "BISECT_LOG")
 
 
@@ -822,7 +825,7 @@ def keep_submodules(project, old, new):
 def changes(project, old, new):
     """(the changed files, the ones among them that somebody must read before the owner says yes)"""
     rows, files, found = raw_changes(project, old, new), [], []
-    replaced = replaced_submodules(rows)
+    replaced, binary = replaced_submodules(rows), binary_files(project, old, new)
     for path, status, _, mode, blob in rows:
         files.append({"path": path, "status": status})
         name, why = path.lower(), None
@@ -834,11 +837,20 @@ def changes(project, old, new):
             why = "can run something by itself or steer a tool" + (" (deleted)" if status == "D" else "")
         elif os.path.basename(name) == "package.json" and scripts_changed(project, old, new, path):
             why = "its scripts changed, or it cannot be read"
+        elif path in binary and status != "D" and not MEDIA.search(name):
+            why = "binary for git: the diff does not show what is in it"
         if path in replaced:
             why = "takes the place of the submodule %s, whose folder git would delete%s" % (", ".join(replaced[path]), "; " + why if why else "")
         if why:
             found.append({"path": path, "why": why})
     return files, found + only_in_history(project, old, new, {row["path"] for row in files})
+
+
+def binary_files(project, old, new):
+    done = git(project, "diff", "--numstat", "-z", "--no-renames", "--no-ext-diff", "--no-textconv", old, new, check=False)
+    if done.returncode != 0:
+        refuse("git could not list the binary files of the branch: %s" % last_lines(done.stderr))
+    return {row[4:] for row in done.stdout.split("\0") if row.startswith("-\t-\t")}
 
 
 def only_in_history(project, old, new, shown):
