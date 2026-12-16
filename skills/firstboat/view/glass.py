@@ -3,8 +3,8 @@ WezTerm's own blur comes out solid grey on some Windows laptops (measured 2026-1
 
 import os
 
-BASE = (35, 33, 54)   # the background of rose-pine-moon
-TINT = 0.72           # how much of it lies over the wallpaper
+BASE = (20, 18, 30)   # text.BACKGROUND: calm and dark
+TINT = 0.93           # how much of it lies over the wallpaper: no light patch is left behind the text
 
 
 def wallpaper():

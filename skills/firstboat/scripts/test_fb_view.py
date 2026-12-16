@@ -24,6 +24,7 @@ import boat
 import glass
 import plain
 import text
+import screens_fixture as screens
 
 
 def state_of(*names, **more):
@@ -716,6 +717,91 @@ class Plain(Folder):
             self.assertEqual(termios.tcgetattr(theirs), before)
             os.close(ours)
             os.close(theirs)
+
+
+class Readable(unittest.TestCase):
+    """A screen with Claude's side panel reads as paragraphs; tables, diffs and plain screens stay as they were."""
+
+    def rows(self, lines, width=90):
+        return [text.bare(row).rstrip() for row in text.claude(lines, width)]
+
+    def test_the_side_panel_is_cut_off(self):
+        for column in (110, 120):
+            seen = self.rows(screens.panel_screen(column), 90)
+            self.assertFalse([row for row in seen if "\u2502" in row or "No changes" in row], seen)
+            self.assertTrue(seen[0].startswith("\u25cf I read the three scripts") and seen[1].startswith("  "), seen)
+            self.assertEqual(sum(row.startswith("\u25cf") for row in seen), 2)   # two paragraphs, joined and wrapped once
+
+    def test_no_word_stands_alone_at_the_panel(self):
+        for width in (60, 90, 150, 219):
+            seen = self.rows(screens.panel_screen(), width)
+            paragraph = [row for row in seen if not row.startswith(("  -", "\u23bf"))]
+            self.assertTrue(all(len(row.split()) > 1 for row in paragraph), (width, seen))
+        wide = self.rows(screens.panel_screen(), 219)
+        self.assertEqual(len([row for row in wide if row.startswith("\u25cf")]), 2)
+        self.assertEqual(len(wide), 4, wide)   # two paragraphs, one list item, "Ran"; each on one row
+
+    def test_a_list_item_keeps_its_indent(self):
+        seen = self.rows(screens.panel_screen(), 60)
+        at = next(number for number, row in enumerate(seen) if row.startswith("  - first"))
+        self.assertTrue(seen[at + 1].startswith("    "), seen)
+
+    def test_a_panel_over_part_of_the_height(self):
+        lines = ["\u25cf a plain row that has no panel"] + screens.with_panel(["  row %d of the block" % number for number in range(6)], 60) + ["  after"]
+        seen = self.rows(lines)
+        self.assertFalse([row for row in seen if "\u2502" in row or "No changes" in row], seen)
+        self.assertIn("  after", seen)
+
+    def test_the_colours_stay_right_of_the_cut(self):
+        row = "\x1b[38;2;1;2;3mred part" + " " * 50 + "\x1b[0m\u2502 panel"
+        out = text.cut(row, 58)
+        self.assertEqual(text.bare(out), "red part")
+        self.assertTrue(out.startswith("\x1b[38;2;1;2;3m"))
+
+    def test_a_table_a_box_a_diff_and_code_stay(self):
+        table = screens.table_screen()
+        self.assertEqual(text.apart(table), (table, 0))
+        box = ["\u256d" + "\u2500" * 40 + "\u256e"] + ["\u2502 line %d" % n + " " * 30 + "\u2502" for n in range(5)] + ["\u2570" + "\u2500" * 40 + "\u256f"]
+        self.assertEqual(text.apart(box), (box, 0))
+        diff = screens.diff_screen()
+        self.assertEqual(text.apart(diff), (diff, 0))
+        shown = self.rows(diff, 100)
+        self.assertIn("      42 -    return a | 1", shown)
+        self.assertIn("      42 +    return a | 2", shown)
+        self.assertEqual(sum(row.count("\u2502") for row in self.rows(table)), 9)
+        self.assertEqual(self.rows(table)[1:3], ["  \u250c\u2500\u2500\u2500\u2500\u2500\u2500\u252c\u2500\u2500\u2500\u2500\u2500\u2500\u2510", "  \u2502 name \u2502 size \u2502"])
+
+    def test_a_screen_without_a_panel(self):
+        lines = ["\u25cf Short row.", "  and its second row, which is short", "", "\u25cf " + "word " * 40]
+        seen = self.rows(lines, 50)
+        self.assertEqual(seen[:2], ["\u25cf Short row.", "  and its second row, which is short"])
+        self.assertEqual(text.apart(lines), (lines, 0))
+
+    def test_the_contrast(self):
+        def light(colour):
+            return sum(weight * (c / 255 / 12.92 if c / 255 <= 0.03928 else ((c / 255 + 0.055) / 1.055) ** 2.4) for weight, c in zip((0.2126, 0.7152, 0.0722), colour))
+
+        def ratio(front, back):
+            high, low = sorted((light(front), light(back)), reverse=True)
+            return (high + 0.05) / (low + 0.05)
+
+        def code(escape):
+            return tuple(int(part) for part in re.findall(r"\d+", escape)[2:5])
+
+        wallpaper = tuple(round(c * glass.TINT + 255 * (1 - glass.TINT)) for c in glass.BASE)   # a white wallpaper under the tint
+        for back in (text.BACKGROUND, wallpaper, code(text.STRIP)):
+            self.assertGreaterEqual(ratio(text.FOREGROUND, back), 10)   # also on the lightest spot a wallpaper can leave
+            for name in ("TEAL", "IRIS", "GOLD", "ROSE"):
+                self.assertGreaterEqual(ratio(code(getattr(text, name)), back), 10 if back == text.BACKGROUND else 8, (name, back))
+            self.assertGreaterEqual(ratio(code(text.DIM), back), 5, back)
+        for colour in text.BOATS:
+            self.assertGreaterEqual(ratio(tuple(map(int, colour.split(";"))), code(text.STRIP)), 5, colour)
+        lua = fb_common.read_text(os.path.join(fb_view.VIEW, "boats.lua"))
+        self.assertIn('foreground = "#%02x%02x%02x"' % text.FOREGROUND, lua)
+        self.assertIn('background = "#%02x%02x%02x"' % text.BACKGROUND, lua)
+        self.assertEqual(glass.BASE, text.BACKGROUND)
+        self.assertRegex(lua, r"config\.font_size = 12\.5\b")
+        self.assertRegex(lua, r"config\.line_height = 1\.15\b")
 
 
 class Command(unittest.TestCase):

@@ -15,7 +15,10 @@ config.default_prog = { given("FIRSTBOAT_PYTHON") or "python", "-X", "utf8", giv
 -- look
 config.color_scheme = "rose-pine-moon"
 config.max_fps = 120
-config.font_size = 11.25
+config.font_size = 12.5
+config.line_height = 1.15
+-- text at least 10:1 on the background, grey text 5:1 (text.py has the same colours and a test that counts them)
+config.colors = { foreground = "#e0def4", background = "#14121e" }
 if given("FIRSTBOAT_FONT") then   -- only when the font is there: a missing one opens a warning window
   if given("FIRSTBOAT_FONT_DIR") then config.font_dirs = { given("FIRSTBOAT_FONT_DIR") } end
   local fonts = { { family = given("FIRSTBOAT_FONT"), weight = "Regular" } }
@@ -93,7 +96,7 @@ end))
 -- Alt+M: a normal window of two thirds of the screen, in the middle of it (as it opens), or maximized
 local function normal_size(gui)
   local screen = wezterm.gui.screens().active
-  local width, height = math.floor(screen.width * 2 / 3), math.floor(screen.height * 2 / 3)
+  local width, height = math.floor(screen.width * 2 / 3), math.floor(screen.height * 2 / 3)   -- inside the work area, with the title bar
   gui:set_inner_size(width, height)
   gui:set_position(screen.x + (screen.width - width) // 2, screen.y + (screen.height - height) // 2)
 end
