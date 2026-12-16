@@ -625,6 +625,12 @@ def answer(slug, text, client=None):
         raise FirstboatError(REFUSED, "%s is %s; there is nothing to answer" % (slug, task["state"]))
     client = client or fb_boat.Client()
     boat = reachable(client, slug)
+    there, begun = question_digest(client, boat), boat.get("answering")
+    if there and begun and there != begun:
+        raise FirstboatError(REFUSED, "%s has asked another question since this answer was begun, so the first answer may have arrived; nothing was "
+                             "sent. Read the new one with fb_crew.py question --task %s, then answer that" % (boat["name"], slug), told=False)
+    with boat_row(boat) as (_, row):    # kept until the crewmate was told: the reply to that can be lost
+        row["answering"] = there or begun
     with transit(slug + ".answer") as path:
         fb_common.write_text(path, text.rstrip() + "\n")
         client.put(boat["id"], path, REMOTE + "/answer.md")
@@ -639,7 +645,9 @@ def answer(slug, text, client=None):
             with contextlib.suppress(FirstboatError):
                 run(client, boat, "cd %s && { [ -e question.md ] || mv %s question.md; }" % (REMOTE, quote(asked)), "putting the question back")
         raise
-    back_to_working(slug, "answered")
+    with boat_row(boat) as (state, row):
+        row["answering"] = None
+        fb_task.set_state(state, slug, "working", "answered")
     return {"task": slug, "boat": boat["name"], "question": asked or None, "restarted": bool(told.get("restarted"))}
 
 
@@ -650,7 +658,16 @@ def question(slug, client=None):
     with transit(slug + ".question") as path:
         client.get(boat["id"], REMOTE + "/question.md", path)
         with open(path, "rb") as handle:
-            return shown(handle.read().decode("utf-8", "replace"))
+            raw = handle.read()
+    if boat.get("answering") not in (None, hashlib.sha256(raw).hexdigest()):
+        with boat_row(boat) as (_, row):
+            row["answering"] = None    # the new question was read, so the next answer is meant for it
+    return shown(raw.decode("utf-8", "replace"))
+
+
+def question_digest(client, boat):
+    """sha256 of question.md, "" when there is none."""
+    return run(client, boat, "if [ -f {0} ]; then sha256sum < {0} | cut -d' ' -f1; fi".format(REMOTE + "/question.md"), "looking for the question").strip()
 
 
 def move_question(client, boat):

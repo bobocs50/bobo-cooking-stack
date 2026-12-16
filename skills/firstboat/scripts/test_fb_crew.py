@@ -619,6 +619,31 @@ class Answer(Case):
         self.assertTrue(argv[-1].endswith("answer.md. Read it and continue."))
         self.assertEqual((self.task()["state"], self.boat()["state"], len(self.calls("new"))), ("working", "running", 1))
 
+    def test_a_repeated_answer_never_takes_the_next_question(self):
+        """The answer arrived, its reply was lost, and the crewmate asked again before the same call was repeated."""
+        self.ask()
+        client = fb_boat.Client()
+        real = client.exec
+
+        def cut(ident, script, timeout=60):
+            out = real(ident, script, timeout)
+            if " Enter" in script and "send-keys" in script:
+                raise fb_boat.Unreachable("the reply is lost")
+            return out
+        client.exec = cut
+        self.refused(5, fb_crew.answer, "fix", "Blue", client=client)
+        self.until(lambda: "answer.md. Read it" in self.log("line")[-1]["text"], "told")
+        self.put(self.home("firstboat", "question.md"), "Delete the old table?\n")
+        self.put(self.home("firstboat", "answer.md"), "taken\n")
+        for _ in range(2):
+            self.assertIn("fb_crew.py question --task fix", str(self.refused(3, fb_crew.answer, "fix", "Blue")))
+        with open(self.home("firstboat", "answer.md")) as handle:
+            self.assertEqual(handle.read(), "taken\n", "the old answer is not put there again")
+        self.assertEqual(fb_crew.question("fix"), "Delete the old table?")
+        fb_crew.answer("fix", "No")
+        self.assertFalse(os.path.exists(self.home("firstboat", "question.md")))
+        self.assertIsNone(self.boat()["answering"])
+
     def test_a_failure_in_the_middle_leaves_the_question_open(self):
         self.ask()
         self.fault("files put", "cut")
@@ -630,6 +655,10 @@ class Answer(Case):
         self.assertTrue(self.question_is_open())
         self.assertEqual(self.task()["state"], "question")
         self.assertEqual([row["dialog"] for row in self.log("dialog")], ["trust"])
+        self.type("Escape")
+        self.until(lambda: len(self.log("dialog")) == 2, "the dialog is closed")
+        fb_crew.answer("fix", "Blue")    # the same question: the same call goes on
+        self.assertEqual(self.task()["state"], "working")
 
 
 class Fetch(Case):
