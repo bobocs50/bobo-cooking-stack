@@ -318,7 +318,7 @@ def refuse_at_night(command):
     row = night_row()
     if row:
         raise FirstboatError(REFUSED, "%s is refused: the night boat is on duty since %s (night %s). Take the work back first: "
-                             "python fb_night.py take (the user types /firstboat-ahoy)" % (command, row.get("since", "?"), row.get("date", "?")),
+                             "python fb_night.py take (the user types /ahoy)" % (command, row.get("since", "?"), row.get("date", "?")),
                              night=row.get("status"))
 
 

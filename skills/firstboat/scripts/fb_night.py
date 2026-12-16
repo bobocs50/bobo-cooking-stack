@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fb_night.py - the night boat: a plain script, no Claude, on one small boat, that keeps the crew working while the laptop is off.
 
-Laptop (the user's /night-boat and /firstboat-ahoy):
+Laptop (the user's /night-boat and /ahoy):
   python fb_night.py give --hours H [--wait S]   start the crew boats for the tasks that can start, start the night boat's boat, hand over
                                                  tonight's tasks, boats, briefs and projects, make the limited key, lock this laptop, end its
                                                  watcher; say "you can close the laptop" only after the night boat's first full look
@@ -228,7 +228,7 @@ def hand_over(client, date, number, hours, ttl, wait):
         change["night"]["status"] = "on"
     return {"night": number, "date": date, "night_boat": captain["name"], "tasks": slugs, "boats": [row["name"] for row in rows],
             "ends": fb_common.stamp(end), "locked": True, "watcher_ended": watcher_gone, "first_look": look,
-            "say": "You can close the laptop. /firstboat-ahoy takes the work back at any hour."}
+            "say": "You can close the laptop. /ahoy takes the work back at any hour."}
 
 
 RUN_SH = """#!/bin/bash
@@ -503,7 +503,7 @@ def keytest(boat_name, client=None):
     if not row:
         live = [one for one in client.list() if one["name"] == boat_name and one["state"] == "running"]
         if not live:
-            raise FirstboatError(BAD_INPUT, "no running boat named %s: make a throwaway one first (see the page of /night-boat)" % boat_name)
+            raise FirstboatError(BAD_INPUT, "no running boat named %s: make a throwaway one first (see night.md, Real tries)" % boat_name)
         row = live[0]
     key_id, key = client.make_key("firstboat-keytest", [row["id"]], RIGHTS, 900)
     try:

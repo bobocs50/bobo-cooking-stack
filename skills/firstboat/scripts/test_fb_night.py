@@ -102,8 +102,13 @@ class Night(test_fb_crew.Case):
             return json.load(handle)
 
     def run_main(self, module, *argv):
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            code = fb_common.run_main(module.main, list(argv))
+        env = dict(os.environ)    # fb_land.py's `files` takes the logins out of its environment: put it back
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = fb_common.run_main(module.main, list(argv))
+        finally:
+            os.environ.clear()
+            os.environ.update(env)
         return code, out.getvalue()
 
     # ---- the lock
@@ -332,19 +337,32 @@ class Night(test_fb_crew.Case):
                 fb_night.keytest("boat-1")
         self.assertTrue(all(rec["revoked"] for rec in self.keys()))
 
-    def test_no_page_and_no_printed_text_says_night_captain_or_firstboat_afk(self):
+    def test_no_page_and_no_printed_text_says_night_captain_or_an_old_command(self):
         import ast
         skills = os.path.dirname(os.path.dirname(HERE))
-        texts = [os.path.join(skills, "night-boat", "SKILL.md"), os.path.join(skills, "firstboat-ahoy", "SKILL.md"),
-                 os.path.join(skills, "firstboat", "night.md"), os.path.join(skills, "firstboat", "SKILL.md")]
+        texts = [os.path.join(skills, "firstboat", "night.md"), os.path.join(skills, "firstboat", "SKILL.md"), os.path.join(skills, "night-boat", "SKILL.md")]
+        old = ("night captain", "/firstboat-afk", "/firstboat-ahoy", "firstboat-afk", "firstboat night-boat")
         for path in texts:
             text = open(path, encoding="utf-8").read().lower()
-            self.assertNotIn("night captain", text, path)
-            self.assertNotIn("firstboat-afk", text, path)
-            self.assertNotIn("captain", text, path)    # the user is the captain; the boat is the night boat
-        self.assertFalse(os.path.exists(os.path.join(skills, "firstboat-afk")))
-        self.assertIn("name: night-boat", open(texts[0], encoding="utf-8").read())
-        self.assertIn("night boat", open(texts[0], encoding="utf-8").read().split("---")[1])
+            for word in old + ("captain",):    # the user is the captain; the boat is the night boat
+                self.assertNotIn(word, text, (path, word))
+        for gone in ("firstboat-afk", "firstboat-ahoy"):
+            self.assertFalse(os.path.exists(os.path.join(skills, gone)), gone)
+        self.assertIn("name: night-boat", open(texts[2], encoding="utf-8").read())    # /night-boat is a skill of its own
+        self.assertIn("night boat", open(texts[2], encoding="utf-8").read().split("---")[1])
+        both = open(texts[0], encoding="utf-8").read()
+        self.assertIn("/night-boat", both)
+        self.assertIn("/ahoy", both)
+        ahoy = open(os.path.join(skills, "ahoy", "SKILL.md"), encoding="utf-8").read()
+        self.assertIn("fb_night.py", ahoy.split("## Needs a crew")[0])    # small, at the top
+        self.assertIn("nothing changes", ahoy.split("## Needs a crew")[0])
+        self.assertIn("passed all ten rows on 2026-12-16", open(texts[0], encoding="utf-8").read())
+        self.assertNotIn("not verified", open(texts[0], encoding="utf-8").read().lower())
+        for name in sorted(os.listdir(HERE)):
+            if name.endswith(".py") and not name.startswith("test_"):
+                source = open(os.path.join(HERE, name), encoding="utf-8").read()
+                for word in old:
+                    self.assertNotIn(word, source.lower(), (name, word))
         keys = {"captain", "captain_id"}
         for name in ("fb_night.py", "fb_common.py", "fb_boat.py", "fb_task.py", "fb_watch.py", "fb_crew.py", "fb_land.py"):
             tree = ast.parse(open(os.path.join(HERE, name), encoding="utf-8").read())

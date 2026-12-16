@@ -21,4 +21,4 @@ The user leaves and the laptop goes off. The night boat (a script on one small b
 
 After any failure the key is revoked and the laptop is unlocked: the crew runs as in an ordinary order, and the user may try again. Never say "you can close the laptop" after a failure, and never from your own judgment.
 
-In the morning: `/firstboat-ahoy`.
+In the morning: `/ahoy` (or `/firstboat ahoy`) takes the work back.

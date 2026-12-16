@@ -5,6 +5,8 @@ description: firstclaude's catch-up command. Use when the user types /ahoy or sa
 
 # /ahoy
 
+**A night is given?** If `<skill>/../firstboat/scripts/fb_night.py` exists, run `python <skill>/../firstboat/scripts/fb_night.py status`. When it says a night is on (`night.status` is `on`, `giving` or `taking`), run `fb_night.py take` and show the morning page as [night.md](../firstboat/night.md) says, then go on. Without firstboat beside this folder, or with no night on, nothing changes: read on.
+
 The user is back at the first mate and wants to know what happened and what waits on them. You answer with a board or a recap, then put the open decisions to them, one per message, the weightiest first.
 
 ## Needs a crew
