@@ -38,7 +38,7 @@ NEXT = {
     "waiting": ("sent", "dropped"),
     "sent": ("working", "question", "reported", "waiting", "dropped"),
     "working": ("question", "reported", "waiting", "dropped"),
-    "question": ("working", "reported", "dropped"),
+    "question": ("working", "reported", "waiting", "dropped"),   # waiting: the boat vanished while the question was open
     "reported": ("checked", "working", "dropped"),
     "checked": ("landed", "reported", "working", "dropped"),   # reported: a new check failed, the base had moved
     "landed": (),

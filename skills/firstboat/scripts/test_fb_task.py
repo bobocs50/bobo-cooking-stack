@@ -25,7 +25,7 @@ ALLOWED = {
     "waiting": {"sent", "dropped"},
     "sent": {"working", "question", "reported", "dropped", "waiting"},
     "working": {"question", "reported", "dropped", "waiting"},
-    "question": {"working", "reported", "dropped"},
+    "question": {"working", "reported", "dropped", "waiting"},
     "reported": {"checked", "working", "dropped"},
     "checked": {"landed", "reported", "working", "dropped"},
     "landed": set(),
