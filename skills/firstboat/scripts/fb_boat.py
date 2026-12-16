@@ -445,7 +445,8 @@ def _settle(row, live, now, ttl):
     elif row["runs"][-1]["until"] is not None:
         row["runs"].append(_new_run(now, ttl))   # somebody started it outside this skill
         _put(row, clean=False)
-    _put(row, state=live["state"], id=live["id"], call=None)
+    on_purpose = row.get("call") == "stop" and live["state"] == "stopping"   # its answer was lost, and it is under way
+    _put(row, state=live["state"], id=live["id"], call="stop" if on_purpose else None)
 
 
 def _finish(state, row, how, note):

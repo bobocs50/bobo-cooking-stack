@@ -316,7 +316,8 @@ class Watcher:
 
     def sync(self):
         """(the list of boats answered, ids of the boats that ran until now and are stopped)."""
-        ran = {boat["id"] for boat in steady(fb_common.load)["boats"] if boat["state"] == "running"}
+        ran = {boat["id"] for boat in steady(fb_common.load)["boats"]
+               if boat["state"] == "running" or boat["state"] == "stopping" and boat.get("call") != "stop"}   # seen while it stopped by itself
         changed = together({"sync": lambda: steady(lambda: fb_boat.sync(self.client))}, self.beat)["sync"]
         if isinstance(changed, FirstboatError) and changed.code not in (fb_common.BAD_STATE, fb_common.BAD_INPUT):
             return False, set()   # the network or the service is away; the probes count it per boat

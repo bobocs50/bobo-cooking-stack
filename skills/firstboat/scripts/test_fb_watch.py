@@ -229,6 +229,20 @@ class Events(StandIn):
         with mock.patch.object(fb_boat, "sync", fall):
             self.assertEqual(self.see()["event"], "stopped")
 
+    def test_boat_that_falls_and_is_seen_while_stopping(self):
+        self.see()
+        for call, event in ((None, "stopped"), ("stop", None)):
+            self.change_boat(state="stopping", call=call, runs=[{"from": 1, "until": None, "deadline": 9}])
+            self.assertEqual(self.see(), {})
+
+            def fall(client=None):
+                self.change_boat(state="stopped", call=None, runs=[{"from": 1, "until": 5, "deadline": 9}])
+                return fb_common.load()["boats"]
+            with mock.patch.object(fb_boat, "sync", fall):
+                self.assertEqual(self.see().get("event"), event, "a stop on purpose is not told")
+            self.restart()
+            self.watcher.boats = {}
+
     def test_fetched_report_is_not_new_after_the_memory_is_lost(self):
         self.change_task("reported")
         self.change_boat(work={"fetched_report": "r"})

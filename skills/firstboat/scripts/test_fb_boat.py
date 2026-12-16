@@ -904,6 +904,15 @@ class Work(Case):
         fb_boat.stop_boat("boat-1")
         self.assertTrue(self.row()["work"]["clean_at_stop"])
 
+    def test_a_stop_whose_answer_was_lost_stays_one_on_purpose(self):
+        boxes = self.boxes()
+        for call, after in (("stop", "stop"), (None, None)):
+            self.edit(state="unknown", call=call)
+            boxes[self.boat["id"]]["state"] = "stopping"
+            self.put_json("boats.json", boxes)
+            fb_boat.sync()
+            self.assertEqual(("stopping", after), (self.row()["state"], self.row()["call"]))
+
     def test_a_stop_that_never_happens_loses_its_proof(self):
         self.fetched()
         with mock.patch.object(fb_boat.Client, "stop", lambda client, ident: None):
