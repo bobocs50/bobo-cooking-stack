@@ -932,6 +932,59 @@ def dispatch(slug, client=None):
     return result
 
 
+# ---------------------------------------------------------------- the next task on a used boat
+
+def reuse(boat_name, slug, client=None):
+    """A boat whose work is fetched and merged takes the next task: the old report and question are put aside, Claude starts
+    afresh in the same work folder, on a new branch fb/<slug> cut from the newest tip of the base branch (at night: night/<date>).
+    The old job stays in the ledger as a row of its own that costs nothing (state gone). Safe to run again."""
+    state = fb_common.load()
+    task = fb_common.find_task(state, slug)
+    repo = checked_project(state, task["project"])
+    boat = running(fb_common.find_boat(state, boat_name))
+    old = sent_work(boat)
+    if task["state"] != "waiting":
+        raise FirstboatError(REFUSED, "%s is %s, not waiting; it takes no boat" % (slug, task["state"]))
+    if boat["task"] != slug:
+        if not old.get("fetched_at") or not old.get("fetched_head"):
+            raise FirstboatError(REFUSED, "the work of %s on %s is not fetched; the boat is not used again" % (boat["task"], boat["name"]))
+        if task["project"] != boat.get("project") or old["dir"] != "%s/%s" % (WORK, task["project"]):
+            raise FirstboatError(REFUSED, "%s is another project's boat" % boat["name"])
+    client = client or fb_boat.Client()
+    ref = "refs/heads/" + old["base"]
+    tip = git(repo, "rev-parse", "--verify", ref)
+    branch, folder = "fb/" + slug, old["dir"]
+    if boat["task"] != slug:
+        if tip != old["base_commit"]:
+            with transit(slug + ".base") as path:
+                git(repo, "bundle", "create", path, "^" + old["base_commit"], ref, timeout=1800)
+                client.put(boat["id"], path, REMOTE + "/base.bundle")
+        script = ("set -e; cd {folder}; [ -z \"$(git status --porcelain --untracked-files=all)\" ]; "
+                  "[ \"$(git rev-parse refs/heads/{oldbranch})\" = {fetched} ]; "
+                  "{fetch}cd {remote}; for f in report question; do if [ -f $f.md ]; then n=1; while [ -e $f-{old}-$n.md ]; do n=$((n+1)); done; "
+                  "mv $f.md $f-{old}-$n.md; fi; done; cd {folder}; git checkout -q --no-track -B {branch} {tip}; "
+                  "git config firstboat.base {base}; git config firstboat.commit {tip}; "
+                  "tmux kill-session -t {name} 2>/dev/null || true; git rev-parse HEAD").format(
+                      folder=quote(folder), remote=REMOTE, old=boat["task"], oldbranch=quote(old["branch"]), fetched=quote(old["fetched_head"]), branch=quote(branch), tip=quote(tip), base=quote(old["base"]),
+                      name=quote("=" + boat["name"]), fetch=("git fetch -q --no-tags %s/base.bundle %s; " % (
+                          REMOTE, quote("+%s:refs/remotes/laptop/%s" % (ref, old["base"]))) if tip != old["base_commit"] else ""))
+        head = run(client, boat, script, "taking the next task", 600).strip().splitlines()[-1:]
+        if head != [tip]:
+            raise FirstboatError(UNREACHABLE, "the work folder on %s is not at the base %s" % (boat["name"], tip))
+        remove_quietly(client, boat, "base.bundle")
+        with boat_row(boat) as (state, row):
+            ghost = dict(row, token=row["token"] + "-" + row["task"], state="gone", runs=[], call=None, kind="crew")
+            state["boats"].insert(state["boats"].index(row), ghost)
+            row.update(task=slug, claude=None, work={"dir": folder, "base": old["base"], "base_commit": tip, "branch": branch,
+                                                      "fetched_head": None, "fetched_report": None, "fetched_at": None})
+            row.pop("sending", None)
+            row.pop("answering", None)
+    client.put(boat["id"], fb_task.brief_path(slug), REMOTE + "/brief.md")
+    result = work(slug, client)
+    result.update(reused=True, base=tip)
+    return result
+
+
 # ---------------------------------------------------------------- command line
 
 class Parser(argparse.ArgumentParser):
