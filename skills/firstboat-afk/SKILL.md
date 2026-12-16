@@ -1,0 +1,24 @@
+---
+name: firstboat-afk
+description: firstboat's night command. Use when the user types /firstboat-afk [hours] or says the laptop will be off ("for the night", "I am leaving for 8 hours") to a first mate with a firstboat crew. Gives the crew to the night captain, a plain script on one small boat, and says "you can close the laptop" only when it is really in place. Not firstclaude's /afk.
+argument-hint: "[hours]"
+---
+
+# /firstboat-afk
+
+The user leaves and the laptop goes off. The night captain (a script on one small boat, no Claude) keeps the crew working and merges only what is proven. Details: [night.md](../firstboat/night.md). `/afk` is firstclaude's own command and is unchanged.
+
+1. `python "<skill>/../firstboat/scripts/fb_task.py" board`. No tasks (no firstboat crew): say so in one line and stop. The user starts one with `/firstboat <what should be done>`.
+2. Hours: the number the user typed; "for the night" or no number is 10.
+3. Run `python "<skill>/../firstboat/scripts/fb_night.py" give --hours <H>`. It prints one JSON line.
+
+| Result | Say |
+|---|---|
+| exit 0 | the text of the field `say`, word for word: "you can close the laptop" comes from there and from nowhere else |
+| exit 3 | a rule or the lock refused it: its `error`, plainly |
+| exit 5 | the boat did not answer: its `error`, plainly |
+| any other exit | its `error`, plainly |
+
+After any failure the key is revoked and the laptop is unlocked: the crew runs as in an ordinary order, and the user may try again. Never say "you can close the laptop" after a failure, and never from your own judgment.
+
+In the morning: `/firstboat-ahoy`.
