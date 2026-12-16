@@ -2,7 +2,7 @@
 
 <img src="../../assets/readme/page-grilling.svg" width="100%" alt="grilling. Nothing gets built by guess.">
 
-Outcome first. Claude researches and proposes, then grills you on every decision with its recommendation, and ends with what good looks like.
+Outcome first, then research and a proposal, then every decision, and it ends with what good looks like.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](../../LICENSE) [![Claude Code skill](https://img.shields.io/badge/Claude%20Code-skill-orange.svg)](SKILL.md)
 
@@ -10,26 +10,45 @@ Outcome first. Claude researches and proposes, then grills you on every decision
 
 <br>
 
-<p align="center"><img src="../../assets/grilling-tree.svg" width="100%" alt="One grilling session in five steps: 1 outcome (you: done when, example), 2 your idea (you: one line, or none), 3 research (Claude: facts and proposal), 4 grilling (Claude: every decision, recommended), 5 good looks like (you: references, confirm). Then you explain the two biggest decisions in your own words."></p>
+<p align="center"><img src="../../assets/grilling-tree.svg" width="100%" alt="One grilling session in five phases: 1 outcome (you: done when, example), 2 your idea (you: one line, or none), 3 research (Claude: facts and proposal), 4 grilling (Claude: every decision, recommended), 5 good looks like (you: references, confirm). Then you explain the two biggest decisions in your own words."></p>
 
 <p align="center"><sub>Facts are Claude's job, decisions are yours. Your idea comes before Claude's, so you decide instead of only approving.</sub></p>
+
+## What it is
+
+A Claude Code skill that questions you about a plan before anything is built. Claude finds the facts, you decide, and each question comes with Claude's recommendation.
+
+## What it does for you
+
+- You can explain every decision of your plan afterwards, in your own words.
+- Claude looks up the facts, so your time goes to decisions.
+- Each question comes with a recommendation to agree or argue with.
+- A `Done when:` line says how you will know the plan worked.
+- Nothing is built until you confirm.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `/grilling` | Starts a grilling: outcome first, then Claude's research, then every decision with its recommendation |
+| `grill me: <plan>` | The same, with the plan in your words; other 'grill' phrases work too |
 
 ## Start in three steps
 
 1. Install it (below).
 2. Tell Claude to grill you on a plan, for example `grill me: our nightly export job sometimes sends the same report twice.`
-3. Answer the questions it asks, each with its recommendation. Nothing is built until you confirm.
+3. Answer the questions it asks, each with its recommendation.
 
 ## How it works
 
-1. **Outcome.** You state the problem, what done looks like, and an example of good if you have one. Claude writes a `Done when:` line.
-2. **Your rough idea.** One line in your words, or "none", before Claude shows anything, so its proposal can't anchor yours.
-3. **Research and propose.** Subagents look up the facts. Claude shows its approach, the facts with their sources, and the open decisions.
-4. **Grilling.** Every decision, in rounds of up to 4 clickable questions, each with Claude's recommendation. At a structure decision you sketch on the [whiteboard](../whiteboard/README.md) first.
-5. **What good looks like.** A short note with your examples and the ones Claude found, checked against `Done when:`. Nothing is built until you confirm.
-6. **Close.** You explain the two biggest decisions in your own words.
-
-With learning mode on, Claude teaches only the concept you are missing and asks you to apply it before it says more.
+| Part | What it does |
+|---|---|
+| Outcome | You state the problem and what done looks like; Claude writes the `Done when:` line |
+| Your rough idea | One line from you, or "none", before Claude shows anything |
+| Research | Helper agents look up facts; Claude proposes an approach and lists the open decisions |
+| Grilling | Rounds of up to 4 clickable questions, each recommended; structure decisions start on your [whiteboard](../whiteboard/README.md) sketch |
+| What good looks like | A short note of examples, checked against `Done when:` |
+| Close (after the five phases) | You explain the two biggest decisions in your own words |
 
 ## Example
 
@@ -44,12 +63,10 @@ Claude: [4] Key: Report id + date (Recommended) / Report id only
 Claude: [5] Good looks like: the outbox pattern (link), one row per message sent.
 ```
 
-## Files
+## Needs, cost, limits
 
-| Topic | Description |
-|---|---|
-| [SKILL.md](SKILL.md) | The whole skill: the instructions Claude follows |
-| [agents/openai.yaml](agents/openai.yaml) | Display name and short description for other agent tools |
+- Claude Code is all it needs; learning mode (it records what you learned across sessions) is optional.
+- Cost: only your Claude usage; the research runs several helper agents at once.
 
 ## Install
 
@@ -63,12 +80,19 @@ By hand, user-level on macOS / Linux:
 mkdir -p ~/.claude/skills/grilling && curl -fsSL https://raw.githubusercontent.com/bobocs50/bobo-cooking-stack/main/skills/grilling/SKILL.md -o ~/.claude/skills/grilling/SKILL.md
 ```
 
-Plugin install: see the [root README](../../README.md#install). For learning mode, copy
-[templates/](templates/) to `~/.claude/learning/` (`cp -n templates/*.md ~/.claude/learning/`) and fill in `profile.md`.
+Plugin install: see the [root README](../../README.md#install).
+
+For learning mode, from the skill folder or a checkout (the by-hand command above fetches only SKILL.md), copy [templates/](templates/) and fill in `profile.md`:
+
+```sh
+mkdir -p ~/.claude/learning && cp -n templates/*.md ~/.claude/learning/
+```
+
+Licence: MIT ([LICENSE](../../LICENSE)).
+
+More in [details.md](details.md) (the five phases and the close in full, the files). The full rules are in [SKILL.md](SKILL.md). [All skills](../../README.md)
 
 ## Built from
 
 - The grilling with a recommendation on every question from Matt Pocock's [skills](https://github.com/mattpocock/skills)
 - Learning mode from [nykooi1/vibe-wise](https://github.com/nykooi1/vibe-wise)
-
-The full rules are in [SKILL.md](SKILL.md). [All skills](../../README.md)

@@ -70,10 +70,9 @@ class Pic:
         frz = "" if FREEZE is None else f"*{{animation-play-state:paused!important;animation-delay:-{FREEZE}s!important}}"
         style = (sea_css() + bob_css() + f".k{{animation-duration:{LP}s;animation-timing-function:cubic-bezier(.45,0,.25,1);animation-iteration-count:infinite}}.bx{{transform-box:fill-box;transform-origin:center}}"
                  + "".join(self.css) + frz + "@media (prefers-reduced-motion:reduce){.k,.bob,.sw,.fo{animation:none!important}}")
-        if self.still:   # a still picture: no animation anywhere in the file
-            sea_g = sea_g.replace(' class="sw"', '').replace(' class="fo"', '')
-            self.body = [b.replace(' class=""', '') for b in self.body]
-            style = ""
+        if self.still:   # the drawing stands still, only the sea moves (as in the others)
+            style = sea_css() + bob_css() + "@media (prefers-reduced-motion:reduce){.bob,.sw,.fo{animation:none!important}}"
+            self.body = [x.replace(' class=""', '') for x in self.body]
         return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {self.h}" width="{W}" height="{self.h}" role="img" aria-label="{html.escape(alt)}">'
                 f'<title>{html.escape(alt)}</title>{('<style>' + style + '</style>') if style else ''}<defs>{defs_sea}<image id="tugi" width="110" height="82.5" href="{A["tug"]}"/>{extra_defs}</defs>'
                 + sea_g + "".join(self.body) + "</svg>")
@@ -260,7 +259,7 @@ def fb():
     for k, (t, s) in enumerate(counts):
         t_out = counts[k + 1][0] if k < len(counts) - 1 else 11.0
         p.add(f'<g class="{p.anim(t, t_out - 0.05 if k < len(counts) - 1 else None, dy=0, dur=0.15)}">' + w(s, 22, 850, 389, F_BODY, SUN, anchor=1) + "</g>")
-    return p.svg("firstboat-flow", "One order on your laptop with a maximum of three starts one boat per task, boat-1 to boat-3. Each boat gets its task and runs Claude Code, the work comes back to the laptop, it is checked and merged when you say yes, and the boats are deleted. A counter shows 0, 1, 2, 3 boats running, then back to 0.")
+    return p.svg("firstboat-flow", "One order on your laptop with a maximum of three starts one boat per task, boat-1 to boat-3. Each boat gets its task and runs Claude Code, the work comes back to the laptop, the tests run on each boat, the version that passed is merged when you say yes, and the boats are deleted. A counter shows 0, 1, 2, 3 boats running, then back to 0.")
 
 OUT.mkdir(parents=True, exist_ok=True)
 for n in SKILLS:
