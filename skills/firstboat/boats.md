@@ -22,26 +22,41 @@
 
 ## Money
 
-- A `large` boat costs $0.072 an hour. The limit (default $5 in any 24 hours) counts the worst case: what was spent, plus every running boat up to its automatic stop. A start, a resume or a renewal that could pass the limit is refused.
+- A `default` boat costs $0.036 an hour, a `large` one $0.072 (`fb_boat.py set size large`, only on the $100 plan). The sum follows the size of each boat. The limit (default $5 in any 24 hours) counts the worst case: what was spent, plus every running boat up to its automatic stop. A start, a resume or a renewal that could pass the limit is refused.
 - `fb_boat.py spend` shows it. `fb_boat.py set limit <dollars>` changes it for this order, only on the user's word.
 - It is the skill's own sum from list prices. It does not know other boats of the user, saved snapshots, or Claude's own usage. The bill is in `boat billing status`.
 - The automatic stop is the guard if the laptop disappears: one hour after the start. While a boat works and the laptop is awake, the watcher moves it to one hour from now again. An idle boat, one that asked and one that is done are not renewed.
 - Another time for one order: `fb_boat.py order --max <N> --hours <n>` (0.25 to 24), for example 10 for a night with the laptop closed. The next order without `--hours` is back at 1, and one without `--limit` back at $5. The limit counts all these hours before a start, so a long night needs room: 3 boats for 10 hours are $2.16. Given while boats run, it reaches a boat at its next renewal, so leave the laptop awake until `fb_boat.py list` shows the new time. A shorter time than before reaches a boat only when less than that time is left on it, and an idle one never: `fb_boat.py extend --boat <boat>` sets it at once.
 - The limit wins over the hours: a start or a renewal that does not fit is refused.
 
+## The plans
+
+| | $20 plan | $100 plan |
+|---|---|---|
+| Sizes | `small`, `default` | also `large` |
+| Saved snapshots | cannot be made | yes |
+| Boats are copied from | the stopped template boat (`boat fork`) | the saved snapshot `firstboat`, as before |
+| Size of a boat | `default`, $0.036 an hour | `default`, or `large` at $0.072 on your word |
+
+Boat's docs, quoted: "`large` needs the $100 plan or higher." (pricing, limits). "Below $100 you cannot save a new one." (pricing). "Automatic snapshots are on every plan." "Resume and fork always use the newest snapshot." "boat keeps the newest one for at least 14 days after the stop." (snapshots). "A stopped sandbox does not count as a concurrent sandbox." "Kept for at least 14 days after the stop, then eligible for automated retention cleanup." (limits). "A fork copies the newest snapshot of the source into a new sandbox." "`--type` sets the machine size. A fork gets the size of its source sandbox, unless you pass `--type`." "A fork of a no-env source is always no-env." (cli-reference). Accounts from before the December 2026 plan change keep saved snapshots on any plan.
+
+`fb_boat.py set from auto|snapshot|boat` chooses where boats are copied from. `auto` (the default) takes the snapshot, and the template boat where the template was saved as that boat or the snapshot cannot be used. Every start says which: `copied_from` in its JSON line. A refused size `large` becomes `default`, and `said` tells it; the setting stays.
+
 ## The template
 
-Every boat is a copy of one saved snapshot, named `firstboat`. Saving one needs Boat's $100 plan or higher, and so does the size `large`. Made once, by the user's hand where a login is needed:
+Made once, by the user's hand where a login is needed:
 
 1. `fb_boat.py template-make` starts an empty boat and opens its desktop.
 2. The user opens a terminal there, runs `claude`, logs in with `/login`, and installs what their projects need. They do not log in to GitHub there.
-3. `fb_boat.py template-save` checks that a Claude login is present and no GitHub login is, saves the snapshot and deletes the template boat (one that was named as kept is stopped).
+3. `fb_boat.py template-save` checks that a Claude login is present and no GitHub login is. Then, on the $100 plan, it saves the snapshot `firstboat` and deletes the template boat (one that was named as kept is stopped). On the $20 plan, where Boat refuses the snapshot, it names the boat as kept and stops it: this boat, `firstboat-template`, is the template. `set from boat` does that on any plan.
 
-Whoever can start a boat from that snapshot can use that Claude login. Never share the snapshot.
+The template boat is firstboat's own, never `boat-1` or another boat of the user. While boats are copied from it, the cleaner and `delete` leave it alone (`delete` needs `--discard` with the owner's words). A stopped boat costs nothing, but Boat keeps its data only for at least 14 days. So when it was not switched on for 10 days, the next start says so (`said`), switches it on and off again (about a cent) and goes on.
 
-To renew it (an expired login, new tools): the same three steps; the name then points to the new one.
+Whoever can start a boat from the snapshot or the template boat can use that Claude login. Never share either.
 
-Why no copy is started with `--no-env`: Boat's docs say that flag removes Claude's login from a copy. The template boat itself is made with it, and the docs say a snapshot of such a boat stays without the account's secrets. Each new boat is checked for both: a GitHub login means it is deleted again before any file goes there; no Claude login means it is stopped.
+To renew it (an expired login, new tools): `fb_boat.py template-make` (it switches the kept template boat on and opens its desktop), log in with `/login` there, `fb_boat.py template-save`. With a snapshot the name then points to the new one.
+
+Why no copy is started with `--no-env`: Boat's docs say that flag removes Claude's login from a copy. The template boat itself is made with it, and the docs say a snapshot of such a boat stays without the account's secrets, and "a fork of a no-env source is always no-env". The docs do not say whether a fork keeps Claude's login on its disk: the check below shows it on the first real start. Each new boat is checked for both: a GitHub login means it is deleted again before any file goes there; no Claude login means it is stopped.
 
 ## Stop, resume, delete
 
@@ -69,7 +84,7 @@ Why no copy is started with `--no-env`: Boat's docs say that flag removes Claude
 - It deletes a boat only if this skill started it, its task is landed, dropped or (a scout) fetched, and it holds nothing that was not fetched. A running boat is looked at first; a stopped one needs the proof from `fb_boat.py stop`.
 - A boat that stopped by itself has no such proof, so it is left over until somebody looks: `fb_boat.py resume --boat <boat>`, then `fb_boat.py clean`. That costs about a cent. `stop` a boat that waits for the user, then this does not arise.
 - A fetched scout's boat goes at once. A further question to it is a new task.
-- **A boat that has to stay**, such as the one the template is kept on: `fb_boat.py keep --boat <name or id>`. It works for any boat of the account. It is never offered or deleted, not by `delete` either, and `template-save` stops it and does not delete it. `--off` ends that, on the user's word.
+- **A boat that has to stay**: `fb_boat.py keep --boat <name or id>`. It works for any boat of the account. It is never offered or deleted, not by `delete` either, and `template-save` stops it and does not delete it. `--off` ends that, on the user's word. The template boat that boats are copied from stays anyway, kept or not.
 - Files that git ignores are not looked at: they are deleted with the boat, as the brief says.
 
 ## Claude's permission mode on a boat
