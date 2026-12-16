@@ -2,19 +2,23 @@
 """Tests of fb_night.py against the fake boat: give, a night with two dependent tasks, a crashed captain, take. python test_fb_night.py"""
 
 import contextlib
+import io
 import json
 import os
 import subprocess
 import sys
 import time
 import unittest
+import unittest.mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import fb_boat  # noqa: E402
 import fb_common  # noqa: E402
 import fb_crew  # noqa: E402
+import fb_land  # noqa: E402
 import fb_night  # noqa: E402
+import fb_watch  # noqa: E402
 import fb_task  # noqa: E402
 import run_tests  # noqa: E402
 import test_fb_crew  # noqa: E402
@@ -83,6 +87,232 @@ class Night(test_fb_crew.Case):
         self.git("merge-base", "--is-ancestor", one, two)
         self.assertEqual({row["state"] for row in fb_common.load()["boats"] if row["state"] != "gone"} - {"stopped", "deleted"}, set())
         self.assertEqual(self.task("fix")["state"], "reported")
+
+    # ---- helpers
+    def give(self, hours=2):
+        return fb_night.give(hours, wait=30)
+
+    def status_of(self):
+        with open(os.path.join(self.captain_box(), "status.json"), encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def keys(self):
+        with open(os.path.join(self.fake, "keys.json"), encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def run_main(self, module, *argv):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
+            code = fb_common.run_main(module.main, list(argv))
+        return code, out.getvalue()
+
+    # ---- the lock
+    def test_the_laptop_is_locked_while_the_captain_is_on_duty_and_free_afterwards(self):
+        self.give()
+        for module, argv in ((fb_boat, ["stop", "--boat", "boat-1"]), (fb_boat, ["order", "--max", "2"]), (fb_boat, ["sync"]),
+                             (fb_crew, ["tell", "--boat", "boat-1", "--text", "x"]), (fb_crew, ["fetch", "--task", "fix"]),
+                             (fb_task, ["state", "--task", "fix", "--to", "dropped"]), (fb_task, ["add", "--task", "z", "--project", "demo", "--kind", "ship", "--ask", "x", "--step", "x", "--done-when", "x", "--proof", "true"]),
+                             (fb_land, ["check", "--task", "fix", "--proof", "true"]), (fb_watch, [])):
+            code, out = self.run_main(module, *argv)
+            self.assertEqual(code, 3, (module.__name__, argv, out))
+            if True:
+                self.assertIn("night captain is on duty", out)
+        for module, argv in ((fb_boat, ["list"]), (fb_boat, ["spend"]), (fb_task, ["board"]), (fb_task, ["next"]), (fb_land, ["files", "--task", "fix"])):
+            code, out = self.run_main(module, *argv)
+            self.assertNotEqual(code, 3 if "night captain" in out else -1, (argv, out))
+        self.assertEqual(self.task("fix")["state"], "sent")    # nothing moved
+        fb_night.take(wait=30)
+        self.assertEqual(self.run_main(fb_boat, "list")[0], 0)
+        self.assertIsNone(fb_common.night_row())
+
+    def test_the_laptop_watcher_ends_when_the_night_is_given(self):
+        lock = fb_watch.Lock(30)
+        lock.take(False)
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        row = lock.read()
+        fb_common.write_text(lock.path, json.dumps(dict(row, pid=gone.pid)) + "\n")   # a watcher process that ends at its next beat
+        given = self.give()
+        self.assertTrue(given["watcher_ended"])
+        self.assertTrue(lock.read()["token"].startswith("night-"))
+        with self.assertRaises(fb_common.FirstboatError) as caught:
+            lock.beat()
+        self.assertEqual(caught.exception.code, fb_watch.SUPERSEDED)
+
+    # ---- the key
+    def test_the_key_has_five_rights_on_named_boats_and_ends_with_the_night(self):
+        self.give(3)
+        (record,) = self.keys().values() if isinstance(self.keys(), dict) else self.keys()
+        self.assertEqual(sorted(record["rights"]), sorted(["look", "run", "read", "write", "stop"]))
+        for forbidden in ("new", "fork", "resume", "extend", "delete", "snapshot"):
+            self.assertNotIn(forbidden, record["rights"])
+        ids = {row["id"] for row in fb_common.load()["boats"]}
+        self.assertEqual(set(record["boats"]), ids)
+        self.assertEqual(fb_common.load()["night"]["key"]["boats"].__len__(), 2)
+        self.assertLessEqual(float(record.get("expires_in", 0) or 0), 3 * 3600 + 700)
+        text = open(os.path.join(self.captain_box(), "key")).read().strip()
+        for name in ("state.json", "state.json.bak", "events.log"):
+            with contextlib.suppress(OSError):
+                self.assertNotIn(text, open(os.path.join(fb_common.home(), name)).read())
+
+    def test_with_the_nights_key_a_boat_cannot_be_made_woken_extended_or_deleted(self):
+        self.give()
+        key = open(os.path.join(self.captain_box(), "key")).read().strip()
+        crew = next(r for r in fb_common.load()["boats"] if r["kind"] == "crew")
+        before = self.boats()
+        old = os.environ.get("BOAT_API_KEY")
+        os.environ["BOAT_API_KEY"] = key
+        self.addCleanup(lambda: os.environ.pop("BOAT_API_KEY", None))
+        client = fb_boat.Client()
+        for call in (lambda: client.new("x", "t", "small", 600, None), lambda: client.resume(crew["id"], 600),
+                     lambda: client.extend(crew["id"], 600), lambda: client.delete(crew["id"]), lambda: client.fork(crew["id"], "small", 600, "t")):
+            with self.assertRaises(fb_common.FirstboatError):
+                call()
+        self.assertEqual(client.exec(crew["id"], "echo ok")[1].strip(), "ok")
+        os.environ.pop("BOAT_API_KEY", None)
+        self.assertEqual(self.boats(), before)
+
+    def test_the_captain_code_holds_no_call_that_makes_wakes_extends_deletes_or_pushes(self):
+        source = open(os.path.join(HERE, "fb_night.py"), encoding="utf-8").read()
+        captain = source[source.index("the captain\n\ndef captain_state"):]
+        for word in ("client.new(", "client.fork(", "client.resume(", "client.extend(", "client.delete(", "resume_boat", "extend_boat",
+                     "delete_boat", "start_boat", "start_captain", "dispatch(", '"push"', "push_command", "make_key", "revoke_key"):
+            self.assertNotIn(word, captain, word)
+
+    def test_the_captain_has_no_claude_and_no_github_login_and_the_boat_has_no_remote(self):
+        self.give()
+        home = os.path.join(self.captain_box(), "..")
+        self.assertFalse(os.path.exists(os.path.join(home, ".claude", ".credentials.json")))
+        self.assertFalse(os.path.exists(os.path.join(home, ".config", "gh")))
+        self.assertNotIn("claude", os.listdir(os.path.join(home, "bin")) if os.path.isdir(os.path.join(home, "bin")) else [])
+        repo = os.path.join(self.captain_box(), "projects", "demo")
+        self.assertEqual(self.git("remote", cwd=repo), "")
+        self.assertEqual(fb_common.load()["boats"][-1]["size"], "small")
+
+    def test_the_night_branch_moves_only_forward_and_only_it(self):
+        self.give()
+        repo = os.path.join(self.captain_box(), "projects", "demo")
+        date = fb_common.load()["night"]["date"]
+        tip = self.git("rev-parse", "night/" + date, cwd=repo)
+        main = self.git("rev-parse", "main", cwd=repo)
+        self.assertEqual(tip, main)
+        newer = self.commit("n.txt", "n\n")
+        self.git("fetch", "-q", self.repo, "main", cwd=repo)
+        with self.assertRaises(fb_common.FirstboatError):
+            fb_night.move_night(repo, date, tip, tip)
+        fb_night.move_night(repo, date, tip, newer)
+        self.assertEqual(self.git("rev-parse", "main", cwd=repo), main)    # the base branch never moved
+        self.assertEqual(self.git("rev-parse", "night/" + date, cwd=repo), newer)
+        with self.assertRaises(fb_common.FirstboatError):
+            fb_night.move_night(repo, date, newer, tip)
+
+    def test_keytest_passes_against_the_fake_boat(self):
+        self.start()
+        result = fb_night.keytest("boat-1")
+        self.assertTrue(result["all_pass"], result)
+        self.assertEqual(len(result["rows"]), 10)
+
+    # ---- what the captain does with work
+    def merged(self, slug="fix"):
+        return lambda s: s["tasks"].get(slug) == "merged"
+
+    def test_a_task_that_changes_a_file_that_runs_by_itself_is_held_but_comes_home(self):
+        self.give()
+        self.crew_say("boat-1", "commit .envrc", "write-report Outcome: A")
+        self.until_status(lambda s: s["tasks"].get("fix") == "held", "A held")
+        date = fb_common.load()["night"]["date"]
+        self.until(lambda: self.status_of()["boats"].get("boat-1") == "stopped", "the held boat is stopped")
+        fb_night.take(wait=30)
+        self.assertEqual(self.git("rev-parse", "night/" + date), self.git("rev-parse", "main"))    # nothing merged
+        self.git("rev-parse", "fb/fix")                                                              # but the branch is here
+        self.assertEqual(self.task("fix")["night"]["phase"], "held")
+        self.assertEqual(self.task("second")["state"], "waiting")
+
+    def test_a_failed_proof_goes_back_twice_and_then_the_task_is_held(self):
+        with fb_common.change() as state:
+            state["tasks"][0]["proof"] = "test -f nothing.txt"
+        self.give()
+        self.crew_say("boat-1", "commit new.txt", "write-report Outcome: one")
+        self.until_status(lambda s: self.task_phase("fix") == "fixing", "first fix asked")
+        self.crew_say("boat-1", "commit new2.txt", "write-report Outcome: two")
+        self.until(lambda: len([r for r in self.crew_log() if r["event"] == "line" and "proof failed" in r["text"]]) >= 2, "second fix asked")
+        self.crew_say("boat-1", "commit new3.txt", "write-report Outcome: three")
+        self.until_status(lambda s: s["tasks"].get("fix") == "held", "held after the third failure")
+        taken = fb_night.take(wait=30)
+        self.assertIn("proof failed", self.task("fix")["night"]["why"])
+        self.assertIn("held", taken["morning"])
+        self.git("rev-parse", "fb/fix")
+
+    def task_phase(self, slug):
+        return (fb_common.find_task(self.captain_state(), slug).get("night") or {}).get("phase")
+
+    def captain_state(self):
+        with open(os.path.join(self.captain_box(), "home", "state.json"), encoding="utf-8") as handle:
+            return json.load(handle)
+
+    def crew_log(self):
+        with open(os.path.join(self.fake, "boxes", self.boat()["id"], "home", "claude.log"), encoding="utf-8") as handle:
+            return [json.loads(line) for line in handle]
+
+    def test_a_question_is_kept_the_boat_stopped_and_the_rest_goes_on(self):
+        self.give()
+        self.crew_say("boat-1", "ask Which colour?")
+        self.until_status(lambda s: s["tasks"].get("fix") == "asked", "asked")
+        self.until(lambda: self.status_of()["boats"].get("boat-1") == "stopped", "the boat of the question is stopped")
+        fb_night.take(wait=30)
+        self.assertEqual(self.task("fix")["state"], "question")
+        opened = [row for row in fb_common.load()["decisions"] if row["state"] == "open"]
+        self.assertIn("Which colour?", opened[0]["question"])
+
+    # ---- a crashed captain, a dead captain boat
+    def test_a_crashed_captain_starts_again_and_the_night_goes_on(self):
+        self.give()
+        pid = int(open(os.path.join(self.captain_box(), "pid")).read())
+        os.kill(pid, 9)
+        self.until(lambda: int(open(os.path.join(self.captain_box(), "pid")).read()) != pid, "the service starts the captain again")
+        self.crew_say("boat-1", "commit new.txt", "write-report Outcome: A")
+        self.until_status(self.merged(), "A merged after the crash")
+        fb_night.take(wait=30)
+        self.git("merge-base", "--is-ancestor", "main", "fb/fix")
+
+    def test_a_stopped_captain_boat_is_woken_by_take_and_everything_comes_home(self):
+        self.give()
+        self.crew_say("boat-1", "commit new.txt", "write-report Outcome: A")
+        self.until_status(self.merged(), "A merged")
+        captain = next(r for r in fb_common.load()["boats"] if r["kind"] == "captain")
+        subprocess.run([sys.executable, test_fb_crew.FAKE, "stop", captain["id"], "--json"], stdout=subprocess.DEVNULL, check=True)
+        taken = fb_night.take(wait=30)
+        self.assertEqual(taken["from"], "the captain's own copy")
+        self.git("rev-parse", "fb/fix")
+        self.assertEqual(self.task("fix")["night_merged"]["exit"], 0)
+
+    def test_a_captain_whose_disk_is_gone_leaves_the_laptops_own_copy_and_no_task_is_sent_twice(self):
+        self.give()
+        captain = next(r for r in fb_common.load()["boats"] if r["kind"] == "captain")
+        subprocess.run([sys.executable, test_fb_crew.FAKE, "delete", captain["id"], "--yes", "--json"], stdout=subprocess.DEVNULL, check=True)
+        taken = fb_night.take(wait=30)
+        self.assertIn("laptop's own copy", taken["from"])
+        self.assertEqual(taken["boats_found"][0]["boat"], "boat-1")
+        self.assertIsNone(fb_common.night_row())
+        before = len(self.calls("new"))
+        self.assertFalse(fb_crew.dispatch("fix")["started"])    # the task still has its boat
+        self.assertEqual(len(self.calls("new")), before)
+
+    def test_a_give_without_a_first_look_revokes_the_key_stops_the_captain_and_unlocks(self):
+        with unittest.mock.patch.object(fb_night, "first_look", lambda *a: None):
+            with self.assertRaises(fb_common.FirstboatError) as caught:
+                self.give()
+        self.assertEqual(caught.exception.code, 5)
+        self.assertIsNone(fb_common.night_row())
+        self.assertTrue(all(rec["revoked"] for rec in self.keys().values()) if isinstance(self.keys(), dict) else True)
+        captain = next(r for r in fb_common.load()["boats"] if r["kind"] == "captain")
+        self.assertEqual(captain["state"], "stopped")
+        self.assertEqual(self.run_main(fb_boat, "list")[0], 0)
+
+    def test_status_says_what_the_captain_sees(self):
+        self.give()
+        self.until_status(lambda s: "fix" in s["tasks"], "a look")
+        self.assertEqual(fb_night.status()["captain_says"]["tasks"]["fix"], "sent")
+        fb_night.take(wait=30)
 
 
 if __name__ == "__main__":

@@ -98,11 +98,13 @@ def end_laptop_watcher():
     if not row or not row.get("pid"):
         return True
     deadline = time.time() + 45 * float(os.environ.get("FIRSTBOAT_PAUSE", "1"))
-    while time.time() < deadline:
+    while True:
         try:
             os.kill(int(row["pid"]), 0)
         except (OSError, ValueError):
             return True
+        if time.time() >= deadline:
+            break
         time.sleep(0.5)
     return False
 
@@ -817,6 +819,7 @@ def captain(interval=INTERVAL, steps=None):
     """The loop of the captain's service. A failed step is written down and tried again; only stop or done ends it."""
     os.environ.setdefault("FIRSTBOAT_HOME", os.path.join(night_dir(), "home"))
     looks = 0
+    fb_common.write_text(os.path.join(night_dir(), "pid"), "%d\n" % os.getpid())
     while True:
         if os.path.exists(os.path.join(night_dir(), "stop")):
             return 0
