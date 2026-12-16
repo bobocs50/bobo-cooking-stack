@@ -2,14 +2,15 @@
 """fb_land.py - prove a fetched task on the newest base, and land it there. Runs on the laptop, calls no boat.
 
   python fb_land.py check --task S --proof "<command>" [--proof ..] [--link <folder> ..] [--timeout <seconds>]
-  python fb_land.py land  --task S --proof "<command>" --words "<the owner's yes>" [the same options]
+  python fb_land.py land  --task S --commit <tip> --proof "<command>" --words "<the owner's yes>" [the same options]
   python fb_land.py files --task S
 
 files lists what the branch changed and "look_at"; it runs and merges nothing. Read it before check.
 check merges fb/<slug> into the present base in a temporary worktree outside the project and runs the proof
 there. Passed: exit 0, the task is checked. A conflict or a failed proof: exit 3, the base stays as it is.
 land does the same again from the base as it is now, then fast-forwards the base in the main checkout to the
-very commit the proof ran on. It never pushes: "push" in its output is the command for the owner.
+very commit the proof ran on. --commit is the task's own commit that the owner said yes to ("tip" in the output of check,
+"commit" in that of fetch and files): work that was fetched after the yes is refused. It never pushes: "push" in its output is the command for the owner.
 
 The proof is a program with arguments, run without a shell: no pipe, &&, ;, redirect, variable or wildcard.
 Give --proof several times instead; they run in order. --timeout (default 900) counts for each of them.
@@ -726,7 +727,7 @@ def prove(job, proofs, links, timeout):
     project, base_tip = job["project"], tip_of(job["project"], job["base"])
     with worktree(project, base_tip, links) as (tree, output):
         commit, how = merge(job, tree, base_tip)
-        record = {"base": job["base"], "base_commit": base_tip, "commit": commit, "merge": how, "proof": [],
+        record = {"base": job["base"], "base_commit": base_tip, "tip": job["tip"], "commit": commit, "merge": how, "proof": [],
                   "look_at": changes(project, base_tip, commit)[1]}
         for name in links:
             make_link(project, tree, name)
@@ -811,16 +812,24 @@ def move_base(job, record):
         raise FirstboatError(BAD_STATE, "%s is not at the proven commit %s after the merge; look at the project" % (base, record["commit"]))
 
 
-def land(slug, proofs, links, timeout, words):
+def check_yes(slug, tip, commit):
+    """The owner said yes to one commit of the task. Newer work needs a new look and a new yes."""
+    if not tip.startswith(commit.lower()):
+        refuse("%s is at %s, and the owner's yes is for %s; nothing was changed. Read and check it again, and ask again" % (slug, tip, commit), tip=tip)
+
+
+def land(slug, proofs, links, timeout, words, commit):
     if not words.strip():
         raise FirstboatError(BAD_INPUT, "--words is empty: landing needs the owner's yes, in the owner's words")
+    if not re.fullmatch(r"[0-9a-fA-F]{7,64}", commit):
+        raise FirstboatError(BAD_INPUT, "--commit is the task's commit that the owner said yes to, at least 7 characters of it: %r" % commit)
     job = read_task(fb_common.load(), slug)
+    check_yes(slug, job["tip"], commit)
     links = [check_link(job["project"], name) for name in links]
     check_main(job["project"], job["base"])   # before a long proof; looked at again before the base moves
     record = prove_again(slug, job, proofs, links, timeout)
     with land_lock(job["project"]):
-        if read_task(fb_common.load(), slug)["tip"] != job["tip"]:
-            refuse("the task %s was fetched again while the proof ran; run land again" % slug)
+        check_yes(slug, read_task(fb_common.load(), slug)["tip"], job["tip"])   # fetched again while the proof ran
         move_base(job, record)
         try:
             state = write_state(slug, job["tip"], "landed", "%s; the owner: %s" % (proof_note(record), words))
@@ -856,6 +865,7 @@ def main(argv=None):
         part.add_argument("--timeout", type=float, default=900, help="seconds for each proof (default 900)")
         if name == "land":
             part.add_argument("--words", required=True, help="the owner's yes, in the owner's words")
+            part.add_argument("--commit", required=True, help="the task's commit the owner said yes to: \"tip\" in the output of check")
     args = parser.parse_args(argv)
     held_back = hold_back()
     if args.command == "files":
@@ -873,7 +883,7 @@ def main(argv=None):
         if args.command == "check":
             record = check(args.task, args.proof, args.link, args.timeout)
         else:
-            record = land(args.task, args.proof, args.link, args.timeout, args.words)
+            record = land(args.task, args.proof, args.link, args.timeout, args.words, args.commit)
     except FirstboatError as error:
         if "output" in error.extra and held_back:
             error.extra["held_back"] = held_back

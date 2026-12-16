@@ -141,8 +141,19 @@ class Case(unittest.TestCase):
     def check(self, slug, *more, proof=PASS):
         return self.run_land("check", "--task", slug, "--proof", proof, *more)
 
-    def land(self, slug, *more, proof=PASS, words="yes, land it"):
-        return self.run_land("land", "--task", slug, "--proof", proof, "--words", words, *more)
+    def land(self, slug, *more, proof=PASS, words="yes, land it", commit=None):
+        commit = commit or next((task["commit"] for task in fb_common.load()["tasks"] if task["slug"] == slug), self.first)
+        return self.run_land("land", "--task", slug, "--commit", commit, "--proof", proof, "--words", words, *more)
+
+    def new_work(self, slug):
+        """The crewmate's next commit, fetched."""
+        self.git("checkout", "-q", "fb/" + slug)
+        self.write("later.txt", "nobody read this\n")
+        tip = self.commit("later")
+        self.git("checkout", "-q", "main")
+        with fb_common.change() as state:
+            fb_common.find_task(state, slug)["commit"] = tip
+        return tip
 
     def assert_clean(self):
         """No temporary worktree is left, in git's list or on the disk."""
@@ -325,6 +336,39 @@ class Refusals(Case):
         self.assertEqual(self.row("one")["state"], "reported")
         self.assertEqual(self.land("one")[0], 0)
 
+    def test_an_old_yes_does_not_land_new_work(self):
+        shown = self.task("one", {"b.txt": "b\n"})
+        self.assertEqual(self.check("one")[1]["tip"], shown)
+        newer = self.new_work("one")
+        with self.unchanged("one"):
+            out = self.refused("one", self.land("one", commit=shown))
+        self.assertIn("ask again", out["error"])
+        self.assertEqual(out["tip"], newer)
+        self.assertEqual(self.land("one", commit=newer[:12])[0], 0)
+        self.assertEqual(self.tip(), newer)
+
+    def test_work_fetched_during_the_land_does_not_land(self):
+        shown = self.task("one", {"b.txt": "b\n"})
+        real = fb_land.prove
+
+        def prove(*args):
+            record = real(*args)
+            self.new_work("one")
+            return record
+        with mock.patch.object(fb_land, "prove", prove), self.assertRaises(fb_common.FirstboatError) as caught:
+            fb_land.land("one", [PASS], [], 30, "yes", shown)
+        self.assertIn("ask again", str(caught.exception))
+        self.assertEqual(self.tip(), self.first)
+
+    def test_check_names_the_tasks_own_commit_after_the_base_moved(self):
+        self.task("one", {"b.txt": "b\n"})
+        tip = self.task("two", {"c.txt": "c\n"})
+        self.land("one")
+        out = self.check("two")[1]
+        self.assertEqual((out["merge"], out["tip"]), ("merge commit", tip))
+        self.assertNotEqual(out["commit"], tip)
+        self.assertEqual(self.land("two", commit=out["tip"])[0], 0)
+
     def test_proof_that_commits(self):
         self.task("one", {"b.txt": "b\n"})
         proof = code("import subprocess; subprocess.check_call(['git', 'checkout', '-q', 'HEAD~1'])")
@@ -341,7 +385,10 @@ class Refusals(Case):
         self.task("look", {"c.txt": "c\n"}, kind="scout")
         self.task("early", {"d.txt": "d\n"}, state="working")
         with self.unchanged("one"):
-            self.refused("one", self.run_land("land", "--task", "one", "--proof", PASS), 2)
+            self.refused("one", self.run_land("land", "--task", "one", "--commit", self.first, "--proof", PASS), 2)
+            self.refused("one", self.run_land("land", "--task", "one", "--words", "yes", "--proof", PASS), 2)
+            for commit in ("abc", "fb/one", "HEAD", "x" * 40):
+                self.refused("one", self.land("one", commit=commit), 2)
             self.refused("one", self.land("one", words="  "), 2)
         self.assertIn("scout", self.refused("look", self.land("look"))["error"])
         self.assertIn("scout", self.refused("look", self.check("look"))["error"])
@@ -368,7 +415,7 @@ class Refusals(Case):
         impatient = functools.partial(fb_common.locked, wait=0.3)
         with fb_land.land_lock(self.repo), mock.patch.object(fb_common, "locked", impatient):
             with self.unchanged(), self.assertRaises(fb_common.FirstboatError) as caught:
-                fb_land.land("one", [PASS], [], 30, "yes")
+                fb_land.land("one", [PASS], [], 30, "yes", self.row("one")["commit"])
         self.assertEqual(caught.exception.code, fb_common.LOCK_BUSY)
         self.assert_clean()
 
@@ -376,7 +423,7 @@ class Refusals(Case):
         self.task("one", {"b.txt": "b\n"})
         self.task("two", {"c.txt": "c\n"})
         slow = code("import time; time.sleep(1)")
-        running = [subprocess.Popen([sys.executable, SCRIPT, "land", "--task", slug, "--proof", slow, "--words", "yes"],
+        running = [subprocess.Popen([sys.executable, SCRIPT, "land", "--task", slug, "--commit", self.row(slug)["commit"], "--proof", slow, "--words", "yes"],
                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) for slug in ("one", "two")]
         outs = [json.loads(process.communicate(timeout=60)[0].decode("ascii")) for process in running]
         self.assertEqual(sorted(process.returncode for process in running), [0, 3], outs)
@@ -452,7 +499,8 @@ class Proof(Case):
         numbers = signal.SIGINT, signal.SIGBREAK if WINDOWS else signal.SIGTERM
         for number, own_session in ((number, own_session) for number in numbers for own_session in (False, True)):
             with self.subTest(number=number, own_session=own_session), self.unchanged("one"):
-                command = [sys.executable, SCRIPT, "land", "--task", "one", "--words", "yes", "--proof", self.child_proof(own_session)]
+                command = [sys.executable, SCRIPT, "land", "--task", "one", "--commit", self.row("one")["commit"], "--words", "yes",
+                           "--proof", self.child_proof(own_session)]
                 if WINDOWS:
                     command = [sys.executable, "-c", OWN_CONSOLE, self.note, str(int(number == signal.SIGBREAK))] + command
                 process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
