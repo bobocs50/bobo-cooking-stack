@@ -340,6 +340,15 @@ class Claude(Case):
         self.assertTrue(self.refused(3, fb_crew.tell, "boat-1", "hello").extra["dialog"])
         self.assertEqual([row["dialog"] for row in self.log("dialog")], ["trust"])
 
+    def test_the_dialog_for_two_mcp_servers_is_a_question(self):
+        fb_boat.start_boat("fix", fb_boat.Client())
+        os.makedirs(self.home(".fake_claude"))
+        self.put(self.home(".fake_claude", "start-servers"), "")
+        error = self.refused(5, self.start)
+        self.assertTrue(error.extra["dialog"])
+        self.assertIn("2 new MCP servers", error.extra["pane"])
+        self.assertEqual([row["dialog"] for row in self.log("dialog")], ["trust"], "no key went to it")
+
     def test_a_claude_that_ends_at_once_is_a_failure_and_dispatch_continues(self):
         fb_boat.start_boat("fix", fb_boat.Client())
         os.makedirs(self.home(".fake_claude"))
@@ -509,6 +518,18 @@ class Tell(Case):
                 self.assertFalse(os.path.exists(self.home("got")))
                 real(self.boat()["id"], "tmux respawn-pane -k -t =boat-1: claude; sleep 0.7")
         self.assertEqual(self.lines(), [])
+
+    def test_the_mark_on_the_boat_sees_every_footer(self):
+        """The check on the boat that a question stands below the input box knows the same footers as screen()."""
+        box = self.home("box")
+        for footer in ("Enter to confirm", "enter to select", "space to select · esc to reject all", "Esc to cancel", "esc to exit"):
+            marks = []
+            for last in ("auto mode on", footer):
+                self.put(box, "─" * 60 + "\n❯ x\n" + "─" * 60 + "\n" + last + "\n")
+                script = fb_crew.SHOT.replace("@RULE@", fb_crew.RULE).replace("tmux capture-pane -e -p -t @PANE@", "cat " + shlex.quote(box))
+                marks.append(fb_boat.Client().exec(self.boat()["id"], script + "echo \"$mark\"")[1])
+            self.assertNotEqual(marks[0], marks[1], footer)
+            self.assertTrue(fb_crew.FOOTER.search(footer), footer)
 
     def test_a_question_after_enter_means_told(self):
         result = fb_crew.tell("boat-1", "dialog")

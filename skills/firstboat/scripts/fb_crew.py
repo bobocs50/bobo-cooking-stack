@@ -164,7 +164,7 @@ RULE = "\u2500" * 20    # a line that starts with it, at column 0, is one of Cla
 DIM = re.compile(r"\x1b\[(?:[0-9;]*;)?2m.*?(?=\x1b\[(?:0|22)?m|\n|\Z)")
 # Claude's own cursor stands on the first letter of a grey hint: that letter is shown inverted, not dim
 HINT_CURSOR = re.compile(r"\x1b\[(?:[0-9;]*;)?7m(?:\x1b\[[0-9;]*m)*[^\x1b\n](?=(?:\x1b\[[0-9;]*m)*?\x1b\[(?:[0-9;]*;)?2m)")
-FOOTER = re.compile(r"(?i)\b(enter to (confirm|select)|esc to (cancel|exit))\b")
+FOOTER = re.compile(r"(?i)\b(enter to (confirm|select)|space to select|esc to (cancel|exit|reject))\b")
 MARKED = re.compile(r"^[\s│]*❯\s*(?:\d+[.)]\s|(?:Yes|No)\b)")
 OPTION = re.compile(r"^[\s│]*(❯)?\s*(?:\d+[.)]\s*)?((?:Yes|No)\b.*?)[\s│]*$")
 # The only two questions that are answered: name -> (words on the screen, its yes line)
@@ -466,7 +466,7 @@ SHOT = r"""shot() { screen=$(tmux capture-pane -e -p -t @PANE@) || exit 1; mark=
 { bare = $0; gsub(/\033\[[0-9;:]*m/, "", bare); row[NR] = $0; text[NR] = tolower(bare) }
 index(bare, "@RULE@") == 1 { top = low; low = NR }
 END { for (i = top; i <= (top ? low : NR); i++) print row[i]
-      for (i = low + 1; i <= NR; i++) if (text[i] ~ /enter to (confirm|select)|esc to (cancel|exit)|❯/) print "question" }' | cksum | tr ' ' -); }
+      for (i = low + 1; i <= NR; i++) if (text[i] ~ /enter to (confirm|select)|space to select|esc to (cancel|exit|reject)|❯/) print "question" }' | cksum | tr ' ' -); }
 shot; pressed=no
 """
 
