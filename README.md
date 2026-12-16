@@ -53,6 +53,19 @@ Opens a hand-drawn board in your browser. You draw the structure, Claude reads i
 </tr>
 </table>
 
+## Commands
+
+- `/glendonize`: gives a repo its rules, checks and decision log
+- `/grilling`: grills you on a plan, decision by decision
+- `/whiteboard`: opens a hand-drawn board that Claude reads back
+- `/firstclaude <order>`: this session hands the tasks to your other terminals
+- `/ahoy` and `/bearings`: where the crew stands, as a catch-up or a fresh board
+- `/afk` and `/quiet`: away mode, and fewer routine updates
+- `/stow`: saves what is only in the chat before a reset
+- `/firstboat max 5: <order>`: the same crew on rented machines, at most 5
+- `/firstboat ahoy` and `/firstboat make the template`: where the boats stand; the one-time template
+- `/firstboat-view`: all running boats live in one window
+
 ## Install
 
 <img src="assets/readme/install.svg" width="100%" alt="A terminal types /plugin marketplace add bobocs50/bobo-cooking-stack, then /plugin install bobo-cooking-stack@bobo-cooking-stack. Five chips with a check appear: glendonize, grilling, whiteboard, firstclaude, firstboat.">

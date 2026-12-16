@@ -131,6 +131,9 @@ class Case(unittest.TestCase):
 
     def run_land(self, *args):
         """(exit code, the JSON line)"""
+        args = list(args)
+        if args[0] in ("check", "land") and "--on" not in args:
+            args += ["--on", "laptop"]   # the tests of this class are the laptop's way; the boat's way has its own class
         done = subprocess.run([sys.executable, SCRIPT] + list(args), stdin=subprocess.DEVNULL, capture_output=True, timeout=60,
                               encoding="utf-8", cwd=self.root)
         self.assertEqual(done.stderr, "")
@@ -463,7 +466,7 @@ class Refusals(Case):
         self.task("one", {"b.txt": "b\n"})
         self.task("two", {"c.txt": "c\n"})
         slow = code("import time; time.sleep(1)")
-        running = [subprocess.Popen([sys.executable, SCRIPT, "land", "--task", slug, "--commit", self.row(slug)["commit"], "--proof", slow, "--words", "yes"],
+        running = [subprocess.Popen([sys.executable, SCRIPT, "land", "--on", "laptop", "--task", slug, "--commit", self.row(slug)["commit"], "--proof", slow, "--words", "yes"],
                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) for slug in ("one", "two")]
         outs = [json.loads(process.communicate(timeout=60)[0].decode("ascii")) for process in running]
         self.assertEqual(sorted(process.returncode for process in running), [0, 3], outs)
@@ -677,7 +680,7 @@ class Proof(Case):
         script = ("sleep 50 & echo $! > '%s'; (sleep 50 & echo $! > '%s'; sleep 1) & (sleep 1; sleep 50 & echo $! > '%s'; wait) & "
                   "exec \"$@\"" % tuple(notes))
         wait = self.child_proof(True, wait="time.sleep(2)")
-        done = self.run_to_file(["sh", "-c", script, "sh", sys.executable, SCRIPT, "check", "--task", "one", "--proof", wait])
+        done = self.run_to_file(["sh", "-c", script, "sh", sys.executable, SCRIPT, "check", "--on", "laptop", "--task", "one", "--proof", wait])
         pids = [int(fb_common.read_text(note)) for note in notes]
         try:
             self.assertEqual(done, 0)
@@ -700,7 +703,7 @@ class Proof(Case):
         numbers = signal.SIGINT, signal.SIGBREAK if WINDOWS else signal.SIGTERM
         for number, own_session in ((number, own_session) for number in numbers for own_session in (False, True)):
             with self.subTest(number=number, own_session=own_session), self.unchanged("one"):
-                command = [sys.executable, SCRIPT, "land", "--task", "one", "--commit", self.row("one")["commit"], "--words", "yes",
+                command = [sys.executable, SCRIPT, "land", "--on", "laptop", "--task", "one", "--commit", self.row("one")["commit"], "--words", "yes",
                            "--proof", self.child_proof(own_session)]
                 if WINDOWS:
                     command = [sys.executable, "-c", OWN_CONSOLE, self.note, str(int(number == signal.SIGBREAK))] + command
@@ -926,7 +929,7 @@ class Links(Case):
         for number in range(2):
             note = os.path.join(self.root, "note-%d" % number).replace("\\", "/")
             proof = code("import os, time; f = open('%s', 'w'); f.write(str(os.getpid()) + ' ' + os.getcwd()); f.close(); time.sleep(40)" % note)
-            running.append(subprocess.Popen([sys.executable, SCRIPT, "check", "--task", "one", "--link", "node_modules", "--proof", proof],
+            running.append(subprocess.Popen([sys.executable, SCRIPT, "check", "--on", "laptop", "--task", "one", "--link", "node_modules", "--proof", proof],
                                             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL))
             deadline = time.time() + 20
             while not (os.path.exists(note) and os.path.getsize(note)) and time.time() < deadline:
@@ -942,7 +945,7 @@ class Links(Case):
                 os.kill(proofs[0][0], signal.SIGTERM)
             dead, live = (tree for _, tree in proofs)
             self.assertTrue(fb_land.is_link(os.path.join(dead, "node_modules")))
-            done = subprocess.run([sys.executable, SCRIPT, "check", "--task", "two", "--proof", PASS], stdin=subprocess.DEVNULL,
+            done = subprocess.run([sys.executable, SCRIPT, "check", "--on", "laptop", "--task", "two", "--proof", PASS], stdin=subprocess.DEVNULL,
                                   capture_output=True, timeout=60)
             self.assertEqual((done.returncode, done.stderr), (0, b""))
             self.assertFalse(os.path.lexists(os.path.dirname(dead)))

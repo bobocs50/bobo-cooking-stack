@@ -48,7 +48,7 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
    In Git Bash a text that starts with `/` is changed into a path on the way: put `MSYS_NO_PATHCONV=1` in front of the command and write every path as `C:/...`. The scripts refuse a text that was changed like this.
 
    The crewmate knows the brief and the project, nothing else. Put your own context into the steps, and name pieces for parallel work only where that makes the result better or faster. Two tasks that touch the same file: say so in both briefs; the one that lands second merges the first.
-4. The proof has to run on the laptop too ([landing.md](landing.md)): one plain command, no `&&`. `python` and `python3` both work: the brief says `python3`, the only one a boat has. For a scout it is a sentence that says how the report shows it is complete; nothing runs it.
+4. The proof runs on the task's own boat, which has Linux ([landing.md](landing.md)); `--on laptop` runs it on the laptop when the owner asks, so it is one plain command, no `&&`, that works in both places. `python` and `python3` both work: the brief says `python3`, the only one a boat has. For a scout it is a sentence that says how the report shows it is complete; nothing runs it.
 5. **Models.** Opus or Fable plan, split, write briefs, take design decisions and check a report. Building goes to Sonnet first, to Opus when the piece is hard or Sonnet failed at it once, to Fable last (fable < opus < sonnet for execution). A crewmate itself starts on the `--model` of `fb_task.py add` (`sonnet`, `opus` or `fable`; default sonnet for a ship, opus for a scout; name `--model opus` for a look or design task) and again on it at each restart. A used-up limit on a boat's own Claude wakes you as `usedup` ([watch.md](watch.md)). The model is named at every start of a helper. A model whose limit is used up (Claude prints: You've hit your Fable limit, resets ...) is replaced by the next one at once, Fable by Opus, Opus by Sonnet, and the report says so.
 
 ## Step 3: Send
@@ -69,7 +69,7 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
 
 ## Step 5: Check, land, delete
 
-Follow [landing.md](landing.md): `fb_crew.py fetch`, read the report and the diff, `fb_land.py check`, the user's yes, `fb_land.py land`, which also deletes the boat. One task after another. The user pushes. A boat with nothing left to do is deleted in the same turn, by the landing itself or by you; the order is done only when `fb_boat.py clean` shows no boat of this order.
+Follow [landing.md](landing.md): `fb_crew.py fetch`, read the report and the diff, `fb_land.py check` (the proof on the task's boat, started by the script; the commit has to hold the newest base, else `fb_crew.py base` first), the user's yes, `fb_land.py land` (runs no test; moves the base only to the commit with a recorded passed proof), which also deletes the boat. `--on laptop` for check and land only when the user asks. One task after another. The user pushes. A boat with nothing left to do is deleted in the same turn, by the landing itself or by you; the order is done only when `fb_boat.py clean` shows no boat of this order.
 
 ## Step 6: After a restart, a compaction or "ahoy"
 
