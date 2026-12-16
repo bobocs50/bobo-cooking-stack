@@ -28,6 +28,30 @@ class Skills(unittest.TestCase):
                 found += ["%s:%d: %s" % (os.path.relpath(path, SKILLS), number, line) for number, line in hits(handle.read())]
         self.assertEqual(found, [])
 
+    def test_every_script_a_small_skill_names_exists(self):
+        """`<skill>` is defined only in firstclaude: the small skills reach its scripts through ${CLAUDE_SKILL_DIR}/../."""
+        for name in ("ahoy", "afk", "bearings", "quiet", "stow", "firstboat-ahoy", "firstboat-bearings"):
+            with open(os.path.join(SKILLS, name, "SKILL.md"), encoding="utf-8") as handle:
+                text = handle.read()
+            self.assertNotIn("<skill>", text, name)
+            found = re.findall(r"\$\{CLAUDE_SKILL_DIR\}/\.\./([a-z]+)/scripts/([a-z_]+\.py)", text)
+            self.assertTrue(found, name)
+            for folder, script in found:
+                self.assertTrue(os.path.exists(os.path.join(SKILLS, name, "..", folder, "scripts", script)), (name, script))
+
+    def test_the_short_commands_stay_firstclaudes_and_name_the_firstboat_ones(self):
+        for name, said in (("ahoy", "/firstboat-ahoy"), ("bearings", "/firstboat-bearings"), ("afk", "no such mode"),
+                           ("quiet", "no such mode"), ("stow", "no such mode")):
+            with open(os.path.join(SKILLS, name, "SKILL.md"), encoding="utf-8") as handle:
+                self.assertIn(said, handle.read(), name)
+
+    def test_every_skill_folder_is_in_the_plugin(self):
+        import json
+        with open(os.path.join(SKILLS, "..", ".claude-plugin", "plugin.json"), encoding="utf-8") as handle:
+            listed = sorted(os.path.basename(path) for path in json.load(handle)["skills"])
+        folders = sorted(os.path.basename(os.path.dirname(path)) for path in glob.glob(os.path.join(SKILLS, "*", "SKILL.md")))
+        self.assertEqual(listed, folders)
+
     def test_the_check_sees_a_planted_one(self):
         self.assertEqual(hits("a\notherwise $5 in any\nok \\$5 and $ARGUMENTS and $x"), [(2, "otherwise $5 in any")])
 

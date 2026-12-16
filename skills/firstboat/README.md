@@ -27,7 +27,8 @@ You type `/firstboat max 5: <what should be done>`. The first mate splits the or
 | Command | What it does |
 |---|---|
 | `/firstboat max 5: <what should be done>` | starts the crew, at most 5 boats at once; without a number at most 3 |
-| `/firstboat ahoy` | shows where every task stands, then the open questions one by one |
+| `/firstboat ahoy` or `/firstboat-ahoy` | shows where every task stands, then the open questions one by one |
+| `/firstboat-bearings` | shows the board fresh: boats, open questions, running and waiting tasks, the money |
 | `/firstboat-view` | shows all running boats live in one window ([below](#the-live-view)) |
 
 ## What you need
