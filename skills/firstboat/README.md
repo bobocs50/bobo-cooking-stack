@@ -74,7 +74,7 @@ The WezTerm window is tested on Windows 11 only. Of the Python view, the part th
 
 ## Short writing
 
-Crewmates answer concisely on their screen ([boats.md](boats.md) "How a crewmate writes"). The idea came from [caveman](https://github.com/JuliusBrussee/caveman) by Julius Brussee; none of its text or code is used here. In a small test its voice rule cost more than it saved, and the plain sentence "Answer concisely." saved a little.
+Crewmates answer concisely on their screen ([boats.md](boats.md) "How a crewmate writes"). The idea came from [caveman](https://github.com/JuliusBrussee/caveman) by Julius Brussee; none of its text or code is used here. In a small test of ours (short sessions, 9 to 18 for each rule) its voice saved nothing for us, and the plain sentence "Answer concisely." saved about 7 percent of the output tokens.
 
 ## Tests
 
