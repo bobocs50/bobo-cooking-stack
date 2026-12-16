@@ -20,6 +20,7 @@ One Claude Code session on your laptop hands tasks to Claude Code agents on rent
 - The tests run on the boat; only the exact version that passed is merged.
 - Finished boats are deleted by themselves; a stopped boat costs nothing.
 - Boats keep working if the laptop sleeps, for one hour or the hours you name in the order.
+- `/night-boat` works while the laptop is off.
 - Nothing is pushed for you.
 
 ## Commands
@@ -29,6 +30,7 @@ One Claude Code session on your laptop hands tasks to Claude Code agents on rent
 | `/firstboat make the template` | Once, before the first order: the first mate makes the template, the boat that every other boat is copied from ([boats.md](boats.md)) |
 | `/firstboat max 5: <order>` | Starts the crew, at most 5 boats at once; without a number 3. Add a time ("for the night, 10 hours") or a spending limit in dollars if you want one |
 | `/firstboat ahoy` | Shows where every task stands, then the open questions one by one |
+| `/night-boat [hours]` | Hands the crew to the night boat (default 10 hours); `/ahoy` takes the night back in the morning |
 | `/firstboat-view` | Opens the live window with one pane per running boat |
 
 ## Start in three steps
@@ -46,6 +48,7 @@ One Claude Code session on your laptop hands tasks to Claude Code agents on rent
 | Watcher | Runs in the background, costs no tokens; wakes the first mate on a report, a question, a stall, a used-up limit or a stopped boat, and keeps working boats alive |
 | Live window | One pane per running boat: a plain Python window, or WezTerm (a terminal app) when switched on |
 | Landing | Runs the tests on the task's own boat, then merges exactly the version that passed, after your yes; your laptop runs no tests |
+| Night boat | A plain script on one small boat, no Claude: it watches the crew, tests each result on its boat and merges it into `night/<date>`, never `main`; your laptop is locked until `/ahoy` |
 | Cleaner | Deletes finished boats, never unsaved work |
 | Limits | A maximum of boats, a spending limit, and an automatic stop for every boat |
 | Models | Opus or Fable plan and check, Sonnet builds |
@@ -69,6 +72,7 @@ Claude: Landed, the boats are deleted. Push with the line below (you run it).
 - The `boat` program signed in, a Boat plan of $20 or more, Python 3.8 or newer and git.
 - A boat of the size `default` costs $0.036 an hour, a stopped one nothing ([boats.md](boats.md)).
 - The default spending limit is $5 in any 24 hours; boats stop by themselves after one hour without the laptop.
+- A whole night was not tried yet.
 - Boats run Linux: ask for the tests on your laptop when a project needs Windows.
 - **Never share the saved template.** It holds your Claude login.
 

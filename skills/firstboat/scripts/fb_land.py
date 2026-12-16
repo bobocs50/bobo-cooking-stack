@@ -1108,6 +1108,17 @@ def proved_record(slug, record, passed):
             fb_task.set_state(state, task, "reported", "a new proof on the boat failed")
 
 
+def boat_of_task(state, slug):
+    """The boat of the task. When the night boat gave that boat to a later task (reuse), the task's own row is a ghost, and the boat is the live row with its id:
+    the commits of the first task are still in the work folder there."""
+    boat = fb_common.task_boat(state, slug)
+    if boat is not None:
+        return boat
+    ghost = next((row for row in reversed(state["boats"]) if row.get("task") == slug and row["state"] == "gone" and row.get("id")), None)
+    live = next((row for row in reversed(state["boats"]) if ghost and row.get("id") == ghost["id"] and row["state"] not in ("gone", "deleted")), None)
+    return live or fb_crew.boat_of(state, slug)
+
+
 def check_on_boat(slug, proofs, timeout, returns=(), client=None, poll=None):
     """The proof on the task's own boat, started by this script, on exactly the fetched commit. Only the output of that run counts."""
     job = read_task(fb_common.load(), slug)
@@ -1118,7 +1129,7 @@ def check_on_boat(slug, proofs, timeout, returns=(), client=None, poll=None):
     look_at = changes(project, base_tip, job["tip"])[1]
     client = client or fb_boat.Client()
     fb_boat.sync(client)   # a boat stops by itself: the list says what is true now
-    boat = fb_crew.running(fb_crew.boat_of(fb_common.load(), slug))
+    boat = fb_crew.running(boat_of_task(fb_common.load(), slug))
     work = fb_crew.sent_work(boat)
     result = fb_crew.prove_in_clean_copy(client, boat, work["dir"], job["tip"], proofs, timeout, poll)
     record = dict(result, on="boat", base=job["base"], base_commit=base_tip, tip=job["tip"], merge="the commit holds the base already",

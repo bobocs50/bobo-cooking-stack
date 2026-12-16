@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 import unittest
 import unittest.mock
@@ -88,6 +89,13 @@ class Night(test_fb_crew.Case):
         self.git("merge-base", "--is-ancestor", one, two)
         self.assertEqual({row["state"] for row in fb_common.load()["boats"] if row["state"] != "gone"} - {"stopped", "deleted"}, set())
         self.assertEqual(self.task("fix")["state"], "reported")
+        # the proof after the night is the boat's, not the laptop's: the boat is stopped by then, and the task's own boat is found
+        # also where the night boat gave it to the next task. The refusal names fb_boat.py resume; after it the proof runs on the boat.
+        with self.assertRaises(fb_common.FirstboatError) as stopped:
+            fb_land.check_on_boat("fix", ["true"], 60, poll=0.1)
+        self.assertIn("fb_boat.py resume --boat boat-1", str(stopped.exception))
+        fb_boat.resume_boat("boat-1", fb_boat.Client())
+        self.assertTrue(fb_land.check_on_boat("fix", ["true"], 60, poll=0.1)["passed"])
 
     # ---- helpers
     def give(self, hours=2):
@@ -352,6 +360,8 @@ class Night(test_fb_crew.Case):
         self.assertIn("night boat", open(texts[2], encoding="utf-8").read().split("---")[1])
         both = open(texts[0], encoding="utf-8").read()
         self.assertIn("/night-boat", both)
+        self.assertIn("fb_boat.py resume", both)           # the proof after take is on the task's own boat, stopped by then
+        self.assertNotRegex(both, r"(?i)prove[sd]? it again (on|here|at) the laptop|laptop proves it again")
         self.assertIn("/ahoy", both)
         ahoy = open(os.path.join(skills, "ahoy", "SKILL.md"), encoding="utf-8").read()
         self.assertIn("fb_night.py", ahoy.split("## Needs a crew")[0])    # small, at the top
@@ -376,6 +386,59 @@ class Night(test_fb_crew.Case):
         self.until_status(lambda s: "fix" in s["tasks"], "a look")
         self.assertEqual(fb_night.status()["night_boat_says"]["tasks"]["fix"], "sent")
         fb_night.take(wait=30)
+
+
+class LongProof(unittest.TestCase):
+    """The proof of the night boat is fb_crew.prove_in_clean_copy, run in a thread: the looks go on while it runs."""
+    BOAT = {"name": "boat-1", "id": "bx_1", "task": "t1"}
+    JOB = {"dir": "/work"}
+
+    def setUp(self):
+        fb_night.PROOFS.clear()
+        self.addCleanup(fb_night.PROOFS.clear)
+
+    def test_a_long_proof_does_not_hold_the_look(self):
+        release, seen = threading.Event(), []
+        record = {"passed": True, "exit": 0, "last_lines": ["ok"], "why": ""}
+
+        def slow(client, boat, folder, commit, commands, timeout=0, poll=None):
+            seen.append((folder, commit, commands, timeout))
+            release.wait(20)
+            return record
+        with unittest.mock.patch.object(fb_crew, "prove_in_clean_copy", slow):
+            began = time.time()
+            self.assertEqual(fb_night.run_proof(None, self.BOAT, self.JOB, "a" * 40, "make test"), ("running", None))
+            self.assertEqual(fb_night.run_proof(None, self.BOAT, self.JOB, "a" * 40, "make test"), ("running", None))   # one proof, not two
+            self.assertLess(time.time() - began, 5)
+            release.set()
+            fb_night.PROOFS["t1"]["thread"].join(10)
+            self.assertEqual(fb_night.run_proof(None, self.BOAT, self.JOB, "a" * 40, "make test"), ("done", record))
+        self.assertEqual(seen, [("/work", "a" * 40, ["make test"], fb_night.PROOF_TIMEOUT)])
+
+    def test_no_answer_is_no_verdict_and_is_tried_again(self):
+        def silent(*args, **kwargs):
+            raise fb_common.FirstboatError(fb_common.UNREACHABLE, "no answer")
+        with unittest.mock.patch.object(fb_crew, "prove_in_clean_copy", silent):
+            fb_night.run_proof(None, self.BOAT, self.JOB, "b" * 40, "x")
+            fb_night.PROOFS["t1"]["thread"].join(10)
+            self.assertEqual(fb_night.run_proof(None, self.BOAT, self.JOB, "b" * 40, "x"), ("none", None))
+            self.assertNotIn("t1", fb_night.PROOFS)
+            self.assertEqual(fb_night.run_proof(None, self.BOAT, self.JOB, "b" * 40, "x"), ("running", None))   # the next look starts it again
+
+    def test_a_new_commit_starts_a_new_proof(self):
+        gate = threading.Event()
+        commits = []
+
+        def hold_on(client, boat, folder, commit, commands, timeout=0, poll=None):
+            commits.append(commit)
+            gate.wait(20)
+            return {"passed": True, "exit": 0, "last_lines": [], "why": ""}
+        with unittest.mock.patch.object(fb_crew, "prove_in_clean_copy", hold_on):
+            fb_night.run_proof(None, self.BOAT, self.JOB, "c" * 40, "x")
+            fb_night.run_proof(None, self.BOAT, self.JOB, "d" * 40, "x")
+            time.sleep(0.3)
+            gate.set()
+        self.assertEqual(sorted(commits), ["c" * 40, "d" * 40])
 
 
 if __name__ == "__main__":

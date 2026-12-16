@@ -1101,6 +1101,11 @@ class Base(Case):
         self.assertEqual(fb_crew.base("fix")["base"], newest)
         self.assertEqual(self.git("rev-parse", "laptop/main", cwd=self.work()), newest)
         self.until(lambda: "git merge laptop/main" in self.log("line")[-1]["text"], "told")
+        said = self.log("line")[-1]["text"]    # a crewmate must not skip the new text at the end of the brief
+        self.assertIn("read the brief again from its end", said)
+        self.assertIn("new sections there are part of the work", said)
+        self.assertLess(said.index("read the brief again from its end"), said.index("Write a new full report as the last step"))
+        self.assertIn("Write the report only when they are done", said)
         self.assertEqual((self.task()["state"], self.boat()["work"]["base_commit"]), ("working", old))
         self.say("sh git merge -q laptop/main && echo merged", "write-report Outcome: merged")
         head = fb_crew.fetch("fix")["commit"]

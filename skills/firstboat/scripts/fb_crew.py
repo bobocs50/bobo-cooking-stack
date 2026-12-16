@@ -50,6 +50,7 @@ CLEAR_TRIES = 8
 KEY_TRIES = 5        # looks until the input box holds still between a look and the key press
 SEEN_TRIES = 8       # looks for the message after Enter, each about a second
 BRIEF_PROMPT = "Read and follow %s/brief.md. It is your whole task. Start now." % REMOTE
+BRIEF_END = "new sections there are part of the work. Write the report only when they are done."
 RESTART_PROMPT = ("The boat was restarted. Read %s/brief.md again, look at git status and git log, and continue." % REMOTE)
 ANSWER_PROMPT = "The answer is in ~/firstboat/answer.md. Read it and continue."
 STYLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "crew_style.md")
@@ -1024,8 +1025,8 @@ def base(slug, client=None):
         raise FirstboatError(UNREACHABLE, "the new base on %s is not the one that was sent" % boat["name"])
     remove_quietly(client, boat, "base.bundle")
     merge = "git merge " + quote("laptop/" + job["base"])
-    told = tell_or_restart(client, boat, "The project's base moved on. In the work folder run `%s`, solve the conflicts, run the proof "
-                           "again, commit, and write a new full report as the last step." % merge)
+    told = tell_or_restart(client, boat, ("The project's base moved on. In the work folder run `%s`, solve the conflicts, run the proof again, commit. "
+                            "Then read the brief again from its end: %s Write a new full report as the last step.") % (merge, BRIEF_END))
     back_to_working(slug, "got the newest base " + newest[:12])
     return {"task": slug, "boat": boat["name"], "sent": True, "base": newest, "restarted": bool(told.get("restarted"))}
 

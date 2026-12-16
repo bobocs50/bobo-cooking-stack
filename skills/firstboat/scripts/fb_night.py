@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -400,7 +401,7 @@ def apply_package(folder, data):
         have = {task["slug"]: task for task in change["tasks"]}
         for task in data["tasks"]:
             if task["state"] == "checked" and task["kind"] == "ship":
-                task = dict(task, state="reported")    # merged at night: the laptop proves it again before it lands
+                task = dict(task, state="reported")    # merged at night: it is proven again on its own boat (fb_land.py check) before it lands
             row = have.get(task["slug"])
             if row is None:
                 change["tasks"].append(task)
@@ -409,6 +410,14 @@ def apply_package(folder, data):
             row.update(task)
             row["history"] = old_history + [line for line in task.get("history", []) if line not in old_history]
         tokens = {boat["token"]: index for index, boat in enumerate(change["boats"])}
+        bases = {}
+        for boat in data["boats"]:    # the night branch was only the night boat's base: on the laptop a task is proven against and lands on its own
+            if (boat.get("work") or {}).get("night_base"):
+                bases[boat.get("project")] = boat["work"]["night_base"]
+        for boat in data["boats"]:
+            work = boat.get("work")
+            if work and work.get("base", "").startswith("night/"):
+                work["base"] = work.pop("night_base", None) or bases.get(boat.get("project")) or work["base"]
         for boat in data["boats"]:
             if boat["token"] in tokens:
                 change["boats"][tokens[boat["token"]]] = boat
@@ -480,7 +489,7 @@ def morning_page(state, data, found, how):
     lines += ["", "Open questions: %s" % ("none" if not asked else "")]
     lines += ["- %s (%s): %s" % (row["id"], row["task"], row["question"]) for row in asked]
     lines += ["", "Boat time since the start: $%.2f. Problems: %s" % (money(state, since), "; ".join(night.get("problems") or []) or "none"),
-              "Nothing is landed. Read each diff, prove it again here, land it after the yes."]
+              "Nothing is landed. Read each diff, resume the task's boat (fb_boat.py resume), prove it again there with fb_land.py check, land it after the yes."]
     return "\n".join(lines) + "\n"
 
 
@@ -586,6 +595,7 @@ def init():
         change["projects"] = state["projects"]
         for boat in change["boats"]:
             if boat.get("work"):
+                boat["work"].setdefault("night_base", boat["work"]["base"])    # what the laptop's rows get back at take
                 boat["work"]["base"] = branch
         change["night"]["init"] = fb_common.stamp()
     fb_common.emit({"ok": True, "date": date})
@@ -619,20 +629,35 @@ def move_task(slug, to, note):
         fb_task.set_state(state, slug, to, note)
 
 
+PROOFS = {}    # slug -> {"commit", "thread", "result", "error"}: proofs that run on a crew boat while the looks go on
+PROOFS_LOCK = threading.Lock()
+
+
 def run_proof(client, boat, job, commit, line):
-    """The proof on the crew boat, in a clean copy of exactly this commit. (exit code or None for no verdict, last lines)."""
-    script = ("cd {folder} || exit 97; rm -rf {box}; git clone -q --no-hardlinks --no-tags {folder} {box} || exit 98; cd {box} && "
-              "git -c advice.detachedHead=false checkout -q --detach {commit} || exit 99; bash -lc {line} > {log} 2>&1; code=$?; "
-              "if [ $code = 0 ] && ! git diff --quiet HEAD; then echo 'the proof changed a committed file'; code=96; fi; "
-              "echo \"exit:$code\"; tail -n 30 {log}; rm -rf {box}").format(
-                  folder=quote(job["dir"]), box=quote(fb_crew.REMOTE + "/proofbox"), commit=quote(commit), line=quote(line),
-                  log=quote(fb_crew.REMOTE + "/proof.log"))
-    _, out, _ = client.exec(boat["id"], script, timeout=PROOF_TIMEOUT)
-    lines = out.splitlines()
-    for index, text in enumerate(lines):
-        if text.startswith("exit:") and text[5:].isdigit():
-            return int(text[5:]), fb_common.scrub(fb_common.plain("\n".join(lines[index + 1:])))[-1200:]
-    return None, fb_common.scrub(fb_common.plain(out))[-600:]
+    """The proof on the crew boat: fb_crew.prove_in_clean_copy (a clean clone of exactly this commit, exit 0, nothing changed).
+    It runs in a thread of its own, because it can take up to PROOF_TIMEOUT: the 30 second looks go on meanwhile, and the end
+    of the night is noticed on time. Returns ("running", None) while it runs, ("done", record) when it has a verdict, and
+    ("none", None) when the boat gave no answer (no verdict, never a pass: the next look starts it again)."""
+    slug = boat["task"]
+    with PROOFS_LOCK:
+        entry = PROOFS.get(slug)
+        if entry and entry["commit"] != commit:
+            entry = PROOFS.pop(slug) and None
+        if entry is None:
+            entry = PROOFS[slug] = {"commit": commit, "result": None, "error": None}
+
+            def work():
+                try:
+                    entry["result"] = fb_crew.prove_in_clean_copy(client, boat, job["dir"], commit, [line], PROOF_TIMEOUT)
+                except Exception as error:    # noqa: BLE001  any failure here is "no verdict"
+                    entry["error"] = str(error)
+            entry["thread"] = threading.Thread(target=work, daemon=True)
+            entry["thread"].start()
+            return "running", None
+        if entry["thread"].is_alive():
+            return "running", None
+        PROOFS.pop(slug)
+    return ("done", entry["result"]) if entry["result"] else ("none", None)
 
 
 def hold(client, slug, boat, why, tail=""):
@@ -663,10 +688,13 @@ def process_report(client, state, task, boat):
         hold(client, slug, boat, "a file that runs by itself or steers Claude changed: " + ", ".join(one["path"] for one in looks[:6]))
         return "held"
     job = boat["work"]
-    code, tail = run_proof(client, boat, job, commit, task["proof"])
-    if code is None:
-        return "no verdict"           # the boat did not answer as the proof should: looked at again at the next step
-    if code != 0:
+    status, record = run_proof(client, boat, job, commit, task["proof"])
+    if status == "running":
+        return "proving"              # the looks go on; the verdict is taken at a later step
+    if record is None:
+        return "no verdict"           # the boat did not answer as the proof should: it is tried again at the next step
+    code, tail = record["exit"] if record["exit"] is not None else record["why"], fb_common.scrub("\n".join(record["last_lines"]))[-1200:]
+    if not record["passed"]:
         tries = (task.get("night") or {}).get("tries", 0) + 1
         if tries > FIX_TRIES:
             phase(slug, tries=tries)
@@ -768,7 +796,10 @@ def step(client=None, now=None):
             if look.get("question") and info.get("phase") != "asked":
                 process_question(client, task, boat)
                 result["actions"][slug] = "asked"
-            elif look.get("report") and look["report"] != fetched and look["session"] in ("alive", "dead", "none"):
+            elif look["session"] in ("alive", "dead", "none") and (
+                    (look.get("report") and look["report"] != fetched)
+                    or slug in PROOFS    # a proof is running or has its verdict: fetched already, the proof is not done
+                    or (task["state"] == "reported" and info.get("phase") not in ("held", "merged", "asked", "failed"))):    # the service was restarted meanwhile
                 result["actions"][slug] = process_report(client, state, task, boat)
             else:
                 watch_boat(client, state, task, boat, look, now)

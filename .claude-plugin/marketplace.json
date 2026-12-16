@@ -4,12 +4,12 @@
     "name": "bobocs50",
     "url": "https://github.com/bobocs50"
   },
-  "description": "bobocs50's Claude Code skills (firstclaude with its commands /ahoy, /bearings, /afk, /quiet and /stow, firstboat with its command /firstboat-view, glendonize, grilling, whiteboard) as an installable plugin.",
+  "description": "bobocs50's Claude Code skills (firstclaude with its commands /ahoy, /bearings, /afk, /quiet and /stow, firstboat with its commands /firstboat-view and /night-boat, glendonize, grilling, whiteboard) as an installable plugin.",
   "plugins": [
     {
       "name": "bobo-cooking-stack",
       "source": "./",
-      "description": "The only way to use agents: firstclaude (one session runs a crew; /ahoy, /bearings, /afk, /quiet, /stow), firstboat (the crew on rented Boat VMs; /firstboat-view), glendonize (the harness), grilling (outcome, research, decisions) and whiteboard (draw and be read).",
+      "description": "The only way to use agents: firstclaude (one session runs a crew; /ahoy, /bearings, /afk, /quiet, /stow), firstboat (the crew on rented Boat VMs; /firstboat-view, /night-boat), glendonize (the harness), grilling (outcome, research, decisions) and whiteboard (draw and be read).",
       "category": "engineering",
       "keywords": [
         "agents",

@@ -22,7 +22,7 @@ After any failure the key is revoked and the laptop is unlocked: the crew runs a
 1. Run `fb_night.py take`. It works at any hour, also while the night boat is still working, and ends the laptop lock. If no night is given it refuses (exit 3): do the ordinary ahoy of SKILL.md Step 6 instead.
 2. Show the field `morning` (the same text is in the file named by `page`) in plain words: per task merged, held, failed or asked, with its proof (the exit code) and its result in a sentence; the open questions; hours and dollars.
 3. Then the open decisions, one per message, the weightiest first, as Step 6 does.
-4. Landing: read each diff, prove it again on the laptop (`fb_land.py check`) and land it only after the user's yes ([landing.md](landing.md)), in night order: a task built on another lands after it. Never land without the yes.
+4. Landing: read each diff and prove it again on the task's own boat (`fb_land.py check`; the laptop proves nothing). That boat is stopped by now, so the first mate resumes it first (`fb_boat.py resume --boat <boat>`; check refuses a stopped boat and names that command). A boat that took a later task at night is still the boat of the earlier one: its commits are in the same work folder. Land it only after the user's yes ([landing.md](landing.md)), in night order: a task built on another lands after it. Never land without the yes.
 
 A refusal or a failed `take`: say its `error` plainly. Never go around it.
 
