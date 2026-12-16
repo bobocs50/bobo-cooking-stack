@@ -134,6 +134,8 @@ def main():
         code, out, err = run(config, home, event(repo))
         check("first mate: exit 0, nothing on stderr", code == 0 and err == "", err)
         check("first mate: names itself and the repo", "you are the first mate mate-1" in out and repo in out, out)
+        skill = os.path.join(os.path.dirname(HERE), "SKILL.md")
+        check("its second line says to read SKILL.md again after a compaction, by its full path", "After a compaction" in out.split("\n")[1] and "read %s again" % skill in out.split("\n")[1] and os.path.isfile(skill), out)
         check("open task working with its age", "- fix-date (ship, crew-a): working for 90 min" in out, out)
         check("open task sent, a scout", "- env-reads (scout, crew-b): sent for 5 min" in out, out)
         check("reported task with a pull request still open, age in hours", "- pr-wait (ship, crew-c): reported for 3 h" in out, out)

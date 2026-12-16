@@ -8,7 +8,8 @@ reads the project registry instead and prints one part per registered project wh
 first mate this session is (fc_projects.py); a registered folder that is gone is
 named as missing. If this session is the first mate named on crew.md's "First mate:"
 line, it prints a short digest; Claude Code adds a SessionStart hook's plain stdout
-to the session's context. The digest holds: open tasks with state and age, the
+to the session's context. The digest holds: the line to read SKILL.md again after a
+compaction (Claude Code keeps only the start of a long skill), open tasks with state and age, the
 scouts that reported (their end state) as one line, the
 Backlog count, open or held decisions, away mode, whether a watcher lives, and the
 crewmates whose recorded fill is at or above fresh-at or fresh-hard.
@@ -294,6 +295,12 @@ def global_crew():
         return []
 
 
+def reread_line():
+    """Claude Code keeps only the first part of a long skill when it compacts a session."""
+    return ("After a compaction only the first part of the skill is left in your context: read %s again, the whole file, before you act."
+            % os.path.join(os.path.dirname(HERE), "SKILL.md"))
+
+
 def crew_of(lines):
     """The crewmates of a repo: its own Crew table, else the one crew across all projects."""
     own = [r.get("crewmate") for r in table(lines, "crew") if r.get("crewmate")]
@@ -312,6 +319,8 @@ def digest(repo, me, lines, now, with_fills=True):
     fc_dir = os.path.join(repo, ".firstclaude")
     values = config_values(fc_dir)
     out = ["firstclaude digest: you are the first mate %s of the crew in %s (SKILL.md step 8 reads the rest).%s" % (me, repo, version_note() if with_fills else "")]
+    if with_fills:
+        out.append(reread_line())
 
     tasks = [r for r in table(lines, "tasks") if r.get("task") and r.get("state", "").lower() not in CLOSED]
     scouts = [row["task"] for row in tasks if scout_done(row)]
@@ -404,7 +413,7 @@ def registry_message(event, now=None):
     if not parts:
         return None
     out = ["firstclaude: you are the first mate %s for %d registered project(s): %s. Name the project in every message to the user and pass --repo on every script call.%s"
-           % (me, len(parts), ", ".join(name for name, _ in parts), version_note())]
+           % (me, len(parts), ", ".join(name for name, _ in parts), version_note()), reread_line()]
     for name, text in parts:
         out.append("")
         out.append("Project %s" % name)
