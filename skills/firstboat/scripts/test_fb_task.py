@@ -152,7 +152,7 @@ class Add(Case):
                      "Name the model (`sonnet`, `opus` or `fable`) at every start of a helper",
                      "You've hit your Fable limit, resets ...", "Fable by Opus, Opus by Sonnet; say so in the report"):
             self.assertIn(part, text)
-        self.assertIn("- A swarm is the default.", text)
+        self.assertIn("Use subagents only when the result gets better or faster", text)
 
     def test_ask_file(self):
         path = os.path.join(self.home, "ask.txt")
