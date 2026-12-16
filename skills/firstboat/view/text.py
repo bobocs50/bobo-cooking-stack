@@ -15,10 +15,9 @@ def rgb(colour):
     return "\x1b[38;2;%sm" % colour
 
 
-BOATS = ["156;207;216", "208;184;240", "246;193;119", "234;154;151", "110;190;225", "255;175;200"]   # rose-pine-moon
-BACKGROUND, FOREGROUND, GREY = (20, 18, 30), (224, 222, 244), (172, 168, 200)   # 14:1 and 8:1 on the background; boats.lua has the same two
-TEAL, IRIS, GOLD, ROSE, DIM = rgb(BOATS[0]), rgb("208;184;240"), rgb(BOATS[2]), rgb("255;175;200"), rgb("%d;%d;%d" % GREY)
-STRIP = "\x1b[48;2;36;33;56m"
+BOATS = ["156;207;216", "196;167;231", "246;193;119", "234;154;151", "62;143;176", "235;111;146"]   # rose-pine-moon
+TEAL, IRIS, GOLD, ROSE, DIM = rgb(BOATS[0]), rgb(BOATS[1]), rgb(BOATS[2]), rgb(BOATS[5]), rgb("144;140;170")
+STRIP = "\x1b[48;2;41;38;64m"
 
 
 def colour(name):
