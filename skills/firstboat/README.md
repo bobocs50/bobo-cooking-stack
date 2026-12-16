@@ -12,14 +12,14 @@
 
 ## What it is
 
-One Claude Code session on your laptop hands tasks to Claude Code agents on rented cloud computers ([Boat](https://boat.dev) machines). Each agent works in its own tmux (a terminal that keeps running), and you watch them all live. A rented machine is called a boat.
+One Claude Code session on your laptop hands tasks to Claude Code agents on rented cloud computers ([Boat](https://boat.dev) machines). Each agent works in its own tmux (a terminal that keeps running); you watch them live. A rented machine is called a boat.
 
 ## What it does for you
 
 - Several tasks run at once, on machines that are not your laptop.
 - The tests run on the boat; only the exact version that passed is merged.
 - Finished boats are deleted by themselves; a stopped boat costs nothing.
-- Boats keep working if the laptop sleeps, for one hour or the hours you name in the order.
+- Boats keep working if the laptop sleeps, for an hour or the hours you name.
 - `/night-boat` works while the laptop is off.
 - Nothing is pushed for you.
 
@@ -70,11 +70,11 @@ Claude: Landed, the boats are deleted. Push with the line below (you run it).
 
 ## Needs, cost, limits
 
-- The `boat` program signed in, a Boat plan of $20 or more, Python 3.8 or newer and git.
+- The `boat` program signed in, a Boat plan of $20 or more, Python 3.8 or newer and git. Boats commit with your git name and address.
 - A boat of the size `default` costs $0.036 an hour, a stopped one nothing ([boats.md](boats.md)).
 - The default spending limit is $5 in any 24 hours; boats stop by themselves after one hour without the laptop.
 - A whole night was not tried yet.
-- Boats run Linux: ask for the tests on your laptop when a project needs Windows.
+- Boats run Linux: ask for laptop tests when a project needs Windows.
 - **Never share the saved template.** It holds your Claude login.
 
 ## Install

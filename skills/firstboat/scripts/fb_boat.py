@@ -1503,7 +1503,8 @@ def allow(repo, words, name=None):
         state["projects"][name] = {"path": path, "allowed": fb_common.stamp(), "words": fb_common.scrub(words.strip())}
     tracked = [item for item in fb_common.git(path, "ls-files", "-z").split("\0") if item]
     look_at = [item for item in tracked if any(fnmatch.fnmatch(item.rsplit("/", 1)[-1].lower(), like) for like in LOGIN_FILES)]
-    return dict({"name": name, "path": path, "look_at": look_at}, **base)
+    return dict({"name": name, "path": path, "look_at": look_at,
+                 "said": "A boat gets your git name and address from this project, so its commits are signed as yours."}, **base)
 
 
 # ---------------------------------------------------------------- settings
