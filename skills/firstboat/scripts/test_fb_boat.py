@@ -941,6 +941,29 @@ class Work(Case):
         self.assertIn("--discard", self.kept())
         self.assertEqual("deleted", fb_boat.delete_boat("boat-1", "it is broken")["state"])
 
+    def test_hours_past_the_stop_in_the_ledger_stay_in_the_sum(self):
+        def late():
+            now = int(time.time())
+            self.edit(runs=[{"from": now - 3 * 3600, "until": None, "deadline": now - 2 * 3600}])
+
+        def stop():
+            fb_boat.stop_boat("boat-1")
+
+        def stop_after_sync():
+            fb_boat.sync()
+            subprocess.run([sys.executable, FAKE, "stop", self.boat["id"]], stdout=subprocess.DEVNULL)
+            fb_boat.sync()
+
+        def delete():
+            fb_boat.delete_boat("boat-1", "not wanted")
+        for end in (stop, stop_after_sync, delete):
+            late()
+            end()
+            self.assertIsNotNone(self.row()["runs"][-1]["until"])
+            self.assertAlmostEqual(0.216, fb_boat.spend(fb_common.load())["spent"], 2, end.__name__)
+            if end is not delete:
+                fb_boat.resume_boat("boat-1")
+
     def test_resume_takes_a_place_and_money(self):
         self.refused(3, fb_boat.resume_boat, "boat-1")
         fb_boat.stop_boat("boat-1")

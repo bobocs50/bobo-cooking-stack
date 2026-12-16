@@ -438,6 +438,13 @@ def _close(row, now):
         run["until"] = max(run["from"], min(now, run["deadline"]))
 
 
+def _ran_on(row, live, now):
+    """It runs past the stop in the ledger (resumed by hand, or its stop was moved at Boat): those hours cost money too."""
+    run = row["runs"][-1]
+    if live["state"] in ("running", "error") and run["until"] is None and run["deadline"] < now:
+        run["deadline"] = now
+
+
 def _settle(row, live, now, ttl):
     """Bring a row to the state that the live list shows, with its run open exactly when it can cost money."""
     if live["state"] == "stopped":
@@ -733,6 +740,8 @@ def stop_boat(name, client=None):
     live = _owned(client, row)
     if live["state"] == "stopped":
         return _stopped(row)
+    with fb_common.change() as state:
+        _ran_on(_same_run(state, row), live, now_epoch())
     clean = None if live["state"] == "stopping" else False   # a stop under way keeps the proof it began with
     if live["state"] == "running":
         with contextlib.suppress(Unreachable):
@@ -828,7 +837,9 @@ def delete_boat(name, discard=None, client=None):
     row = find_boat(fb_common.load(), name)
     client = client or Client()
     live = _owned(client, row)
-    row = _row(fb_common.load(), row["token"])   # work may have been sent since
+    with fb_common.change() as state:
+        row = _row(state, row["token"])   # work may have been sent since
+        _ran_on(row, live, now_epoch())
     if row["kind"] == "template":
         reason = "the template's boat"
     elif row["work"] is None:
@@ -990,6 +1001,7 @@ def _compare(state, row, lives, now):
         return False
     if len(mine) > 1:
         row["note"] = "MORE THAN ONE boat carries this label; not touched, look at: " + ", ".join(other["id"] for other in mine[1:])
+    _ran_on(row, live, now)
     if live["state"] == "stopped" and call == "resume" and now - row["runs"][-1]["from"] < SETTLE_AGE:
         return False   # the lost resume may still take effect
     if was == "stopping" and live["state"] == "running":
