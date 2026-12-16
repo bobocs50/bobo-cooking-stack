@@ -157,6 +157,26 @@ class Pure(Case):
         self.assertEqual((0, 5, 7.0, 0), (code, out["max"], out["limit"], out["running"]))
         self.assertEqual(5.0, self.cli("order", "--max", "5")[1]["limit"], "the limit of the last order does not stay")
 
+    def test_an_order_over_running_boats_names_the_values_it_replaces(self):
+        self.assertEqual(0, self.cli("order", "--max", "5", "--limit", "10", "--hours", "10")[0])
+        out = self.cli("order", "--max", "2")[1]
+        self.assertNotIn("warning", out, "no boat runs: nothing to warn about")
+        self.cli("order", "--max", "5", "--limit", "10", "--hours", "10")
+        with fb_common.change() as state:
+            state["boats"].append({"name": "boat-1", "state": "running", "task": "x"})
+        out = self.cli("order", "--max", "2")[1]
+        self.assertEqual({"max": 5, "limit": 10.0, "hours": 10.0}, out["previous"])
+        self.assertIn("were running under max 5", out["warning"])
+
+    def test_a_missing_boat_program_names_where_to_get_it(self):
+        with mock.patch.object(fb_boat.shutil, "which", return_value=None), \
+                mock.patch.dict(os.environ, {"HOME": self.path("nohome"), "USERPROFILE": self.path("nohome")}), \
+                mock.patch.dict(os.environ):
+            os.environ.pop("BOAT_BIN", None)
+            with self.assertRaises(fb_common.FirstboatError) as caught:
+                fb_boat.find_program()
+        self.assertIn("https://docs.boat.dev/quickstart", str(caught.exception))
+
     def test_hours_belong_to_one_order(self):
         for words, hours in ((["--hours", "10"], 10), ([], 1), (["--hours", "0.5"], 0.5)):
             code, out = self.cli("order", "--max", "3", *words)

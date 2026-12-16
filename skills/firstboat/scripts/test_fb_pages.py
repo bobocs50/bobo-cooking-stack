@@ -56,6 +56,24 @@ class Pages(unittest.TestCase):
         failed = next(line for line in read(os.path.join(SKILL, "landing.md")).splitlines() if line.strip().startswith("- Failed:"))
         self.assertRegex(failed, r"`merge commit`.*`fb_crew\.py base --task <name>`")
 
+    def test_a_command_for_the_laptop_says_python_not_python3(self):
+        """Windows has no python3. Every SKILL.md and the pages it links: a command for the laptop (in backticks, ending in a script or flag of
+        the skills) is `python`. A proof command for a boat may say python3; so may the firstclaude pages that tell how to switch, and tests."""
+        skills = os.path.dirname(SKILL)
+        seen, todo = set(), sorted(glob.glob(os.path.join(skills, "*", "SKILL.md")))
+        while todo:
+            page = todo.pop()
+            if page in seen or not os.path.isfile(page):
+                continue
+            seen.add(page)
+            text = read(page)
+            todo += [os.path.normpath(os.path.join(os.path.dirname(page), target)) for target in re.findall(r"\]\((?!https?:)([^)#]+\.md)", text)]
+            for found in re.finditer(r"`([^`\n]*python3[^`\n]*)`", text):
+                command = found.group(1)
+                if re.search(r"(fb_|fc_)[a-z_]+\.py", command) and not re.search(r"--proof|proof", command):
+                    self.fail("%s: a command for the laptop says python3: %s" % (os.path.relpath(page, skills), command))
+        self.assertGreater(len(seen), 10)
+
     def test_links(self):
         for page in PAGES:
             for target in re.findall(r"\]\((?!https?:)([^)#]+)", read(page)):

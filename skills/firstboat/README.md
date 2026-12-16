@@ -29,8 +29,9 @@ One Claude Code session on your laptop hands tasks to Claude Code agents on rent
 |---|---|
 | `/firstboat make the template` | Once, before the first order: the first mate makes the template, the boat that every other boat is copied from ([boats.md](boats.md)) |
 | `/firstboat max 5: <order>` | Starts the crew, at most 5 boats at once; without a number 3. Add a time ("for the night, 10 hours") or a spending limit in dollars if you want one |
-| `/firstboat ahoy` | Shows where every task stands, then the open questions one by one |
+| `/ahoy` (`/firstboat ahoy` works too) | Shows where every task stands, then the open questions one by one |
 | `/night-boat [hours]` | Hands the crew to the night boat (default 10 hours); `/ahoy` takes the night back in the morning |
+| `/bearings` | Shows the board fresh: boats, open questions, running and waiting tasks, the money |
 | `/firstboat-view` | Opens the live window with one pane per running boat |
 
 ## Start in three steps

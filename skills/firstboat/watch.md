@@ -8,7 +8,7 @@ It prints one JSON line: `event`, `boats`, `evidence`, and under `other` what el
 |---|---|---|
 | 10 | `report`: the crewmate says it is done | [landing.md](landing.md) step 1 |
 | 11 | `question` | [SKILL.md](SKILL.md) step 4.2 |
-| 12 | `gone`: the boat vanished, or Claude ended on it | Boat still there: `fb_crew.py restart --boat <boat>`, once. Boat vanished: its commits since the last fetch are lost; `fb_task.py state --task <name> --to waiting --note "boat lost"`, tell the user, send it again. What was fetched before stays in the project under `refs/firstboat/<name>.<commit>` once the new work is fetched |
+| 12 | `gone`: the boat vanished, or Claude ended on it | Boat still there: `fb_crew.py restart --boat <boat>`, once. Boat vanished: its commits since the last fetch are lost; `fb_task.py state --task <name> --to waiting --note "boat lost"` (also from `question`), tell the user. If work of this task was fetched before, the branch `fb/<name>` exists in the project and would make the next fetch refuse the new boat's work as someone else's: first `git -C "<project>" branch -m fb/<name> fb/<name>-lost-1`. Then send it again. What was fetched before stays in the project under `refs/firstboat/<name>.<commit>` once the new work is fetched |
 | 13 | `stopped`: the boat stopped by itself | Its files are safe. Task still open: `fb_boat.py resume --boat <boat>`, then `fb_crew.py restart --boat <boat>`. Waiting for the user: leave it |
 | 14 | `stalled`: nothing changed for 15 minutes | Read `evidence`. A dialog on the screen: tell the user, who answers it through `fb_boat.py view --boat <boat>`. Claude idle with no report: one line: `fb_crew.py tell --boat <boat> --text "Are you blocked? If so write question.md."` The second time: tell the user |
 | 15 | `unreachable`: no answer for five looks | `"network": true`: the laptop is offline, start the watcher again. Otherwise the boat itself hangs: `fb_boat.py sync`; if it still runs and `fb_crew.py look` gets no answer, tell the user: it is not renewed, stops by itself and keeps its files |
@@ -19,7 +19,7 @@ It prints one JSON line: `event`, `boats`, `evidence`, and under `other` what el
 | 18 | `nothing` to watch | Go on with landing, or report |
 | 3 | another watcher runs | Nothing if you know it runs. If you stopped it or lost it: `--takeover` |
 | 4 | the state file cannot be read | [boats.md](boats.md) exit 4 |
-| 5 | another watcher took over | Nothing |
+| 5 | another watcher took over | If you did not start it, another session took over: tell the user. Otherwise nothing |
 
 ## A refused login
 

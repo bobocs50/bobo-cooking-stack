@@ -56,6 +56,10 @@ The template boat is firstboat's own, never `boat-1` or another boat of the user
 
 Whoever can start a boat from the snapshot or the template boat can use that Claude login. Never share either.
 
+**The `boat` program and the price.** The program and its sign-in are Boat's: https://docs.boat.dev/quickstart . The 100-dollar plan is 100 dollars a month, and Boat's free trial is not enough for firstboat.
+
+**Remove it.** The saved snapshot holds a Claude login. When you are done with firstboat, run it yourself: `boat snapshot rm firstboat`. The kept template boat: `boat delete <its name>` (`fb_boat.py list` shows it). Then sign out of that Claude login at claude.ai if you want it gone for good.
+
 To renew it (an expired login, new tools): `fb_boat.py template-make` (it switches the kept template boat on and opens its desktop), log in with `/login` there, `fb_boat.py template-save`. With a snapshot the name then points to the new one.
 
 Why no copy is started with `--no-env`: Boat's docs say that flag removes Claude's login from a copy. The template boat itself is made with it, and the docs say a snapshot of such a boat stays without the account's secrets, and "a fork of a no-env source is always no-env". The docs do not say whether a fork keeps Claude's login on its disk: the check below shows it on the first real start. Each new boat is checked for both: a GitHub login means it is deleted again before any file goes there; no Claude login means it is stopped.

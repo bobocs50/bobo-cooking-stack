@@ -29,8 +29,8 @@ You talk to one session, the first mate (the leader). It splits your request int
 | Command | What it does |
 |---|---|
 | `/firstclaude <order>` (or `/firstclaude ahoy`) | Makes this session the first mate: it splits the order and hands the tasks to your other terminals |
-| `/ahoy` | The board of what needs you, what runs and what waits; later a recap and the open decisions one by one |
-| `/bearings` | A fresh status board from disk and git, on demand; add `file` to also save it, `include PRs` to list the crew's open pull requests |
+| `/ahoy` | For both crews (terminals, boats, or both): the board of what needs you, what runs and what waits; later a recap and the open decisions one by one |
+| `/bearings` | For both crews (terminals, boats, or both): a fresh status board from disk and git, on demand; add `file` to also save it, `include PRs` to list the crew's open pull requests |
 | `/afk` | Away mode: the crew keeps working, decisions are held until you are back |
 | `/quiet` | Fewer routine updates; `/quiet off` ends it |
 | `/stow` | Saves what exists only in the chat, before a reset or the end of a session |

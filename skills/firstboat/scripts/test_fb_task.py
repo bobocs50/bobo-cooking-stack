@@ -25,7 +25,7 @@ ALLOWED = {
     "waiting": {"sent", "dropped"},
     "sent": {"working", "question", "reported", "dropped", "waiting"},
     "working": {"question", "reported", "dropped", "waiting"},
-    "question": {"working", "reported", "dropped"},
+    "question": {"working", "reported", "dropped", "waiting"},
     "reported": {"checked", "working", "dropped"},
     "checked": {"landed", "reported", "working", "dropped"},
     "landed": set(),
@@ -350,6 +350,17 @@ class Next(Case):
         self.put_boats(boat(1, task="e"), max=3)
         answer = self.run_task("next")
         self.assertEqual((answer["next"], answer["waiting_for_place"], answer["free_places"]), (["d", "c"], 2, 2))
+
+    def test_a_task_with_an_open_decision_is_held_back_until_it_is_answered(self):
+        self.add("asked")
+        self.add("free")
+        self.put_boats(max=5)
+        self.run_task("ask", "--task", "asked", "--question", "Which way?")
+        answer = self.run_task("next")
+        self.assertEqual((answer["next"], answer["undecided"]), (["free"], ["asked"]))
+        self.run_task("answer", "--id", "D1", "--text", "This way.")
+        answer = self.run_task("next")
+        self.assertEqual((answer["next"], answer["undecided"]), (["asked", "free"], []))
 
     def test_no_more_than_there_are_tasks(self):
         self.add("a")

@@ -38,7 +38,7 @@ NEXT = {
     "waiting": ("sent", "dropped"),
     "sent": ("working", "question", "reported", "waiting", "dropped"),
     "working": ("question", "reported", "waiting", "dropped"),
-    "question": ("working", "reported", "dropped"),
+    "question": ("working", "reported", "waiting", "dropped"),   # waiting: the boat vanished while the question was open
     "reported": ("checked", "working", "dropped"),
     "checked": ("landed", "reported", "working", "dropped"),   # reported: a new check failed, the base had moved
     "landed": (),
@@ -231,9 +231,12 @@ def plan(state):
     "wake": begun tasks on a stopped boat that wait for nobody but a free place; they get theirs before a new task."""
     by_slug = {task["slug"]: task for task in state["tasks"]}
     places = free_places(state)
-    ready, going_on, blocked, waiting = [], [], [], []
+    ready, going_on, blocked, waiting, undecided = [], [], [], [], []
     for task in state["tasks"]:
         if task["state"] != "waiting":
+            continue
+        if any(row["task"] == task["slug"] and row["state"] == "open" for row in state["decisions"]):
+            undecided.append(task["slug"])   # the owner has not answered: no paid boat for it yet
             continue
         dropped = [slug for slug in task["waits_on"] if by_slug[slug]["state"] == "dropped"]
         pending = [slug for slug in task["waits_on"] if not satisfied(by_slug[slug])]
@@ -249,7 +252,7 @@ def plan(state):
     wake = [task["slug"] for task in state["tasks"] if to_wake(state, task)]
     left = max(0, places - len(wake))
     return {"free_places": places, "wake": wake, "next": ready[:left], "continue": going_on,
-            "waiting_for_place": len(ready[left:]), "waiting": waiting, "blocked": blocked}
+            "waiting_for_place": len(ready[left:]), "waiting": waiting, "blocked": blocked, "undecided": undecided}
 
 
 def cmd_next(args):
@@ -342,6 +345,7 @@ def waiting_reasons(state):
     found = plan(state)
     reasons = {item["task"]: "blocked: %s was dropped" % ", ".join(item["dropped"]) for item in found["blocked"]}
     reasons.update((item["task"], "waits on " + ", ".join(item["on"])) for item in found["waiting"])
+    reasons.update((slug, "waits for the owner's answer") for slug in found["undecided"])
     reasons.update((slug, "free to go") for slug in found["next"])
     reasons.update((slug, "start broke off or is under way") for slug in found["continue"])
     return reasons

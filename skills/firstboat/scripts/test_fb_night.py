@@ -364,8 +364,11 @@ class Night(test_fb_crew.Case):
         self.assertNotRegex(both, r"(?i)prove[sd]? it again (on|here|at) the laptop|laptop proves it again")
         self.assertIn("/ahoy", both)
         ahoy = open(os.path.join(skills, "ahoy", "SKILL.md"), encoding="utf-8").read()
-        self.assertIn("fb_night.py", ahoy.split("## Needs a crew")[0])    # small, at the top
-        self.assertIn("nothing changes", ahoy.split("## Needs a crew")[0])
+        crew = ahoy.split("## Which crew")[1].split("\n## ")[0]    # the night block is the firstboat point of "Which crew", short
+        point = next(line for line in crew.splitlines() if line.startswith("- **firstboat**"))
+        self.assertIn("fb_night.py", point)
+        self.assertIn("take", point)
+        self.assertNotIn("fb_night.py", ahoy.replace(point, ""))
         self.assertIn("passed all ten rows on 2026-12-16", open(texts[0], encoding="utf-8").read())
         self.assertNotIn("not verified", open(texts[0], encoding="utf-8").read().lower())
         for name in sorted(os.listdir(HERE)):

@@ -59,11 +59,11 @@ Opens a hand-drawn board in your browser. You draw the structure, Claude reads i
 - `/grilling`: grills you on a plan, decision by decision
 - `/whiteboard`: opens a hand-drawn board that Claude reads back
 - `/firstclaude <order>`: this session hands the tasks to your other terminals
-- `/ahoy` and `/bearings`: where the crew stands, as a catch-up or a fresh board
+- `/ahoy` and `/bearings`: where the crew stands, as a catch-up or a fresh board; one command for both crews (boats, terminals, or both)
 - `/afk` and `/quiet`: away mode, and fewer routine updates
 - `/stow`: saves what is only in the chat before a reset
 - `/firstboat max 5: <order>`: the same crew on rented machines, at most 5
-- `/firstboat ahoy` and `/firstboat make the template`: where the boats stand; the one-time template
+- `/firstboat make the template`: the one-time template
 - `/night-boat [hours]`: the crew works on while the laptop is off; `/ahoy` takes the night back
 - `/firstboat-view`: all running boats live in one window
 
