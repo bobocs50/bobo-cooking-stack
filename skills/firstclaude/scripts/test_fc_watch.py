@@ -100,7 +100,13 @@ def start(repo, *extra, env=None):
     return subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
 
 
-def finish(proc, timeout=40):
+# A busy Windows laptop needs 1.5 to 2 s per simulated round (git starts), so a call gets
+# plenty; one that tests the waiting itself, on the real clock, has its own shorter limit.
+CALL_LIMIT = 180
+WAIT_LIMIT = 60
+
+
+def finish(proc, timeout=CALL_LIMIT):
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
@@ -126,7 +132,17 @@ def run(repo, *extra, clock=None):
     return finish(start(repo, "--interval", "15", "--test-clock", repr(now), *extra))
 
 
-def wait_for(path, seconds=15):
+def pr_runner(repo, gh):
+    """Runs on the fake clock, 10 minutes apart; "quiet" ones take three samples, each a gh call with --pr-interval 0."""
+    clock = [time.time()]
+
+    def go(*extra, gh=gh):
+        clock[0] += 600
+        return run(repo, "--interval", "0.6", *(extra + gh), clock=clock[0])
+    return go
+
+
+def wait_for(path, seconds=WAIT_LIMIT):
     end = time.time() + seconds
     while time.time() < end:
         if os.path.isfile(path):
@@ -190,7 +206,7 @@ def case_report_commit_and_restart():
     wait_for(fc(repo, "watch-state.json"))
     check("watcher still asleep before the commit", proc.poll() is None)
     new = commit_in(repo, "alpha", "two")
-    code, data, _ = finish(proc)
+    code, data, _ = finish(proc, WAIT_LIMIT)
     check("exit 10, event report, one JSON line", code == 10 and data.get("event") == "report" and data.get("_lines") == 1, (code, data))
     ev = data.get("evidence", {}).get("alpha", {})
     check("slug and old/new commit are the evidence", data.get("slugs") == ["alpha"] and ev.get("old_commit") == old and ev.get("new_commit") == new, data)
@@ -276,10 +292,10 @@ def case_long_running():
             {"type": "tool_use", "name": "Bash", "input": {"command": "npm test", "description": "Run the pixel test"}}]}},
     ])
     t0 = time.time()
-    code, data, _ = run_env(repo, env, t0, "--max-minutes", "5", "--interval", "60")
+    code, data, _ = run_env(repo, env, t0, "--max-minutes", "5", "--interval", "150")
     check("first sample: timeout (15), nothing to say yet", code == 15, (code, data))
     touch_in(repo, "alpha")
-    code, data, _ = run_env(repo, env, t0 + 8 * 60, "--max-minutes", "5", "--interval", "60")
+    code, data, _ = run_env(repo, env, t0 + 8 * 60, "--max-minutes", "5", "--interval", "150")
     check("busy 8 minutes without a commit: timeout (15)", code == 15, (code, data))
     touch_in(repo, "alpha")
     code, data, _ = run_env(repo, env, t0 + 16 * 60, "--max-minutes", "10", "--interval", "60")
@@ -293,7 +309,7 @@ def case_long_running():
           any("1 of 255" in line for line in ev.get("log", [])) and any("Run the pixel test" in line for line in ev.get("log", [])), ev)
     check("events.log has the long-running line", "long-running" in [e["event"] for e in log_events(repo)], log_events(repo))
     touch_in(repo, "alpha")
-    code, data, _ = run_env(repo, env, t0 + 22 * 60, "--max-minutes", "5", "--interval", "60")
+    code, data, _ = run_env(repo, env, t0 + 22 * 60, "--max-minutes", "5", "--interval", "150")
     check("just announced: no repeat within the next N minutes (timeout)", code == 15, (code, data))
     touch_in(repo, "alpha")
     code, data, _ = run_env(repo, env, t0 + 36 * 60, "--max-minutes", "10", "--interval", "60")
@@ -304,7 +320,7 @@ def case_long_running():
     code, data, _ = run_env(repo, env, t0 + 47 * 60, "--max-minutes", "5", "--interval", "60")
     check("a commit: report (10)", code == 10, (code, data))
     touch_in(repo, "alpha")
-    code, data, _ = run_env(repo, env, t0 + 55 * 60, "--max-minutes", "5", "--interval", "60")
+    code, data, _ = run_env(repo, env, t0 + 55 * 60, "--max-minutes", "5", "--interval", "150")
     check("busy again after the commit, under N minutes: timeout (15)", code == 15, (code, data))
 
     repo = make_repo([("quiet", "ship", "working", True)])
@@ -325,7 +341,7 @@ def case_long_running():
     run(repo, "--interval", "60", "--max-minutes", "2", "--long-running", "5", clock=t0)
     write_wait(repo, "held", t0 + 2 * 60, t0 + 40 * 60)
     touch_in(repo, "held")
-    code, data, _ = run(repo, "--interval", "60", "--max-minutes", "10", "--long-running", "5", clock=t0 + 3 * 60)
+    code, data, _ = run(repo, "--interval", "150", "--max-minutes", "10", "--long-running", "5", clock=t0 + 3 * 60)
     check("a declared wait holds long-running off (timeout)", code == 15, (code, data))
 
 
@@ -467,7 +483,7 @@ def case_report_file():
     check("no worktree: never stalled, still asleep", proc.poll() is None)
     with open(fc(repo, "reports", "gamma.md"), "w") as fh:
         fh.write("# gamma\n")
-    code, data, _ = finish(proc)
+    code, data, _ = finish(proc, WAIT_LIMIT)
     ev = data.get("evidence", {}).get("gamma", {})
     check("exit 10, evidence names the report file", code == 10 and ev.get("report_file") == ".firstclaude/reports/gamma.md", (code, data))
     code, data, _ = run(repo, "--max-minutes", "0.02", "--stall", "0.01")
@@ -1234,6 +1250,7 @@ def case_pr():
     with open(fake, "w") as fh:
         fh.write(FAKE_GH)
     gh = ("--gh-command", json.dumps([sys.executable, fake, state_file, count_file]))
+    go = pr_runner(repo, gh)
 
     def calls():
         if not os.path.isfile(count_file):
@@ -1243,36 +1260,36 @@ def case_pr():
 
     with open(state_file, "w") as fh:
         fh.write("OPEN")
-    code, data, _ = finish(start(repo, "--max-minutes", "0.03", *gh))
+    code, data, _ = go("--interval", "10", "--max-minutes", "1.5")
     check("open PR on a reported row: no no-tasks, ends in timeout", code == 15 and data.get("slugs") == ["delta"], (code, data))
-    check("gh asked once per --pr-interval (default 120 s) over ~9 samples, only for the reported row", calls() == ["pr view %s --json state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision" % url], calls())
+    check("gh asked once per --pr-interval (default 120 s) over 10 samples, only for the reported row", calls() == ["pr view %s --json state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision" % url], calls())
 
     with open(state_file, "w") as fh:
         fh.write("MERGED")
-    code, data, _ = finish(start(repo, "--max-minutes", "0.5", "--pr-interval", "0", *gh))
+    code, data, _ = go("--max-minutes", "0.5", "--pr-interval", "0")
     ev = data.get("evidence", {}).get("delta", {})
     check("merged: exit 16, event pr, url and state in the evidence", code == 16 and data.get("event") == "pr" and ev == {"url": url, "state": "MERGED"}, (code, data))
     check("pr is in events.log", [e["event"] for e in log_events(repo)][-1:] == ["pr"])
-    code, data, _ = finish(start(repo, "--max-minutes", "0.02", "--pr-interval", "0", *gh))
+    code, data, _ = go("--max-minutes", "0.02", "--pr-interval", "0")
     check("restart: the same merged PR is not re-fired (timeout)", code == 15, (code, data))
 
     write_pr_crew(repo, [("echo", "reported", url + "0")])
     with open(state_file, "w") as fh:
         fh.write("CLOSED")
-    code, data, _ = finish(start(repo, "--max-minutes", "0.5", "--pr-interval", "0", *gh))
+    code, data, _ = go("--max-minutes", "0.5", "--pr-interval", "0")
     check("closed: exit 16 with state CLOSED", code == 16 and data.get("evidence", {}).get("echo", {}).get("state") == "CLOSED", (code, data))
 
     write_pr_crew(repo, [("fox", "reported", url + "1")])
     with open(state_file, "w") as fh:
         fh.write("FAIL")
-    code, data, _ = finish(start(repo, "--max-minutes", "0.02", "--pr-interval", "0", *gh))
+    code, data, _ = go("--max-minutes", "0.02", "--pr-interval", "0")
     check("gh fails (no login, offline): skipped silently, timeout", code == 15, (code, data))
     missing = ("--gh-command", json.dumps([os.path.join(repo, "no-such-gh-exe")]))
-    code, data, _ = finish(start(repo, "--max-minutes", "0.02", "--pr-interval", "0", *missing))
+    code, data, _ = go("--max-minutes", "0.02", "--pr-interval", "0", gh=missing)
     check("no gh at all: skipped silently, timeout", code == 15, (code, data))
 
     write_pr_crew(repo, [("fox", "reported", "#12"), ("gulf", "landed", url)])
-    code, data, _ = finish(start(repo, *gh))
+    code, data, _ = go()
     check("a PR cell without a URL and a landed row are not watched: no-tasks (14)", code == 14, (code, data))
 
 
@@ -1332,16 +1349,17 @@ def case_pr_health():
     with open(fake, "w") as fh:
         fh.write(FAKE_GH)
     gh = ("--gh-command", json.dumps([sys.executable, fake, state_file, count_file]))
+    go = pr_runner(repo, gh)
 
     def answer(body):
         with open(state_file, "w") as fh:
             fh.write(body)
 
     def quiet():
-        return finish(start(repo, "--max-minutes", "0.02", "--pr-interval", "0", *gh))
+        return go("--max-minutes", "0.02", "--pr-interval", "0")
 
     def loud():
-        return finish(start(repo, "--max-minutes", "0.5", "--pr-interval", "0", *gh))
+        return go("--max-minutes", "0.5", "--pr-interval", "0")
 
     def entry():
         return load_state(repo).get("_pr", {}).get("hotel", {})
@@ -1499,7 +1517,7 @@ def case_damaged_state():
     with open(fc(repo, "watch-state.json"), "w") as fh:
         json.dump({"alpha": {"last_change": "yesterday"}, "_pr": {"delta": {"url": "https://github.com/example/repo/pull/9", "checked": "soon"}}}, fh)
     missing = ("--gh-command", json.dumps([os.path.join(repo, "no-such-gh-exe")]))
-    code, data, text = finish(start(repo, "--max-minutes", "0.02", *missing))
+    code, data, text = run(repo, "--max-minutes", "0.02", *missing)
     check("the watcher runs on to timeout instead of crashing", code == 15, (code, text[-200:]))
     resets = sorted(e["slugs"][0] for e in log_events(repo) if e["event"] == "state-reset")
     check("events.log names both damaged entries as state-reset", resets == ["alpha", "delta"], resets)
@@ -1552,8 +1570,8 @@ def case_lock():
     check("stale lock (dead pid) is replaced: watcher runs to timeout", code == 15, (code, data))
     old = start(repo)
     wait_for(fc(repo, "watch.lock"))
-    new = start(repo, "--takeover", "--max-minutes", "0.05")
-    code_old, data_old, _ = finish(old)
+    new = start(repo, "--takeover", "--interval", "1", "--max-minutes", "0.05")
+    code_old, data_old, _ = finish(old, WAIT_LIMIT)
     code_new, data_new, _ = finish(new)
     check("--takeover: old watcher exits 5 (superseded), fires nothing", code_old == 5 and data_old.get("event") == "superseded", (code_old, data_old))
     check("--takeover: new watcher runs on (timeout 15)", code_new == 15, (code_new, data_new))
@@ -1611,10 +1629,10 @@ def case_crew_turns_bad():
     with open(crew, encoding="utf-8") as fh:
         text = fh.read()
     proc = start(repo, "--interval", "1", "--max-minutes", "0.5")
-    time.sleep(4)
+    wait_for(fc(repo, "watch-state.json"))  # the first sample is done
     with open(crew, "wb") as fh:
         fh.write(text.encode("utf-16"))
-    code, data, _ = finish(proc)
+    code, data, _ = finish(proc, WAIT_LIMIT)
     check("#1: crew.md rewritten as UTF-16 mid-run: exit 4 naming crew.md and UTF-8, not a 30 s timeout",
           code == 4 and "crew.md" in data.get("error", "") and "UTF-8" in data.get("error", ""), (code, data))
     check("#1: the error is in events.log too", "error" in [e.get("event") for e in log_events(repo)], log_events(repo))
@@ -1624,10 +1642,10 @@ def case_crew_turns_bad():
     with open(crew, encoding="utf-8") as fh:
         text = fh.read()
     proc = start(repo, "--interval", "1", "--max-minutes", "0.5")
-    time.sleep(4)
+    wait_for(fc(repo, "watch-state.json"))  # the first sample is done
     with open(crew, "w", encoding="utf-8") as fh:
         fh.write(text.replace("| alpha |", "| fix date |"))
-    code, data, _ = finish(proc)
+    code, data, _ = finish(proc, WAIT_LIMIT)
     check("#4: a row renamed to 'fix date' mid-run: exit 4 naming it, not no-tasks (14)",
           code == 4 and data.get("refused") == ["fix date"], (code, data))
 
@@ -1685,7 +1703,7 @@ def case_signs_of_life():
     cfg, env = life_env("b")
     run_env(repo, env, later - 40 * 60, "--max-minutes", "1", "--interval", "60")
     put_fill(cfg, "one", later - 60)
-    code, data, _ = run_env(repo, env, later, "--max-minutes", "10", "--interval", "60", "--long-running", "0")
+    code, data, _ = run_env(repo, env, later, "--max-minutes", "10", "--interval", "300", "--long-running", "0")
     check("watched quiet for 40 minutes, but a fill record one minute old: not stalled for the next 10 minutes (timeout)", code == 15, (code, data))
     code, data, _ = run_env(repo, env, later + 30 * 60, "--max-minutes", "30")
     check("the same fill record half an hour later: stalled", code == 11, (code, data))
@@ -1697,7 +1715,7 @@ def case_signs_of_life():
         fh.write("x\n")
     run_env(repo, env, later - 40 * 60, "--max-minutes", "1", "--interval", "60")
     os.utime(touched, (later - 120, later - 120))
-    code, data, _ = run_env(repo, env, later, "--max-minutes", "12", "--interval", "60", "--long-running", "0")
+    code, data, _ = run_env(repo, env, later, "--max-minutes", "12", "--interval", "240", "--long-running", "0")
     check("no fill record, an uncommitted file two minutes old: alive (timeout)", code == 15, (code, data))
 
     repo = make_repo([("alpha", "ship", "working", True)])
@@ -1705,13 +1723,13 @@ def case_signs_of_life():
     run_env(repo, env, later - 40 * 60, "--max-minutes", "1", "--interval", "60")
     commit_env = dict(env, GIT_COMMITTER_DATE="@%d +0000" % int(later - 60), GIT_AUTHOR_DATE="@%d +0000" % int(later - 60))
     subprocess.run(["git", "-C", wt(repo, "alpha"), "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"], env=commit_env, check=True)
-    code, data, _ = run_env(repo, env, later + 60, "--max-minutes", "12", "--interval", "60")
+    code, data, _ = run_env(repo, env, later + 60, "--max-minutes", "12", "--interval", "240")
     check("a commit on the branch two minutes old: alive, no stall (it may report the commit)", code in (10, 15), (code, data))
 
     repo = make_repo([("alpha", "ship", "working", True)])
     cfg, env = life_env("e")
     write_wait(repo, "alpha", later - 60, later + 3600)
-    code, data, _ = run_env(repo, env, later, "--max-minutes", "20", "--interval", "60")
+    code, data, _ = run_env(repo, env, later, "--max-minutes", "20", "--interval", "300")
     check("old signs but a declared wait: the wait wins (timeout)", code == 15, (code, data))
 
     repo = make_repo([("look", "scout", "working", False)])
@@ -1733,7 +1751,7 @@ def case_signs_of_life():
     check("the same scout once its session is 25 minutes quiet: stalled", code == 11, (code, data))
     repo = make_repo([("look", "scout", "working", False)])
     cfg, env = life_env("g")
-    code, data, _ = run_env(repo, env, later, "--max-minutes", "20", "--interval", "60")
+    code, data, _ = run_env(repo, env, later, "--max-minutes", "20", "--interval", "300")
     check("a scout with no sign at all: unknown, never stalled (timeout)", code == 15, (code, data))
 
     repo = make_repo([("alpha", "ship", "working", True)])
