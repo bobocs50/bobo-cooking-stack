@@ -10,6 +10,12 @@ Before the first use you need the `boat` program signed in, Boat's $100 plan (fo
 
 Tested on Windows 11 and on Boat's Ubuntu. macOS is not tested.
 
+## The live view
+
+`/firstboat-view` opens one window with a pane per running boat and a board below; `/firstboat` opens it by itself after the first start. New boats get a pane, finished ones lose theirs, and the panes stay evenly laid out. It only reads: closing it stops nothing.
+
+It needs [WezTerm](https://wezterm.org/installation); without it the crew works the same, only without the window. Two things make it nicer and are optional: the font Hack Nerd Font, and Python's Pillow, which computes the background from your Windows wallpaper. Tested on Windows 11 only.
+
 ## What it guards
 
 - Never more boats than your maximum, also when two starts happen at once, and only as many as there are tasks.

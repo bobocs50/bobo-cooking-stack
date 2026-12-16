@@ -143,13 +143,25 @@ def restore(pid):
     user.EnumWindows(look, 0)
 
 
+def in_front(pid):
+    """Is the window the one the user types into? Only Windows says so; elsewhere the window's own word counts."""
+    if not WINDOWS:
+        return True
+    import ctypes
+    from ctypes import wintypes
+    user, owner = ctypes.WinDLL("user32"), wintypes.DWORD()
+    user.GetForegroundWindow.restype = wintypes.HWND
+    user.GetWindowThreadProcessId(wintypes.HWND(user.GetForegroundWindow()), ctypes.byref(owner))
+    return owner.value == pid
+
+
 def bring_to_front(pid, front, wait=5):
-    """The window looks for this file twice a second, comes to the front and takes it away. False when it did not."""
+    """The window looks for this file twice a second, asks for the focus and takes it away. False when it did not come."""
     restore(pid)
     fb_common.write_text(front, "front")
     end = time.time() + wait
     while time.time() < end:
-        if not os.path.exists(front):
+        if not os.path.exists(front) and in_front(pid):
             return True
         time.sleep(0.1)
     with contextlib.suppress(OSError):

@@ -54,7 +54,8 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
 1. `fb_task.py next` names the tasks that can go now; it never names more than there are free places. Those under `wake` come first: they were begun and their boat is stopped. A `question` gets its `fb_crew.py answer` (again, if the answer was refused for want of a place); any other `fb_boat.py resume`, then `fb_crew.py restart`. Those under `blocked` waited on a task that was dropped: ask the user, then drop them or add them under a new name. Those under `continue` have a boat already and were not finished starting: dispatch them too. For each: `fb_crew.py dispatch --task <name>`. It starts the boat, sends the project and the brief, and starts Claude. You may run several at once.
 2. `"ok": true` is the only proof of a start. After any failure, run the same `dispatch` again: it goes on where it stopped and never starts a second boat for the task. Exit 5 means an answer was lost: `fb_boat.py sync` first.
 3. Start the watcher in the background, once for all boats (Bash with `run_in_background: true`): `fb_watch.py`. While a boat works, it moves the automatic stop to one hour from now (or the hours of the order). Without it, every boat stops by itself one hour after its start.
-4. Tell the user in one message what is running on which boat, and end the turn.
+4. After the first start of an order: `fb_view.py` opens one window with a live pane per boat; new boats appear in it by themselves. Exit 2: WezTerm is not there, go on without it. The user gets the window back with `/firstboat-view`.
+5. Tell the user in one message what is running on which boat, and end the turn.
 
 ## Step 4: Supervise
 

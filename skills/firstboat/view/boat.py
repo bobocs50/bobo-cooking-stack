@@ -42,7 +42,7 @@ def rows(name, boat, lines, width, height):
     info = ("%d agent%s   " % (count, "" if count == 1 else "s") if count else "") + left(boat)
     room = max(0, width - len(name) - len(info) - 5)   # 5: the spaces around the three parts
     strip = "%s%s%s %s\x1b[22m%s  %s %s " % (text.STRIP, text.BOLD, text.colour(name), name, text.DIM, (boat.get("task") or "")[:room].ljust(room), info)
-    return [strip] + text.claude(lines, width)[-(height - 1):]
+    return text.wrap(strip, width, 1) + text.claude(lines, width)[-(height - 1):]
 
 
 def main(name):
@@ -50,12 +50,10 @@ def main(name):
         try:
             boat = next((boat for boat in crew(fb_common.load()) if boat["name"] == name), None)
             lines = screen(boat) if boat else []
-            width, height = text.size()
-            text.draw(rows(name, boat, lines, width, height), height)
+            text.show(lambda width, height: rows(name, boat, lines, width, height), EVERY)
         except (fb_common.FirstboatError, OSError) as error:
-            width, height = text.size()
-            text.draw(text.wrap(text.ROSE + " could not read (%s), trying again" % error, width, 3), height)
-        time.sleep(EVERY)
+            fault = text.ROSE + " could not read (%s), trying again" % error
+            text.show(lambda width, height: text.wrap(fault, width, 3), EVERY)
 
 
 if __name__ == "__main__":

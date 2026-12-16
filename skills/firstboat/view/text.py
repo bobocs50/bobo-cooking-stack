@@ -3,6 +3,7 @@
 import re
 import shutil
 import sys
+import time
 import unicodedata
 
 SGR = re.compile(r"\x1b\[[0-9;:]*m")
@@ -130,6 +131,19 @@ def claude(lines, width):
 def size():
     columns, rows = shutil.get_terminal_size((100, 30))
     return columns - 1, rows
+
+
+def show(rows, seconds):
+    """Keep rows(width, height) on the pane for so long; a pane that gets another size is painted anew at once."""
+    end, painted = time.time() + seconds, None
+    while True:
+        now = size()
+        if now != painted:
+            painted = now
+            draw(rows(*now), now[1])
+        if time.time() >= end:
+            return
+        time.sleep(0.1)
 
 
 def draw(rows, height):

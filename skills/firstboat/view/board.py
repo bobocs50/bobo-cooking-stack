@@ -146,16 +146,14 @@ def main():
         try:
             state = fb_common.load()
             layout.follow(names.now(state, time.time()))
-            width, height = text.size()
-            text.draw(rows(state, width), height)
+            text.show(lambda width, height: rows(state, width), boats.EVERY)
         except Exception as error:   # only the board can say what went wrong with the window: it must not end
             fault = fb_common.scrub("%s: %s" % (type(error).__name__, error))
-            width, height = text.size()
-            text.draw(text.wrap(text.ROSE + " trying again: " + fault, width, 4), height)
             if fault != before:
                 note(fault)
+            line = text.ROSE + " trying again: " + fault
+            text.show(lambda width, height: text.wrap(line, width, 4), boats.EVERY)
         before = fault
-        time.sleep(boats.EVERY)
 
 
 if __name__ == "__main__":
