@@ -22,6 +22,7 @@ import fb_view
 import board   # fb_view has put ../view on the path
 import boat
 import glass
+import plain
 import text
 
 
@@ -77,14 +78,6 @@ class Finding(Folder):
         self.file("bin", "wezterm" + fb_view.EXE)
         with mock.patch.object(fb_view, "wezterm_folders", lambda: [os.path.join(self.root, "bin")]):
             self.assertRaises(fb_common.FirstboatError, fb_view.find_wezterm)
-
-    def test_missing_is_one_line_and_starts_nothing(self):
-        out = io.StringIO()
-        with mock.patch.object(fb_view, "wezterm_folders", lambda: []), mock.patch.object(fb_view, "start") as start, contextlib.redirect_stdout(out):
-            self.assertEqual(fb_common.run_main(fb_view.main, []), 2)
-        start.assert_not_called()
-        self.assertEqual(out.getvalue().count("\n"), 1)
-        self.assertIn("https://wezterm.org", json.loads(out.getvalue())["error"])
 
     def test_font(self):
         folder = self.wezterm("wez")
@@ -390,6 +383,238 @@ class Boats(unittest.TestCase):
         with mock.patch.object(text, "size", lambda: next(sizes)), mock.patch.object(text, "draw", lambda rows, height: painted.append(height)):
             text.show(lambda width, height: [], 0.5)
         self.assertEqual(painted, [10, 5])
+
+
+class WithoutWezTerm(Folder):
+    """No terminal is ever opened here: Popen is a stand-in, and the view that would run in it writes its record or does not."""
+
+    def setUp(self):
+        super().setUp()
+        self.commands, self.shows, self.ends = [], True, None
+        for target, name, stand_in in ((fb_view.subprocess, "Popen", self.popen), (fb_view, "wezterm_folders", lambda: []), (fb_view, "identity", lambda pid: "me")):
+            patch = mock.patch.object(target, name, stand_in)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def popen(self, command, **options):
+        self.commands.append((command, options))
+        if self.shows:
+            fb_common.write_text(os.path.join(fb_common.folder("view"), "plain.json"), json.dumps({"pid": 4711, "identity": "me"}))
+        return mock.Mock(poll=lambda: self.ends)
+
+    def call(self, *argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = fb_common.run_main(fb_view.main, list(argv))
+        self.assertEqual(out.getvalue().count("\n"), 1)
+        return code, json.loads(out.getvalue())
+
+    def on(self, platform, *programs):
+        for patch in (mock.patch.object(fb_view, "WINDOWS", platform == "win32"), mock.patch.object(sys, "platform", platform),
+                      mock.patch.object(fb_view.shutil, "which", lambda name: "/bin/" + name if name in programs else None)):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def test_opens_once_and_says_what_wezterm_is(self):
+        self.on("win32", "wt")
+        code, said = self.call()
+        self.assertEqual((code, said["view"], said["pid"]), (0, "opened in a terminal window", 4711))
+        self.assertIn("https://wezterm.org", said["hint"])
+        self.assertEqual(self.call()[1]["view"], "open already in a terminal window")
+        self.assertEqual(self.call("--plain")[1]["view"], "open already in a terminal window")
+        self.assertEqual(len(self.commands), 1)
+
+    def test_plain_although_wezterm_is_there(self):
+        self.on("win32", "wt")
+        with mock.patch.object(fb_view, "find_wezterm", lambda: "w"), mock.patch.object(fb_view, "start") as start:
+            self.assertNotIn("hint", self.call("--plain")[1])
+        start.assert_not_called()
+
+    def test_each_system(self):
+        for platform, programs, first in (("win32", ("wt",), "/bin/wt"), ("win32", (), sys.executable), ("darwin", (), "osascript"),
+                                          ("linux", ("konsole", "xterm"), "/bin/konsole")):
+            with mock.patch.dict(os.environ, DISPLAY=":0"):
+                self.on(platform, *programs)
+                command, options = next(iter(fb_view.terminal_windows()))
+            self.assertEqual(command[0], first)
+            self.assertIn("--here", " ".join(command))
+            self.assertIn("--home", " ".join(command))
+            self.assertEqual(options.get("creationflags"), 0x10 if command[0] == sys.executable else None)
+
+    def test_the_next_terminal_when_one_does_not_start(self):
+        self.on("linux", "konsole", "xterm")
+        self.shows, self.ends = False, 1
+        with mock.patch.dict(os.environ, DISPLAY=":0"):
+            code, said = self.call()
+        self.assertEqual([command[0] for command, _ in self.commands], ["/bin/konsole", "/bin/xterm"])
+        self.assertEqual(code, 2)
+        self.assertIn("--here", said["error"])
+
+    def test_no_second_window_when_the_first_stays_silent(self):
+        self.on("linux", "konsole", "xterm")
+        self.shows = False
+        with mock.patch.dict(os.environ, DISPLAY=":0"):
+            self.assertRaises(fb_common.FirstboatError, fb_view.open_terminal, os.path.join(fb_common.folder("view"), "plain.json"), wait=0.3)
+        self.assertEqual(len(self.commands), 1)
+
+    def test_no_desktop_prints_the_line(self):
+        self.on("linux", "xterm")
+        with mock.patch.dict(os.environ):
+            os.environ.pop("DISPLAY", None)
+            os.environ.pop("WAYLAND_DISPLAY", None)
+            code, said = self.call()
+        self.assertEqual((code, self.commands), (2, []))
+        self.assertIn('fb_view.py" --here', said["error"])
+
+    def test_here_needs_a_terminal_and_leaves_no_record(self):
+        with mock.patch.object(sys, "stdin", io.StringIO()):
+            self.assertEqual(self.call("--here")[0], 2)
+        self.assertFalse(os.path.exists(os.path.join(fb_common.folder("view"), "plain.json")))
+
+
+class FakeTerminal:
+    """A size, keys that are typed at their turn, and every picture that was painted."""
+
+    def __init__(self, *turns, size=(160, 45)):
+        self.turns, self.now, self.pictures = list(turns), size, []
+
+    def size(self):
+        return self.now
+
+    def draw(self, rows, height):
+        self.pictures.append("\n".join(text.bare(row) for row in rows))
+
+    def keys(self, wait):
+        if not self.turns:
+            return "q"
+        turn = self.turns.pop(0)
+        return (turn() or "") if callable(turn) else turn
+
+
+class Plain(Folder):
+    def put(self, *names, **more):
+        fb_common.write_text(fb_common.state_path(), json.dumps(state_of(*names, **more)))
+
+    def run_with(self, terminal, look=lambda boat: ["screen of " + boat["name"]]):
+        """The loop with a clock that is a second further at every turn."""
+        clock = iter(range(int(time.time()), int(time.time()) + 10000))
+        screens = plain.Screens(look)
+        screens.follow = lambda state: screens.lines.update((boat_["name"], look(boat_)) for boat_ in boat.crew(state))
+        with mock.patch.object(plain, "time", mock.Mock(time=lambda: next(clock))):
+            plain.run(terminal, screens)
+        return terminal.pictures
+
+    def test_every_picture_fits_exactly(self):
+        for count in range(8):
+            names = ["boat-%d" % number for number in range(2, 2 + count)]
+            lines = {name: ["word " * 60, "漢字" * 50, "◯ general-purpose  Check"] * 30 for name in names}
+            for width, height in ((20, 6), (79, 24), (99, 30), (119, 30), (160, 45), (211, 63), (300, 20)):
+                for large in (None, "boat-2"):
+                    rows = plain.frame(state_of(*names), names, lines, width, height, large)
+                    self.assertEqual(len(rows), height, (count, width, height))
+                    self.assertEqual({sum(map(text.cells, text.bare(row))) for row in rows}, {width}, (count, width, height))
+        for width, height in ((1, 1), (5, 3), (19, 40)):
+            self.assertEqual(len(plain.frame(state_of("boat-2"), ["boat-2"], {}, width, height)), height)
+
+    def test_side_by_side_or_one_at_a_time(self):
+        names = ["boat-2", "boat-3", "boat-4"]
+        lines = {name: ["screen of " + name] for name in names}
+        wide = text.bare("\n".join(plain.frame(state_of(*names), names, lines, 160, 45)))
+        self.assertTrue(all("screen of " + name in wide for name in names))
+        narrow = text.bare("\n".join(plain.frame(state_of(*names), names, lines, 80, 24)))
+        self.assertEqual([name for name in names if "screen of " + name in narrow], ["boat-2"])
+        self.assertIn("boat-4", narrow)   # the board names them all
+        self.assertIn("q leave", narrow)
+
+    def test_keys(self):
+        self.put("boat-2", "boat-3")
+        pictures = self.run_with(FakeTerminal("", "3", "9", "0", ""))
+        both = [("screen of boat-2" in picture, "screen of boat-3" in picture) for picture in pictures]
+        self.assertEqual(both[0], (True, True))
+        self.assertIn((False, True), both)
+        self.assertEqual(both[-1], (True, True))
+
+    def test_a_boat_comes_and_one_goes(self):
+        self.put("boat-2")
+        pictures = self.run_with(FakeTerminal("2", lambda: self.put("boat-2", "boat-3"), "0", "", lambda: self.put("boat-3"), *[""] * 20))
+        self.assertNotIn("boat-3", pictures[0])
+        self.assertTrue(any("screen of boat-2" in picture and "screen of boat-3" in picture for picture in pictures))
+        self.assertTrue(any("this pane closes in a moment" in picture for picture in pictures))
+        self.assertNotIn("boat-2 ", pictures[-1].replace("2 boat-2 and so on", ""))
+
+    def test_a_damaged_state_is_said_and_gets_over(self):
+        self.put("boat-2")
+        pictures = self.run_with(FakeTerminal("", lambda: fb_common.write_text(fb_common.state_path(), "{"), "", "", lambda: self.put("boat-2"), "", ""))
+        self.assertTrue(any("could not read" in picture for picture in pictures))
+        self.assertNotIn("could not read", pictures[-1])
+
+    def test_nothing_new_is_not_painted_again(self):
+        self.put("boat-2")
+        with mock.patch.object(board.time, "strftime", lambda _: "10:00:00"), mock.patch.object(boat, "left", lambda _: "30 min left"), \
+                mock.patch.object(board.fb_boat, "spend", lambda _: {"spent": 0, "limit": 5}):
+            self.assertEqual(len(self.run_with(FakeTerminal(*[""] * 10))), 1)
+
+    def test_threads_end_with_their_boat(self):
+        screens, looked = plain.Screens(lambda boat_: looked.append(boat_["name"]) or 1 / 0), []
+        with mock.patch.object(boat, "EVERY", 0.01):
+            screens.follow(state_of("boat-2"))
+            thread = screens.threads["boat-2"]
+            end = time.time() + 5
+            while "boat-2" not in screens.lines and time.time() < end:
+                time.sleep(0.01)
+            self.assertEqual(screens.lines["boat-2"], ["no answer just now (ZeroDivisionError)"])
+            screens.follow(state_of())
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
+        self.assertTrue(thread.daemon)
+
+    def test_terminal_is_restored_however_it_ends(self):
+        for fault in (None, KeyboardInterrupt, SystemExit, ValueError):
+            out, undone = io.StringIO(), []
+
+            def system(terminal):
+                terminal.undo.append(lambda: undone.append("keyboard"))
+                terminal.undo.append(lambda: 1 / 0)   # a step that fails does not stop the others
+
+            with mock.patch.object(plain.Terminal, "windows", system), mock.patch.object(plain.Terminal, "posix", system), contextlib.redirect_stdout(out):
+                with contextlib.suppress(*([fault] if fault else [])), plain.Terminal():
+                    if fault:
+                        raise fault()
+            self.assertTrue(out.getvalue().endswith("\x1b[?25h\x1b[?1049l"), fault)
+            self.assertEqual(undone, ["keyboard"])
+
+    @unittest.skipUnless(plain.WINDOWS, "the keys of Windows")
+    def test_windows_keys(self):
+        import msvcrt
+        typed = list("\xe0H3\x00;0")
+        with mock.patch.object(msvcrt, "kbhit", lambda: bool(typed)), mock.patch.object(msvcrt, "getwch", lambda: typed.pop(0)):
+            self.assertEqual(plain.Terminal().keys(0.01), "30")
+            self.assertEqual(plain.Terminal().keys(0.01), "")
+
+    @unittest.skipIf(plain.WINDOWS, "needs a pseudo terminal, which Windows' Python does not have")
+    def test_in_a_real_pseudo_terminal(self):
+        import pty
+        import select
+        import signal
+        import termios
+        self.put()
+        for leave in (b"q", b"\x03", signal.SIGTERM):
+            ours, theirs = pty.openpty()
+            before, seen = termios.tcgetattr(theirs), b""
+            child = subprocess.Popen([sys.executable, fb_view.__file__, "--here"], stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True,
+                                     preexec_fn=lambda: __import__("fcntl").ioctl(0, termios.TIOCSCTTY, 0))
+            end = time.time() + 20
+            while b"No boat runs" not in seen and time.time() < end:
+                if select.select([ours], [], [], 0.2)[0]:
+                    seen += os.read(ours, 65536)
+            child.send_signal(leave) if isinstance(leave, signal.Signals) else os.write(ours, leave)
+            self.assertEqual(child.wait(20), 0, leave)
+            while select.select([ours], [], [], 0.2)[0]:
+                seen += os.read(ours, 65536)
+            self.assertIn(b"\x1b[?1049l", seen)
+            self.assertEqual(termios.tcgetattr(theirs), before)
+            os.close(ours)
+            os.close(theirs)
 
 
 class Command(unittest.TestCase):

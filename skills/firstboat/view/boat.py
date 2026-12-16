@@ -35,14 +35,14 @@ def screen(boat):
     return [line.rstrip() for line in fb_common.scrub(out).splitlines()] if code == 0 else ["no Claude session on this boat"]
 
 
-def rows(name, boat, lines, width, height):
+def rows(name, boat, lines, width, height, key="Alt+%s"):
     """The pane: a strip with the boat's name, key, task and time, below it the end of Claude's screen."""
     if boat is None:
         return [text.STRIP + text.DIM + (" %s" % name).ljust(width), "", text.DIM + " finished or switched off; this pane closes in a moment"]
     count = text.agents(lines)
     info = ("%d agent%s   " % (count, "" if count == 1 else "s") if count else "") + left(boat)
     number = name.split("-")[1]
-    label = ("Alt+%s  " % number if len(number) == 1 else "") + (boat.get("task") or "")
+    label = (key % number + "  " if len(number) == 1 else "") + (boat.get("task") or "")
     room = max(0, width - len(name) - len(info) - 5)   # 5: the spaces around the three parts
     strip = "%s%s%s %s\x1b[22m%s  %s %s " % (text.STRIP, text.BOLD, text.colour(name), name, text.DIM, label[:room].ljust(room), info)
     return text.wrap(strip, width, 1) + text.claude(lines, width)[-(height - 1):]

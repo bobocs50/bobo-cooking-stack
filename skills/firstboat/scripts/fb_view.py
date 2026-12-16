@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""fb_view.py - open the live view of the boats: one WezTerm window, one pane per running boat, the board below.
+"""fb_view.py - open the live view of the boats: one window, one pane per running boat, the board below.
 
-  python fb_view.py    opens it, or brings the open one to the front. One JSON line.
+  python fb_view.py            in WezTerm: opens the window, or brings the open one to the front. One JSON line.
+                               Without WezTerm: the same view drawn by Python in a new normal terminal window.
+  python fb_view.py --plain    the terminal window, although WezTerm is there
+  python fb_view.py --here     the same, in the terminal this is typed into; q leaves
 
-The window follows the boats by itself (../view/board.py). It only reads: closing it stops no boat.
+The view follows the boats by itself (../view/board.py, ../view/plain.py). It only reads: closing it stops no boat.
 Its files are in <state folder>/view: view.json (the process of the open window), glass.png, panes.txt (which
-pane a key goes to), wezterm.log, board.log.
-Exit 2 when WezTerm is not there; nothing is downloaded.
+pane a key goes to), plain.json (the process of the view without WezTerm), wezterm.log, board.log.
+Exit 2 when no window can be opened: the error names the line to type. Nothing is downloaded.
 """
 
 import argparse
@@ -14,6 +17,7 @@ import contextlib
 import glob
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -26,12 +30,13 @@ VIEW = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
 sys.path.insert(0, VIEW)
 import boat as boats
 import glass
+import plain
 
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
 FONT = "Hack Nerd Font"
-MISSING = ("WezTerm is not installed, so there is no live view; the boats run without it. Get it from https://wezterm.org/installation "
-           "(Windows: winget install wez.wezterm, macOS: brew install --cask wezterm), then run this again")
+MISSING = ("WezTerm is not installed. It is optional: https://wezterm.org/installation "
+           "(Windows: winget install wez.wezterm, macOS: brew install --cask wezterm)")
 
 
 # ---------------------------------------------------------------- what is installed
@@ -198,6 +203,72 @@ def start(wezterm, folder):
     raise FirstboatError(UNREACHABLE, "the window closed at once (exit code %s); see %s" % (code, path))
 
 
+# ---------------------------------------------------------------- without WezTerm
+
+def line_to_type():
+    """What the user types into any terminal to see the view there."""
+    return '%s "%s" --here' % ("python" if WINDOWS else "python3", os.path.abspath(__file__).replace("\\", "/"))
+
+
+def terminal_windows():
+    """The ways to open a normal terminal window that runs the view, best first: (command, options for Popen).
+    The state folder goes along as an argument: a terminal that is already running starts new windows with its own environment."""
+    view_here = [sys.executable, "-X", "utf8", os.path.abspath(__file__), "--here", "--home", fb_common.home()]
+    if WINDOWS:
+        if shutil.which("wt"):   # for Windows Terminal a ; starts a second command
+            yield [shutil.which("wt"), "-w", "new", "--maximized", "new-tab", "--title", "firstboat"] + [part.replace(";", "\\;") for part in view_here], {}
+        yield view_here, {"creationflags": 0x10}   # CREATE_NEW_CONSOLE
+    elif sys.platform == "darwin":
+        script = shlex.join(view_here).replace("\\", "\\\\").replace('"', '\\"')
+        yield ["osascript", "-e", 'tell application "Terminal" to do script "%s"' % script, "-e", 'tell application "Terminal" to activate'], {}
+    elif os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"):
+        for name, option in (("x-terminal-emulator", "-e"), ("gnome-terminal", "--"), ("ptyxis", "--"), ("konsole", "-e"), ("xfce4-terminal", "-x"),
+                             ("alacritty", "-e"), ("kitty", "--"), ("foot", "--"), ("xterm", "-e")):
+            if shutil.which(name):
+                yield [shutil.which(name), option] + view_here, {"start_new_session": True}
+
+
+def open_terminal(record, wait=8):
+    """Open the view in a terminal window. It counts as open when the view itself says so in `record`. Returns its process id."""
+    for command, options in terminal_windows():
+        try:
+            child = subprocess.Popen(command, cwd=os.path.expanduser("~"), **dict({} if "creationflags" in options else {
+                "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL}, **options))
+        except OSError:
+            continue
+        end = time.time() + wait
+        while time.time() < end:
+            if open_window(record):
+                return open_window(record)
+            if child.poll():
+                break   # this terminal does not start: try the next one
+            time.sleep(0.1)
+        else:
+            break       # it runs or handed over, but shows nothing: a second window would not help
+    raise FirstboatError(BAD_INPUT, "no terminal window could be opened. Type this into any terminal to see the boats there: " + line_to_type())
+
+
+def here(record):
+    """The view in this terminal. While it runs, `record` says so to a second call."""
+    fb_common.write_text(record, json.dumps({"pid": os.getpid(), "identity": identity(os.getpid())}) + "\n")
+    try:
+        plain.main()
+    finally:
+        with contextlib.suppress(OSError, ValueError, KeyError):
+            if json.loads(fb_common.read_text(record))["pid"] == os.getpid():
+                os.remove(record)
+
+
+def plain_view(names, hint=""):
+    record = os.path.join(fb_common.folder("view"), "plain.json")
+    with fb_common.locked(record):
+        pid = open_window(record)
+        said = {"view": "open already in a terminal window" if pid else "opened in a terminal window", "boats": names, "pid": pid or open_terminal(record)}
+    return dict(said, hint=hint) if hint else said
+
+
+# ---------------------------------------------------------------- one call
+
 def view():
     names = [boat["name"] for boat in boats.crew(fb_common.load())]
     folder = fb_common.folder("view")
@@ -206,7 +277,10 @@ def view():
         pid = open_window(record)
         if pid:
             return {"view": "front" if bring_to_front(pid, front) else "open, but it did not come to the front", "boats": names, "pid": pid}
-        wezterm = find_wezterm()
+        try:
+            wezterm = find_wezterm()
+        except FirstboatError as missing:
+            return plain_view(names, hint=str(missing))
         with contextlib.suppress(FileNotFoundError):
             os.remove(front)
         pid = start(wezterm, folder)
@@ -215,8 +289,18 @@ def view():
 
 
 def main(argv=None):
-    argparse.ArgumentParser(prog="fb_view.py", description="Open the live view of the boats, or bring it to the front.").parse_args(argv)
-    fb_common.emit(dict({"ok": True}, **view()))
+    parser = argparse.ArgumentParser(prog="fb_view.py", description="Open the live view of the boats, or bring it to the front.")
+    way = parser.add_mutually_exclusive_group()
+    way.add_argument("--plain", action="store_true", help="a normal terminal window, although WezTerm is there")
+    way.add_argument("--here", action="store_true", help="in this terminal; q leaves")
+    parser.add_argument("--home", help="the state folder, when the environment does not name it")
+    args = parser.parse_args(argv)
+    if args.home:
+        os.environ["FIRSTBOAT_HOME"] = args.home
+    if args.here:
+        here(os.path.join(fb_common.folder("view"), "plain.json"))
+        return 0
+    fb_common.emit(dict({"ok": True}, **(plain_view([boat["name"] for boat in boats.crew(fb_common.load())]) if args.plain else view())))
     return 0
 
 

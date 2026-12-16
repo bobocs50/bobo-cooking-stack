@@ -39,9 +39,12 @@ class WezTerm:
         return json.loads(self.call("list", "--format", "json"))
 
 
-def columns(names):
-    """The names by column, filled row by row: one column for one boat, two up to four boats, then three."""
-    count = 1 if len(names) < 2 else 2 if len(names) < 5 else 3
+KEYS = " Alt+2 boat-2 and so on   Alt+0 board   Alt+Enter large and back   Alt+Q close"
+
+
+def columns(names, count=None):
+    """The names by column, filled row by row: unless told, one column for one boat, two up to four boats, then three."""
+    count = count or (1 if len(names) < 2 else 2 if len(names) < 5 else 3)
     return [names[start::count] for start in range(count)] if names else []
 
 
@@ -115,7 +118,7 @@ class Names:
         return sorted(self.seen, key=lambda name: int(name.split("-")[1]))
 
 
-def rows(state, width):
+def rows(state, width, keys=KEYS):
     running = boats.crew(state)
     waiting = [task["slug"] for task in state["tasks"] if task.get("state") == "waiting"]
     asks = sum(decision.get("state") == "open" for decision in state["decisions"])
@@ -129,7 +132,7 @@ def rows(state, width):
     out += text.wrap(text.DIM + " next: " + (", ".join(waiting) or "nothing"), width, 2)
     if asks:
         out += text.wrap(text.BOLD + text.GOLD + " %d question%s for you" % (asks, "" if asks == 1 else "s"), width, 1)
-    return out + [text.DIM + " Alt+2 boat-2 and so on   Alt+0 board   Alt+Enter large and back   Alt+Q close"]
+    return out + [text.DIM + keys]
 
 
 def tell_keys(layout):
