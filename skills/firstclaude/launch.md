@@ -12,7 +12,7 @@ Every subcommand prints one JSON line. Exit codes:
 | 4 | A terminal command ran, but the session never checked in, or it ended within 2 seconds of checking in. Launch unconfirmed. |
 | 5 | No pid record for this slug. |
 | 6 | Stop failed, or the record holds no pid to stop. |
-| 7 | The slug already has a live session, or is recorded with another worktree. |
+| 7 | The slug already has a live session or a launch in flight, is recorded with another worktree, or a newer launch took this one's place. |
 | 8 | `spawn`: a crewmate of that name already holds another open task (the line names it), or its present pointer cannot be checked. Nothing was launched. |
 | 9 | `spawn`, `relaunch`: the launch cap is reached (the line names the launched crewmates alive), or no cap is set (no `Launch up to` line, or `0`). Nothing was launched. `--allow-once` launches this one anyway; pass it only on the user's word for this launch. |
 
@@ -75,7 +75,7 @@ How it holds:
 
 1. Stop only a crewmate you launched. Close it when its task ends: landed, dropped or taken back (a scout: reported), or before a relaunch. In `direct-PR` mode close it earlier, once its pull request is open and you have checked it ([landing.md](landing.md) step 5.7); a fix after that goes to a fresh `spawn`. Set the row's state first ([SKILL.md](SKILL.md) step 6.8). When the task ends, pass `--clear-pointer` to `stop`, which removes the pointer too ([SKILL.md](SKILL.md) step 6.8). A stop before a relaunch leaves it out, because the name, task and brief stay the same. Tell the user before you stop a session that is mid-task.
 2. Run `python <skill>/scripts/fc_launch.py stop --repo "<repo root>" --slug <slug>`. It asks nothing. It ends the session's process tree.
-3. `"stopped": true`: the session is gone. `"stopped": false` with `"state": "gone"`: it had already ended. A launch still starting (no pid yet): `"stop_requested": true`, exit 0, and the launch ends itself at its check-in, so no session is left on a closed task.
+3. `"stopped": true`: the session is gone. `"stopped": false` with `"state": "gone"`: it had already ended. A launch still starting (no pid yet): `"stop_requested": true`, exit 0, and the launch ends itself at its check-in, so no session is left on a closed task. The same holds for a terminal that opens after the 20 seconds of exit 4: once you stopped or relaunched the slug, it starts nothing.
 4. Exit 5: there is no record; this is not a session you launched. Exit 6: the process is still there, or an older record holds no pid; ask the user to close that tab. A failed stop clears `stop_requested` and writes `stop_failed`, so if the session dies later the watcher still fires `gone`.
 5. Stopping ends the conversation, not the work. Commits and uncommitted files stay in the worktree. Never clean, reset or remove the worktree as part of a stop.
 
@@ -90,11 +90,11 @@ A launched crewmate that died (the `gone` row of [watch.md](watch.md), or `never
 5. Uncommitted work in the worktree is kept. It belongs to the task, and the new session is told to continue from it.
 6. `python <skill>/scripts/fc_task.py state --repo "<repo root>" --slug <slug> --to working --note relaunched` (a row still `working`: `history --line relaunched`), so the watcher sees the task again (it watches only `sent` and `working`). Three relaunches of one task without progress: stop, and take the question to the user.
 
-## The watcher guard (on by default)
+## The watcher guard (added by `fc_install.py install`)
 
 Without a watcher nothing wakes you, and the watcher runs only if you start it after every dispatch and every event ([watch.md](watch.md)). `scripts/fc_watch_guard.py` takes the remembering away: as a Stop hook of your session it looks at the end of each of your turns, and when a task is `sent` or `working` (or a `reported` row has a pull request URL) and no live watcher holds `.firstclaude/watch.lock`, it keeps the turn from ending and tells you to start the watcher, with the command. Start it in the background as it says, then end the turn.
 
-`fc_install.py install` adds it to the config folder's `settings.json` as a Stop hook, beside the hooks already there, after a backup; `--no-guard` leaves it out. A hand copy of the skill needs this entry by hand:
+`fc_install.py install` adds it to the config folder's `settings.json` as a Stop hook, beside the hooks already there, after a backup; `--no-guard` leaves it out. It writes `python`, or `python3` on a machine that has only that. A hand copy of the skill, and a copy that came as a plugin (the plugin ships no hook), needs this entry by hand; where `python --version` fails and `python3 --version` works (plain Ubuntu or Debian, macOS), write `python3` in place of `python` in it:
 
 ```json
 {"hooks": {"Stop": [

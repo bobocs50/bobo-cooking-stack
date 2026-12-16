@@ -1,7 +1,7 @@
 {
   "name": "bobo-cooking-stack",
-  "version": "1.4.0",
-  "description": "bobocs50's skills: firstclaude (one session runs a crew of other Claude Code terminals, ones you have open or ones it opens, no tmux; with its commands /ahoy, /bearings, /afk, /quiet and /stow), firstboat (the same kind of crew on rented Boat VMs, at most as many as you name; needs a Boat account on the $100 plan), glendonize (the only harness you need: drills for every function, a verifying push pipeline, screenshot proof, a decision log; Full or Yolo), grilling (outcome first, research, a grilling on every decision with a recommendation, what good looks like), and whiteboard (a hand-drawn Excalidraw board the agent reads).",
+  "version": "1.5.0",
+  "description": "bobocs50's skills: firstclaude (one session runs a crew of other Claude Code terminals, ones you have open or ones it opens, no tmux; with its commands /ahoy, /bearings, /afk, /quiet and /stow), firstboat (the same kind of crew on rented Boat VMs, at most as many as you name; needs a Boat account on the $100 plan; /firstboat-view shows them live in one window), glendonize (the only harness you need: drills for every function, a verifying push pipeline, screenshot proof, a decision log; Full or Yolo), grilling (outcome first, research, a grilling on every decision with a recommendation, what good looks like), and whiteboard (a hand-drawn Excalidraw board the agent reads).",
   "author": {
     "name": "bobocs50",
     "url": "https://github.com/bobocs50"
@@ -21,6 +21,7 @@
     "./skills/ahoy",
     "./skills/bearings",
     "./skills/firstboat",
+    "./skills/firstboat-view",
     "./skills/firstclaude",
     "./skills/glendonize",
     "./skills/grilling",

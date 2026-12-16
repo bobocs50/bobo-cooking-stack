@@ -11,8 +11,8 @@
 | 5 | the boat did not answer, or an answer was lost | `fb_boat.py sync`, then the same call again |
 | 6 | another script holds the state | the same call again |
 | 7 | Boat's start limit stayed full | wait some minutes, the same call again |
-| 8 | the maximum is reached | the task waits; send it when a place is free |
-| 9 | the spending limit is reached | tell the user what is spent and ask for a new limit |
+| 8 | the maximum is reached | after a sleep of the laptop `fb_boat.py sync` first: boats that stopped meanwhile still count until then. Otherwise the task waits; send it when a place is free |
+| 9 | the spending limit is reached | after a sleep of the laptop `fb_boat.py sync` first, then the same call again. Still refused: tell the user what is spent and ask for a new limit |
 
 ## The maximum and the numbers
 
@@ -26,7 +26,7 @@
 - `fb_boat.py spend` shows it. `fb_boat.py set limit <dollars>` changes it for this order, only on the user's word.
 - It is the skill's own sum from list prices. It does not know other boats of the user, saved snapshots, or Claude's own usage. The bill is in `boat billing status`.
 - The automatic stop is the guard if the laptop disappears: one hour after the start. While a boat works and the laptop is awake, the watcher moves it to one hour from now again. An idle boat, one that asked and one that is done are not renewed.
-- Another time for one order: `fb_boat.py order --max <N> --hours <n>` (0.25 to 24), for example 10 for a night with the laptop closed. The next order without `--hours` is back at 1, and one without `--limit` back at $5. The limit counts all these hours before a start, so a long night needs room: 3 boats for 10 hours are $2.16. Given while boats run, it reaches a boat at its next renewal, so leave the laptop awake until `fb_boat.py list` shows the new time.
+- Another time for one order: `fb_boat.py order --max <N> --hours <n>` (0.25 to 24), for example 10 for a night with the laptop closed. The next order without `--hours` is back at 1, and one without `--limit` back at $5. The limit counts all these hours before a start, so a long night needs room: 3 boats for 10 hours are $2.16. Given while boats run, it reaches a boat at its next renewal, so leave the laptop awake until `fb_boat.py list` shows the new time. A shorter time than before reaches a boat only when less than that time is left on it, and an idle one never: `fb_boat.py extend --boat <boat>` sets it at once.
 - The limit wins over the hours: a start or a renewal that does not fit is refused.
 
 ## The template
@@ -35,7 +35,7 @@ Every boat is a copy of one saved snapshot, named `firstboat`. Saving one needs 
 
 1. `fb_boat.py template-make` starts an empty boat and opens its desktop.
 2. The user opens a terminal there, runs `claude`, logs in with `/login`, and installs what their projects need. They do not log in to GitHub there.
-3. `fb_boat.py template-save` checks that a Claude login is present and no GitHub login is, saves the snapshot and deletes the template boat.
+3. `fb_boat.py template-save` checks that a Claude login is present and no GitHub login is, saves the snapshot and deletes the template boat (one that was named as kept is stopped).
 
 Whoever can start a boat from that snapshot can use that Claude login. Never share the snapshot.
 
@@ -47,7 +47,7 @@ Why no copy is started with `--no-env`: Boat's docs say that flag removes Claude
 
 - `fb_boat.py stop --boat boat-2` saves the disk and ends the cost. Boat keeps the disk for at least 14 days. Running programs end.
 - `fb_boat.py resume --boat boat-2`, then `fb_crew.py restart --boat boat-2`: Claude goes on with its last conversation.
-- `fb_boat.py delete --boat boat-2` works only when the boat's work was fetched and nothing changed there since. Refused: fetch first. A boat that stopped by itself has to be resumed before it can be checked.
+- `fb_boat.py delete --boat boat-2` works only when the boat's work was fetched, nothing changed there since and its task is not under way. Refused: fetch first. A boat that stopped by itself has to be resumed before it can be checked.
 - Work nobody wants: `--discard "<the user's words>"`, only after the user said so for this boat. It cannot be undone.
 - "Changes that were not fetched" with everything committed: the crewmate left commits on another branch, in a stash or in another worktree (`elsewhere` in `fb_crew.py look`). Tell the crewmate to merge or remove them and to write a new report, then fetch again.
 - `fb_boat.py sync` compares the list with what Boat says. A boat that is gone is named there, with the task that lost its work. One that comes back into the list is taken up again.
@@ -55,6 +55,27 @@ Why no copy is started with `--no-env`: Boat's docs say that flag removes Claude
 - A stopped boat is resumed only through the skill. If the user resumed one by hand, run `fb_boat.py sync` while it runs, so that its new work counts.
 - Never change the Boat account or organization (`boat org switch`) while boats are out: the list then shows other boats, and these look gone while they still cost money.
 
+## Housekeeping
+
+`fb_boat.py clean` compares the boats at Boat with the state file, deletes what is left over, and shows every other boat with its age, what it holds and what it costs (`lines` is plain text for the user). `--look` only shows. The same runs without being asked at the start of an order, after a landing and from the watcher; each deletion is one line in `events.log` (`cleaned`).
+
+| Group | What it means | What you do |
+|---|---|---|
+| working | its task is under way | nothing |
+| kept on purpose | a question waits, the work is not fetched or not landed, or the user named it as kept | answer, fetch or land |
+| left over | its task is over, but something speaks against deleting it: `why` says what | tell the user the reason; delete it only as `why` says |
+| not ours | the user's own boat, or one of another laptop | leave it alone |
+
+- It deletes a boat only if this skill started it, its task is landed, dropped or (a scout) fetched, and it holds nothing that was not fetched. A running boat is looked at first; a stopped one needs the proof from `fb_boat.py stop`.
+- A boat that stopped by itself has no such proof, so it is left over until somebody looks: `fb_boat.py resume --boat <boat>`, then `fb_boat.py clean`. That costs about a cent. `stop` a boat that waits for the user, then this does not arise.
+- A fetched scout's boat goes at once. A further question to it is a new task.
+- **A boat that has to stay**, such as the one the template is kept on: `fb_boat.py keep --boat <name or id>`. It works for any boat of the account. It is never offered or deleted, not by `delete` either, and `template-save` stops it and does not delete it. `--off` ends that, on the user's word.
+- Files that git ignores are not looked at: they are deleted with the boat, as the brief says.
+
 ## Claude's permission mode on a boat
 
 `auto` by default, so nobody has to click. `fb_boat.py set mode bypassPermissions` is freer and only on the user's word: the boat holds a copy of the project and a Claude login, and nothing else of theirs. Only Claude's own question about the new folder is answered by the script. Any other dialog is shown to you, never answered by it.
+
+## How a crewmate writes
+
+Short on its screen by default: [crew_style.md](crew_style.md) goes to the boat with every start of Claude and becomes part of its system prompt. It is one plain sentence on purpose: in a small test of ours, longer rules, caveman's included, saved nothing. Code, commits, question.md and report.md stay in normal sentences. `fb_crew.py style --set normal` switches it off, `fb_crew.py style --set short` on again. Claude keeps the system prompt of a conversation, so a change counts for the next dispatch, not for a conversation that is restarted.

@@ -127,10 +127,14 @@ class Secrets(Base):
 
     def test_long_lines_take_no_time(self):
         for text in ("a" * 300000, "token" * 60000, "a_" * 150000, "-" * 300000, "token=" * 50000, "://" * 100000, "sk-\n" * 70000, "eyJ" * 100000,
-                     "a1" * 150000, "\x1b" * 200000, "\x1b]" * 100000, "bearer " * 40000, "-----BEGIN PRIVATE KEY-----" * 10000, " -u" * 100000, "a.b-" * 80000):
+                     "a1" * 150000, "\x1b" * 200000, "\x1b]" * 100000, "bearer " * 40000, "-eyJaaaaaaaaa" * 23000, "-----BEGIN PRIVATE KEY-----" * 10000, " -u" * 100000, "a.b-" * 80000):
             began = time.time()
             common.scrub(common.plain(text))
             self.assertLess(time.time() - began, 4, text[:12])
+
+    def test_a_long_token_is_hidden_to_its_end(self):
+        token = "eyJ" + "a1" * 1000 + "." + "b2" * 5000 + "." + "c3" * 5000
+        self.assertEqual(common.scrub("x %s y" % token), "x [hidden] y")
 
     def test_a_text_changed_by_git_bash_is_refused(self):
         for text in ("C:/Program Files/Git/firstboat max 3: x", "C:/Users/o/AppData/Local/Programs/Git/api/users", "D:\\Git\\x", "", " \n", "\ud800"):
@@ -162,6 +166,19 @@ class Secrets(Base):
 
 
 class Small(Base):
+    def test_git_shows_a_commit_as_it_is(self):
+        """A replace ref puts other files under the name of a commit, and git status stays clean."""
+        repo, ids = os.path.join(self.temp.name, "repo"), []
+        os.makedirs(repo)
+        common.git(repo, "init", "-q")
+        for text in ("good", "evil"):
+            common.write_text(os.path.join(repo, "a.txt"), text)
+            common.git(repo, "add", "a.txt")
+            common.git(repo, "-c", "user.name=o", "-c", "user.email=o@e", "-c", "commit.gpgSign=false", "commit", "-q", "-m", text)
+            ids.append(common.git(repo, "rev-parse", "HEAD"))
+        common.git(repo, "replace", ids[0], ids[1])
+        self.assertEqual(common.git(repo, "show", ids[0] + ":a.txt"), "good")
+
     def test_slug(self):
         self.assertEqual(common.check_slug("fix-1"), "fix-1")
         for bad in ("", "-a", "A", "a b", "a/b", "a\n", "a" * 41, None):

@@ -60,7 +60,8 @@ Exit codes:
   4  a terminal command ran but the session never checked in; launch unconfirmed
   5  no pid record for this slug
   6  stop failed, or the record holds no pid to stop
-  7  the slug already has a live session, or is recorded with another worktree
+  7  the slug already has a live session or a launch in flight, is recorded with
+     another worktree, or a newer launch took this one's place
   8  a crewmate of that name already holds another open task (the line names it),
      or its present pointer cannot be checked; nothing was launched
   9  the launch cap is reached, or there is none (no "Launch up to" line, or 0)
@@ -71,9 +72,16 @@ How the pid is obtained: the terminal does not run `claude` directly. It runs
 this file's hidden `_run` subcommand, which reads the record, starts the
 command as its child, and writes its own pid and the child's pid back. That
 works the same in every terminal and needs no environment variables.
+
+Every launch of a slug has a number ("launches" in its record, `_run --launch`).
+A terminal that opens late starts nothing when its number is no longer the
+current one, when a stop was asked meanwhile, or when another terminal of the
+same launch checked in first. Check-in, stop and spawn take the record's lock
+(fc_text.locked), so only one of them decides at a time.
 """
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -83,6 +91,11 @@ import signal
 import subprocess
 import sys
 import time
+
+HERE_TEXT = os.path.dirname(os.path.abspath(__file__))
+if HERE_TEXT not in sys.path:
+    sys.path.insert(0, HERE_TEXT)
+import fc_text  # type: ignore[import-not-found]  # noqa: E402
 
 EXIT_OK = 0
 EXIT_BAD_INPUT = 2
@@ -181,6 +194,25 @@ def update_record(state_dir, slug, changes):
     record.update(changes)
     write_record(state_dir, slug, record)
     return record
+
+
+@contextlib.contextmanager
+def record_lock(state_dir, slug):
+    """Hold the slug's pid record from a read to the write that depends on it. The wait outlasts a stale lock."""
+    try:
+        with fc_text.locked(record_path(state_dir, slug), wait=fc_text.LOCK_STALE + 5):
+            yield
+    except fc_text.LockBusy as error:
+        raise LaunchError(EXIT_CONFLICT, str(error))
+
+
+def update_launch(state_dir, slug, number, changes):
+    """update_record for one launch: a record that belongs to a newer launch is left alone."""
+    with record_lock(state_dir, slug):
+        record = read_record(state_dir, slug) or {}
+        if number is not None and record.get("launches") != number:
+            return record
+        return update_record(state_dir, slug, changes)
 
 
 # ------------------------------------------------------------ process checks
@@ -592,9 +624,10 @@ def check_argv(argv):
         check_claude_flags(argv)
 
 
-def build_inner_argv(python, script, state_dir, slug):
+def build_inner_argv(python, script, state_dir, slug, number=None):
     """What the new terminal runs: this file's check-in wrapper. No user text in it."""
-    return [python, script, "_run", "--state", state_dir, "--slug", slug]
+    inner = [python, script, "_run", "--state", state_dir, "--slug", slug]
+    return inner if number is None else inner + ["--launch", str(number)]
 
 
 def find_terminals(platform, which, env, exists=os.path.lexists):
@@ -698,6 +731,16 @@ def written_after_launch(result, state_dir, repo, name, slug, brief, worktree):
     return result
 
 
+def check_free(record, slug, replaces=False):
+    """Refuse a spawn while the slug's session lives or a launch of it is in flight (one asked to stop is not)."""
+    if not record:
+        return
+    if state_of(record) == "alive":
+        raise LaunchError(EXIT_CONFLICT, "slug %s already has a live session (pid %s)" % (slug, record["pid"]))
+    if in_flight(record) and not record.get("stop_requested") and not replaces:
+        raise LaunchError(EXIT_CONFLICT, "a launch of slug %s is in flight (requested %s); wait for its check-in, or stop it first" % (slug, record.get("requested")))
+
+
 def spawn(
     state_dir,
     slug,
@@ -749,10 +792,8 @@ def spawn(
                 "slug %s is recorded with worktree %s; one task has one worktree"
                 % (slug, old.get("worktree")),
             )
-        if state_of(old) == "alive" and not preflight and not (dry_run and replaces):
-            raise LaunchError(
-                EXIT_CONFLICT, "slug %s already has a live session (pid %s)" % (slug, old["pid"])
-            )
+        if not preflight and not (dry_run and replaces):
+            check_free(old, slug, replaces)
 
     name = name or "fc-" + slug
     repo = pointer_repo(state_dir)
@@ -783,7 +824,8 @@ def spawn(
     if preflight:
         return {"preflight": True, "slug": slug, "cap": counted}
 
-    inner = build_inner_argv(sys.executable, os.path.abspath(__file__), state_dir, slug)
+    number = (old or {}).get("launches", 0) + 1
+    inner = build_inner_argv(sys.executable, os.path.abspath(__file__), state_dir, slug, number)
     if dry_run:
         terminal, exe = terminals[0]
         result = {
@@ -812,17 +854,32 @@ def spawn(
         "platform": platform,
         "terminal": None,
         "requested": now(),
-        "launches": (old or {}).get("launches", 0) + 1,
+        "launches": number,
         "pid": None,
         "child_pid": None,
     }
 
+    def superseded():
+        return LaunchError(EXIT_CONFLICT, "a newer launch of slug %s took this one's place; this one starts nothing" % slug)
+
     failures = []
-    for terminal, exe in terminals:
+    for index, (terminal, exe) in enumerate(terminals):
         record["terminal"] = terminal
         record["terminal_command"] = build_terminal_argv(terminal, exe, inner, worktree, name)
-        write_record(state_dir, slug, record)
-        problem = opener(terminal, record["terminal_command"], inner, worktree)
+        with record_lock(state_dir, slug):
+            current = read_record(state_dir, slug) or {}
+            if index == 0:
+                # asked again under the lock: another spawn may have come since the first look
+                check_free(current, slug, replaces)
+                if current.get("launches", 0) + 1 != number:
+                    raise superseded()
+            elif current.get("launches") != number:
+                raise superseded()
+            # a terminal reported as failed may have opened after all: never a second one then
+            opened = index > 0 and bool(current.get("pid"))
+            if not opened:
+                write_record(state_dir, slug, dict(record, stop_requested=current.get("stop_requested") if index else None))
+        problem = None if opened else opener(terminal, record["terminal_command"], inner, worktree)
         if problem:
             failures.append("%s: %s" % (terminal, problem))
             continue
@@ -830,6 +887,8 @@ def spawn(
         deadline = time.time() + check_in_seconds
         while time.time() < deadline:
             current = read_record(state_dir, slug) or {}
+            if current.get("launches") != number:
+                raise superseded()
             if current.get("error"):
                 raise LaunchError(
                     EXIT_UNCONFIRMED, "%s opened but: %s" % (terminal, current["error"])
@@ -858,13 +917,13 @@ def spawn(
                 }
                 return written_after_launch(result, state_dir, repo, name, slug, brief, worktree)
             time.sleep(0.25)
-        update_record(state_dir, slug, {"error": "no check-in within %gs" % check_in_seconds})
+        update_launch(state_dir, slug, number, {"error": "no check-in within %gs" % check_in_seconds})
         raise LaunchError(
             EXIT_UNCONFIRMED,
             "%s was started but the session did not check in within %gs; launch unconfirmed, "
             "look at the screen before trying again" % (terminal, check_in_seconds),
         )
-    update_record(state_dir, slug, {"terminal": None, "error": "; ".join(failures)})
+    update_launch(state_dir, slug, number, {"terminal": None, "error": "; ".join(failures)})
     raise LaunchError(
         EXIT_NO_TERMINAL, "no terminal could be opened; nothing was launched: " + "; ".join(failures)
     )
@@ -899,16 +958,21 @@ def stop(state_dir, slug, clear=False):
                 result["pointer_note"] = note
         return result
 
+    if not record.get("pid") and not record.get("ended"):
+        # nothing checked in: leave the stop request a terminal that opens late will find
+        with record_lock(state_dir, slug):
+            record = read_record(state_dir, slug) or record
+            if not record.get("pid") and not record.get("ended"):
+                record = update_record(state_dir, slug, {"stop_requested": now()})
     state = state_of(record)
     if state == "gone":
         return with_pointer({"slug": slug, "stopped": False, "state": "gone", "note": "was already gone"})
     if state == "unknown" and in_flight(record):
-        update_record(state_dir, slug, {"stop_requested": now()})
         return with_pointer({"slug": slug, "stopped": False, "stop_requested": True, "state": "launching",
                              "note": "the launch has not checked in yet; a stop request is written, and at check-in the session ends before it starts"})
     if state == "unknown" and clear and not record.get("pid"):
-        return with_pointer({"slug": slug, "stopped": False, "state": "unknown",
-                             "note": "the record holds no pid: the launch never checked in, so there was nothing to stop"})
+        return with_pointer({"slug": slug, "stopped": False, "stop_requested": True, "state": "unknown",
+                             "note": "the launch never checked in, so there was nothing to stop; a stop request is written, and a terminal that still opens starts nothing"})
     if state == "unknown":
         raise LaunchError(
             EXIT_STOP_FAILED,
@@ -972,54 +1036,61 @@ def wrapper_argv(record):
     return argv
 
 
-def run_wrapper(state_dir, slug, pause=15):
-    """Runs inside the new terminal: start the session, record the pids, wait for it."""
-    record = read_record(state_dir, slug)
-    if not record:
-        print("fc_launch: no record for " + slug)
-        return 1
-    if record.get("stop_requested"):
-        update_record(state_dir, slug, {"ended": now(), "stopped_by": "fc_launch stop before check-in"})
-        print("fc_launch: a stop was asked before this session started; nothing started")
-        return 0
-    try:
-        argv = wrapper_argv(record)
-    except LaunchError as error:
-        update_record(state_dir, slug, {"error": error.message, "ended": now()})
-        print("fc_launch: nothing started, " + error.message)
+def run_wrapper(state_dir, slug, pause=15, number=None):
+    """Runs inside the new terminal: start the session, record the pids, wait for it.
+
+    The check and the start happen under the record's lock, so a stop, a newer
+    launch or a second terminal comes either before them (nothing starts) or
+    after them (it finds the pid)."""
+    child = None
+    problem, code = None, 0
+    with record_lock(state_dir, slug):
+        record = read_record(state_dir, slug)
+        if not record:
+            print("fc_launch: no record for " + slug)
+            return 1
+        if number is not None and record.get("launches") != number:
+            print("fc_launch: a newer launch took the place of this one; nothing started")
+            return 0
+        if record.get("stop_requested"):
+            update_record(state_dir, slug, {"ended": now(), "stopped_by": "fc_launch stop before check-in"})
+            print("fc_launch: a stop was asked before this session started; nothing started")
+            return 0
+        if number is not None and record.get("pid"):
+            print("fc_launch: another terminal already checked in for this launch; nothing started")
+            return 0
+        # A handler that does nothing: Ctrl-C belongs to the session, not to this wrapper.
+        signal.signal(signal.SIGINT, lambda number, frame: None)
+        try:
+            argv = wrapper_argv(record)
+            os.chdir(record["worktree"])
+            child = subprocess.Popen(argv, shell=False)
+        except LaunchError as error:
+            problem, code = error.message, EXIT_BAD_INPUT
+            print("fc_launch: nothing started, " + problem)
+        except OSError as error:
+            problem, code = "could not start the session: %s" % error, 1
+            print("fc_launch: " + problem)
+        if child is None:
+            update_record(state_dir, slug, {"error": problem, "ended": now()})
+        else:
+            update_record(
+                state_dir,
+                slug,
+                {
+                    "pid": os.getpid(),
+                    "pid_token": probe(os.getpid())[1],
+                    "child_pid": child.pid,
+                    "started": now(),
+                    "ended": None,
+                    "error": None,
+                },
+            )
+    if child is None:
         time.sleep(pause)
-        return EXIT_BAD_INPUT
-    # A handler that does nothing: Ctrl-C belongs to the session, not to this wrapper.
-    signal.signal(signal.SIGINT, lambda number, frame: None)
-    try:
-        os.chdir(record["worktree"])
-        child = subprocess.Popen(argv, shell=False)
-    except OSError as error:
-        message = "could not start the session: %s" % error
-        update_record(state_dir, slug, {"error": message, "ended": now()})
-        print("fc_launch: " + message)
-        time.sleep(pause)
-        return 1
-    update_record(
-        state_dir,
-        slug,
-        {
-            "pid": os.getpid(),
-            "pid_token": probe(os.getpid())[1],
-            "child_pid": child.pid,
-            "started": now(),
-            "ended": None,
-            "error": None,
-        },
-    )
-    if (read_record(state_dir, slug) or {}).get("stop_requested"):
-        # the stop came between the first read and the start: end the session just started
-        kill_tree(child.pid)
-        child.wait()
-        update_record(state_dir, slug, {"ended": now(), "stopped_by": "fc_launch stop at check-in"})
-        return 0
+        return code
     code = child.wait()
-    after = update_record(state_dir, slug, {"ended": now(), "exit_code": code})
+    after = update_launch(state_dir, slug, number, {"ended": now(), "exit_code": code})
     return 0 if after.get("stop_requested") else code
 
 
@@ -1102,6 +1173,7 @@ def build_parser():
     )
     p = sub.add_parser("_run")
     common(p)
+    p.add_argument("--launch", type=int, help="the number of the launch this terminal belongs to")
     return parser
 
 
@@ -1113,7 +1185,7 @@ def main(argv=None):
         if not SLUG_RE.fullmatch(args.slug):
             print("fc_launch: bad slug %r; nothing started" % args.slug)
             return EXIT_BAD_INPUT
-        return run_wrapper(args.state, args.slug)
+        return run_wrapper(args.state, args.slug, number=args.launch)
     try:
         check_slug(args.slug)
         if args.action == "spawn":

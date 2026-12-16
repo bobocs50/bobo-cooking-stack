@@ -9,6 +9,8 @@
   list [--all] | sync                the ledger | compare the ledger with the real boats
   stop|resume|extend --boat B        resume takes --wait too
   delete --boat B [--discard W]      only when the work was fetched, or with the owner's words
+  clean [--look]                     delete what is left over and holds nothing, and show every boat of the account in plain words
+  keep --boat B [--off]              name a boat (also one of the owner's) as kept: it is never offered or deleted | end that
   view --boat B                      open the boat's desktop in the browser, with its terminal in front
   spend                              dollars spent, and the worst case
   template-make | template-save      make the snapshot every boat is copied from
@@ -18,7 +20,9 @@ anything is paid for; a lost answer never leads to a second paid boat; only a bo
 carries its label in the live list is ever touched; unfetched work is never deleted without the owner's words.
 
 Extra keys in a boat's row: since (epoch of the last change of state), call (the call that is under way, or whose
-answer was lost), checked (the copy has its Claude login and no GitHub login), lost_work (text, when it vanished).
+answer was lost), deleting (epoch of the last delete call; it counts while call is "delete"), checked (the copy has its
+Claude login and no GitHub login), lost_work (text, when it vanished).
+The state's key kept is {id: name} of the boats that were named as kept.
 FIRSTBOAT_PAUSE is a factor for all waiting times (the tests set it near 0).
 """
 
@@ -394,13 +398,15 @@ def _check_money(state, now):
     """Refuse when the state, with the new time already in it, can pass the limit."""
     if _worst(state, now) > state["settings"]["limit"] + 1e-9:
         raise FirstboatError(LIMIT_REACHED, "the spending limit of $%.2f in 24 hours would be passed (worst case $%.2f); nothing was started or "
-                             "renewed. Stop a boat, or the owner raises the limit (set limit)" % (state["settings"]["limit"], _worst(state, now)))
+                             "renewed. After a sleep of the laptop run `fb_boat.py sync` first: boats that stopped meanwhile still count until "
+                             "then. Otherwise stop a boat, or the owner raises the limit (set limit)" % (state["settings"]["limit"], _worst(state, now)))
 
 
 def _check_place(state):
     running = [boat["name"] for boat in state["boats"] if boat["state"] in COUNTED]
     if len(running) >= state["settings"]["max"]:
-        raise FirstboatError(MAX_REACHED, "the maximum of %d boats is reached (%s); nothing was started" % (state["settings"]["max"], ", ".join(running)))
+        raise FirstboatError(MAX_REACHED, "the maximum of %d boats is reached (%s); nothing was started. After a sleep of the laptop run "
+                             "`fb_boat.py sync` first: boats that stopped meanwhile still count until then" % (state["settings"]["max"], ", ".join(running)))
 
 
 # ---------------------------------------------------------------- the ledger
@@ -438,6 +444,13 @@ def _close(row, now):
         run["until"] = max(run["from"], min(now, run["deadline"]))
 
 
+def _ran_on(row, live, now):
+    """It runs past the stop in the ledger (resumed by hand, or its stop was moved at Boat): those hours cost money too."""
+    run = row["runs"][-1]
+    if live["state"] in ("running", "error") and run["until"] is None and run["deadline"] < now:
+        run["deadline"] = now
+
+
 def _settle(row, live, now, ttl):
     """Bring a row to the state that the live list shows, with its run open exactly when it can cost money."""
     if live["state"] == "stopped":
@@ -445,7 +458,8 @@ def _settle(row, live, now, ttl):
     elif row["runs"][-1]["until"] is not None:
         row["runs"].append(_new_run(now, ttl))   # somebody started it outside this skill
         _put(row, clean=False)
-    _put(row, state=live["state"], id=live["id"], call=None)
+    on_purpose = row.get("call") == "stop" and live["state"] == "stopping"   # its answer was lost, and it is under way
+    _put(row, state=live["state"], id=live["id"], call="stop" if on_purpose else None)
 
 
 def _finish(state, row, how, note):
@@ -616,15 +630,15 @@ def start_boat(slug, client=None, wait=DEFAULT_WAIT):
     return _check_copy(client, _start("crew", slug, client, wait))
 
 
-def _check_copy(client, row):
+def _check_copy(client, row, pauses=ANSWER_PAUSES):
     """The check of the template, on a boat that just started: no GitHub login, and Claude is logged in."""
-    for number, seconds in enumerate(ANSWER_PAUSES, 1):
+    for number, seconds in enumerate(pauses, 1):
         pause(seconds)
         try:
             seen = probe(client, row)
             break
         except Unreachable as error:
-            if number == len(ANSWER_PAUSES):
+            if number == len(pauses):
                 raise FirstboatError(UNREACHABLE, "%s runs and counts, but it does not answer yet: %s. `fb_boat.py sync` checks it again"
                                      % (row["name"], error), boat=shown(row))
     advice = "Make a good template with `fb_boat.py template-make`, log Claude in there, then `fb_boat.py template-save`"
@@ -718,7 +732,10 @@ def _unchanged(client, row):
 def _same_run(state, before):
     """The row as it is now; refused when it was resumed, deleted or given up since `before` was read."""
     row = _row(state, before["token"])
-    if len(row["runs"]) != len(before["runs"]) or row["state"] in OVER or row.get("call") == "delete":
+    if row.get("call") == "delete" and row["state"] not in OVER:
+        raise FirstboatError(REFUSED, "a delete of %s was begun and its end is not known; repeat the delete, or keep the boat: from 10 minutes "
+                             "after it `fb_boat.py sync` takes the mark away" % row["name"])
+    if len(row["runs"]) != len(before["runs"]) or row["state"] in OVER:
         raise FirstboatError(REFUSED, "%s changed while this call ran (it is %s now); run `fb_boat.py sync`" % (row["name"], row["state"]))
     return row
 
@@ -732,6 +749,8 @@ def stop_boat(name, client=None):
     live = _owned(client, row)
     if live["state"] == "stopped":
         return _stopped(row)
+    with fb_common.change() as state:
+        _ran_on(_same_run(state, row), live, now_epoch())
     clean = None if live["state"] == "stopping" else False   # a stop under way keeps the proof it began with
     if live["state"] == "running":
         with contextlib.suppress(Unreachable):
@@ -767,17 +786,19 @@ def _stop_now(client, row, clean):
         read, state = True, live["state"] if live else None
         if state == "stopped":
             return _stopped(row)
-        if error and state == "running" and isinstance(error, Declined):
+        if state in ("running", "error") and isinstance(error, Declined):
             break
-    if error and (state == "running" or not read):
+    still = error is not None and read and state in ("running", "error")
+    if still or error and not read:
         with fb_common.change() as ledger:
             now = _same_run(ledger, row)
             if read:
-                _put(now, False, state="running", call=None, note="the stop failed: %s" % short(str(error)))
+                _put(now, False, state=state, call=None, note="the stop failed: %s" % short(str(error)))
             else:
                 _put(now, False, state="unknown")
-    if error and read and state == "running":
-        raise FirstboatError(error.code, "%s was not stopped and still runs: %s" % (row["name"], error))
+    if still:
+        raise FirstboatError(error.code, "%s was not stopped, it %s and still costs money: %s" % (
+            row["name"], "still runs" if state == "running" else "is broken (error)", error))
     if error and not read:
         raise FirstboatError(UNREACHABLE, "it is not known whether %s stopped: %s; run `fb_boat.py sync`" % (row["name"], error))
     return _update(token)   # still stopping: the run stays open until sync sees it stopped
@@ -799,7 +820,8 @@ def extend_boat(name, client=None):
         run, ttl, now = row["runs"][-1], state["settings"]["ttl"], now_epoch()
         old, new = run["deadline"], now + ttl
         run["deadline"] = new
-        _check_money(state, now)
+        if new > old:   # an earlier stop only saves money
+            _check_money(state, now)
         run["deadline"] = max(old, new)   # until the answer is there, the later one counts
         mine = run["renewals"] = run.get("renewals", 0) + 1
 
@@ -825,7 +847,10 @@ def delete_boat(name, discard=None, client=None):
     row = find_boat(fb_common.load(), name)
     client = client or Client()
     live = _owned(client, row)
-    row = _row(fb_common.load(), row["token"])   # work may have been sent since
+    with fb_common.change() as state:
+        row = _row(state, row["token"])   # work may have been sent since
+        _refuse_kept(state, row)
+        _ran_on(row, live, now_epoch())
     if row["kind"] == "template":
         reason = "the template's boat"
     elif row["work"] is None:
@@ -833,8 +858,12 @@ def delete_boat(name, discard=None, client=None):
     elif discard is not None:
         reason = "unfetched work discarded, the owner's words: %s" % fb_common.scrub(discard.strip())
     else:
+        task = next((task for task in fb_common.load()["tasks"] if task["slug"] == row["task"]), None)
+        if task and task["state"] in ("sent", "working", "question"):
+            raise FirstboatError(REFUSED, "the task %s on %s is %s, perhaps with a fix that was just sent; it is not deleted. Fetch its result or "
+                                 "drop the task first, or pass --discard with the owner's words" % (task["slug"], name, task["state"]))
         _check_fetched(client, row, live)
-        reason = "its work was fetched"
+        reason = "its commits and its report were fetched"
     return _delete_now(client, row, reason)
 
 
@@ -851,6 +880,9 @@ def _check_fetched(client, row, live):
         if not same:
             raise FirstboatError(REFUSED, "%s has changes that were not fetched, perhaps on another branch, in a stash or in another worktree "
                                  "(`fb_crew.py look`: dirty, elsewhere); it is not deleted. %s" % (name, ways))
+    elif live["state"] == "error":
+        raise FirstboatError(REFUSED, "%s is broken (error), so nobody can look whether its work is here; it is not deleted. To give up what is "
+                             "still on it, pass --discard with the owner's words" % name)
     elif live["state"] != "stopped":
         raise FirstboatError(REFUSED, "%s is %s; it is not deleted. Run `fb_boat.py sync` and try again" % (name, live["state"]))
     elif row["state"] != "stopped" or work.get("clean_at_stop") is not True:
@@ -858,15 +890,27 @@ def _check_fetched(client, row, live):
                              "then delete, or pass --discard with the owner's words" % name)
 
 
-def _delete_now(client, row, reason):
-    """Delete, and write `deleted` only after a good list does not show the id any more."""
+def _refuse_kept(state, row):
+    if row["id"] in state.get("kept", {}):
+        raise FirstboatError(REFUSED, "%s is named as kept, so it is not deleted; `fb_boat.py keep --boat %s --off` ends that, on the owner's word"
+                             % (row["name"], row["name"]))
+
+
+def _delete_now(client, row, reason, swept=False):
+    """Delete, and write `deleted` only after a good list does not show the id any more. swept: nobody asked for it, so the
+    ledger must still say under the lock that the boat is left over, and of two cleaners only one goes on."""
     token, name, ident = row["token"], row["name"], row["id"]
     with fb_common.change() as state:
         now = _row(state, token)
         if now["work"] != row["work"] or len(now["runs"]) != len(row["runs"]) or now["state"] in OVER:
             raise FirstboatError(REFUSED, "%s changed while this call ran (it is %s now); it is not deleted" % (name, now["state"]))
-        _put(now, call="delete", note=reason)
-    fb_common.log_event({"event": "delete", "boat": name, "id": ident, "task": row.get("task"), "why": reason})
+        _refuse_kept(state, now)
+        if swept and (now["state"] != row["state"] or sort_boat(state, now) != (LEFT_OVER, "")
+                      or now.get("call") == "delete" and now_epoch() - now.get("deleting", 0) < SETTLE_AGE):
+            raise FirstboatError(REFUSED, "%s is not left over any more, or another call deletes it right now" % name)
+        _put(now, call="delete", deleting=now_epoch(), note=reason)
+    if not swept:   # a cleaner tries again by itself, so it writes its line when the boat is gone
+        fb_common.log_event({"event": "delete", "boat": name, "id": ident, "task": row.get("task"), "why": reason})
     error, there = None, None
     try:
         client.delete(ident)
@@ -884,7 +928,11 @@ def _delete_now(client, row, reason):
     if there is False:
         with fb_common.change() as state:
             row = _row(state, token)
-            _finish(state, row, "deleted", reason)
+            settled = row["state"] in OVER   # a sync beside this call saw it first
+            if not settled:
+                _finish(state, row, "deleted", reason)
+        if swept and not settled:
+            _log_swept(row)
         return row
     if there and isinstance(error, Declined):
         _update(token, call=None, note="not deleted: %s" % short(str(error)))
@@ -904,7 +952,7 @@ def sync(client=None):
         return []
     client = client or Client()
     lives = client.list()
-    changed, unchecked = [], []
+    changed, unchecked, swept = [], [], []
     with fb_common.change() as state:
         now = now_epoch()
         for row in state["boats"]:
@@ -917,11 +965,15 @@ def sync(client=None):
             adopted = _compare(state, row, lives, now)
             if json.dumps(row, sort_keys=True) != old:
                 changed.append(row["token"])
+                if row["state"] == "deleted" and row["note"].startswith(SWEPT):
+                    swept.append(dict(row))   # the cleaner's answer was lost, and the boat is gone
             if row["state"] == "running" and row.get("checked") is False and (adopted or now - row.get("since", 0) >= SETTLE_AGE):
                 unchecked.append(dict(row))
+    for row in swept:
+        _log_swept(row)
     for row in unchecked:
         try:
-            _check_copy(client, row)
+            _check_copy(client, row, pauses=(0,))   # one try: a watcher's look must not wait for a boat that does not answer
         except FirstboatError as error:
             _update(row["token"], note=short(str(error)))
         changed.append(row["token"])
@@ -956,9 +1008,10 @@ def _back(state, row, lives, now):
 def strangers(client=None):
     """Real boats with this skill's label that the ledger does not know: of another laptop, or lost with a damaged or
     restored state file, or a second one with the label of a known boat. They are named, never counted or touched."""
+    lives = (client or Client()).list()   # before the ledger: a boat started meanwhile is in the ledger first
     boats = fb_common.load()["boats"]
     known, waiting = {boat["id"] for boat in boats}, {boat["token"] for boat in boats if boat["id"] is None}
-    return [{"id": live["id"], "name": live["name"], "state": live["state"]} for live in (client or Client()).list()
+    return [{"id": live["id"], "name": live["name"], "state": live["state"]} for live in lives
             if live["labels"].get(LABEL) and live["id"] not in known and live["labels"][LABEL] not in waiting]
 
 
@@ -972,6 +1025,7 @@ def _compare(state, row, lives, now):
         if row["id"] is None:
             # the reservation's time, not the state's: the boat may show up late
             if now - row["runs"][-1]["from"] >= SETTLE_AGE:
+                row["runs"][-1]["until"] = row["runs"][-1]["from"]   # there was no boat, so it cost nothing
                 _finish(state, row, "gone", "the lost start made no boat that can be seen")
         elif call == "delete":
             _finish(state, row, "deleted", row["note"])
@@ -984,6 +1038,9 @@ def _compare(state, row, lives, now):
         return False
     if len(mine) > 1:
         row["note"] = "MORE THAN ONE boat carries this label; not touched, look at: " + ", ".join(other["id"] for other in mine[1:])
+    _ran_on(row, live, now)
+    if call == "delete" and now - row.get("deleting", 0) >= SETTLE_AGE:
+        _put(row, call=None, note="a delete was begun and did not happen; the boat is still there")
     if live["state"] == "stopped" and call == "resume" and now - row["runs"][-1]["from"] < SETTLE_AGE:
         return False   # the lost resume may still take effect
     if was == "stopping" and live["state"] == "running":
@@ -1003,6 +1060,185 @@ def _vanished(state, row):
         row["lost_work"] = "%s: what %s changed after the fetch of %s, if anything, is lost" % (
             row["name"], row["task"], fb_common.stamp(work["fetched_at"]))
     _finish(state, row, "gone", row.get("lost_work") or note)
+
+
+# ---------------------------------------------------------------- housekeeping
+
+WORKING, KEPT, LEFT_OVER, NOT_OURS = "working", "kept on purpose", "left over", "not ours"
+SWEPT = "cleaned up: "
+AT_WORK = re.compile(r"(?i)\besc to interrupt\b")
+
+
+def _log_swept(row):
+    fb_common.log_event({"event": "cleaned", "boat": row["name"], "id": row["id"], "task": row["task"], "why": row["note"]})
+
+
+def _task_of(state, row):
+    return next((task for task in state["tasks"] if task["slug"] == row["task"]), None)
+
+
+def sort_boat(state, row):
+    """(group, why) of one boat of the ledger, by the ledger alone. LEFT_OVER without a why: nothing speaks against
+    deleting it; sweep() still looks at the boat itself before it does."""
+    if row["id"] in state.get("kept", {}):
+        return KEPT, "named as kept"
+    awake, task, work = row["state"] != "stopped", _task_of(state, row), row["work"] or {}
+    if row["kind"] == "template":
+        return (WORKING, "the template is made on it") if awake else (
+            LEFT_OVER, "the template's boat: keep it with `fb_boat.py keep`, or delete it once the template is saved")
+    if task is None:
+        return LEFT_OVER, "no task belongs to it, so nobody can say what it holds"
+    slug, stage = task["slug"], task["state"]
+    if stage == "question" or any(ask["task"] == slug and ask["state"] == "open" for ask in state["decisions"]):
+        return KEPT, "a question of task %s waits for an answer" % slug
+    fetched_scout = task["kind"] == "scout" and stage in ("reported", "checked") and work.get("fetched_at")
+    if stage not in ("landed", "dropped") and not fetched_scout:
+        if row["state"] in ("unknown", "error"):
+            return KEPT, "it is %s, and task %s is not over" % (row["state"], slug)
+        if stage == "waiting":
+            return WORKING if awake else KEPT, "the start of task %s is not finished; dispatch it again" % slug
+        if stage in ("reported", "checked"):
+            return KEPT, "the result of task %s is not landed yet" % slug
+        return (WORKING, "task %s is %s" % (slug, stage)) if awake else (KEPT, "the work of task %s is not fetched" % slug)
+    if row["state"] not in ("running", "stopped"):
+        return LEFT_OVER, "it is %s, so nobody can look at what it holds" % row["state"]
+    if work and not work.get("fetched_at"):
+        return LEFT_OVER, "task %s is %s, but the work was never fetched; only the owner's words delete it (delete --discard)" % (slug, stage)
+    if work and not awake and fb_common.unfetched(row):
+        return LEFT_OVER, ("task %s is %s, but it stopped without a look at whether something changed after the fetch; after `fb_boat.py resume "
+                           "--boat %s` the next clean looks, and deletes it if nothing did" % (slug, stage, row["name"]))
+    return LEFT_OVER, ""
+
+
+def may_go(state):
+    """The boats that the ledger calls left over with nothing to save."""
+    return [row for row in state["boats"] if row["state"] not in OVER and sort_boat(state, row) == (LEFT_OVER, "")]
+
+
+def sweep(client, only=None):
+    """Delete the boats of may_go() (of these tokens only) that hold nothing when they are looked at. Needs a ledger that was just
+    synced. Returns the deleted rows, and {token: (group, why)} for those that stay."""
+    deleted, stay = [], {}
+    for row in may_go(fb_common.load()):
+        if only is None or row["token"] in only:
+            try:
+                deleted.append(_sweep_one(client, row))
+            except FirstboatError as error:
+                if error.code == fb_common.BAD_STATE:
+                    raise
+                stay[row["token"]] = error.extra.get("group", LEFT_OVER), short(str(error))
+    return deleted, stay
+
+
+def _sweep_one(client, row):
+    live, task = _owned(client, row), _task_of(fb_common.load(), row)
+    if live["state"] != row["state"]:
+        raise FirstboatError(REFUSED, "%s is %s now; the next clean looks again" % (row["name"], live["state"]))
+    if row["work"] is not None:
+        if live["state"] == "running":
+            seen = probe(client, row)
+            if seen["session"] == "alive" and AT_WORK.search("\n".join(seen["pane"].splitlines()[-5:])):
+                raise FirstboatError(REFUSED, "Claude is at work on %s" % row["name"], group=WORKING)
+            if seen["question"] and task and task["state"] not in ("landed", "dropped"):
+                raise FirstboatError(REFUSED, "a question on %s waits for an answer" % row["name"], group=KEPT)
+        _check_fetched(client, row, live)
+    holds = "its commits and its report were fetched" if row["work"] else "nothing was sent to it"
+    return _delete_now(client, row, "%stask %s is %s, %s" % (SWEPT, task["slug"], task["state"], holds), swept=True)
+
+
+def clean(client=None, look=False):
+    """Compare, delete what is left over and holds nothing (not with look), and sort every boat of the account."""
+    client = client or Client()
+    lost = [row["lost_work"] for row in sync(client) if row.get("lost_work")]
+    deleted, stay = ([], {}) if look else sweep(client)
+    result = {"deleted": [{"boat": row["name"], "task": row["task"], "why": row["note"]} for row in deleted], "lost_work": lost}
+    try:
+        lives = client.list()
+    except BoatError as error:
+        raise FirstboatError(error.code, "the boats cannot be listed after the cleaning: %s" % error, **result)
+    result["boats"] = survey(fb_common.load(), lives, stay)
+    result["lines"] = ["deleted: %s, %s" % (row["boat"], row["why"]) for row in result["deleted"]] + [
+        "%s: %s (%s, %s), holds %s, costs %s. %s" % tuple(row[key] for key in ("group", "boat", "state", "age", "holds", "costs", "why"))
+        for row in result["boats"]]
+    return result
+
+
+def survey(state, lives, stay=None):
+    """One plain row for every boat in the ledger and in the live list, in the order of the groups."""
+    now, found, by_id = now_epoch(), [], {live["id"]: live for live in lives}
+    rows = [row for row in state["boats"] if row["state"] not in OVER]
+    for row in rows:
+        group, why = sort_boat(state, row)
+        if (group, why) == (LEFT_OVER, ""):
+            group, why = (stay or {}).get(row["token"]) or (group, "nothing is left to do or to save; a clean deletes it")
+        if row["id"] in by_id and by_id[row["id"]]["labels"].get(LABEL) != row["token"]:
+            group, why = NOT_OURS, "it was started here, but its label is gone or changed"
+        spent = _cost({"boats": [row]}, 0, lambda run: max(now, run["from"]))
+        rate = "nothing while it is stopped" if row["state"] == "stopped" else "$%.3f an hour" % price(row["size"])
+        found.append({"group": group, "boat": row["name"], "id": row["id"], "task": row["task"], "state": row["state"],
+                      "age": _age(now - row["runs"][0]["from"]) if row["runs"] else "age not known", "holds": _holds(row),
+                      "costs": "%s, $%.2f so far" % (rate, spent),
+                      "why": why})
+    known, tokens = {row["id"] for row in rows}, {row["token"] for row in rows if row["id"] is None}
+    for live in lives:
+        mark = live["labels"].get(LABEL)
+        if live["id"] in known or mark and mark in tokens:
+            continue
+        group, why = NOT_OURS, "the user's own boat; it is left alone"
+        if mark:
+            why = "started by firstboat, but not known on this laptop; the user decides about it"
+        if live["id"] in state.get("kept", {}):
+            group, why = KEPT, "named as kept"
+        found.append({"group": group, "boat": live["name"], "id": live["id"], "task": None, "state": live["state"], "age": "age not known",
+                      "holds": "something this skill does not know",
+                      "costs": "nothing while it is stopped" if live["state"] == "stopped" else "the hourly price of its size", "why": why})
+    return sorted(found, key=lambda row: (WORKING, KEPT, LEFT_OVER, NOT_OURS).index(row["group"]))
+
+
+def _age(seconds):
+    for size, word in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if seconds >= size:
+            return "%d %s%s old" % (seconds // size, word, "" if seconds // size == 1 else "s")
+    return "just started"
+
+
+def _holds(row):
+    work = row["work"]
+    if row["kind"] == "template":
+        return "the template"
+    if not work:
+        return "no work"
+    if not work.get("fetched_at"):
+        return "work that was never fetched"
+    return "work that was fetched, perhaps changed since" if fb_common.unfetched(row) else "nothing that is not here"
+
+
+def housekeep(always=False):
+    """clean() where nobody asked for it: whatever happens, the caller goes on. None when the ledger has nothing to delete."""
+    try:
+        return clean() if always or may_go(fb_common.load()) else None
+    except Exception as error:   # an order or a landing must not fail, or look failed, because of the cleaner
+        return {"error": short("not cleaned: %s" % error), "deleted": getattr(error, "extra", {}).get("deleted", [])}
+
+
+def keep_boat(name, off=False, client=None):
+    """Name one real boat as kept, by its name or id, or end that."""
+    if off:
+        with fb_common.change() as state:
+            kept = state.setdefault("kept", {})
+            found = [ident for ident, known in kept.items() if name in (ident, known)]
+            if len(found) != 1:
+                raise FirstboatError(BAD_INPUT, "%d kept boats are called %s%s" % (len(found), name, "; name the id" if found else ""), kept=kept)
+            del kept[found[0]]
+        return kept
+    found = [live for live in (client or Client()).list() if name in (live["id"], live["name"])]
+    if len(found) != 1:
+        raise FirstboatError(BAD_INPUT, "%d boats of the account are called %s%s" % (len(found), name, "; name the id" if found else ""),
+                             ids=[live["id"] for live in found])
+    with fb_common.change() as state:
+        kept = state.setdefault("kept", {})
+        kept[found[0]["id"]] = found[0]["name"]
+    return kept
 
 
 # ---------------------------------------------------------------- projects
@@ -1194,6 +1430,8 @@ def template_save(client=None):
     except BoatError as error:
         raise FirstboatError(error.code, "the snapshot %s is not confirmed, so the template's boat was kept: %s. Run template-save again" % (name, error))
     fb_common.log_event({"event": "template saved", "template": name})
+    if row["id"] in fb_common.load().get("kept", {}):
+        return {"template": name, "boat": shown(_stop_now(client, row, clean=False)), "kept": True}
     return {"template": name, "boat": shown(_delete_now(client, row, "saved as the template %s" % name))}
 
 
@@ -1225,6 +1463,8 @@ def build_parser():
     for name in ("stop", "extend", "view"):
         add(name, "--boat")
     add("delete", "--boat", optional=("--discard",))
+    add("clean").add_argument("--look", action="store_true", help="only show, delete nothing")
+    add("keep", "--boat").add_argument("--off", action="store_true")
     return parser
 
 
@@ -1234,10 +1474,12 @@ def run(args):
     if command == "order":
         values = {"max": args.max, "limit": str(fb_common.DEFAULT_SETTINGS["limit"]) if args.limit is None else args.limit}
         values["ttl"] = str(fb_common.DEFAULT_SETTINGS["ttl"]) if args.hours is None else hours_to_ttl(args.hours)
-        state = save_settings(values)
+        save_settings(values)
+        cleaned = housekeep(always=True)
+        state = fb_common.load()
         running = sum(boat["state"] in COUNTED for boat in state["boats"])
         return {"max": state["settings"]["max"], "limit": state["settings"]["limit"],
-                "hours": round(state["settings"]["ttl"] / 3600, 2), "running": running}
+                "hours": round(state["settings"]["ttl"] / 3600, 2), "running": running, "cleaned": cleaned}
     if command == "set":
         return {"settings": save_settings({args.key: args.value})["settings"]}
     if command == "settings":
@@ -1263,6 +1505,10 @@ def run(args):
         rows = sync()
         return {"changed": [shown(row) for row in rows], "lost_work": [row["lost_work"] for row in rows if row.get("lost_work")],
                 "not_in_the_ledger": strangers()}
+    if command == "clean":
+        return clean(look=args.look)
+    if command == "keep":
+        return {"kept": keep_boat(args.boat, args.off)}
     if command == "spend":
         return spend(fb_common.load())
     if command == "view":

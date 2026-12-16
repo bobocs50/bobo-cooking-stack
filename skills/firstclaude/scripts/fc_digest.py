@@ -8,7 +8,9 @@ reads the project registry instead and prints one part per registered project wh
 first mate this session is (fc_projects.py); a registered folder that is gone is
 named as missing. If this session is the first mate named on crew.md's "First mate:"
 line, it prints a short digest; Claude Code adds a SessionStart hook's plain stdout
-to the session's context. The digest holds: open tasks with state and age, the
+to the session's context. The digest holds: the line to read SKILL.md again after a
+compaction (Claude Code keeps only the start of a long skill), open tasks with state and age, the
+scouts that reported (their end state) as one line, the
 Backlog count, open or held decisions, away mode, whether a watcher lives, and the
 crewmates whose recorded fill is at or above fresh-at or fresh-hard.
 
@@ -58,6 +60,7 @@ FORK_LINE = "This session is a fork of another one: if that one is still open, o
 CLOSED = ("landed", "dropped")
 # ASCII digits only: Python's strptime, int and float also take Arabic-Indic and other
 # Unicode digits (fixes-review #9).
+SCOUTS_NAMED = 10
 STAMP_RE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}")
 # Characters some viewers break a line at: printed as a space so a cell stays one line.
 SEPARATORS = "\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
@@ -120,6 +123,11 @@ def flat(text):
     for char in str(text):
         out.append(" " if char in SEPARATORS or char == "\n" else char)
     return "".join(out)
+
+
+def scout_done(row):
+    """A scout at reported: that is its end state (landing.md step 9), so it is no open task."""
+    return row.get("kind", "").strip().lower() == "scout" and row.get("state", "").strip().lower() == "reported"
 
 
 def split_cells(line):
@@ -287,6 +295,12 @@ def global_crew():
         return []
 
 
+def reread_line():
+    """Claude Code keeps only the first part of a long skill when it compacts a session."""
+    return ("After a compaction only the first part of the skill is left in your context: read %s again, the whole file, before you act."
+            % os.path.join(os.path.dirname(HERE), "SKILL.md"))
+
+
 def crew_of(lines):
     """The crewmates of a repo: its own Crew table, else the one crew across all projects."""
     own = [r.get("crewmate") for r in table(lines, "crew") if r.get("crewmate")]
@@ -305,8 +319,12 @@ def digest(repo, me, lines, now, with_fills=True):
     fc_dir = os.path.join(repo, ".firstclaude")
     values = config_values(fc_dir)
     out = ["firstclaude digest: you are the first mate %s of the crew in %s (SKILL.md step 8 reads the rest).%s" % (me, repo, version_note() if with_fills else "")]
+    if with_fills:
+        out.append(reread_line())
 
     tasks = [r for r in table(lines, "tasks") if r.get("task") and r.get("state", "").lower() not in CLOSED]
+    scouts = [row["task"] for row in tasks if scout_done(row)]
+    tasks = [row for row in tasks if not scout_done(row)]
     if tasks:
         out.append("Open tasks:")
         for row in tasks:
@@ -314,6 +332,10 @@ def digest(repo, me, lines, now, with_fills=True):
                                                        row.get("state", "?"), age(row.get("time", ""), now)))
     else:
         out.append("Open tasks: none.")
+    if scouts:
+        # the newest rows stand last in the table
+        more = "the last %d: " % SCOUTS_NAMED if len(scouts) > SCOUTS_NAMED else ""
+        out.append("Scouts reported: %d (%s%s)" % (len(scouts), more, ", ".join(scouts[-SCOUTS_NAMED:])))
 
     backlog = [r for r in table(lines, "backlog") if r.get("item")]
     ready = [r for r in backlog if r.get("waits on", "").strip().lower() in ("nothing", "-", "")]
@@ -391,7 +413,7 @@ def registry_message(event, now=None):
     if not parts:
         return None
     out = ["firstclaude: you are the first mate %s for %d registered project(s): %s. Name the project in every message to the user and pass --repo on every script call.%s"
-           % (me, len(parts), ", ".join(name for name, _ in parts), version_note())]
+           % (me, len(parts), ", ".join(name for name, _ in parts), version_note()), reread_line()]
     for name, text in parts:
         out.append("")
         out.append("Project %s" % name)

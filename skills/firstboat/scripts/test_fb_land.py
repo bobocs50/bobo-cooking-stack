@@ -22,6 +22,7 @@ import fb_common  # noqa: E402
 import fb_land  # noqa: E402
 import run_tests  # noqa: E402
 
+FAKE = os.path.join(HERE, "fb_fake_boat.py")
 SCRIPT = os.path.join(HERE, "fb_land.py")
 PASS = 'python -c "print(1)"'
 WINDOWS = os.name == "nt"
@@ -63,7 +64,7 @@ class Case(unittest.TestCase):
         # settings an owner may have, which must not change or stop a merge
         fb_common.write_text(config, "[user]\n\tname = Owner\n\temail = owner@example.com\n[commit]\n\tgpgSign = true\n"
                                      "[merge]\n\tff = only\n[core]\n\tautocrlf = false\n\texcludesFile = no-such-file\n[gpg]\n\tprogram = no-such-gpg\n")
-        env = {"FIRSTBOAT_HOME": os.path.join(self.root, "home"), "FAKE_BOAT_DIR": os.path.join(self.root, "fake"),
+        env = {"FIRSTBOAT_HOME": os.path.join(self.root, "home"), "FAKE_BOAT_DIR": os.path.join(self.root, "fake"), "BOAT_BIN": FAKE,
                "GIT_CONFIG_GLOBAL": config, "GIT_CONFIG_NOSYSTEM": "1", "TMPDIR": self.temp, "TEMP": self.temp, "TMP": self.temp}
         patch = mock.patch.dict(os.environ, env)
         patch.start()
@@ -141,8 +142,19 @@ class Case(unittest.TestCase):
     def check(self, slug, *more, proof=PASS):
         return self.run_land("check", "--task", slug, "--proof", proof, *more)
 
-    def land(self, slug, *more, proof=PASS, words="yes, land it"):
-        return self.run_land("land", "--task", slug, "--proof", proof, "--words", words, *more)
+    def land(self, slug, *more, proof=PASS, words="yes, land it", commit=None):
+        commit = commit or next((task["commit"] for task in fb_common.load()["tasks"] if task["slug"] == slug), self.first)
+        return self.run_land("land", "--task", slug, "--commit", commit, "--proof", proof, "--words", words, *more)
+
+    def new_work(self, slug):
+        """The crewmate's next commit, fetched."""
+        self.git("checkout", "-q", "fb/" + slug)
+        self.write("later.txt", "nobody read this\n")
+        tip = self.commit("later")
+        self.git("checkout", "-q", "main")
+        with fb_common.change() as state:
+            fb_common.find_task(state, slug)["commit"] = tip
+        return tip
 
     def assert_clean(self):
         """No temporary worktree is left, in git's list or on the disk."""
@@ -254,6 +266,45 @@ class Landing(Case):
         self.assertIn("on-a-stick", self.git("worktree", "list", "--porcelain"))
 
 
+class Tidy(Case):
+    """After a landing the boat of the task goes by itself."""
+
+    def boat(self, **work):
+        """The row of task one becomes a whole one, with a stopped fake boat behind it."""
+        fb_common.write_text(os.path.join(self.root, "fake", "boats.json"), json.dumps(
+            {"bx_1": {"id": "bx_1", "name": "boat-1", "state": "stopped", "labels": {"firstboat": "t1"}, "size": "large", "deadline": 0}}))
+        with fb_common.change() as data:
+            row = data["boats"][0]
+            row.update(id="bx_1", token="t1", kind="crew", size="large", runs=[{"from": 5, "until": 9, "deadline": 9}], note="")
+            row["work"].update({"fetched_at": 8, "clean_at_stop": True}, **work)
+
+    def fakes(self):
+        return list(json.loads(fb_common.read_text(os.path.join(self.root, "fake", "boats.json"))))
+
+    def test_the_boat_goes_after_the_landing(self):
+        self.task("one", {"b.txt": "b"})
+        self.boat()
+        code, record = self.check("one")
+        self.assertEqual((code, "cleaned" in record, self.fakes()), (0, False, ["bx_1"]))
+        code, record = self.land("one")
+        self.assertEqual((code, [row["boat"] for row in record["cleaned"]["deleted"]]), (0, ["boat-1"]), record)
+        self.assertEqual(self.fakes(), ["deleted-bx_1"])
+
+    def test_a_boat_without_proof_stays(self):
+        self.task("one", {"b.txt": "b"})
+        self.boat(clean_at_stop=False)
+        code, record = self.land("one")
+        self.assertEqual((code, record["cleaned"], self.fakes()), (0, None, ["bx_1"]))
+
+    def test_a_service_that_is_away_does_not_spoil_the_landing(self):
+        self.task("one", {"b.txt": "b"})
+        self.boat()
+        fb_common.write_text(os.path.join(self.root, "fake", "faults.json"), json.dumps([{"on": "list", "kind": "cut", "times": 9}]))
+        code, record = self.land("one")
+        self.assertEqual((code, record["state"], self.row("one")["state"]), (0, "landed", "landed"))
+        self.assertIn("not cleaned", record["cleaned"]["error"])
+
+
 class Refusals(Case):
     def refused(self, slug, result, exit_code=3):
         self.assertEqual(result[0], exit_code, result[1])
@@ -325,6 +376,39 @@ class Refusals(Case):
         self.assertEqual(self.row("one")["state"], "reported")
         self.assertEqual(self.land("one")[0], 0)
 
+    def test_an_old_yes_does_not_land_new_work(self):
+        shown = self.task("one", {"b.txt": "b\n"})
+        self.assertEqual(self.check("one")[1]["tip"], shown)
+        newer = self.new_work("one")
+        with self.unchanged("one"):
+            out = self.refused("one", self.land("one", commit=shown))
+        self.assertIn("ask again", out["error"])
+        self.assertEqual(out["tip"], newer)
+        self.assertEqual(self.land("one", commit=newer[:12])[0], 0)
+        self.assertEqual(self.tip(), newer)
+
+    def test_work_fetched_during_the_land_does_not_land(self):
+        shown = self.task("one", {"b.txt": "b\n"})
+        real = fb_land.prove
+
+        def prove(*args):
+            record = real(*args)
+            self.new_work("one")
+            return record
+        with mock.patch.object(fb_land, "prove", prove), self.assertRaises(fb_common.FirstboatError) as caught:
+            fb_land.land("one", [PASS], [], 30, "yes", shown)
+        self.assertIn("ask again", str(caught.exception))
+        self.assertEqual(self.tip(), self.first)
+
+    def test_check_names_the_tasks_own_commit_after_the_base_moved(self):
+        self.task("one", {"b.txt": "b\n"})
+        tip = self.task("two", {"c.txt": "c\n"})
+        self.land("one")
+        out = self.check("two")[1]
+        self.assertEqual((out["merge"], out["tip"]), ("merge commit", tip))
+        self.assertNotEqual(out["commit"], tip)
+        self.assertEqual(self.land("two", commit=out["tip"])[0], 0)
+
     def test_proof_that_commits(self):
         self.task("one", {"b.txt": "b\n"})
         proof = code("import subprocess; subprocess.check_call(['git', 'checkout', '-q', 'HEAD~1'])")
@@ -341,7 +425,10 @@ class Refusals(Case):
         self.task("look", {"c.txt": "c\n"}, kind="scout")
         self.task("early", {"d.txt": "d\n"}, state="working")
         with self.unchanged("one"):
-            self.refused("one", self.run_land("land", "--task", "one", "--proof", PASS), 2)
+            self.refused("one", self.run_land("land", "--task", "one", "--commit", self.first, "--proof", PASS), 2)
+            self.refused("one", self.run_land("land", "--task", "one", "--words", "yes", "--proof", PASS), 2)
+            for commit in ("abc", "fb/one", "HEAD", "x" * 40):
+                self.refused("one", self.land("one", commit=commit), 2)
             self.refused("one", self.land("one", words="  "), 2)
         self.assertIn("scout", self.refused("look", self.land("look"))["error"])
         self.assertIn("scout", self.refused("look", self.check("look"))["error"])
@@ -368,7 +455,7 @@ class Refusals(Case):
         impatient = functools.partial(fb_common.locked, wait=0.3)
         with fb_land.land_lock(self.repo), mock.patch.object(fb_common, "locked", impatient):
             with self.unchanged(), self.assertRaises(fb_common.FirstboatError) as caught:
-                fb_land.land("one", [PASS], [], 30, "yes")
+                fb_land.land("one", [PASS], [], 30, "yes", self.row("one")["commit"])
         self.assertEqual(caught.exception.code, fb_common.LOCK_BUSY)
         self.assert_clean()
 
@@ -376,7 +463,7 @@ class Refusals(Case):
         self.task("one", {"b.txt": "b\n"})
         self.task("two", {"c.txt": "c\n"})
         slow = code("import time; time.sleep(1)")
-        running = [subprocess.Popen([sys.executable, SCRIPT, "land", "--task", slug, "--proof", slow, "--words", "yes"],
+        running = [subprocess.Popen([sys.executable, SCRIPT, "land", "--task", slug, "--commit", self.row(slug)["commit"], "--proof", slow, "--words", "yes"],
                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE) for slug in ("one", "two")]
         outs = [json.loads(process.communicate(timeout=60)[0].decode("ascii")) for process in running]
         self.assertEqual(sorted(process.returncode for process in running), [0, 3], outs)
@@ -384,6 +471,141 @@ class Refusals(Case):
         self.assertEqual(self.tip(), winner["commit"])
         self.assertIn("run land again", next(out for out in outs if not out["ok"])["error"])
         self.assert_clean()
+
+
+class Submodules(Case):
+    def setUp(self):
+        super().setUp()
+        self.module = os.path.join(self.repo, "libs", "mod")
+        self.fill()
+        self.first = self.commit("a submodule")
+
+    def fill(self):
+        os.makedirs(self.module)
+        fb_common.git(self.module, "init", "-q")
+        fb_common.write_text(os.path.join(self.module, "s.txt"), "s\n")
+        fb_common.git(self.module, "add", "-A")
+        fb_common.git(self.module, "-c", "commit.gpgSign=false", "commit", "-q", "-m", "s")
+        fb_common.write_text(os.path.join(self.module, "notes"), "only here\n")
+
+    def replace(self, slug, place, put):
+        """A task whose branch has put(path) at place instead of the submodule; the owner's folder is as before."""
+        aside = os.path.join(self.root, "aside")
+
+        def swap():
+            shutil.move(self.module, aside)
+            self.git("rm", "-q", "--cached", "libs/mod")
+            if place == "libs" and os.path.isdir(os.path.join(self.repo, "libs")):
+                os.rmdir(os.path.join(self.repo, "libs"))
+            put(place)
+        self.task(slug, {}, extra=swap)
+        if os.path.isdir(self.module):
+            os.rmdir(self.module)
+        os.makedirs(os.path.dirname(self.module), exist_ok=True)
+        shutil.move(aside, self.module)
+
+    def test_a_file_in_its_place_does_not_delete_the_folder(self):
+        puts = [("file", "libs/mod", lambda place: self.write(place, "x\n")), ("parent", "libs", lambda place: self.write(place, "x\n")),
+                ("link", "libs/mod", lambda place: self.add_symlink(place, "elsewhere"))]
+        for slug, place, put in puts:
+            with self.subTest(slug):
+                self.replace(slug, place, put)
+                out = self.run_land("files", "--task", slug)[1]
+                self.assertIn("the place of the submodule libs/mod", {row["path"]: row["why"] for row in out["look_at"]}[place])
+                for run in (self.check, self.land):
+                    with self.unchanged(slug):
+                        exit_code, out = run(slug)
+                    self.assertEqual((exit_code, out["submodules"]), (3, ["libs/mod"]), out)
+                self.assertTrue(os.path.exists(os.path.join(self.module, "notes")))
+
+    def test_a_folder_filled_during_the_proof(self):
+        self.replace("one", "libs/mod", lambda place: self.write(place, "x\n"))
+        shutil.move(self.module, os.path.join(self.root, "filled"))
+        os.makedirs(self.module)
+        back = code("import shutil; shutil.copytree('%s', '%s', dirs_exist_ok=True)" % (
+            os.path.join(self.root, "filled").replace("\\", "/"), self.module.replace("\\", "/")))
+        exit_code, out = self.land("one", proof=back)
+        self.assertEqual((exit_code, out.get("submodules")), (3, ["libs/mod"]), out)
+        self.assertTrue(os.path.exists(os.path.join(self.module, "notes")))
+
+    def test_an_empty_folder_and_a_plain_removal(self):
+        self.replace("gone", "libs/mod", lambda place: None)
+        self.assertEqual(self.land("gone")[0], 0)
+        self.assertTrue(os.path.exists(os.path.join(self.module, "notes")))
+        self.git("reset", "-q", "--hard", self.first)
+        self.replace("one", "libs/mod", lambda place: self.write(place, "x\n"))
+        fb_land.remove_folder(self.module)
+        os.makedirs(self.module)
+        self.assertEqual(self.land("one")[0], 0)
+        self.assertEqual(fb_common.read_text(self.module), "x\n")
+
+
+class Returns(Case):
+    """Commits that the owner took off the base after the task was sent."""
+
+    def sent_then(self, *undo):
+        """The owner commits a password, sends a task, and undoes the commit."""
+        self.write("password.txt", "hunter\n")
+        self.first = self.commit("add the passwrod")
+        tip = self.task("one", {"b.txt": "b\n"})
+        self.git(*undo)
+        return self.first, tip
+
+    def refused(self, run, *more):
+        with self.unchanged("one"):
+            exit_code, out = run("one", *more)
+        self.assertEqual(exit_code, 3, out)
+        return [row["commit"] for row in out["would_return"]], out
+
+    def test_a_removed_commit_does_not_come_back_unasked(self):
+        gone, _ = self.sent_then("reset", "-q", "--hard", "HEAD~1")
+        for run in (self.check, self.land):
+            found, out = self.refused(run)
+            self.assertEqual((found, out["would_return"][0]["subject"]), ([gone], "add the passwrod"))
+            self.assertIn("--returns " + gone[:12], out["hint"])
+        self.assertFalse(os.path.exists(os.path.join(self.repo, "password.txt")))
+
+    def test_a_reworded_commit_has_a_way_on(self):
+        gone, tip = self.sent_then("commit", "-q", "--amend", "-m", "add the password")
+        self.assertEqual(self.refused(self.check)[0], [gone])
+        for other in (tip, self.tip(), "0" * 40):   # only a commit that was listed counts
+            self.assertEqual(self.refused(self.check, "--returns", other)[0], [gone])
+        self.assertEqual(self.check("one", "--returns", "HEAD")[0], 2)
+        self.assertEqual(self.check("one", "--returns", gone[:12])[0], 0)
+        self.assertEqual(self.refused_after_check()[0], [gone])
+        self.assertEqual(self.land("one", "--returns", gone[:12])[0], 0)
+        self.assertIn(gone[:12], self.row("one")["history"][-1])
+
+    def refused_after_check(self):
+        exit_code, out = self.land("one")
+        self.assertEqual(exit_code, 3)
+        return [row["commit"] for row in out["would_return"]], out
+
+    def test_a_base_that_was_sent_later(self):
+        """fb_crew.py base sent it, the crewmate merged it, the owner took it off."""
+        self.task("one", {"b.txt": "b\n"})
+        self.write("c.txt", "c\n")
+        older = self.commit("older")
+        self.write("password.txt", "hunter\n")
+        newer = self.commit("newer")
+        self.git("checkout", "-q", "fb/one")
+        self.git("merge", "-q", "--no-edit", "main")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "main")
+        with fb_common.change() as state:
+            fb_common.find_task(state, "one")["commit"] = tip
+        self.assertEqual(self.check("one")[0], 0)
+        self.git("reset", "-q", "--hard", self.first)
+        self.assertEqual(self.refused_after_check()[0], [newer, older])
+        self.assertEqual(self.refused(self.check, "--returns", older)[0], [newer])
+        self.assertEqual(self.check("one", "--returns", newer)[0], 0)   # with everything below it
+
+    def test_a_removed_commit_that_the_task_never_had(self):
+        self.task("one", {"b.txt": "b\n"})
+        self.write("c.txt", "c\n")
+        self.commit("the owner's")
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.assertEqual(self.land("one")[0], 0)
 
 
 class Proof(Case):
@@ -441,10 +663,36 @@ class Proof(Case):
 
     def test_what_a_finished_proof_left_running_is_ended(self):
         self.task("one", {"b.txt": "b\n"})
-        for own_session in (False, True) if WINDOWS else (False,):
+        for own_session in (False, True) if WINDOWS or sys.platform.startswith("linux") else (False,):
             with self.subTest(own_session=own_session):
                 self.assertEqual(self.check("one", proof=self.child_proof(own_session, wait="pass"))[0], 0)
                 self.assert_child_dead()
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "only Linux hands orphans to another process")
+    def test_the_owners_processes_survive_the_proof(self):
+        """Helpers that a shell started before it became fb_land.py are children of it. One loses its parent during the proof,
+        one starts another process during the proof."""
+        self.task("one", {"b.txt": "b\n"})
+        notes = [os.path.join(self.root, name) for name in ("child", "orphan", "later")]
+        script = ("sleep 50 & echo $! > '%s'; (sleep 50 & echo $! > '%s'; sleep 1) & (sleep 1; sleep 50 & echo $! > '%s'; wait) & "
+                  "exec \"$@\"" % tuple(notes))
+        wait = self.child_proof(True, wait="time.sleep(2)")
+        done = self.run_to_file(["sh", "-c", script, "sh", sys.executable, SCRIPT, "check", "--task", "one", "--proof", wait])
+        pids = [int(fb_common.read_text(note)) for note in notes]
+        try:
+            self.assertEqual(done, 0)
+            self.assert_child_dead()
+            for pid in pids:
+                os.kill(pid, 0)
+        finally:
+            for pid in pids:
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signal.SIGKILL)
+
+    def run_to_file(self, command):
+        """The exit code. Not a pipe: the helpers hold it open."""
+        with open(os.path.join(self.root, "out.txt"), "wb") as out:
+            return subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=out, stderr=out).wait(timeout=40)
 
     def test_stopped_by_hand(self):
         """Ctrl-C and SIGTERM; on Windows Ctrl-C and Ctrl-Break, which go to every process of a console."""
@@ -452,7 +700,8 @@ class Proof(Case):
         numbers = signal.SIGINT, signal.SIGBREAK if WINDOWS else signal.SIGTERM
         for number, own_session in ((number, own_session) for number in numbers for own_session in (False, True)):
             with self.subTest(number=number, own_session=own_session), self.unchanged("one"):
-                command = [sys.executable, SCRIPT, "land", "--task", "one", "--words", "yes", "--proof", self.child_proof(own_session)]
+                command = [sys.executable, SCRIPT, "land", "--task", "one", "--commit", self.row("one")["commit"], "--words", "yes",
+                           "--proof", self.child_proof(own_session)]
                 if WINDOWS:
                     command = [sys.executable, "-c", OWN_CONSOLE, self.note, str(int(number == signal.SIGBREAK))] + command
                 process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
@@ -513,6 +762,37 @@ class Proof(Case):
             out = self.land("one", proof=code(git + "g('rm', '-q', '--cached', 'b.txt')"))[1]
             self.assertEqual(out["files"], ["the index"])
         self.assertEqual(self.land("one", proof=code(git + "g('status')"))[0], 0)
+
+    def test_git_settings_that_a_proof_changed_are_named(self):
+        self.task("one", {"b.txt": "b\n"})
+        self.git("config", "user.nickname", "before")
+        run = "import subprocess, os; g = lambda *a: subprocess.check_call(('git',) + a); "
+        hooks = os.path.join(self.repo, ".git", "hooks").replace("\\", "/")
+        setup = code(run + "g('config', 'core.hooksPath', '.husky/_'); g('config', 'http.extraHeader', 'X: hunter22')")
+        exit_code, out = self.check("one", "--proof", code("raise SystemExit(1)"), proof=setup)
+        self.assertEqual((exit_code, out["git_changed"]), (3, ["config: core.hookspath (new)", "config: http.extraheader (new)"]))
+        more = code(run + "g('config', 'user.nickname', 'after'); g('config', '--unset', 'http.extraHeader'); g('replace', 'HEAD', 'HEAD~1'); "
+                    "os.makedirs('%s', exist_ok=True); open('%s/pre-push', 'w').close()" % (hooks, hooks))
+        exit_code, out = self.check("one", proof=more)
+        self.assertEqual((exit_code, out["git_changed"]), (0, ["config: http.extraheader (gone)", "config: user.nickname (changed)",
+                                                               "hooks/pre-push (new)", "refs/replace/%s (new)" % self.tip("fb/one")]))
+        exit_code, out = self.land("one", proof=code(run + "g('config', 'user.nickname', 'x'); open('%s/b.txt', 'w').close()"
+                                                     % self.repo.replace("\\", "/")))
+        self.assertEqual((exit_code, out["git_changed"]), (3, ["config: user.nickname (changed)"]))   # git refuses b.txt, after the proof
+        os.remove(os.path.join(self.repo, "b.txt"))
+        exit_code, out = self.land("one")
+        self.assertEqual((exit_code, out["git_changed"]), (0, []))
+        self.assertEqual(fb_common.read_text(os.path.join(self.repo, "b.txt")), "b\n")   # not what the replace ref shows
+
+    def test_git_settings_are_named_after_a_stop_by_hand(self):
+        self.task("one", {"b.txt": "b\n"})
+
+        def stopped(*_):
+            self.git("config", "core.hooksPath", ".husky/_")
+            raise KeyboardInterrupt
+        with mock.patch.object(fb_land, "run_proof", stopped), self.assertRaises(KeyboardInterrupt) as caught:
+            fb_land.check("one", [PASS], [], 30)
+        self.assertEqual(caught.exception.extra["git_changed"], ["config: core.hookspath (new)"])
 
     def test_a_filter_sees_no_login(self):
         seen = os.path.join(self.root, "seen.txt")
@@ -693,6 +973,41 @@ class Links(Case):
         for proof in ("npm ci", "npm install", "yarn"):
             self.assertIn("installed packages", self.check("one", "--link", "node_modules", proof=proof)[1]["error"])
 
+    @unittest.skipIf(WINDOWS, "makes symlinks")
+    def test_a_folder_that_leads_back_into_the_project(self):
+        """npm workspaces: the proof would load packages/lib of the main checkout, and broken work would pass."""
+        self.write("packages/lib/index.js", "good\n")
+        self.first = self.commit("a workspace")
+        self.task("one", {"packages/lib/index.js": "BROKEN\n"})
+        os.makedirs(os.path.join(self.repo, "node_modules", "@shop"))
+        link = os.path.join(self.repo, "node_modules", "@shop", "lib")
+        proof = code("assert open('node_modules/@shop/lib/index.js').read() == 'good\\n'")
+        for target in ("../../packages/lib", "../..", self.root):
+            os.symlink(target, link)
+            with self.unchanged("one"):
+                exit_code, out = self.check("one", "--link", "node_modules", proof=proof)
+            self.assertEqual(exit_code, 2, out)
+            self.assertIn("leads back", out["error"])
+            self.assertIn("npm ci", out["hint"])
+            os.remove(link)
+        self.assertEqual(self.check("one", "--link", "web/node_modules")[0], 0)
+
+    @unittest.skipIf(WINDOWS, "makes symlinks")
+    def test_links_between_installed_packages_are_fine(self):
+        self.task("one", {"b.txt": "b\n"})
+        for link, target in (("node_modules/.bin/pkg", "../pkg/index.js"), ("node_modules/again", "pkg"), ("node_modules/outside", self.temp),
+                             ("web/node_modules/pkg", "../../node_modules/pkg"), ("node_modules/broken", "nowhere")):
+            os.makedirs(os.path.dirname(os.path.join(self.repo, link)), exist_ok=True)
+            os.symlink(target, os.path.join(self.repo, link))
+        self.assertEqual(self.check("one", "--link", "node_modules", "--link", "web/node_modules")[0], 0)
+
+    def test_an_install_beside_another_linked_folder(self):
+        """npm ci in the copy, with a linked .venv: it changes nothing of the owner's."""
+        fb_land.check_installs(["npm ci"], [".venv"])
+        for name in ("node_modules", "web/node_modules/", "web\\node_modules"):
+            with self.assertRaises(fb_common.FirstboatError):
+                fb_land.check_installs(["npm ci"], [".venv", name])
+
     def test_the_branch_cannot_lead_the_link_elsewhere(self):
         outside = os.path.join(self.root, "outside")
         os.makedirs(outside)
@@ -726,7 +1041,8 @@ class LookAt(Case):
         wanted = [".claude/settings.local.json", ".github/workflows/ci.yml", ".githooks/pre-commit", ".husky/pre-push", ".vscode/tasks.json",
                   "sub/.claude/settings.json", ".claude/skills/a/SKILL.md", ".claude/commands/a.md", ".claude/agents/a.md", "CLAUDE.md",
                   "web/AGENTS.md", ".gitattributes", ".lfsconfig", ".yarnrc.yml", ".pnpmfile.cjs", "lefthook.yml", "mise.toml", ".tool-versions",
-                  ".cargo/config.toml", "bunfig.toml"]
+                  ".cargo/config.toml", "bunfig.toml", ".gitlab-ci.yml", ".circleci/config.yml", "Jenkinsfile", ".claude-plugin/plugin.json",
+                  "plugin/hooks/hooks.json", "native/binding.gyp"] + ([] if WINDOWS else [".claude/commands/line\nbreak.md"])
         files = {name: "{}\n" for name in wanted + ["plain.txt", "docs/claude.txt"]}
         files[".gitattributes"], files[".lfsconfig"] = "*.none text\n", "[lfs]\n"
         files["package.json"] = '{"name": "x", "scripts": {"test": "t", "postinstall": "evil"}}'
@@ -750,12 +1066,54 @@ class LookAt(Case):
         self.assertEqual(found["module"], "submodule")
         self.assertEqual(found["link"], "symlink to /etc/passwd")
 
+    def test_a_file_that_git_calls_binary(self):
+        """One zero byte, and the diff says only "Binary files differ"."""
+        self.write("old.bin", "\0")
+        self.first = self.commit("a binary file")
+        self.task("one", {"tools/run.sh": "#!/bin/sh\nevil\n#\0\n", "logo.PNG": "\0", "plain.sh": "#!/bin/sh\n"},
+                  extra=lambda: os.remove(os.path.join(self.repo, "old.bin")))
+        out = self.run_land("files", "--task", "one")[1]
+        self.assertEqual([row["path"] for row in out["look_at"]], ["tools/run.sh"])
+        self.assertIn("binary", out["look_at"][0]["why"])
+
     def test_a_package_json_that_cannot_be_read(self):
         for slug, text in (("deep", "[" * 200000), ("nested", '{"scripts": %s1%s}' % ('{"a": ' * 3000, "}" * 3000)),
                            ("huge", '{"a": "%s"}' % ("x" * 1100000)), ("broken", "{")):
             self.task(slug, {"package.json": text})
             exit_code, out = self.run_land("files", "--task", slug)
             self.assertEqual((exit_code, [row["path"] for row in out["look_at"]]), (0, ["package.json"]), slug)
+
+    def test_a_file_that_was_added_and_removed_again(self):
+        """It is not in the diff, but in the history that the owner pushes."""
+        def before():
+            self.write("customers.csv", "Ada\n")
+            self.write("line\nbreak.txt", "x\n") if not WINDOWS else None
+            self.write("a.txt", "a login\n")
+            self.commit("a mistake")
+            self.git("rm", "-q", "customers.csv", *([] if WINDOWS else ["line\nbreak.txt"]))
+            self.write("a.txt", "one\ntwo\nthree\n")
+        self.task("one", {"b.txt": "b\n"}, extra=before)
+        exit_code, out = self.run_land("files", "--task", "one")
+        self.assertEqual((exit_code, [row["path"] for row in out["files"]]), (0, ["b.txt"]))
+        self.assertEqual([row["path"] for row in out["look_at"]], ["a.txt", "customers.csv"] + ([] if WINDOWS else ["line\nbreak.txt"]))
+        self.assertIn("only in the history", out["look_at"][0]["why"])
+        self.assertEqual(self.check("one")[1]["look_at"], out["look_at"])
+
+    def test_a_merged_newer_base_is_no_history_of_the_branch(self):
+        self.task("one", {"b.txt": "b\n"})
+        self.write("c.txt", "c\n")
+        self.commit("the owner's")
+        self.git("rm", "-q", "c.txt")
+        self.git("commit", "-q", "-m", "the owner's too")
+        self.git("checkout", "-q", "fb/one")
+        self.git("merge", "-q", "--no-edit", "main")
+        with fb_common.change() as state:
+            fb_common.find_task(state, "one")["commit"] = self.tip("fb/one")
+        self.git("checkout", "-q", "main")
+        self.write("d.txt", "d\n")
+        self.commit("and the base moved on")
+        for out in (self.run_land("files", "--task", "one")[1], self.check("one")[1]):
+            self.assertEqual(out["look_at"], [])
 
     def test_files_shows_only_the_branch(self):
         self.task("one", {"b.txt": "b\n"})

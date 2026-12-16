@@ -246,7 +246,7 @@ def main():
         write(os.path.join(tally, ".firstclaude", "decisions.md"), decisions_md(
             [("D1", stamp(180), "flag", "Short or long flag name?", "open"), ("D2", stamp(600), "-", "Old question", "closed")]))
         write(os.path.join(shop, ".firstclaude", "crew.md"), crew_md(
-            [("cart", "ship", "two", "reported", stamp(30), "https://example.test/pr/7"), ("prices", "scout", "", "sent", stamp(1), ""), ("gone-task", "ship", "two", "dropped", stamp(50), "")],
+            [("cart", "ship", "two", "reported", stamp(30), "https://example.test/pr/7"), ("prices", "scout", "", "sent", stamp(1), ""), ("gone-task", "ship", "two", "dropped", stamp(50), ""), ("looked", "scout", "one", "reported", stamp(70), "")],
             [("checkout", "scout", "cart report", "nothing")]))
         write(os.path.join(shop, ".firstclaude", "decisions.md"), decisions_md([("D1", stamp(3000), "-", "Which payment provider?", "held")]))
         for path, name in ((tally, "tally"), (shop, "shop")):
@@ -265,6 +265,7 @@ def main():
         check("order: the open tasks, then the backlog, then the decisions", [r[1] for r in rows] == ["task"] * 3 + ["backlog"] * 3 + ["decision"] * 2, [r[1] for r in rows])
         check("an open task carries project, kind, state, crewmate and age", ["tally", "task", "flag", "ship", "working", "one", "5 min", ""] in rows, rows[0])
         check("a reported task with a pull request shows its URL; a task without a crewmate shows -", ["shop", "task", "cart", "ship", "reported", "two", "30 min", "https://example.test/pr/7"] in rows and ["shop", "task", "prices", "scout", "sent", "-", "1 min", ""] in rows, rows[1:3])
+        check("a scout that reported has ended: not on it, not counted", "looked" not in [r[2] for r in rows])
         check("landed and dropped tasks are not on it", "old" not in [r[2] for r in rows] and "gone-task" not in [r[2] for r in rows])
         check("a backlog item is ready or says what it waits on", ["tally", "backlog", "docs-pass", "ship", "ready", "-", "-", "from the user"] in rows and ["tally", "backlog", "rename", "ship", "waits on flag", "-", "-", "from flag"] in rows and ["shop", "backlog", "checkout", "scout", "ready", "-", "-", "from cart report"] in rows, rows[3:6])
         check("open and held decisions with their question and age; a closed one is left out", ["tally", "decision", "D1", "-", "open", "-", "3 h", "flag: Short or long flag name?"] in rows and ["shop", "decision", "D1", "-", "held", "-", "2 days", "Which payment provider?"] in rows and "Old question" not in out, rows[6:])

@@ -47,6 +47,7 @@ Python 3, standard library only.
 import argparse
 import contextlib
 import difflib
+import functools
 import os
 import re
 import time
@@ -180,8 +181,9 @@ def git_homes():
             if os.path.basename(folder).lower() in ("cmd", "bin", "mingw64", "usr"):
                 folder = os.path.dirname(folder)
         found.append(folder)
-    # with git in /usr/bin that folder is the root itself, and every name with a leading / would count as changed
-    _HOMES.append([home.replace("\\", "/").rstrip("/").lower() for home in found if home.strip("/\\")])
+    homes = [home.replace("\\", "/").rstrip("/").lower() for home in found if home]
+    # /usr/bin/git gives the root folder, and every name with a leading / would lie in it
+    _HOMES.append([home for home in homes if home])
     return _HOMES[0]
 
 
@@ -303,6 +305,12 @@ def locked(path, wait=LOCK_WAIT, stale=LOCK_STALE):
     while True:
         try:
             handle = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        except PermissionError:
+            # Windows answers so while the lock of the writer before is being deleted
+            if os.name != "nt" or time.time() >= deadline:
+                raise
+            time.sleep(0.05)
+            continue
         except FileExistsError:
             try:
                 age = time.time() - os.path.getmtime(lock)
@@ -346,6 +354,34 @@ def locked(path, wait=LOCK_WAIT, stale=LOCK_STALE):
             os.remove(lock)
         except OSError:
             pass
+
+
+def one_writer(path_of, refuse):
+    """Decorator for a call that reads, changes and writes the file path_of(<its first argument>).
+
+    The file's lock is held from the read to the rename, so two calls at once both
+    count. refuse(busy, text) makes the script's own exception: busy is True when
+    another writer holds the lock, False when no lock can be made. A file that is
+    not there is left to the call, which says so; no folder is made for its lock.
+    """
+    def wrap(call):
+        @functools.wraps(call)
+        def run(first, *args, **kwargs):
+            path = path_of(first)
+            if not os.path.isfile(path):
+                return call(first, *args, **kwargs)
+            try:
+                with locked(path) as note:
+                    record = call(first, *args, **kwargs)
+            except LockBusy as error:
+                raise refuse(True, str(error))
+            except OSError as error:
+                raise refuse(False, "cannot lock or write %s: %s" % (path, error))
+            if note and isinstance(record, dict):
+                record["lock_note"] = note
+            return record
+        return run
+    return wrap
 
 
 def read(path):

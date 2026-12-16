@@ -25,6 +25,9 @@ Works means: the task is sent or working, no new report or question is there, an
 idle, asked, finished or does not answer is never renewed; it stops by itself and keeps its files. The spending
 limit comes first: fb_boat.extend_boat refuses, and that is the event limit.
 
+It also runs the housekeeping (fb_boat.sweep): a boat whose task is over and that holds nothing unfetched is deleted at the
+next sample, with one line in events.log and no event. One that has to stay is looked at again every 10 minutes.
+
 <home>/watch.json holds what was already reported, so a restarted watcher repeats nothing. The line goes to
 events.log before watch.json is saved: a watcher killed between the two repeats an event, and never loses one.
 Python 3, standard library only.
@@ -52,6 +55,7 @@ BUSY = ("sent", "working")
 WAITING = ("question", "reported")
 ENDED = ("stopped", "gone", "error")   # boat states
 MISSES = 5               # samples in a row without an answer
+CLEAN_AGAIN = 600        # seconds until a boat that could not be cleaned up is looked at again
 USED = 600               # seconds of the automatic stop that may be used up before it is renewed
 BACKGROUND = 1800        # seconds without any change after which programs in the background no longer count as work
 JUMP = 300               # seconds between two samples, at least, that mean the laptop slept
@@ -278,6 +282,7 @@ class Watcher:
         self.last, self.boats = read_memory()
         self.first = True
         self.events = {}
+        self.swept = {}   # {token: when the cleaner last looked at this boat}
 
     def tell_again(self):
         """After a takeover the first mate may have lost what the last watcher told: every report that was not fetched,
@@ -329,6 +334,8 @@ class Watcher:
         if running and not listed and all(isinstance(look, Exception) for look in looks.values()):
             for evidence in self.events.get("unreachable", {}).values():
                 evidence.update(network=True)
+        if listed:
+            self.clean(now)
         # kept while the boat is there, also when its task is checked: it may be sent back
         there = {boat.get("id") for boat in state["boats"] if boat["state"] != "deleted"}
         self.boats = {ident: entry for ident, entry in self.boats.items() if ident in there}
@@ -336,13 +343,20 @@ class Watcher:
 
     def sync(self):
         """(the list of boats answered, ids of the boats that ran until now and are stopped)."""
-        ran = {boat["id"] for boat in steady(fb_common.load)["boats"] if boat["state"] == "running"}
+        ran = {boat["id"] for boat in steady(fb_common.load)["boats"]
+               if boat["state"] == "running" or boat["state"] == "stopping" and boat.get("call") != "stop"}   # seen while it stopped by itself
         changed = together({"sync": lambda: steady(lambda: fb_boat.sync(self.client))}, self.beat)["sync"]
         if isinstance(changed, FirstboatError) and changed.code not in (fb_common.BAD_STATE, fb_common.BAD_INPUT):
             return False, set()   # the network or the service is away; the probes count it per boat
         if isinstance(changed, Exception):
             raise changed
         return True, {boat["id"] for boat in changed if boat["state"] == "stopped" and boat["id"] in ran}
+
+    def clean(self, now):
+        due = {row["token"] for row in fb_boat.may_go(steady(fb_common.load)) if not 0 <= now - self.swept.get(row["token"], -CLEAN_AGAIN) < CLEAN_AGAIN}
+        if due:
+            self.swept.update(dict.fromkeys(due, now))
+            together({"clean": lambda: fb_boat.sweep(self.client, due)}, self.beat)   # what fails is tried again later
 
     def renew(self, working, ttl, now):
         due = {}

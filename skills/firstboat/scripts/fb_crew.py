@@ -12,6 +12,7 @@
   python fb_crew.py look --boat B              what is true on the boat now (fb_boat.probe)
   python fb_crew.py fetch --task S             bring the report and the commits back, checked, as branch fb/S
   python fb_crew.py base --task S              send the project's newest base to the boat and ask for the merge
+  python fb_crew.py style --set short|normal   how a crewmate writes on its screen from its next new conversation on (short unless set)
 
 Every command but read and question prints one JSON line. Exit codes are in fb_common.py: 3 refused by a rule, 5 the boat did
 not answer or Claude did not start ("pane" shows its screen, "dialog": true when it waits at an unknown question).
@@ -50,6 +51,8 @@ SEEN_TRIES = 8       # looks for the message after Enter, each about a second
 BRIEF_PROMPT = "Read and follow %s/brief.md. It is your whole task. Start now." % REMOTE
 RESTART_PROMPT = ("The boat was restarted. Read %s/brief.md again, look at git status and git log, and continue." % REMOTE)
 ANSWER_PROMPT = "The answer is in ~/firstboat/answer.md. Read it and continue."
+STYLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "crew_style.md")
+STYLES = ("short", "normal")
 quote = shlex.quote
 
 
@@ -72,7 +75,9 @@ def run(client, boat, script, what, timeout=60):
 def running(boat):
     """The boat when a command can reach it; else the refusal says what to do."""
     if boat["state"] != "running" or not boat.get("id"):
-        hint = {"stopped": "run fb_boat.py resume --boat %s first" % boat["name"]}.get(boat["state"], "run fb_boat.py sync first")
+        hint = {"stopped": "run fb_boat.py resume --boat %s first" % boat["name"],
+                "starting": "its start is under way, or was cut off: then fb_boat.py sync settles it, but not before 10 minutes after the start"
+                }.get(boat["state"], "run fb_boat.py sync first")
         raise FirstboatError(REFUSED, "%s is %s; %s" % (boat["name"], boat["state"], hint))
     return boat
 
@@ -278,14 +283,28 @@ def look_in_script(name):
             "2>/dev/null || true; ").format(text=quote(LOOK_IN.replace("@NAME@", quote("=" + name))), remote=REMOTE, line=quote(line))
 
 
+def style_option(client, boat):
+    """Put crew_style.md on the boat; the option that makes it part of Claude's system prompt. "" when the owner set normal."""
+    if fb_common.load()["settings"].get("style", STYLES[0]) == "normal":
+        return ""
+    client.put(boat["id"], STYLE, REMOTE + "/crew_style.md")
+    return "--append-system-prompt-file %s/crew_style.md " % REMOTE
+
+
+def set_style(value):
+    with fb_common.change() as state:
+        state["settings"]["style"] = value
+    return {"style": value}
+
+
 def launch(client, boat, mode, prompt, resume):
     """Start tmux with Claude in the work folder; a dead session of that name is used again, a living one is left alone."""
     if mode not in MODES:
         raise FirstboatError(BAD_INPUT, "the setting mode is %r; it must be one of %s" % (mode, ", ".join(MODES)))
     if prompt.startswith("-") or " " not in prompt:
         prompt = " " + prompt    # never an option or a subcommand of claude
-    claude = "exec claude %s--permission-mode %s --name %s %s" % (
-        "--continue " if resume else "", quote(mode), quote(boat["name"]), quote(prompt))
+    claude = "exec claude %s--permission-mode %s --name %s %s%s" % (
+        "--continue " if resume else "", quote(mode), quote(boat["name"]), style_option(client, boat), quote(prompt))
     name, folder = quote("=" + boat["name"]), quote(sent_work(boat)["dir"])
     # A dead session is filled again, never killed: the server ends with its last session, and a new one can hit the ending server.
     script = ("test -d {folder} || {{ echo 'the work folder is gone' >&2; exit 1; }}; "
@@ -728,8 +747,8 @@ def pack_result(client, boat, kind):
         raise FirstboatError(UNREACHABLE, "the answer of %s was not understood" % boat["name"])
     dirty, noreport, head, count = said.groups()
     if dirty:
-        raise FirstboatError(REFUSED, "%s files on %s are not committed (new files count too); tell the crewmate to commit, ignore or "
-                             "remove them" % (dirty, boat["name"]), dirty=int(dirty))
+        raise FirstboatError(REFUSED, "%s files on %s are not committed (new files count too); tell the crewmate to commit what is "
+                             "needed and remove the rest (an ignored file does not come home, it is deleted with the boat)" % (dirty, boat["name"]), dirty=int(dirty))
     if noreport:
         raise FirstboatError(REFUSED, "there is no report.md on %s yet; the work is not done" % boat["name"])
     if int(count) == 0 and kind == "ship":
@@ -920,6 +939,7 @@ def main(argv=None):
     commands.choices["restart"].add_argument("--note", default="")
     for name in ("tell", "answer"):
         commands.choices[name].add_argument("--text", required=True)
+    commands.add_parser("style").add_argument("--set", required=True, choices=STYLES)
     args = parser.parse_args(argv)
     if args.command == "read":
         sys.stdout.write(read(args.boat) + "\n")
@@ -931,6 +951,8 @@ def main(argv=None):
         result = tell(args.boat, args.text) if args.command == "tell" else answer(args.task, args.text)
     elif args.command == "restart":
         result = restart(args.boat, args.note)
+    elif args.command == "style":
+        result = set_style(args.set)
     else:
         result = globals()[args.command](args.boat if args.command == "look" else args.task)
     fb_common.emit(dict({"ok": True}, **result))

@@ -202,9 +202,35 @@ def test_local(tmp):
     out, code = fc.cleanup(repo, "edit")
     check("landed, but a changed tracked file in the worktree: refused (exit 3)", code == fc.EXIT_REFUSED and step(out, "worktree") == "refused" and out["steps"][0].get("files") == ["edit.txt"] and exists_branch(repo, "fc/edit") and os.path.isdir(work["edit"]), str(out.get("steps")))
 
+    print("-- cleanup never deletes the only copy of work")
+    write(os.path.join(work["ff"], "new.txt"), "never committed\n")
+    g(repo, "config", "status.showUntrackedFiles", "no")
+    out, code = fc.cleanup(repo, "ff")
+    g(repo, "config", "--unset", "status.showUntrackedFiles")
+    check("a new file is seen although the git config hides untracked files: refused (exit 3), the file stays", code == fc.EXIT_REFUSED and step(out, "worktree") == "refused" and os.path.isfile(os.path.join(work["ff"], "new.txt")), str(out.get("steps")))
+    if not os.path.isdir(work["ff"]):
+        return
+    os.remove(os.path.join(work["ff"], "new.txt"))
+    g(work["ff"], "checkout", "-q", "--detach")
+    stray = commit(work["ff"], "stray.txt", "on no branch\n", "a commit outside the task's branch")
+    for dry in (True, False):
+        out, code = fc.cleanup(repo, "ff", dry_run=dry)
+        check("a commit outside the task's branch: refused (exit 3), worktree and branch stay, dry run %s" % dry, code == fc.EXIT_REFUSED and step(out, "worktree") == "refused" and stray[:12] in out["steps"][0]["detail"] and os.path.isdir(work["ff"]) and exists_branch(repo, "fc/ff"), str(out.get("steps")))
+    if not os.path.isdir(work["ff"]):
+        return
+    g(work["ff"], "checkout", "-q", "fc/ff")
+
     print("-- cleanup")
     before = snapshot(repo)
+    cache = os.path.join(work["ff"], "__pycache__")
+    write(os.path.join(cache, "ff.cpython-312.pyc"), "byte code of the proof run")
+    write(os.path.join(work["ff"], "stray.pyc"), "byte code")
+    write(os.path.join(cache, "notes.txt"), "work\n")
+    out, code = fc.cleanup(repo, "ff")
+    check("a __pycache__ folder that also holds a file of another kind: refused, nothing deleted", code == fc.EXIT_REFUSED and out["steps"][0].get("files") == ["__pycache__/notes.txt"] and len(os.listdir(cache)) == 2, str(out.get("steps")))
+    os.remove(os.path.join(cache, "notes.txt"))
     out, code = fc.cleanup(repo, "ff", dry_run=True)
+    check("byte code alone does not stop it: the dry run names it and deletes nothing", code == fc.EXIT_OK and sorted(out.get("byte_code", [])) == ["__pycache__/", "stray.pyc"] and os.path.isdir(cache), str(out))
     check("dry run of a landed task: exit 0, would remove and would delete", code == fc.EXIT_OK and step(out, "worktree") == "would remove" and step(out, "branch") == "would delete" and step(out, "remote-branch") == "none", str(out["steps"]))
     check("dry run changed nothing", snapshot(repo) == before and os.path.isdir(work["ff"]))
     out, code = fc.cleanup(repo, "ff")

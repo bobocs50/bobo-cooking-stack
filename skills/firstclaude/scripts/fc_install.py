@@ -177,6 +177,11 @@ def split_keep(entry):
     return parts[0], "/".join(parts[1:])
 
 
+def python_word():
+    """The word a hook starts Python with: python, or python3 where only that one exists (plain Ubuntu, macOS)."""
+    return "python3" if not shutil.which("python") and shutil.which("python3") else "python"
+
+
 def add_guard(target):
     """Merge the Stop hook for fc_watch_guard.py into the config dir's settings.json: (state, reason)."""
     try:
@@ -184,7 +189,7 @@ def add_guard(target):
         if os.path.normcase(os.path.realpath(os.path.dirname(target))) != os.path.normcase(os.path.realpath(config)):
             return "skipped", "%s is not <config dir>/skills, so its settings.json is not known" % target
         path = os.path.join(config, "settings.json")
-        command = 'python "%s"' % os.path.join(target, "firstclaude", "scripts", "fc_watch_guard.py")
+        command = python_word() + ' "%s"' % os.path.join(target, "firstclaude", "scripts", "fc_watch_guard.py")
         settings = {}
         if os.path.exists(path):
             with open(path, encoding="utf-8") as handle:
