@@ -259,7 +259,7 @@ def fb():
     for k, (t, s) in enumerate(counts):
         t_out = counts[k + 1][0] if k < len(counts) - 1 else 11.0
         p.add(f'<g class="{p.anim(t, t_out - 0.05 if k < len(counts) - 1 else None, dy=0, dur=0.15)}">' + w(s, 22, 850, 389, F_BODY, SUN, anchor=1) + "</g>")
-    return p.svg("firstboat-flow", "One order on your laptop with a maximum of three starts one boat per task, boat-1 to boat-3. Each boat gets its task and runs Claude Code, the work comes back to the laptop, it is checked and merged when you say yes, and the boats are deleted. A counter shows 0, 1, 2, 3 boats running, then back to 0.")
+    return p.svg("firstboat-flow", "One order on your laptop with a maximum of three starts one boat per task, boat-1 to boat-3. Each boat gets its task and runs Claude Code, the work comes back to the laptop, the tests run on each boat, the version that passed is merged when you say yes, and the boats are deleted. A counter shows 0, 1, 2, 3 boats running, then back to 0.")
 
 OUT.mkdir(parents=True, exist_ok=True)
 for n in SKILLS:

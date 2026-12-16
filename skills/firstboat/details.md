@@ -74,7 +74,7 @@ firstboat is a fork of [firstclaude](../firstclaude/README.md), which follows [f
 | `launch.md`, `fc_launch.py` | `boats.md`, `fb_boat.py`, `fb_crew.py` | a crewmate is a VM, not a terminal |
 | `fc_brief.py` and its template, `fc_task.py` | `fb_task.py`, `fb_brief_template.md` | the rules for a machine without a first mate in reach |
 | `fc_watch.py` | `fb_watch.py` | looks through `boat exec`; also renews the automatic stop |
-| `fc_land.py`, `fc_validate.py`, `validate.md` | `fb_land.py` | the merged result is proven before the base moves |
+| `fc_land.py`, `fc_validate.py`, `validate.md` | `fb_land.py` | the fetched commit is proven on its own boat, and the base moves only to that commit |
 | `fc_text.py` | the lock and the atomic write in `fb_common.py` | the state is JSON, not tables |
 | `projects.md`, `fc_projects.py` | `fb_boat.py allow`, `projects` | the list is also the permission |
 | `fc_crew.py`, `fc_pointer.py`, `fc_fill.py`, `fc_init.py`, `fc_config.py`, `memory.md` | left out | one boat holds one task, and all state is one file |

@@ -8,7 +8,7 @@
 
 <br>
 
-<p align="center"><img src="../../assets/firstboat-flow.svg" width="100%" alt="A laptop on a pier gets one order with a maximum of three. Three boats sail in, boat-1 to boat-3. Each gets a task and runs Claude Code, the work comes back to the laptop, and after it was checked and merged the boats sail off, deleted."></p>
+<p align="center"><img src="../../assets/firstboat-flow.svg" width="100%" alt="A laptop on a pier gets one order with a maximum of three. Three boats sail in, boat-1 to boat-3. Each gets a task and runs Claude Code, the work comes back to the laptop, the tests run on each boat, the version that passed is merged, and the boats sail off, deleted."></p>
 
 ## What it is
 
@@ -17,7 +17,7 @@ One Claude Code session on your laptop hands tasks to Claude Code agents on rent
 ## What it does for you
 
 - Several tasks run at once, on machines that are not your laptop.
-- Your laptop tests the merged result before anything merges.
+- The tests run on the boat; only the exact version that passed is merged.
 - Finished boats are deleted by themselves; a stopped boat costs nothing.
 - Boats keep working if the laptop sleeps, for one hour or the hours you name in the order.
 - Nothing is pushed for you.
@@ -45,7 +45,7 @@ One Claude Code session on your laptop hands tasks to Claude Code agents on rent
 | Crew (boats) | One machine per task, only as many as useful |
 | Watcher | Runs in the background, costs no tokens; wakes the first mate on a report, a question, a stall, a used-up limit or a stopped boat, and keeps working boats alive |
 | Live window | One pane per running boat: a plain Python window, or WezTerm (a terminal app) when switched on |
-| Landing | Tests the merged result on your laptop before it merges |
+| Landing | Runs the tests on the task's own boat, then merges exactly the version that passed, after your yes; your laptop runs no tests |
 | Cleaner | Deletes finished boats, never unsaved work |
 | Limits | A maximum of boats, a spending limit, and an automatic stop for every boat |
 | Models | Opus or Fable plan and check, Sonnet builds |
@@ -58,7 +58,7 @@ Claude: May I copy this project, with its full git history, to rented VMs at Boa
 You:    yes
 Claude: boat-1 builds the limiter, boat-2 writes the tests.
         (two boats, not three: the work needs two)
-Claude: Both reported. Merged in a test copy on your laptop, the tests pass.
+Claude: Both reported, and both passed their tests on their boats.
         Land them?
 You:    yes
 Claude: Landed, the boats are deleted. Push with the line below (you run it).
@@ -69,6 +69,7 @@ Claude: Landed, the boats are deleted. Push with the line below (you run it).
 - The `boat` program signed in, a Boat plan of $20 or more, Python 3.8 or newer and git.
 - A boat of the size `default` costs $0.036 an hour, a stopped one nothing ([boats.md](boats.md)).
 - The default spending limit is $5 in any 24 hours; boats stop by themselves after one hour without the laptop.
+- Boats run Linux: ask for the tests on your laptop when a project needs Windows.
 - **Never share the saved template.** It holds your Claude login.
 
 ## Install
