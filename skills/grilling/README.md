@@ -1,10 +1,6 @@
 <div align="center">
 
-<img src="../../assets/grilling.svg" width="80" alt="">
-
-# grilling
-
-**Nothing gets built by guess.**
+<img src="../../assets/readme/page-grilling.svg" width="100%" alt="grilling. Nothing gets built by guess.">
 
 Outcome first. Claude researches and proposes, then grills you on every decision with its recommendation, and ends with what good looks like.
 
@@ -14,20 +10,24 @@ Outcome first. Claude researches and proposes, then grills you on every decision
 
 <br>
 
-<p align="center"><img src="../../assets/grilling-tree.svg" width="760" alt=""></p>
+<p align="center"><img src="../../assets/grilling-tree.svg" width="100%" alt="One grilling session in five steps: 1 outcome (you: done when, example), 2 your idea (you: one line, or none), 3 research (Claude: facts and proposal), 4 grilling (Claude: every decision, recommended), 5 good looks like (you: references, confirm). Then you explain the two biggest decisions in your own words."></p>
 
 <p align="center"><sub>Facts are Claude's job, decisions are yours. Your idea comes before Claude's, so you decide instead of only approving.</sub></p>
 
+## Start in three steps
+
+1. Install it (below).
+2. Tell Claude to grill you on a plan, for example `grill me: our nightly export job sometimes sends the same report twice.`
+3. Answer the questions it asks, each with its recommendation. Nothing is built until you confirm.
+
 ## How it works
 
-| Phase | What happens |
-|---|---|
-| 1. Outcome | You state the problem, what done looks like, and an example of good if you have one. Claude writes a `Done when:` line |
-| 2. Your rough idea | One line in your words, or "none", before Claude shows anything, so its proposal can't anchor yours |
-| 3. Research and propose | Subagents look up the facts. Claude shows its approach, the facts with their sources, and the open decisions |
-| 4. Grilling | Every decision, in rounds of up to 4 clickable questions, each with Claude's recommendation. At a structure decision you sketch on the [whiteboard](../whiteboard/README.md) first |
-| 5. What good looks like | A short note with your examples and the ones Claude found, checked against `Done when:`. Nothing is built until you confirm |
-| Close | You explain the two biggest decisions in your own words |
+1. **Outcome.** You state the problem, what done looks like, and an example of good if you have one. Claude writes a `Done when:` line.
+2. **Your rough idea.** One line in your words, or "none", before Claude shows anything, so its proposal can't anchor yours.
+3. **Research and propose.** Subagents look up the facts. Claude shows its approach, the facts with their sources, and the open decisions.
+4. **Grilling.** Every decision, in rounds of up to 4 clickable questions, each with Claude's recommendation. At a structure decision you sketch on the [whiteboard](../whiteboard/README.md) first.
+5. **What good looks like.** A short note with your examples and the ones Claude found, checked against `Done when:`. Nothing is built until you confirm.
+6. **Close.** You explain the two biggest decisions in your own words.
 
 With learning mode on, Claude teaches only the concept you are missing and asks you to apply it before it says more.
 

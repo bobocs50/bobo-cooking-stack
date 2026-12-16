@@ -1,10 +1,6 @@
 <div align="center">
 
-<img src="../../assets/whiteboard.svg" width="80" alt="">
-
-# whiteboard
-
-**Draw it instead of typing it.**
+<img src="../../assets/readme/page-whiteboard.svg" width="100%" alt="whiteboard. Draw it instead of typing it.">
 
 A Mermaid flowchart opens as a hand-drawn board in your browser. You move boxes, rename them and write on it; Claude reads it back.
 
@@ -14,21 +10,25 @@ A Mermaid flowchart opens as a hand-drawn board in your browser. You move boxes,
 
 <br>
 
-<p align="center"><img src="../../assets/whiteboard-flow.svg" width="760" alt=""></p>
+<p align="center"><img src="../../assets/whiteboard-flow.svg" width="100%" alt="Five steps: Claude writes a Mermaid file, the board opens hand-drawn, you move, rename and write, Send saves a PNG and the scene, Claude reads it and updates the Mermaid, which stays the record. It runs locally on 127.0.0.1, nothing installed."></p>
 
 <p align="center"><sub>The Mermaid file stays the record. The board is where you think.</sub></p>
 
-## How it works
+## Start in three steps
 
-| Topic | Description |
-|---|---|
-| You sketch first | In words or Mermaid; Claude draws its own alternative only beside yours |
-| Open | Claude writes `.lavish/<slug>.mmd` and starts `serve.py`, which opens the board |
-| Save draft | Ctrl+S writes `<slug>.png` and `<slug>.excalidraw` next to the `.mmd` |
-| Send to Claude | Writes the same files and stops the server, which tells Claude |
-| Close board | Writes them and stops the server without sending, for when you are done for now |
-| Read back | Claude reads the PNG and updates the `.mmd`, which stays the record |
-| Local only | The server binds to `127.0.0.1`; the page loads its libraries from a CDN |
+1. Install it (below).
+2. Sketch your idea first, in words or Mermaid. Claude draws its own alternative only beside yours.
+3. Claude writes `.lavish/<slug>.mmd` and starts `serve.py`, which opens the board. Draw on it, then click **Send to Claude**.
+
+## The three buttons
+
+- **Save draft** (Ctrl+S) writes `<slug>.png` and `<slug>.excalidraw` next to the `.mmd`.
+- **Send to Claude** writes the same files and stops the server, which tells Claude. Claude reads the PNG and updates the `.mmd`, which stays the record.
+- **Close board** writes them and stops the server without sending, for when you are done for now.
+
+## Limits
+
+The server binds to `127.0.0.1`, so it is local only. The page loads its libraries from a CDN.
 
 ## Example
 
