@@ -547,12 +547,20 @@ def as_file(client, boat, text):
     return "A message from the first mate is in ~/firstboat/%s. Read it and follow it." % name
 
 
+def refuse_open_question(client, boat):
+    """Only answer puts question.md aside: a question settled in any other way would stay open for the watcher."""
+    if run(client, boat, "[ ! -f %s/question.md ] || echo open" % REMOTE, "looking for a question").strip():
+        raise FirstboatError(REFUSED, "%s has an open question, so nothing was sent; read it with fb_crew.py question --task %s and settle it with "
+                             "fb_crew.py answer --task %s --text \"...\"" % (boat["name"], boat["task"], boat["task"]), told=False)
+
+
 def tell(name, text, client=None):
     """Clear the input line, type, look that exactly this text stands there, press Enter, look that it arrived."""
     text = fb_common.own_words("--text", text)
     line = message_line(text)
     boat = running(fb_common.find_boat(fb_common.load(), name))
     client = client or fb_boat.Client()
+    refuse_open_question(client, boat)
     session, pane = pane_of(client, boat)
     if session != "alive":
         raise FirstboatError(REFUSED, "Claude does not run on %s; run fb_crew.py restart --boat %s" % (name, name), session=session)
@@ -809,6 +817,7 @@ def base(slug, client=None):
     if is_ancestor(repo, newest, job["base_commit"]):
         return {"task": slug, "boat": boat["name"], "sent": False, "why": "%s has nothing new since the send" % job["base"]}
     client = client or fb_boat.Client()
+    refuse_open_question(client, boat)
     with transit(slug + ".base") as path:
         git(repo, "bundle", "create", path, "^" + job["base_commit"], ref, timeout=1800)
         newest = only_head(repo, path, ref)

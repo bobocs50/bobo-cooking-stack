@@ -578,6 +578,23 @@ class Answer(Case):
         self.start()
         self.say("ask Red or blue?")
 
+    def type(self, *keys):
+        fb_boat.Client().exec(self.boat()["id"], "; ".join("tmux send-keys -t =boat-1: " + key for key in keys))
+
+    def test_an_open_question_is_settled_by_answer_only(self):
+        self.ask()
+        self.commit("b.txt", "base two\n")
+        before = len(self.calls("files", "put"))
+        for call in (lambda: fb_crew.tell("boat-1", "Take blue"), lambda: fb_crew.base("fix")):
+            error = self.refused(3, call)
+            self.assertIn("fb_crew.py answer --task fix", str(error))
+            self.assertFalse(error.extra["told"])
+        self.assertTrue(self.question_is_open())
+        self.assertEqual((len(self.log("line")), len(self.calls("files", "put"))), (1, before), "nothing was sent")
+        fb_crew.answer("fix", "Blue")
+        self.assertTrue(fb_crew.tell("boat-1", "say go on")["told"])
+        self.assertTrue(fb_crew.base("fix")["sent"])
+
     def question_is_open(self):
         return os.path.isfile(self.home("firstboat", "question.md")) and not os.path.exists(self.home("firstboat", "question-1.md"))
 
@@ -607,7 +624,7 @@ class Answer(Case):
         self.fault("files put", "cut")
         self.refused(5, fb_crew.answer, "fix", "Blue")
         self.assertTrue(self.question_is_open())
-        fb_crew.tell("boat-1", "dialog")
+        self.type("-l dialog", "Enter")
         self.until(lambda: "Do you want to proceed" in fb_crew.read("boat-1"), "dialog")
         self.refused(3, fb_crew.answer, "fix", "Blue")
         self.assertTrue(self.question_is_open())
