@@ -34,8 +34,9 @@ DEFAULT_SETTINGS = {
     "max": 3,                # boats that may run at once
     "limit": 5.0,            # dollars in any 24 hours, worst case counted before a start
     "ttl": 3600,             # seconds until a boat stops by itself; the watcher renews it while the boat works
-    "size": "large",
-    "template": "firstboat",  # the saved snapshot every boat is copied from
+    "size": "default",       # the size of the $20 plan; large needs the $100 plan, and a refused large falls back to default
+    "template": "firstboat",  # the saved snapshot every boat is copied from (the $100 plan)
+    "from": "auto",          # where boats are copied from: snapshot, boat (the stopped template boat, boat fork) or auto
     "mode": "auto",          # Claude's permission mode on a boat: auto or bypassPermissions
     "view": "python",        # the live view: python (needs nothing extra) or wezterm (the nicer one, when installed)
 }

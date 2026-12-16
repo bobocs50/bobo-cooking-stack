@@ -8,6 +8,8 @@ Usage: the setting "boat" (or BOAT_BIN) names this file; FAKE_BOAT_DIR names its
   faults.json    a list of faults, used up in order: {"on": "<command>", "kind": "<kind>", "times": 1}
   clock          seconds added to the real clock (for the automatic stop)
   snapshots.json saved names -> the folder copied into a new boat
+  plan           a file holding 20: the $20 plan, which refuses `snapshot` (403 plan_required) and the sizes large and xlarge
+                 (403 machine_class_plan_required); without it the $100 plan
   boxes/<id>/    the boat's disk: /home/user on the boat is boxes/<id>/home
 
 Faults: 429 (rate_limited, nothing created), limit (429 limit_reached), lost (the command is done, its answer
@@ -228,6 +230,37 @@ def create(opts):
     return box
 
 
+def plan():
+    try:
+        with open(path("plan"), encoding="utf-8") as handle:
+            return int(handle.read().strip() or 100)
+    except FileNotFoundError:
+        return 100
+
+
+def check_size(opts):
+    if plan() < 100 and opts.get("--type", ["default"])[0] in ("large", "xlarge"):
+        fail(403, "machine_class_plan_required", "this size needs the $100 plan or higher", requiredPlanDollars=100)
+
+
+def fork(boats, opts, rest):
+    """boat fork ID: a copy of the stopped boat's disk. No --name; the name is made up. Only the labels given."""
+    source = get_box(boats, rest[0] if rest else "")
+    if source["state"] != "stopped":
+        fail(409, "sandbox_not_stopped", "the sandbox runs; a fork then gets its last background snapshot")
+    check_size(opts)
+    with lock():
+        boats = read("boats.json", {})
+        box = {"id": "bx_%08d" % (len(boats) + 1), "name": source["name"] + "-fork", "state": "ready",
+               "size": opts.get("--type", [source["size"]])[0], "from": None, "no_env": source.get("no_env", False),
+               "forked_from": source["id"], "labels": dict(item.split("=", 1) for item in opts.get("--label", [])),
+               "deadline": now() + int(opts.get("--ttl", ["3600"])[0])}
+        shutil.copytree(box_home(source), box_home(box), symlinks=True)
+        boats[box["id"]] = box
+        write("boats.json", boats)
+    return box
+
+
 def main(argv):
     value_flags = ("--type", "--ttl", "--name", "--from", "--label", "--timeout", "--filter", "--hours", "--cwd", "--org", "-e", "--env")
     with lock():
@@ -267,7 +300,13 @@ def main(argv):
             say(record)
         sys.exit(code)
 
+    if command == "fork":
+        box = fork(boats, opts, rest)
+        if not fault:
+            say({"event": "created", "id": box["id"], "state": "provisioning"})
+        done({"event": "ready", "id": box["id"], "name": box["name"], "state": "ready", "ip": "203.0.113.7"})
     if command == "new":
+        check_size(opts)
         box = create(opts)
         if not fault:
             say({"event": "created", "id": box["id"], "state": "provisioning"})
@@ -343,6 +382,8 @@ def main(argv):
         shutil.rmtree(socket_dir(box), ignore_errors=True)
         done({"operation": {"id": "bdop_1"}, "status": "completed"})
     if command == "snapshot":
+        if plan() < 100:
+            fail(403, "plan_required", "saving a snapshot needs the $100 plan or higher", requiredPlanDollars=100)
         target = path("snapshots", rest[1])
         shutil.rmtree(target, ignore_errors=True)
         shutil.copytree(box_home(box), target, symlinks=True)

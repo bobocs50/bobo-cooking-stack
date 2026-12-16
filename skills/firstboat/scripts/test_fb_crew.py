@@ -311,6 +311,7 @@ class Claude(Case):
     def test_dispatch_starts_claude_and_answers_the_trust_question_with_yes(self):
         result = self.start()
         self.assertEqual(result["confirmed"], ["trust"])
+        self.assertEqual((result["copied_from"], result["size"]), ("the saved snapshot firstboat", self.boat()["size"]))   # said in the JSON line
         self.assertEqual([row["answer"] for row in self.log("dialog")], ["Yes, I trust this folder"])
         start = self.log("start")
         self.assertEqual(start[0]["argv"][:4], ["--permission-mode", "auto", "--name", "boat-1"])

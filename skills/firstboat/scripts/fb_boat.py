@@ -3,7 +3,7 @@
 
   order --max N [--limit D] [--hours H]   the most boats at once (1 to 30), dollars in any 24 hours, hours until a
                                      boat stops by itself; not named: 5 dollars and 1 hour, whatever the last order said
-  set <key> <value> | settings       one setting (boat max limit ttl size template mode view) | show them
+  set <key> <value> | settings       one setting (boat max limit ttl size template from mode view) | show them
   allow --repo P --words W [--name N] | disallow --name N | projects
   start --task S [--wait SECONDS]    one new boat for one waiting task, copied from the template
   list [--all] | sync                the ledger | compare the ledger with the real boats
@@ -13,7 +13,8 @@
   keep --boat B [--off]              name a boat (also one of the owner's) as kept: it is never offered or deleted | end that
   view --boat B                      open the boat's desktop in the browser, with its terminal in front
   spend                              dollars spent, and the worst case
-  template-make | template-save      make the snapshot every boat is copied from
+  template-make | template-save      make the template every boat is copied from: a saved snapshot ($100 plan), or the stopped
+                                     template boat itself (boat fork, any plan); template-make also renews it
 
 Money and work are guarded here: a place and the worst-case cost are reserved under the state's lock before
 anything is paid for; a lost answer never leads to a second paid boat; only a boat that is in the ledger AND
@@ -57,6 +58,8 @@ WINDOW = 24 * 3600
 LABEL = "firstboat"
 TEMPLATE_BOAT = "firstboat-template"
 MAX_BOATS, MAX_LIMIT, MIN_TTL, MAX_TTL = 30, 100.0, 600, 86400
+TEMPLATE_DAYS = 10          # a stopped template boat is switched on and off again when it was not on for so long (Boat keeps a stopped boat"s data at least 14 days)
+WAYS = ("auto", "snapshot", "boat")
 
 NEW_TIMEOUT, LIST_TIMEOUT, SNAPSHOT_TIMEOUT, CALL_TIMEOUT = 300, 30, 1800, 120
 SETTLE_AGE = 600             # seconds before a reservation without an answer may be closed
@@ -274,6 +277,15 @@ class Client:
         last = records[-1]
         if last.get("event") != "ready" or not BOAT_ID.fullmatch(str(last.get("id"))):
             raise Unreachable("boat new ended without saying that the boat is ready", records=records)
+        return last["id"]
+
+    def fork(self, source, size, ttl, token):
+        """Create one boat as a copy of the stopped boat `source` (its newest snapshot) and return its id. No --name: the docs
+        list none for fork. No --no-env: a fork of a no-env boat is no-env by itself, and --no-env would delete login files."""
+        argv = ["fork", check_id(source), "--type", size, "--ttl", str(ttl), "--label", "%s=%s" % (LABEL, token), "--wait", "--json"]
+        last = self._call(argv, NEW_TIMEOUT)[-1]
+        if last.get("event") != "ready" or not BOAT_ID.fullmatch(str(last.get("id"))):
+            raise Unreachable("boat fork ended without saying that the boat is ready")
         return last["id"]
 
     def resume(self, ident, ttl):
@@ -582,7 +594,57 @@ def _lost(token, name, error):
                           "`fb_boat.py sync` settles it (10 minutes after the start at the earliest)" % (name, error), boat_name=name)
 
 
-def _start(kind, slug, client, wait):
+def _template_row(state):
+    """The ledger's row of the template boat, or None."""
+    return next((row for row in reversed(state["boats"]) if row["kind"] == "template" and row["state"] not in OVER), None)
+
+
+def _last_on(row, now):
+    """When the boat last ran (now while it runs). Boat keeps a stopped boat's data from its stop on."""
+    run = row["runs"][-1] if row["runs"] else None
+    return now if run is None or run["until"] is None else run["until"]
+
+
+def _choose_way(state):
+    """snapshot or boat: where a new boat is copied from. auto takes the template boat only where the template was saved as that
+    (no snapshot could be saved); anything else, also a laptop from before this setting, keeps the saved snapshot."""
+    setting = state["settings"]["from"]
+    if setting == "auto":
+        return "boat" if (state.get("template") or {}).get("way") == "boat" else "snapshot"
+    return setting
+
+
+def _fork_source(client, said):
+    """The template boat, checked: in the ledger, there at Boat, stopped. Not switched on for TEMPLATE_DAYS: switched on and off again."""
+    state = fb_common.load()
+    row = _template_row(state)
+    if row is None:
+        raise FirstboatError(REFUSED, "there is no template boat to copy from (it was deleted, or never made): `fb_boat.py template-make`, "
+                             "log Claude in there, `fb_boat.py template-save`")
+    live = next((live for live in client.list() if live["id"] == row["id"]), None)
+    if live is None or live["labels"].get(LABEL) != row["token"]:
+        raise FirstboatError(REFUSED, "the template boat %s is not at Boat any more (deleted there?): run `fb_boat.py sync`, then "
+                             "`fb_boat.py template-make` and `template-save` again" % row["name"])
+    if row["state"] != "stopped" or live["state"] != "stopped":
+        raise FirstboatError(REFUSED, "the template boat %s is %s, not stopped; a copy is made from a stopped boat. Finish with "
+                             "`fb_boat.py template-save` (it stops it), or run `fb_boat.py sync`" % (row["name"], live["state"] if row["state"] == "stopped" else row["state"]))
+    days = (now_epoch() - _last_on(row, now_epoch())) / 86400.0
+    if days >= TEMPLATE_DAYS:
+        said.append("The template boat %s was not switched on for %d days, and Boat may delete the data of a stopped boat after 14 days. "
+                    "It was switched on and off again now." % (row["name"], days))
+        fb_common.log_event({"event": "template renewed", "boat": row["name"], "days": int(days)})
+        resume_boat(row["name"], client)
+        stop_boat(row["name"], client)
+    return row
+
+
+def _plan_size(error, size):
+    """A refusal of the size: large and xlarge need a bigger plan."""
+    return size in ("large", "xlarge") and ("plan" in error.reason or "machine_class" in error.reason)
+
+
+def _start(kind, slug, client, wait, pick, said):
+    """pick: {"size", "way"} of this try (filled in from the settings when missing); said: plain sentences for the output."""
     template = kind == "template"
 
     def check(state):
@@ -590,6 +652,10 @@ def _start(kind, slug, client, wait):
 
     check(fb_common.load())
     client = client or Client()
+    pick.setdefault("size", fb_common.load()["settings"]["size"])
+    if not template:
+        pick.setdefault("way", _choose_way(fb_common.load()))
+    source = _fork_source(client, said) if pick.get("way") == "boat" and not template else None
     taken = {live["name"] for live in client.list()}
     token = secrets.token_hex(16)
     with fb_common.change() as state:
@@ -603,15 +669,21 @@ def _start(kind, slug, client, wait):
         else:
             number = next(n for n in range(1, len(held) + 2) if "boat-%d" % n not in held)
             name = "boat-%d" % number
-        price(settings["size"])
-        now, size, ttl, source = now_epoch(), settings["size"], settings["ttl"], None if template else settings["template"]
+        price(pick["size"])
+        now, size, ttl = now_epoch(), pick["size"], settings["ttl"]
+        origin = None if template else ("the template boat %s (boat fork)" % source["name"] if source else "the saved snapshot %s" % settings["template"])
         state["boats"].append({
             "name": name, "number": number, "id": None, "token": token, "kind": kind, "state": "starting", "size": size,
             "task": slug, "project": task.get("project") if task else None, "runs": [_new_run(now, ttl)],
-            "created": fb_common.stamp(now), "note": "", "work": None, "claude": None, "since": now, "call": "new", "checked": template})
+            "created": fb_common.stamp(now), "note": "", "work": None, "claude": None, "since": now, "call": "fork" if source else "new",
+            "checked": template, "copied_from": origin})
         _check_money(state, now)
+    if source:
+        send = lambda: client.fork(source["id"], size, ttl, token)
+    else:
+        send = lambda: client.new(name, token, size, ttl, None if template else settings["template"])
     try:
-        found = _launch(client, token, lambda: client.new(name, token, size, ttl, source), lambda rows: rows, wait)
+        found = _launch(client, token, send, lambda rows: rows, wait)
     except (RateLimited, Declined) as error:
         with fb_common.change() as state:
             row = _row(state, token)
@@ -621,14 +693,44 @@ def _start(kind, slug, client, wait):
     except Unreachable as error:
         raise _lost(token, name, error)
     row = _landed(token, found)
-    fb_common.log_event({"event": "boat started", "boat": name, "id": row["id"], "task": slug})
+    fb_common.log_event({"event": "boat started", "boat": name, "id": row["id"], "task": slug,
+                         "from": "template boat" if source else "snapshot", "size": size})
+    return row
+
+
+def _begin(kind, slug, client, wait):
+    """_start with the two ways out of a refusal that cost nothing: a size that needs a bigger plan becomes default, and a
+    saved snapshot that cannot be used (auto only) becomes the template boat. Every sentence goes into the boat's row."""
+    pick, said, tries = {}, [], 0
+    while True:
+        tries += 1
+        try:
+            row = _start(kind, slug, client, wait, pick, said)
+            break
+        except Declined as error:
+            if tries < 4 and _plan_size(error, pick.get("size")):
+                said.append("Boat refused the size %s (it needs the $100 plan or higher): this boat is size default instead, at $%.3f an hour."
+                            % (pick["size"], PRICES["default"]))
+                pick["size"] = "default"
+            elif (tries < 4 and kind == "crew" and pick.get("way") == "snapshot" and fb_common.load()["settings"]["from"] == "auto"
+                  and _template_row(fb_common.load())):
+                said.append("The saved snapshot %s cannot be used (%s). This boat is copied from the template boat instead (boat fork)."
+                            % (fb_common.load()["settings"]["template"], short(str(error), 150)))
+                pick["way"] = "boat"
+            elif kind == "crew" and pick.get("way") == "snapshot" and error.status == 404 and not _template_row(fb_common.load()):
+                raise FirstboatError(REFUSED, "%s. There is no template yet: `fb_boat.py template-make`, log Claude in there, then "
+                                     "`fb_boat.py template-save` (it works on the $20 plan too)" % error)
+            else:
+                raise
+    if said:
+        row = _update(row["token"], said=said)
     return row
 
 
 def start_boat(slug, client=None, wait=DEFAULT_WAIT):
     """Reserve a place and the money, create one boat for a waiting task, check the copy. Returns its row."""
     client = client or Client()
-    return _check_copy(client, _start("crew", slug, client, wait))
+    return _check_copy(client, _begin("crew", slug, client, wait))
 
 
 def _check_copy(client, row, pauses=ANSWER_PAUSES):
@@ -851,6 +953,9 @@ def delete_boat(name, discard=None, client=None):
     with fb_common.change() as state:
         row = _row(state, row["token"])   # work may have been sent since
         _refuse_kept(state, row)
+        if _copied_from(state, row) and discard is None:
+            raise FirstboatError(REFUSED, "boats are copied from %s (boat fork), so it is not deleted. Only on the owner's word: --discard with their "
+                                 "words; after that a new template needs `template-make` and `template-save`" % name)
         _ran_on(row, live, now_epoch())
     if row["kind"] == "template":
         reason = "the template's boat"
@@ -865,7 +970,12 @@ def delete_boat(name, discard=None, client=None):
                                  "drop the task first, or pass --discard with the owner's words" % (task["slug"], name, task["state"]))
         _check_fetched(client, row, live)
         reason = "its commits and its report were fetched"
-    return _delete_now(client, row, reason)
+    done = _delete_now(client, row, reason)
+    if row["kind"] == "template":
+        with fb_common.change() as state:
+            if (state.get("template") or {}).get("way") == "boat":
+                del state["template"]
+    return done
 
 
 def _check_fetched(client, row, live):
@@ -1085,8 +1195,11 @@ def sort_boat(state, row):
         return KEPT, "named as kept"
     awake, task, work = row["state"] != "stopped", _task_of(state, row), row["work"] or {}
     if row["kind"] == "template":
-        return (WORKING, "the template is made on it") if awake else (
-            LEFT_OVER, "the template's boat: keep it with `fb_boat.py keep`, or delete it once the template is saved")
+        if awake:
+            return WORKING, "the template is made on it"
+        if _copied_from(state, row):
+            return KEPT, "boats are copied from it (boat fork); its data must not expire, so it is switched on and off at the next start after %d days" % TEMPLATE_DAYS
+        return LEFT_OVER, "the template's boat: keep it with `fb_boat.py keep`, or delete it once the template is saved"
     if task is None:
         return LEFT_OVER, "no task belongs to it, so nobody can say what it holds"
     slug, stage = task["slug"], task["state"]
@@ -1109,6 +1222,11 @@ def sort_boat(state, row):
         return LEFT_OVER, ("task %s is %s, but it stopped without a look at whether something changed after the fetch; after `fb_boat.py resume "
                            "--boat %s` the next clean looks, and deletes it if nothing did" % (slug, stage, row["name"]))
     return LEFT_OVER, ""
+
+
+def _copied_from(state, row):
+    """True for the template boat while new boats are copied from it."""
+    return row["kind"] == "template" and (state.get("template") or {}).get("way") == "boat" and row["state"] not in OVER
 
 
 def may_go(state):
@@ -1358,6 +1476,8 @@ def check_setting(key, text):
         return _one_of(text, tuple(PRICES), key)
     if key == "mode":
         return _one_of(text, ("auto", "bypassPermissions"), key)
+    if key == "from":
+        return _one_of(text, WAYS, key)
     if key == "view":
         return _one_of(text, ("python", "wezterm"), key)
     if key == "template":
@@ -1407,8 +1527,16 @@ def _open_secret(url, name):
 
 
 def template_make(client=None):
+    """A new empty boat with its desktop. Where the template boat is kept already (stopped), it is switched on instead: that renews
+    Claude's login or the tools on it."""
     client = client or Client()
-    row = _start("template", None, client, DEFAULT_WAIT)
+    old = _template_row(fb_common.load())
+    if old is not None and old["state"] == "stopped":
+        row = resume_boat(old["name"], client)
+    elif old is not None and old["state"] == "running":
+        row = old
+    else:
+        row = _begin("template", None, client, DEFAULT_WAIT)
     try:
         view_boat(row["name"], client)
     except FirstboatError as error:
@@ -1417,9 +1545,16 @@ def template_make(client=None):
     return row
 
 
+def _keep(ident, name):
+    with fb_common.change() as state:
+        state.setdefault("kept", {})[ident] = name
+
+
 def template_save(client=None):
+    """Check the login, then make the template: a saved snapshot ($100 plan; the boat is deleted, or stopped when it is kept), or,
+    where no snapshot can be saved or the setting from says boat, keep the stopped template boat itself."""
     state = fb_common.load()
-    row, name = find_boat(state, TEMPLATE_BOAT), state["settings"]["template"]
+    row, name, way = find_boat(state, TEMPLATE_BOAT), state["settings"]["template"], state["settings"]["from"]
     client = client or Client()
     if _owned(client, row)["state"] != "running":
         raise FirstboatError(REFUSED, "%s does not run; resume it first" % TEMPLATE_BOAT)
@@ -1428,14 +1563,30 @@ def template_save(client=None):
         raise FirstboatError(REFUSED, "the template's boat holds a GitHub login; remove it there, then save again")
     if not seen["claude_login"]:
         raise FirstboatError(REFUSED, "Claude is not logged in on the template's boat yet; log in there (view --boat %s), then save again" % TEMPLATE_BOAT)
-    try:
-        client.snapshot(row["id"], name)
-    except BoatError as error:
-        raise FirstboatError(error.code, "the snapshot %s is not confirmed, so the template's boat was kept: %s. Run template-save again" % (name, error))
-    fb_common.log_event({"event": "template saved", "template": name})
-    if row["id"] in fb_common.load().get("kept", {}):
-        return {"template": name, "boat": shown(_stop_now(client, row, clean=False)), "kept": True}
-    return {"template": name, "boat": shown(_delete_now(client, row, "saved as the template %s" % name))}
+    said = None
+    if way != "boat":
+        try:
+            client.snapshot(row["id"], name)
+        except Declined as error:
+            if way == "snapshot":
+                raise FirstboatError(error.code, "the snapshot %s cannot be saved: %s (saving needs the $100 plan). The template's boat was kept; "
+                                     "`fb_boat.py set from boat` copies new boats from it instead" % (name, error))
+            said = "No snapshot can be saved (%s; saving one needs the $100 plan). The template boat is kept and boats are copied from it." % short(str(error), 150)
+        except BoatError as error:
+            raise FirstboatError(error.code, "the snapshot %s is not confirmed, so the template's boat was kept: %s. Run template-save again" % (name, error))
+        else:
+            fb_common.log_event({"event": "template saved", "template": name})
+            with fb_common.change() as state:
+                state["template"] = {"way": "snapshot", "saved": fb_common.stamp()}
+            if row["id"] in fb_common.load().get("kept", {}):
+                return {"template": name, "way": "snapshot", "boat": shown(_stop_now(client, row, clean=False)), "kept": True}
+            return {"template": name, "way": "snapshot", "boat": shown(_delete_now(client, row, "saved as the template %s" % name))}
+    _keep(row["id"], row["name"])
+    with fb_common.change() as state:
+        state["template"] = {"way": "boat", "saved": fb_common.stamp()}
+    fb_common.log_event({"event": "template saved", "template": row["name"], "way": "boat"})
+    return {"template": row["name"], "way": "boat", "kept": True, "said": said or "The template boat is kept and boats are copied from it.",
+            "boat": shown(_stop_now(client, row, clean=False))}
 
 
 # ---------------------------------------------------------------- command line
@@ -1497,7 +1648,8 @@ def run(args):
                 raise FirstboatError(BAD_INPUT, "no allowed project named %s" % args.name)
         return {"disallowed": args.name}
     if command == "start":
-        return {"boat": shown(start_boat(args.task, wait=args.wait))}
+        row = start_boat(args.task, wait=args.wait)
+        return {"boat": shown(row), "copied_from": row.get("copied_from"), "size": row["size"], "said": row.get("said", [])}
     if command == "resume":
         return {"boat": shown(resume_boat(args.boat, wait=args.wait))}
     if command == "list":

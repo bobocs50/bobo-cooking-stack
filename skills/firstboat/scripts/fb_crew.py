@@ -910,11 +910,14 @@ def dispatch(slug, client=None):
     if fb_task.is_over(task):
         raise FirstboatError(REFUSED, "%s is over (%s)" % (slug, task["state"]))
     client = client or fb_boat.Client()
+    started = None
     if fb_common.task_boat(state, slug) is None:
         base_branch(repo, slug)    # a project that cannot be sent is refused before a boat is paid for
-        fb_boat.start_boat(slug, client)
+        started = fb_boat.start_boat(slug, client)
     reachable(client, slug)
     result = send(slug, client)
+    if started:   # which way the boat was copied, the size, and any plain sentence about a fallback
+        result.update({key: started[key] for key in ("copied_from", "said") if started.get(key)}, size=started["size"])
     result.update(work(slug, client))
     return result
 
