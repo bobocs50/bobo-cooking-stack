@@ -199,6 +199,8 @@ def main():
         os.makedirs(os.path.dirname(bat), exist_ok=True)
         with open(bat, "wb") as fh:
             fh.write(b"@echo branch copy v.bat, failing\r\n@exit /b 1\r\n")
+        if os.name != "nt":
+            os.chmod(bat, 0o755)  # else it is no program there, and is refused for that
         set_config(repo, validate=[bat + " x&echo INJECTED"])
         rec, code = fv.validate(repo, "green")
         check("a .bat with & inside a word: verdict error, exit 6, nothing of it ran", code == 6 and rec["verdict"] == "error" and "cmd.exe" in rec.get("why", "") and rec["commands"][0]["exit"] is None and rec["commands"][0]["output_tail"] == "", str(rec.get("why")) + " " + json.dumps(rec["commands"])[:300])
@@ -227,6 +229,7 @@ def main():
         commit(work["rel"], name, program_text("from-copy"), "a program on the branch")
         if os.name != "nt":
             g(work["rel"], "update-index", "--chmod=+x", name)
+            os.chmod(os.path.join(work["rel"], name), 0o755)  # the file as committed, or the worktree is dirty
             g(work["rel"], "commit", "-q", "-m", "make it executable")
         caller = os.path.join(tmp, "caller")
         write(os.path.join(caller, name), program_text("from-caller"))
