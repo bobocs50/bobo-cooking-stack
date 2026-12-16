@@ -67,7 +67,7 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
 
 ## Step 5: Check, land, delete
 
-Follow [landing.md](landing.md): `fb_crew.py fetch`, read the report and the diff, `fb_land.py check`, the user's yes, `fb_land.py land`, then `fb_boat.py delete --boat <boat>`. One task after another. The user pushes. A boat with nothing left to do is deleted in the same turn, by the landing itself or by you; the order is done only when `fb_boat.py clean` shows no boat of this order.
+Follow [landing.md](landing.md): `fb_crew.py fetch`, read the report and the diff, `fb_land.py check`, the user's yes, `fb_land.py land`, which also deletes the boat. One task after another. The user pushes. A boat with nothing left to do is deleted in the same turn, by the landing itself or by you; the order is done only when `fb_boat.py clean` shows no boat of this order.
 
 ## Step 6: After a restart, a compaction or "ahoy"
 

@@ -13,7 +13,7 @@ One task after another. The project's own rules (`AGENTS.md`, `CLAUDE.md`) come 
 6. **The boat goes by itself** after the landing: `cleaned` in the output of `land` names it under `deleted`. If it does not (`cleaned` is empty, or holds an `error`), run `fb_boat.py clean`: it says why the boat is still there. Before the landing, nothing is deleted: a fix goes back to the same boat. If the user takes a while, stop the boat.
 7. **Next.** The tasks under `next` are checked again, because the base moved. Then `fb_task.py next`.
 
-A **scout**: fetch brings its report. Read it, tell the user the findings, `fb_task.py state --task <name> --to checked`. Its boat goes by itself once the report is fetched and nothing changed since; `fb_boat.py clean` does it at once. A change it recommends is a new task, on the user's word or when it is plainly inside the order.
+A **scout**: fetch brings its report. Read it, tell the user the findings, `fb_task.py state --task <name> --to checked`. Its boat goes by itself once the report is fetched and nothing changed since; `fb_boat.py clean` does it at once. So a report that is not good enough means a new task, with the old report in its steps. A change it recommends is a new task, on the user's word or when it is plainly inside the order.
 
 A task the user **drops**: `fb_task.py state --task <name> --to dropped --note "<their words>"`, close its open decision with `fb_task.py answer`, then `fb_boat.py clean` deletes the boat. If its work was never fetched, that needs `fb_boat.py delete --boat <boat> --discard "<their words>"` ([boats.md](boats.md)).
 

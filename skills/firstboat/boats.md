@@ -47,7 +47,7 @@ Why no copy is started with `--no-env`: Boat's docs say that flag removes Claude
 
 - `fb_boat.py stop --boat boat-2` saves the disk and ends the cost. Boat keeps the disk for at least 14 days. Running programs end.
 - `fb_boat.py resume --boat boat-2`, then `fb_crew.py restart --boat boat-2`: Claude goes on with its last conversation.
-- `fb_boat.py delete --boat boat-2` works only when the boat's work was fetched and nothing changed there since. Refused: fetch first. A boat that stopped by itself has to be resumed before it can be checked.
+- `fb_boat.py delete --boat boat-2` works only when the boat's work was fetched, nothing changed there since and its task is not under way. Refused: fetch first. A boat that stopped by itself has to be resumed before it can be checked.
 - Work nobody wants: `--discard "<the user's words>"`, only after the user said so for this boat. It cannot be undone.
 - "Changes that were not fetched" with everything committed: the crewmate left commits on another branch, in a stash or in another worktree (`elsewhere` in `fb_crew.py look`). Tell the crewmate to merge or remove them and to write a new report, then fetch again.
 - `fb_boat.py sync` compares the list with what Boat says. A boat that is gone is named there, with the task that lost its work. One that comes back into the list is taken up again.
