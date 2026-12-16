@@ -11,8 +11,8 @@
 | 5 | the boat did not answer, or an answer was lost | `fb_boat.py sync`, then the same call again |
 | 6 | another script holds the state | the same call again |
 | 7 | Boat's start limit stayed full | wait some minutes, the same call again |
-| 8 | the maximum is reached | the task waits; send it when a place is free |
-| 9 | the spending limit is reached | tell the user what is spent and ask for a new limit |
+| 8 | the maximum is reached | after a sleep of the laptop `fb_boat.py sync` first: boats that stopped meanwhile still count until then. Otherwise the task waits; send it when a place is free |
+| 9 | the spending limit is reached | after a sleep of the laptop `fb_boat.py sync` first, then the same call again. Still refused: tell the user what is spent and ask for a new limit |
 
 ## The maximum and the numbers
 

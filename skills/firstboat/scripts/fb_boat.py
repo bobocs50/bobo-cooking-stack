@@ -395,13 +395,15 @@ def _check_money(state, now):
     """Refuse when the state, with the new time already in it, can pass the limit."""
     if _worst(state, now) > state["settings"]["limit"] + 1e-9:
         raise FirstboatError(LIMIT_REACHED, "the spending limit of $%.2f in 24 hours would be passed (worst case $%.2f); nothing was started or "
-                             "renewed. Stop a boat, or the owner raises the limit (set limit)" % (state["settings"]["limit"], _worst(state, now)))
+                             "renewed. After a sleep of the laptop run `fb_boat.py sync` first: boats that stopped meanwhile still count until "
+                             "then. Otherwise stop a boat, or the owner raises the limit (set limit)" % (state["settings"]["limit"], _worst(state, now)))
 
 
 def _check_place(state):
     running = [boat["name"] for boat in state["boats"] if boat["state"] in COUNTED]
     if len(running) >= state["settings"]["max"]:
-        raise FirstboatError(MAX_REACHED, "the maximum of %d boats is reached (%s); nothing was started" % (state["settings"]["max"], ", ".join(running)))
+        raise FirstboatError(MAX_REACHED, "the maximum of %d boats is reached (%s); nothing was started. After a sleep of the laptop run "
+                             "`fb_boat.py sync` first: boats that stopped meanwhile still count until then" % (state["settings"]["max"], ", ".join(running)))
 
 
 # ---------------------------------------------------------------- the ledger

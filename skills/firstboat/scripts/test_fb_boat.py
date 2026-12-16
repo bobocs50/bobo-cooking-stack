@@ -446,6 +446,17 @@ class Start(Case):
         self.assertEqual(9, self.cli("start", "--task", "b")[0])
         self.assertEqual((1, 1), (len(self.calls("new")), len(fb_common.load()["boats"])))
 
+    def test_after_a_sleep_both_refusals_name_the_sync_that_helps(self):
+        self.add_tasks("a", "b")
+        fb_boat.start_boat("a")
+        self.write(os.path.join(self.fake, "clock"), "7300")   # it stopped by itself while nobody looked
+        for setting, code in (({"max": "1"}, 8), ({"max": "2", "limit": "0.1"}, 9)):
+            fb_boat.save_settings(setting)
+            self.assertIn("fb_boat.py sync", self.refused(code, fb_boat.start_boat, "b"))
+        fb_boat.save_settings({"max": "1", "limit": "5"})
+        fb_boat.sync()
+        self.assertEqual("running", fb_boat.start_boat("b")["state"])
+
     def test_hours_that_cost_more_than_the_limit_start_nothing(self):
         self.add_tasks("a")
         self.assertEqual(0, self.cli("order", "--max", "3", "--hours", "10", "--limit", "0.7")[0])
