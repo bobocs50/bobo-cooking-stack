@@ -1,6 +1,6 @@
 ---
 name: firstboat
-description: Run a crew of Claude Code sessions on rented Boat VMs from one session on the laptop. This session becomes the first mate, starts only as many boats (boat-1, boat-2, ...) as there are tasks, up to the maximum the user names, checks and merges what comes back and deletes the boats. Use when the user says /firstboat, "use boats", "run this on boats" or "max 5 boats". For a crew of terminals on this machine use firstclaude instead.
+description: Run a crew of Claude Code sessions on rented Boat VMs from one session on the laptop. This session becomes the first mate, starts only as many boats (boat-1, boat-2, ...) as the work gains from, never more than the maximum the user names, checks and merges what comes back and deletes the boats. Use when the user says /firstboat, "use boats", "run this on boats" or "max 5 boats". For a crew of terminals on this machine use firstclaude instead.
 argument-hint: "[max N:] <what the crew should do> | ahoy"
 ---
 
@@ -28,14 +28,14 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
 
 ## Step 1: Start
 
-1. `/firstboat max 5: <order>` means at most 5 boats at once. No number means 3. `fb_boat.py order --max <N>` with `--limit <dollars>` when the user names one (otherwise $5 in any 24 hours) and `--hours <n>` when they name a time ("for the night, 10 hours"). The hours are how long a boat runs on without the laptop: 1 unless named. Limit and hours count for this order only; the next `order` starts from $5 and 1 hour.
+1. `/firstboat max 5: <order>` means at most 5 boats at once. No number means 3. The maximum is a ceiling, never a target. `fb_boat.py order --max <N>` with `--limit <dollars>` when the user names one (otherwise $5 in any 24 hours) and `--hours <n>` when they name a time ("for the night, 10 hours"). The hours are how long a boat runs on without the laptop: 1 unless named. Limit and hours count for this order only; the next `order` starts from $5 and 1 hour.
 2. `fb_task.py board`. If earlier work is there, do Step 6 first.
 3. First use on this laptop: there must be a template ([boats.md](boats.md) "The template").
 4. The project: `fb_boat.py projects`. Not in it: ask, as above. Nothing is sent before the yes. A boat gets the branch that the main checkout is on, never a worktree's: compare `base` and `commit` in the output of `allow` with what the order needs, and tell the user a `warning`.
 
 ## Step 2: Split the order
 
-1. Tasks that can be built and checked independently, each with a short name (a-z, 0-9, -). `ship` changes code and ends in commits; `scout` only reads and ends in a report.
+1. Tasks that can be built and checked independently, each with a short name (a-z, 0-9, -). Only as many as the work needs: a task gets its own boat when the result is better or faster for it, and small related tasks go together, as the steps of one task on one boat. `ship` changes code and ends in commits; `scout` only reads and ends in a report.
 2. A question you can answer from what is known is no task. A task with an open decision waits: `fb_task.py ask --task <name> --question "<one sentence>" --recommendation "<yours>"`, then ask the user and send the rest.
 3. Each task is one call, which also writes its brief:
 
@@ -46,7 +46,7 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
 
    In Git Bash a text that starts with `/` is changed into a path on the way: put `MSYS_NO_PATHCONV=1` in front of the command and write every path as `C:/...`. The scripts refuse a text that was changed like this.
 
-   The crewmate knows the brief and the project, nothing else. Put your own context into the steps, and name the pieces it can build in parallel. Two tasks that touch the same file: say so in both briefs; the one that lands second merges the first.
+   The crewmate knows the brief and the project, nothing else. Put your own context into the steps, and name pieces for parallel work only where that makes the result better or faster. Two tasks that touch the same file: say so in both briefs; the one that lands second merges the first.
 4. The proof has to run on the laptop too ([landing.md](landing.md)): one plain command, no `&&`. `python` and `python3` both work: the brief says `python3`, the only one a boat has. For a scout it is a sentence that says how the report shows it is complete; nothing runs it.
 
 ## Step 3: Send

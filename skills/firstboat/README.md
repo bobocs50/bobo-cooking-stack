@@ -2,7 +2,7 @@
 
 **One session on your laptop, a crew on rented machines.**
 
-You type `/firstboat max 5: <what should be done>`. The first mate splits the order, starts one Boat VM per task (`boat-1`, `boat-2`, ..., never more than you said), runs Claude Code on each, checks what comes back, merges it when you say yes, and deletes the boats.
+You type `/firstboat max 5: <what should be done>`. The first mate splits the order, starts a Boat VM for each task that gains from its own (`boat-1`, `boat-2`, ..., never more than you said; small related tasks share one), runs Claude Code on each, checks what comes back, merges it when you say yes, and deletes the boats.
 
 Before the first use you need the `boat` program signed in, Boat's $100 plan (for saved snapshots and the size `large`), and a template with Claude logged in ([boats.md](boats.md)). Python 3.8 or newer and git; no other packages.
 
