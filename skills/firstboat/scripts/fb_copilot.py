@@ -21,6 +21,8 @@ gives the task, is woken when Copilot is done or asks, answers, adds a message, 
   python fb_copilot.py look NAME                      state and counts only
   python fb_copilot.py read NAME [--full]             the STATUS line of Copilot's last text; --full: the whole last text
   python fb_copilot.py stop NAME                      ends the processes this script started for NAME, with their children
+  python fb_copilot.py ahoy                           after a night, a sleep, a crash or a restart: each open Copilot task goes on
+                                                      (woken with its old conversation on its model), or names what is left
   python fb_copilot.py list                           every Copilot with its state
   python fb_copilot.py report NAME                    the end of a crew task, from the script: state, counts, the promised files
                                                       there or missing (names, sizes), a ship's commits; a scout's goes to
@@ -1727,6 +1729,87 @@ def cmd_report(args):
     return OK
 
 
+# ---------------------------------------------------------------- the night and the morning
+
+NIGHT_WORDS = "They go on only while the laptop is on and awake; their questions and reports wait for /ahoy."
+GO_ON = ("The laptop was off or asleep, and you stopped. Go on with your task where you stopped (your brief is above in this "
+         "conversation); do not redo what is done.")
+
+
+def crew_tasks(open_only=True):
+    """[{name, task, repo, kind, state, model}] for each Copilot with a task of the crew; open_only: its crew.md row is sent or
+    working. A crew.md that cannot be read counts the task as open: it is never forgotten."""
+    rows = []
+    for name in all_names():
+        setup = read_json_quiet(setup_path(name)) or {}
+        task = setup.get("task") or {}
+        if not task:
+            continue
+        try:
+            state = next((row["state"] for row in crew_rows(task["repo"]) if row.get("task") == task["slug"]), "gone")
+        except FirstboatError:
+            state = "unknown"
+        if open_only and state not in ("sent", "working", "unknown"):
+            continue
+        rows.append({"name": name, "task": task["slug"], "repo": task["repo"], "kind": task["kind"], "state": state,
+                     "model": model_alias(setup.get("model") or MODELS[DEFAULT_MODEL])})
+    return rows
+
+
+def night_part(save=False):
+    """For /night-boat: (the Copilot tasks, the one plain line about them). save: each one's state is kept in its setup.json
+    (night: since, its word), so /ahoy knows what was paused. A Copilot task never goes to a boat."""
+    rows = crew_tasks()
+    for row in rows:
+        row["now"] = crew_word(row["name"])
+        if save:
+            change_setup(row["name"], night={"since": fb_common.stamp(), "was": row["now"]})
+    if not rows:
+        return [], ""
+    named = ", ".join("%s (copilot %s, %s)" % (row["task"], row["name"], row["model"]) for row in rows)
+    return rows, "Copilot tasks on the laptop: %s. %s" % (named, NIGHT_WORDS)
+
+
+def morning():
+    """For /ahoy, after a night, a sleep, a crash or a restart of the laptop: each open Copilot task goes on. One that runs is left
+    as it is (what it told meanwhile waits in its process for the watch); one whose process is gone is woken with its old
+    conversation, on its model, and told to go on; one that cannot be woken names what is left to do. A Copilot the first mate
+    stopped stays stopped."""
+    found = []
+    for row in crew_tasks():
+        name = row["name"]
+        setup = load_setup(name)
+        item = {"task": row["task"], "name": name, "model": row["model"]}
+        if running(name):
+            item.update(how="works", now=crew_word(name))
+        elif setup.get("stopped") and not setup.get("night"):
+            item.update(how="stopped", now="stopped by the first mate; tell wakes it")
+        else:
+            try:
+                wake(name)
+                text = GO_ON + (" Your question from before was not answered: ask it again." if setup.get("asked") else "")
+                call(name, "tell", timeout=90, text=text)
+                item.update(how="woken", now=crew_word(name))
+            except FirstboatError as error:
+                check = task_check(setup)
+                item.update(how="left", why=str(error), brief=setup["task"].get("brief"), missing=check.get("missing"),
+                            commits=check.get("commits"), left="the brief's steps; %s" % (
+                                "the files still missing: " + ", ".join(check["missing"]) if check.get("missing") else "no promised file is missing"))
+        with contextlib.suppress(FirstboatError, OSError):
+            change_setup(name, night=None)
+        found.append(item)
+    return found
+
+
+def cmd_ahoy(args):
+    found = morning()
+    words = {"works": "works on", "woken": "woken with its old conversation", "stopped": "stopped", "left": "could not be woken"}
+    say = ["%s (copilot %s, %s): %s" % (one["task"], one["name"], one["model"], words[one["how"]]) +
+           ("; left to do: %s" % one["left"] if one["how"] == "left" else "") for one in found]
+    fb_common.emit({"ok": True, "copilots": found, "say": " ".join(say) or "No Copilot task is open."})
+    return OK
+
+
 def crew_word(name):
     """For the board: "Copilot <state>, <model>" of the Copilot of a crew.md row. Asks its background process (it reads only), else
     its setup: stopped, paused (the laptop slept or was off: /ahoy wakes it) or died."""
@@ -1882,6 +1965,7 @@ def parser():
     one.add_argument("name")
     one.add_argument("--full", action="store_true")
     sub.add_parser("list")
+    sub.add_parser("ahoy")
     sub.add_parser("report").add_argument("name")
     one = sub.add_parser("serve")
     one.add_argument("name")
@@ -1896,8 +1980,11 @@ def main(argv=None):
         return BAD_INPUT if leaving.code else OK
     if getattr(args, "all", False):
         args.names = []
+    if args.command in ("start", "task", "tell", "answer", "wait", "stop", "ahoy"):
+        # the night boat's lock: the Copilots work on while the laptop is on and awake, and what they tell waits for /ahoy
+        fb_common.refuse_at_night("fb_copilot.py " + args.command)
     return {"start": cmd_start, "task": cmd_task, "tell": cmd_tell, "answer": cmd_answer, "wait": cmd_wait, "look": cmd_look,
-            "read": cmd_read, "report": cmd_report,
+            "read": cmd_read, "report": cmd_report, "ahoy": cmd_ahoy,
             "stop": cmd_stop, "list": cmd_list, "serve": cmd_serve}[args.command](args)
 
 

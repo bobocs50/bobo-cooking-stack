@@ -53,7 +53,7 @@ CONTINUE_EVERY = 1800    # ... and again every so many seconds
 INTERVAL = 30            # seconds between two looks of the night boat
 FIX_TRIES = 2            # a failed proof goes back to the crewmate this often; then the task is held
 PROOF_TIMEOUT = 600
-NOT_SENT = ("test_", "fb_fake_", "screens_fixture", "run_tests")
+NOT_SENT = ("test_", "fb_fake_", "screens_fixture", "run_tests", "fb_copilot")   # Copilot lives on the laptop only, never on a boat
 quote = shlex.quote
 
 
@@ -102,8 +102,9 @@ def laptop_part(state):
     """What the laptop's own crew does when the laptop goes off: (stops_with_laptop, waits_for_laptop, the words for say).
     stops_with_laptop: every .firstclaude row in sent or working; waits_for_laptop: the boat tasks waiting on a laptop task that is
     not done, which do not start tonight. Nothing on the laptop is moved to a boat."""
+    # a Copilot's row is named by copilot_part, in its own line: it goes on while the laptop is on and awake
     stops = [{"task": row["slug"], "crewmate": row["crewmate"], "project": row["project"]}
-             for row in fb_task.laptop_rows(state) if row.get("state") in fb_task.LAPTOP_LIVE]
+             for row in fb_task.laptop_rows(state) if row.get("state") in fb_task.LAPTOP_LIVE and not fb_task.copilot_name(row.get("crewmate"))]
     cache, waits = {}, []
     for task in state["tasks"]:
         on = [dep for dep in task.get("waits_on") or [] if fb_task.laptop_slug(dep) is not None and not fb_task.is_over(task)
@@ -118,6 +119,26 @@ def laptop_part(state):
         words.append("%s for them: %s." % ("These boat tasks wait" if stops else "These boat tasks wait for laptop tasks and do not start tonight; they wait",
                                            ", ".join(row["task"] for row in waits)))
     return stops, waits, " ".join(words)
+
+
+def copilot_part(save=False):
+    """The Copilot tasks of the laptop and their one plain line (fb_copilot.night_part); save keeps each one's state for /ahoy.
+    Never raises: a Copilot never stops the night of the boats."""
+    try:
+        import fb_copilot
+        rows, words = fb_copilot.night_part(save)
+    except Exception as error:   # noqa: BLE001
+        return [], "The Copilot tasks of the laptop could not be read (%s)." % clean_error(error)
+    return [{"task": row["task"], "copilot": row["name"], "model": row["model"], "now": row["now"]} for row in rows], words
+
+
+def copilot_morning():
+    """/ahoy after the night: each open Copilot task goes on, or names what is left (fb_copilot.morning). Never raises."""
+    try:
+        import fb_copilot
+        return fb_copilot.morning()
+    except Exception as error:   # noqa: BLE001
+        return [{"error": "the Copilot tasks could not be woken: %s; run fb_copilot.py ahoy" % clean_error(error)}]
 
 
 def end_laptop_watcher():
@@ -159,6 +180,8 @@ def put_text(client, boat, text, remote, mode=None):
 
 def give(hours, wait=180.0, client=None):
     stops, waits, laptop_words = laptop_part(fb_common.load())   # before anything else: what stops when the laptop goes off
+    copilots, copilot_words = copilot_part(save=True)
+    laptop_words = " ".join(part for part in (copilot_words, laptop_words) if part)
     client = client or fb_boat.Client()
     state = fb_common.load()
     if fb_common.night_row(state):
@@ -169,7 +192,7 @@ def give(hours, wait=180.0, client=None):
     tasks = tonight(state)
     if not tasks:
         raise FirstboatError(REFUSED, ("there is no task for the night: nothing waits or works that could be handed over. " + laptop_words).strip(),
-                             stops_with_laptop=stops, waits_for_laptop=waits)
+                             stops_with_laptop=stops, waits_for_laptop=waits, copilots=copilots)
     for task in tasks:
         fb_crew.checked_project(state, task["project"])
     number, date = 1 + int(state.get("night_count", 0)), today()
@@ -185,7 +208,7 @@ def give(hours, wait=180.0, client=None):
         undo(client, "the night could not be given")
         raise
     handed["crew_started"] = started
-    handed["stops_with_laptop"], handed["waits_for_laptop"] = stops, waits
+    handed["stops_with_laptop"], handed["waits_for_laptop"], handed["copilots"] = stops, waits, copilots
     if laptop_words:   # "You can close the laptop" stays where hand_over put it: after the first full look
         handed["say"] = laptop_words + " " + handed["say"]
     return handed
@@ -462,6 +485,7 @@ def take(client=None, wait=180.0):
     result = finish_take(client, night, row, how, found, package["data"] if package else None)
     if package:
         shutil.rmtree(package["dir"], ignore_errors=True)
+    result["copilots"] = copilot_morning()     # the laptop is unlocked now: each Copilot task goes on, or names what is left
     return result
 
 
@@ -673,6 +697,9 @@ def status(client=None):
     stops, waits, words = laptop_part(state)
     if stops or waits:
         result.update(stops_with_laptop=stops, waits_for_laptop=waits, laptop_note=words)
+    copilots, copilot_words = copilot_part()
+    if copilots:
+        result.update(copilots=copilots, copilot_note=copilot_words)
     if fb_common.night_row(state):
         word, since, sentence, says = night_boat_word(state, night, client or fb_boat.Client())
         if says is not None:

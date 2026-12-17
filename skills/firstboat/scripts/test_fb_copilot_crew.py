@@ -301,5 +301,86 @@ class End(Case):
         self.assertIn("never push", [one["text"] for one in self.fake_log() if one["event"] == "prompt"][0])
 
 
+class Night(Case):
+    def night(self, status):
+        code = ("import fb_common\nwith fb_common.change() as state:\n"
+                "    state['night'] = {'status': %r, 'since': '2026-12-17 22:00:00', 'date': '2026-12-17', 'number': 1}\n" % status)
+        subprocess.run([sys.executable, "-c", code], cwd=HERE, env=self.env, check=True, stdin=subprocess.DEVNULL)
+
+    def setup_of(self, name):
+        return fb_copilot.read_json(os.path.join(self.home, "copilot", name, "setup.json"))
+
+    def asleep(self, name):
+        """The laptop slept or was off: the Copilot and its background process are gone."""
+        setup = self.setup_of(name)
+        for pid in (setup["copilot_pid"], setup["daemon_pid"]):
+            fb_copilot.kill_tree(pid)
+
+    def test_night_boat_names_them_they_work_on_what_they_tell_waits_and_ahoy_wakes_each(self):
+        self.task("onward", "scout", "sleep 2\nsay counted")
+        self.task("asking", "scout", "ask Which year? | 2025, 2026")
+        self.task("sleeper", "scout", "say first part", "--model", "sonnet")
+        self.task("lost", "scout", "say begun", "--write", self.notes(), "--promise", "out.md")
+        self.assertEqual(self.wait("sleeper")[0], 10)
+        self.assertEqual(self.wait("lost")[0], 10)
+        code = "import json, fb_copilot\nprint(json.dumps(fb_copilot.night_part(save=True)))"
+        done = subprocess.run([sys.executable, "-c", code], cwd=HERE, env=self.env, capture_output=True, encoding="utf-8", check=True)
+        rows, words = json.loads(done.stdout.splitlines()[-1])
+        self.assertEqual(sorted(row["task"] for row in rows), ["asking", "lost", "onward", "sleeper"])
+        self.assertIn("onward (copilot onward, opus)", words)
+        self.assertIn("They go on only while the laptop is on and awake", words, "one plain line")
+        self.assertIn("since", self.setup_of("asking")["night"], "its state is saved")
+        status = self.tool("fb_night.py", "status")[1]
+        self.assertEqual(status["copilot_note"], words)
+        self.assertNotIn("stops_with_laptop", status, "a Copilot is not among the laptop tasks that stop")
+
+        self.night("on")
+        for argv in (("tell", "onward", "x"), ("answer", "asking", "2026"), ("wait", "--minutes", "0.1"), ("ahoy",)):
+            code, record, out = self.cli(*argv)
+            self.assertEqual(code, 3, (argv, out))
+            self.assertIn("night boat", record["error"])
+        self.assertEqual(self.watch()[0], 3, "the laptop's watch ends with the night")
+        deadline = time.time() + 20
+        while "Copilot done" not in [line for line in self.board().splitlines() if "onward" in line][0] and time.time() < deadline:
+            time.sleep(0.3)
+        self.assertIn("Copilot done", [line for line in self.board().splitlines() if "onward" in line][0], "it works on at night")
+        self.assertIn("Copilot question open", [line for line in self.board().splitlines() if "asking" in line][0])
+        self.asleep("sleeper")
+        self.asleep("lost")
+        setup = self.setup_of("lost")
+        fb_copilot.write_private(os.path.join(self.home, "copilot", "lost", "setup.json"), json.dumps(dict(setup, session=None)))
+
+        self.night("taken")
+        code, record, out = self.cli("ahoy")
+        self.assertEqual(code, 0, out)
+        how = {one["task"]: one for one in record["copilots"]}
+        self.assertEqual({task: one["how"] for task, one in how.items()},
+                         {"onward": "works", "asking": "works", "sleeper": "woken", "lost": "left"})
+        self.assertEqual(how["lost"]["missing"], [os.path.join(self.notes(), "out.md")])
+        self.assertIn("left to do", record["say"])
+        log = self.fake_log()
+        sleeper = [one["session"] for one in log if one["event"] == "new"][2]
+        self.assertIn(sleeper, [one["session"] for one in log if one["event"] == "load"], "its old conversation")
+        prompt = [one for one in log if one["event"] == "prompt"][-1]
+        self.assertTrue(prompt["text"].startswith(fb_copilot.GO_ON))
+        self.assertEqual(prompt["model"], "claude-sonnet-5.5")
+        seen, wanted = set(), {("report", "copilot onward"), ("question", "copilot asking"), ("report", "copilot sleeper")}
+        for _ in range(4):
+            code, line, out = self.watch()
+            for part in [line] + line.get("other", []):
+                seen |= {(part["event"], name) for name in part.get("copilots", [])}
+            if wanted <= seen or code == 18:
+                break
+        self.assertLessEqual(wanted, seen, "what they told at night is there in the morning")
+
+    def test_the_night_boat_never_gets_copilot(self):
+        import fb_night
+        box = tempfile.mkdtemp(dir=self.root)
+        fb_night.stage_scripts(box)
+        sent = os.listdir(os.path.join(box, "skill", "scripts"))
+        self.assertIn("fb_night.py", sent)
+        self.assertEqual([name for name in sent if "copilot" in name], [])
+
+
 if __name__ == "__main__":
     unittest.main()
