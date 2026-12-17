@@ -17,6 +17,7 @@ It follows [firstmate](https://github.com/kunchenguid/firstmate) (MIT, see [READ
 | [watch.md](watch.md) | when the watcher wakes you |
 | [landing.md](landing.md) | when a report is in |
 | [talk.md](talk.md) | once per session, before your first message |
+| [copilot.md](copilot.md) | when a task needs the company's internal content that only the owner's GitHub Copilot may read (laptop only) |
 | [night.md](night.md) | for `/night-boat`, for `/ahoy` or `/firstboat ahoy` when a night is given, or when the user says the laptop will be off |
 
 **Where each goes:** `<order>` (with `max N boats:` or `max N:` in front or not, with `on the laptop` or `on boats` or not) is Step 1. `ahoy` is Step 6. `help`, or nothing at all: run `python "<skill>/scripts/fb_task.py" help` and show its text as it is, nothing more; it reads only, also while the night boat is on duty. `cost`: run `python "<skill>/scripts/fb_boat.py" cost` and show its text as it is; it reads only and asks Boat for its own numbers.
@@ -44,6 +45,8 @@ Otherwise the first rule that fits wins:
 1. **Laptop** when the task needs Windows or macOS, the user's own logins (GitHub, a cloud account, `gh`, a VPN) or their browser, or files that are not in git (`.env`, data, a local database); or when it is quick (about 15 minutes or less) and a terminal is idle.
 2. **Boat** when the task is long (over about 30 minutes) or heavy (a build, a browser, many tests), when more tasks run at once than terminals are idle, or when it must go on while the laptop is off (`/night-boat`).
 3. Else the laptop when a terminal is idle, else a boat.
+
+A task that needs the company's internal documents or data goes to GitHub Copilot on the laptop, never to Claude and never to a boat: [copilot.md](copilot.md).
 
 Say the place of each task in the message that sends them, for example "boat-2: the parser; laptop (edat-72): the login fix".
 

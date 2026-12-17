@@ -69,6 +69,7 @@ One Claude Code session, the first mate, leads a crew. The crew works in your ot
 | Cleaner | Deletes finished boats, never unsaved work; removes a laptop task's worktree and branch |
 | Limits | A maximum of boats, a spending limit, and an automatic stop for every boat |
 | Models | Opus or Fable plan and check, Sonnet builds |
+| Copilot | For content only your GitHub Copilot may read, such as internal PDFs: the first mate hands the task to Copilot CLI on your laptop, is woken when it is done or asks, answers, adds messages, and reads only a short status, never the documents. Copilot reads and writes only the folders you name; `git push`, `gh` and everything that sends out is refused. You sign in to Copilot yourself ([copilot.md](copilot.md)) |
 
 ## Example
 
