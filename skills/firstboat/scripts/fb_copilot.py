@@ -1,0 +1,1389 @@
+#!/usr/bin/env python3
+"""fb_copilot.py - the first mate hands tasks to GitHub Copilot CLI on the laptop, over ACP (the Agent Client Protocol).
+
+Copilot reads what Claude may not read (internal company documents), so it works beside Claude, not under it: Claude
+gives the task, is woken when Copilot is done or asks, answers, adds a message, and reads a short status at the end.
+
+  python fb_copilot.py start NAME FOLDER [TASK] [--task-file F] [--read DIR]... [--write DIR]... [--allow-shell CMD]...
+                               [--credits N] [--model M] [--copilot PROGRAM]
+  python fb_copilot.py tell NAME TEXT | --file F      a message: steers the running turn, or starts a new one when idle;
+                                                      wakes a stopped or ended Copilot with its old conversation
+  python fb_copilot.py answer NAME [TEXT] [--field KEY=VALUE]... | --decline     the reply to its open question
+  python fb_copilot.py wait [NAME...] [--minutes 60]  blocks; no name: every Copilot at once. It says which one woke it
+  python fb_copilot.py look NAME                      state and counts only
+  python fb_copilot.py read NAME [--full]             the STATUS line of Copilot's last text; --full: the whole last text
+  python fb_copilot.py stop NAME                      ends the processes this script started for NAME, with their children
+  python fb_copilot.py list                           every Copilot with its state
+
+One background process per name ("serve", started by start or by a tell that wakes it) runs `copilot --acp` and holds the
+ACP connection: JSON-RPC over Copilot's stdin and stdout. The short calls reach it over a 127.0.0.1 socket with a secret key
+of 64 hex digits; the address and the key stand in <home>/copilot/<name>/line.json (readable by the owner only) and are never
+printed. setup.json beside it holds the settings, the folders and the ACP session id (no text of Copilot's); events.log holds
+states and counts only. Copilot's running text, tool output and file content are never written anywhere: only `read` prints
+the last text, from memory.
+
+Permissions: deny by default. Copilot's requests (session/request_permission) are allowed only for a read inside FOLDER,
+a --read or a --write folder, for a change inside a --write folder, and for a shell command named by --allow-shell; every
+path is resolved first (.., links, junctions, case). git push, gh and every program that sends something out are refused
+always, also by --deny-tool at the start. Every refusal is counted and listed in look, and wakes wait.
+
+Exit codes: 0 ok, 2 bad input, 3 refused (wrong key, a name in use, a forbidden path), 4 a damaged file, 5 the background
+process cannot be reached. wait, as in fb_watch.py: 10 done, 11 question, 12 died (Copilot's process ended), 17 timeout,
+18 nothing to wait for, 19 login (Copilot is not signed in), 22 permission refused. Python 3, standard library only; works on Windows and Linux.
+"""
+
+import argparse
+import contextlib
+import hmac
+import json
+import os
+import queue
+import re
+import secrets
+import select
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import fb_common  # noqa: E402
+from fb_common import BAD_INPUT, BAD_STATE, OK, REFUSED, UNREACHABLE, FirstboatError  # noqa: E402
+
+WINDOWS = os.name == "nt"
+# Close to fb_watch.py: 10 done (its report), 11 question, 12 died (its gone), 17 timeout, 18 nothing, 19 login; 22 refused is new
+# (21 is fb_watch's told), so a watcher can take these over unchanged.
+EXIT = {"done": 10, "question": 11, "died": 12, "timeout": 17, "nothing": 18, "login": 19, "refused": 22}
+NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+MIN_CREDITS = 30                       # copilot refuses --max-ai-credits below 30 ("Use at least 30 AI credits")
+READY_WAIT = float(os.environ.get("FB_COPILOT_READY", "90"))
+LINGER = 3.0                           # seconds the background process stays after Copilot died, for a waiter to hear it
+TEXT_MAX = 400000                      # characters of Copilot's last text kept in memory
+
+# Never on the command line: they turn the questions off (checked again before every start).
+FORBIDDEN = ("--allow-all", "--allow-all-tools", "--allow-all-paths", "--allow-all-urls", "--yolo")
+# Always on the command line. Session sync to the GitHub account off, telemetry off, the built-in GitHub MCP server off (it can
+# post issues and comments), the temp folder not readable, no auto update, memory tools gone (memories are kept on GitHub).
+BASE_FLAGS = ("--acp", "--no-auto-update", "--sync-session=off", "--disable-client-telemetry", "--disable-builtin-mcps",
+              "--disallow-temp-dir", "--excluded-tools=store_memory", "--excluded-tools=vote_memory")
+# Programs that send something out. Refused by --deny-tool at the start and again by this script, whatever --allow-shell says.
+ALWAYS_REFUSED = ("git push", "git send-email", "git remote", "gh", "curl", "wget", "scp", "sftp", "ftp", "ssh", "rsync", "nc", "ncat",
+                  "telnet", "npm publish", "twine", "az", "aws", "gcloud", "Invoke-WebRequest", "Invoke-RestMethod", "iwr", "irm",
+                  "Start-BitsTransfer", "Send-MailMessage")
+DENY_RULES = tuple("shell(%s)" % command for command in ALWAYS_REFUSED) + ("url", "memory")
+SHELL_SIGNS = re.compile(r"[;&|`$<>\n\r(){}]")
+STATUS_NOTE = ("\n\n(When you are finished, end your reply with one last line that starts with STATUS: and says in at most two short "
+               "sentences whether the task is done, what is left, or what you need. Do not quote, summarise or name anything from "
+               "the content of a document in that line.)")
+STATUS_LINE = re.compile(r"^\W{0,4}STATUS:\s*(.+?)\s*$", re.M)
+
+
+# ---------------------------------------------------------------- files
+
+def check_name(name):
+    if not isinstance(name, str) or not NAME.fullmatch(name):
+        raise FirstboatError(BAD_INPUT, "a Copilot name is 1 to 40 of a-z, 0-9 and -, starting with a letter or digit: %r" % (name,))
+    return name
+
+
+def place(name=None):
+    root = os.path.join(fb_common.home(), "copilot")
+    return os.path.join(root, check_name(name)) if name else root
+
+
+def setup_path(name):
+    return os.path.join(place(name), "setup.json")
+
+
+def line_path(name):
+    return os.path.join(place(name), "line.json")
+
+
+def read_json(path):
+    try:
+        value = json.loads(fb_common.retry_permission(lambda: fb_common.read_text(path)))
+    except FileNotFoundError:
+        return None
+    except (ValueError, UnicodeDecodeError) as error:
+        raise FirstboatError(BAD_STATE, "%s cannot be read (%s)" % (path, error))
+    if not isinstance(value, dict):
+        raise FirstboatError(BAD_STATE, "%s does not hold a JSON object" % path)
+    return value
+
+
+def load_setup(name):
+    setup = read_json(setup_path(name))
+    if setup is None:
+        raise FirstboatError(BAD_INPUT, "no Copilot named %s (list shows them)" % name)
+    return setup
+
+
+def change_setup(who, **fields):
+    path = setup_path(who)
+    with fb_common.locked(path):
+        setup = read_json(path) or {}
+        setup.update(fields)
+        fb_common.write_text(path, json.dumps(setup, indent=1, ensure_ascii=False) + "\n")
+    return setup
+
+
+def write_private(path, text):
+    """A file only the owner can read: created with mode 600 (on Windows the user's own profile folder keeps others out)."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = "%s.%d.tmp" % (path, os.getpid())
+    handle = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(handle, "w", encoding="utf-8") as out:
+        out.write(text)
+    fb_common.retry_permission(lambda: os.replace(tmp, path))
+
+
+def log(name, event, **fields):
+    """One line of states and counts into <name>/events.log. Never Copilot's text, tool output or file content."""
+    record = dict({"time": fb_common.stamp(), "event": event}, **fields)
+    with contextlib.suppress(OSError):
+        with open(os.path.join(place(name), "events.log"), "a", encoding="utf-8", newline="\n") as out:
+            out.write(json.dumps(fb_common.scrub_value(record), ensure_ascii=True) + "\n")
+
+
+# ---------------------------------------------------------------- paths
+
+def real(path, base):
+    """The real path to compare: ~ expanded, relative to base, .., links and junctions resolved, case folded on Windows."""
+    path = os.path.expanduser(str(path))
+    if not os.path.isabs(path):
+        path = os.path.join(base, path)
+    path = os.path.realpath(path)
+    if WINDOWS:
+        if path.startswith("\\\\?\\UNC\\"):
+            path = "\\\\" + path[8:]
+        elif path.startswith("\\\\?\\"):
+            path = path[4:]
+    return os.path.normcase(os.path.normpath(path))
+
+
+def inside(path, roots):
+    for root in roots:
+        try:
+            if os.path.commonpath([path, root]) == root:
+                return True
+        except ValueError:       # another drive on Windows
+            continue
+    return False
+
+
+def request_paths(call):
+    """Every path a permission request names: its locations and the usual fields of its raw input."""
+    found = [spot.get("path") for spot in call.get("locations") or [] if isinstance(spot, dict)]
+    raw = call.get("rawInput")
+    if isinstance(raw, dict):
+        for key in ("path", "file_path", "filePath", "filename", "paths", "files", "directory", "dir", "source", "destination",
+                    "target", "old_path", "new_path", "oldPath", "newPath"):
+            value = raw.get(key)
+            found += [value] if isinstance(value, str) else [one for one in value if isinstance(one, str)] if isinstance(value, list) else []
+    return [path for path in found if isinstance(path, str) and path.strip()]
+
+
+def shell_words(command):
+    try:
+        words = shlex.split(command, posix=False)     # posix=True would eat the backslashes of C:\\tools\\gh.exe
+    except ValueError:
+        words = command.split()
+    return [word.strip("\"'") for word in words]
+
+
+def program_of(word):
+    base = re.split(r"[\\/]", word)[-1]
+    return re.sub(r"(?i)\.(exe|cmd|bat|ps1)$", "", base).lower()
+
+
+def command_name(command):
+    """The program and, for tools with subcommands, the subcommand: 'git push', 'npm test', 'ls'. Never the arguments."""
+    words = shell_words(command)
+    if not words:
+        return ""
+    first = program_of(words[0])
+    if len(words) > 1 and re.fullmatch(r"[a-z][a-z-]{0,30}", words[1]) and first in ("git", "gh", "npm", "pnpm", "yarn", "cargo", "go",
+                                                                                      "pip", "dotnet", "mvn", "gradle", "az", "aws"):
+        return first + " " + words[1]
+    return first
+
+
+def starts_with(words, rule):
+    want = rule.lower().split()
+    have = [program_of(words[0])] + [word.lower() for word in words[1:]] if words else []
+    return have[:len(want)] == want
+
+
+def always_refused(command):
+    """True when any part of the command (also after ;, &&, |, in a sub shell or behind env) names a program that sends out."""
+    for part in re.split(r"[;&|`\n\r()]|\$\(", command):
+        words = [word for word in shell_words(part) if not re.fullmatch(r"\w+=.*", word)]
+        while words and program_of(words[0]) in ("env", "sudo", "command", "exec", "nohup", "time", "xargs", "cmd", "powershell", "pwsh"):
+            words = [word for word in words[1:] if not word.startswith("-") and word.lower() not in ("/c", "/k")]
+        if words and any(starts_with(words, rule) for rule in ALWAYS_REFUSED):
+            return True
+    return False
+
+
+# ---------------------------------------------------------------- processes
+
+def process_command_line(pid):
+    """The command line of a running process, or '' when it is gone or cannot be read."""
+    try:
+        if WINDOWS:
+            done = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                                   "(Get-CimInstance Win32_Process -Filter 'ProcessId=%d').CommandLine" % int(pid)],
+                                  capture_output=True, timeout=30, stdin=subprocess.DEVNULL, encoding="utf-8", errors="replace",
+                                  creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return done.stdout.strip()
+        if os.path.exists("/proc/%d/cmdline" % int(pid)):
+            with open("/proc/%d/cmdline" % int(pid), "rb") as handle:
+                return handle.read().replace(b"\0", b" ").decode("utf-8", "replace").strip()
+        done = subprocess.run(["ps", "-o", "command=", "-p", str(int(pid))], capture_output=True, timeout=10, stdin=subprocess.DEVNULL,
+                              encoding="utf-8", errors="replace")
+        return done.stdout.strip()
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return ""
+
+
+def alive(pid):
+    if not pid:
+        return False
+    if WINDOWS:
+        return bool(process_command_line(pid))
+    try:
+        os.kill(int(pid), 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    with contextlib.suppress(OSError):    # a zombie (dead, not yet reaped) is no running process
+        with open("/proc/%d/stat" % int(pid)) as handle:
+            return handle.read().rsplit(")", 1)[-1].split()[0] != "Z"
+    return True
+
+
+def posix_tree(pid):
+    """pid and every process below it, the children first."""
+    try:
+        listing = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, timeout=10, stdin=subprocess.DEVNULL,
+                                 encoding="ascii", errors="replace").stdout
+    except (OSError, subprocess.SubprocessError):
+        listing = ""
+    children = {}
+    for row in listing.splitlines():
+        parts = row.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            children.setdefault(int(parts[1]), []).append(int(parts[0]))
+    order, todo = [], [int(pid)]
+    while todo:
+        one = todo.pop()
+        order.append(one)
+        todo += children.get(one, [])
+    return list(reversed(order))
+
+
+def kill_tree(pid):
+    """End pid and everything it started: taskkill /T /F on Windows, TERM then KILL to the whole tree elsewhere."""
+    if not pid:
+        return
+    if WINDOWS:
+        subprocess.run(["taskkill", "/PID", str(int(pid)), "/T", "/F"], capture_output=True, stdin=subprocess.DEVNULL, timeout=60,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return
+    tree = posix_tree(pid)
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for one in tree:
+            with contextlib.suppress(OSError):
+                os.kill(one, sig)
+        deadline = time.time() + 3
+        while time.time() < deadline and any(alive(one) for one in tree):
+            time.sleep(0.05)
+        if not any(alive(one) for one in tree):
+            return
+
+
+def find_copilot(given=None):
+    program = given or os.environ.get("FB_COPILOT_BIN") or shutil.which("copilot")
+    if not program:
+        raise FirstboatError(BAD_INPUT, "Copilot CLI is not on PATH; name it with --copilot (on the laptop: copilot.exe of VS Code's "
+                                        "copilot-shim)")
+    if not os.path.isfile(program) and shutil.which(program):
+        program = shutil.which(program)
+    if not os.path.isfile(program):
+        raise FirstboatError(BAD_INPUT, "no Copilot program at %s" % program)
+    return os.path.abspath(program)
+
+
+def copilot_command(setup):
+    """The command line of `copilot --acp` for this setup. Never one of FORBIDDEN."""
+    program = setup["program"]
+    command = [sys.executable, program] if program.endswith(".py") else [program]
+    command += list(BASE_FLAGS)
+    for folder in setup["reads"] + setup["writes"]:
+        command.append("--add-dir=" + folder)
+    command += ["--deny-tool=" + rule for rule in DENY_RULES]
+    if setup.get("credits"):
+        command.append("--max-ai-credits=%d" % setup["credits"])
+    if setup.get("model"):
+        command.append("--model=" + setup["model"])
+    if any(word.split("=")[0] in FORBIDDEN for word in command):
+        raise FirstboatError(REFUSED, "a forbidden option reached Copilot's command line")
+    return command
+
+
+# ---------------------------------------------------------------- the ACP connection (in the background process)
+
+class Acp:
+    """JSON-RPC 2.0 over the stdin and stdout of `copilot --acp`, one JSON object per line."""
+
+    def __init__(self, process, on_request, on_notice, on_end):
+        self.process, self.on_request, self.on_notice, self.on_end = process, on_request, on_notice, on_end
+        self.write_lock, self.lock = threading.Lock(), threading.Lock()
+        self.next_id, self.waiting = 1, {}
+        threading.Thread(target=self.read_loop, daemon=True).start()
+
+    def send(self, message):
+        data = (json.dumps(message, ensure_ascii=False) + "\n").encode("utf-8")
+        with self.write_lock:
+            self.process.stdin.write(data)
+            self.process.stdin.flush()
+
+    def request(self, method, params, timeout=None, then=None):
+        """Send a request. With then: returns at once, then(result, error) runs when the answer comes. Else: blocks for it."""
+        with self.lock:
+            ident, self.next_id = self.next_id, self.next_id + 1
+            box = {"event": threading.Event(), "then": then}
+            self.waiting[ident] = box
+        try:
+            self.send({"jsonrpc": "2.0", "id": ident, "method": method, "params": params})
+        except OSError as error:
+            with self.lock:
+                self.waiting.pop(ident, None)
+            raise FirstboatError(UNREACHABLE, "Copilot does not take input any more (%s)" % type(error).__name__)
+        if then:
+            return ident
+        if not box["event"].wait(timeout):
+            with self.lock:
+                self.waiting.pop(ident, None)
+            raise FirstboatError(UNREACHABLE, "Copilot did not answer %s in %s s" % (method, timeout))
+        if box.get("gone"):
+            raise FirstboatError(UNREACHABLE, "Copilot ended before it answered %s" % method)
+        if box.get("error") is not None:
+            raise FirstboatError(REFUSED, "Copilot refused %s: %s" % (method, short_error(box["error"])), rpc=box["error"])
+        return box.get("result")
+
+    def respond(self, ident, result=None, error=None):
+        message = {"jsonrpc": "2.0", "id": ident}
+        message.update({"error": error} if error is not None else {"result": result})
+        with contextlib.suppress(OSError):
+            self.send(message)
+
+    def read_loop(self):
+        try:
+            for raw in self.process.stdout:
+                try:
+                    message = json.loads(raw.decode("utf-8", "replace"))
+                except ValueError:
+                    continue
+                if not isinstance(message, dict):
+                    continue
+                if "method" in message and "id" in message:
+                    try:
+                        self.on_request(message["id"], message["method"], message.get("params") or {})
+                    except Exception as error:     # one bad request must not end the line
+                        self.respond(message["id"], error={"code": -32603, "message": type(error).__name__})
+                elif "method" in message:
+                    with contextlib.suppress(Exception):
+                        self.on_notice(message["method"], message.get("params") or {})
+                elif "id" in message:
+                    with self.lock:
+                        box = self.waiting.pop(message["id"], None)
+                    if box:
+                        box["result"], box["error"] = message.get("result"), message.get("error")
+                        box["event"].set()
+                        if box["then"]:
+                            threading.Thread(target=box["then"], args=(box["result"], box["error"]), daemon=True).start()
+        except (OSError, ValueError):
+            pass
+        finally:
+            with self.lock:
+                boxes, self.waiting = list(self.waiting.values()), {}
+            for box in boxes:
+                box["gone"] = True
+                box["event"].set()
+                if box["then"]:
+                    threading.Thread(target=box["then"], args=(None, {"code": -1, "message": "Copilot ended"}), daemon=True).start()
+            self.on_end()
+
+
+def short_error(error):
+    if isinstance(error, dict):
+        return fb_common.scrub(str(error.get("message") or error.get("code")))[:300]
+    return fb_common.scrub(str(error))[:300]
+
+
+def question_fields(schema):
+    """[{name, type, title, choices, required}] of a flat form schema."""
+    fields = []
+    schema = schema if isinstance(schema, dict) else {}
+    required = schema.get("required") or []
+    for key, spec in (schema.get("properties") or {}).items():
+        spec = spec if isinstance(spec, dict) else {}
+        kind = spec.get("type") or "string"
+        choices = spec.get("enum")
+        if choices is None and isinstance(spec.get("oneOf") or spec.get("anyOf"), list):
+            choices = [one.get("const") for one in spec.get("oneOf") or spec.get("anyOf") if isinstance(one, dict) and "const" in one]
+        if choices is None and kind == "array" and isinstance(spec.get("items"), dict):
+            items = spec["items"]
+            choices = items.get("enum") or [one.get("const") for one in items.get("anyOf") or items.get("oneOf") or []
+                                            if isinstance(one, dict) and "const" in one] or None
+        if kind == "boolean":
+            choices = ["yes", "no"]
+        field = {"name": key, "type": kind, "required": key in required}
+        for word in ("title", "description"):
+            if isinstance(spec.get(word), str):
+                field[word] = spec[word][:500]
+        if choices:
+            field["choices"] = [str(choice) for choice in choices][:50]
+        fields.append(field)
+    return fields
+
+
+def coerce(field, text):
+    """The value of one answer for its field's type; FirstboatError when it does not fit."""
+    kind, text = field["type"], str(text).strip()
+    if kind == "boolean":
+        if text.lower() in ("yes", "y", "true", "1", "ja"):
+            return True
+        if text.lower() in ("no", "n", "false", "0", "nein"):
+            return False
+        raise FirstboatError(BAD_INPUT, "%s takes yes or no" % field["name"])
+    if kind in ("number", "integer"):
+        try:
+            return int(text) if kind == "integer" else float(text)
+        except ValueError:
+            raise FirstboatError(BAD_INPUT, "%s takes a %s" % (field["name"], kind))
+    if kind == "array":
+        values = [one.strip() for one in text.split(",") if one.strip()]
+        bad = [one for one in values if field.get("choices") and one not in field["choices"]]
+        if bad:
+            raise FirstboatError(BAD_INPUT, "%s takes only: %s" % (field["name"], ", ".join(field["choices"])))
+        return values
+    if field.get("choices") and text not in field["choices"]:
+        raise FirstboatError(BAD_INPUT, "%s takes one of: %s" % (field["name"], ", ".join(field["choices"])))
+    return text
+
+
+class Line:
+    """The background process of one Copilot: the ACP connection, the permission rules, the question, the events."""
+
+    def __init__(self, name, wake):
+        self.name, self.wake = name, wake
+        self.setup = load_setup(name)
+        self.key = secrets.token_hex(32)
+        self.cond = threading.Condition()
+        self.tell_lock = threading.Lock()
+        self.state, self.reason = "starting", ""
+        self.session = self.setup.get("session") if wake else None
+        self.prompt = None            # id of the outstanding session/prompt
+        self.question = None          # {"id", "message", "fields", "seq"}
+        self.events, self.seq = [], 0
+        self.refusals, self.allowed = [], {}
+        self.counts = {"prompts": 0, "steered": 0, "queued": 0, "turns": 0, "chunks": 0, "tools": 0, "questions": 0, "refused": 0,
+                       "wrong_keys": 0}
+        self.queue = []               # messages for a Copilot without steering: sent as the next prompt
+        self.text = []                # Copilot's text of the current turn, in memory only
+        self.loading = False
+        self.unprompted = False
+        self.quiet = True
+        self.heard = False            # Copilot sent a sessionEvent: session.idle can be trusted to come
+        self.done_later = None        # the prompt answered while attached work still ran: done waits for session.idle
+        self.steering = False
+        self.stderr = []              # the first lines Copilot writes to stderr, kept only until the session is ready
+        self.stopping = False
+        self.acp = self.process = None
+
+    # ---- events
+
+    def add_event(self, kind, **fields):
+        with self.cond:
+            self.seq += 1
+            event = dict({"seq": self.seq, "event": kind, "seen": False, "time": time.time()}, **fields)
+            self.events.append(event)
+            self.events = [one for one in self.events if not one["seen"]][-200:]
+            self.cond.notify_all()
+        log(self.name, kind, state=self.state, **{key: value for key, value in fields.items() if key in ("stop", "reason", "count", "code")})
+        return event
+
+    def set_state(self, state):
+        with self.cond:
+            if self.state != state:
+                self.state = state
+                self.cond.notify_all()
+
+    # ---- Copilot
+
+    def launch(self):
+        command = copilot_command(self.setup)
+        env = dict(os.environ)
+        env.setdefault("COPILOT_AUTO_UPDATE", "false")
+        extra = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if WINDOWS else {"start_new_session": True}
+        self.process = subprocess.Popen(command, cwd=self.setup["folder"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=subprocess.PIPE, env=env, **extra)
+        change_setup(self.name, copilot_pid=self.process.pid)
+        threading.Thread(target=self.read_stderr, daemon=True).start()
+        self.acp = Acp(self.process, self.on_request, self.on_notice, self.on_end)
+
+    def read_stderr(self):
+        """Copilot's stderr is kept (scrubbed, 20 lines) only until the session is ready: it tells why a start failed. Later it is dropped."""
+        for raw in self.process.stderr:
+            if self.state == "starting" and len(self.stderr) < 20:
+                self.stderr.append(fb_common.scrub(raw.decode("utf-8", "replace").strip())[:300])
+
+    def open_session(self):
+        reply = self.acp.request("initialize", {
+            "protocolVersion": 1,
+            "clientInfo": {"name": "firstboat-fb-copilot", "title": "firstboat", "version": "1"},
+            "clientCapabilities": {
+                "fs": {"readTextFile": False, "writeTextFile": False},
+                "terminal": False,
+                "elicitation": {"form": {}},
+                "_meta": {"github.com/copilot": {"interactive": False, "approveReadOnlyShellCommands": False,
+                                                 "events": ["assistant.turn_start", "assistant.idle", "session.idle"]}}}}, timeout=60)
+        reply = reply or {}
+        self.steering = bool(((reply.get("_meta") or {}).get("steering") or {}).get("supported"))
+        can_load = bool((reply.get("agentCapabilities") or {}).get("loadSession"))
+        log(self.name, "initialized", steering=self.steering, load=can_load, version=(reply.get("agentInfo") or {}).get("version"))
+        params = {"cwd": self.setup["folder"], "mcpServers": []}
+        if self.wake:
+            if not self.session:
+                raise FirstboatError(REFUSED, "there is no earlier conversation to wake")
+            if not can_load:
+                raise FirstboatError(REFUSED, "this Copilot does not offer session/load, so the old conversation cannot be woken")
+            self.loading = True
+            try:
+                self.acp.request("session/load", dict(params, sessionId=self.session), timeout=120)
+            finally:
+                self.loading = False
+        else:
+            self.session = (self.acp.request("session/new", params, timeout=120) or {}).get("sessionId")
+            if not self.session:
+                raise FirstboatError(REFUSED, "Copilot gave no session id")
+            change_setup(self.name, session=self.session)
+        self.stderr = []
+        log(self.name, "ready", woken=self.wake)
+        self.set_state("idle")
+
+    def on_end(self):
+        """Copilot's output closed: it ended (or was stopped)."""
+        if self.process:
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self.process.wait(10)
+        code = self.process.returncode if self.process else None
+        if self.stopping:
+            return
+        with self.cond:
+            if self.question:
+                self.question = None
+            self.prompt = None
+        reason = self.reason or "Copilot's process ended (exit code %s)" % code
+        self.set_state("died")
+        change_setup(self.name, ended={"time": fb_common.stamp(), "code": code, "reason": reason}, death_seen=False)
+        self.add_event("died", code=code, reason=reason)
+
+    def on_notice(self, method, params):
+        if method == "session/update":
+            update = params.get("update") or {}
+            kind = update.get("sessionUpdate")
+            if self.loading:        # the replay of the old conversation: neither counted nor kept
+                return
+            if kind == "agent_message_chunk":
+                content = update.get("content") or {}
+                if content.get("type") == "text" and isinstance(content.get("text"), str):
+                    with self.cond:
+                        self.text.append(content["text"])
+                        self.counts["chunks"] += 1
+                        if sum(len(part) for part in self.text) > TEXT_MAX:
+                            self.text = ["".join(self.text)[-TEXT_MAX:]]
+            elif kind == "tool_call":
+                self.counts["tools"] += 1
+        elif method == "github.com/copilot/sessionEvent":
+            if params.get("agentId") or self.loading:
+                return
+            self.heard = True
+            kind = params.get("type")
+            if kind == "assistant.turn_start":
+                self.counts["turns"] += 1
+                with self.cond:
+                    self.quiet = False
+                    if self.prompt is None and self.state not in ("died", "starting"):
+                        if not self.unprompted:
+                            self.text = []
+                        self.unprompted = True     # Copilot works on its own: a background task ended, or autopilot goes on
+                        self.set_state("working")
+            elif kind == "assistant.idle":
+                with self.cond:
+                    if self.prompt is not None and self.question is None:
+                        self.set_state("background")     # the foreground settled; attached work still runs, the prompt is open
+            elif kind == "session.idle":
+                with self.cond:
+                    self.quiet = True
+                    later, unprompted = None, False
+                    if self.prompt is None:
+                        later, self.done_later = self.done_later, None
+                        unprompted, self.unprompted = self.unprompted, False
+                        if self.state in ("working", "background"):
+                            self.set_state("idle")
+                if later:
+                    self.add_event("done", **later)
+                elif unprompted:
+                    self.add_event("done", stop="session.idle", source="background")
+
+    def on_request(self, ident, method, params):
+        if method == "session/request_permission":
+            self.acp.respond(ident, self.permission(params))
+        elif method == "elicitation/create":
+            self.ask(ident, params)
+        else:
+            self.acp.respond(ident, error={"code": -32601, "message": "not offered by this client"})
+
+    # ---- permissions
+
+    def roots(self, which):
+        folders = {"read": [self.setup["folder"]] + self.setup["reads"] + self.setup["writes"], "write": self.setup["writes"]}[which]
+        return [real(folder, self.setup["folder"]) for folder in folders]
+
+    def decide(self, call):
+        """(True, what) to allow once, (False, what) to refuse. what holds the kind and the path or the program name only."""
+        kind = call.get("kind") or "other"
+        raw = call.get("rawInput")
+        command = raw.get("command") if isinstance(raw, dict) else None
+        if kind == "execute" or isinstance(command, str):
+            command = command if isinstance(command, str) else raw if isinstance(raw, str) else ""
+            what = {"kind": "execute", "command": command_name(command) or "?"}
+            if not command.strip():
+                return False, dict(what, why="no command given")
+            if always_refused(command):
+                return False, dict(what, why="sends something out: always refused")
+            if SHELL_SIGNS.search(command):
+                return False, dict(what, why="several commands, a redirection or a sub shell")
+            words = shell_words(command)
+            if any(starts_with(words, rule) for rule in self.setup.get("shells") or []):
+                return True, what
+            return False, dict(what, why="no --allow-shell names it")
+        paths = request_paths(call)
+        if kind in ("read", "search"):
+            roots = self.roots("read")
+        elif kind in ("edit", "delete", "move"):
+            roots = self.roots("write")
+        else:
+            return False, {"kind": kind, "path": paths[0] if paths else None, "why": "this kind of request is refused"}
+        if not paths:
+            return False, {"kind": kind, "path": None, "why": "no path given"}
+        for path in paths:
+            if not inside(real(path, self.setup["folder"]), roots):
+                return False, {"kind": kind, "path": path, "why": "outside the %s folders" % ("write" if kind != "read" and kind != "search" else "read")}
+        return True, {"kind": kind, "path": paths[0]}
+
+    def permission(self, params):
+        call = params.get("toolCall") or {}
+        options = [one for one in params.get("options") or [] if isinstance(one, dict)]
+        allow, what = self.decide(call)
+        chosen = next((one for one in options if one.get("kind") == ("allow_once" if allow else "reject_once")), None)
+        if not allow and chosen is None:
+            chosen = next((one for one in options if one.get("kind") == "reject_always"), None)
+        if allow and chosen is None:
+            allow, what = False, dict(what, why="no allow-once choice offered")
+            chosen = next((one for one in options if str(one.get("kind", "")).startswith("reject")), None)
+        if allow:
+            self.allowed[what["kind"]] = self.allowed.get(what["kind"], 0) + 1
+        else:
+            self.counts["refused"] += 1
+            what["time"] = fb_common.stamp()
+            with self.cond:
+                self.refusals = (self.refusals + [what])[-50:]
+            self.add_event("refused", refusal=what)
+        if chosen is None:
+            return {"outcome": {"outcome": "cancelled"}}
+        return {"outcome": {"outcome": "selected", "optionId": chosen.get("optionId")}}
+
+    # ---- questions
+
+    def ask(self, ident, params):
+        if params.get("mode") != "form":
+            self.acp.respond(ident, {"action": "decline"})
+            return
+        self.counts["questions"] += 1
+        with self.cond:
+            self.question = {"id": ident, "message": str(params.get("message") or "")[:4000],
+                             "fields": question_fields(params.get("requestedSchema")), "before": self.state}
+            self.state = "question"
+        event = self.add_event("question")
+        self.question["seq"] = event["seq"]
+
+    def op_answer(self, request):
+        with self.cond:
+            question = self.question
+            if not question:
+                raise FirstboatError(REFUSED, "%s has no open question" % self.name)
+            if request.get("decline"):
+                reply = {"action": "decline"}
+            else:
+                fields, given = question["fields"], dict(request.get("fields") or {})
+                if request.get("text") is not None:
+                    if len(fields) != 1 and not given:
+                        raise FirstboatError(BAD_INPUT, "the question has %d fields; give each with --field NAME=VALUE" % len(fields))
+                    if len(fields) == 1:
+                        given[fields[0]["name"]] = request["text"]
+                content = {}
+                for field in fields:
+                    if field["name"] in given:
+                        content[field["name"]] = coerce(field, given.pop(field["name"]))
+                    elif field["required"]:
+                        raise FirstboatError(BAD_INPUT, "%s is required" % field["name"])
+                if given:
+                    raise FirstboatError(BAD_INPUT, "the question has no field %s" % ", ".join(sorted(given)))
+                reply = {"action": "accept", "content": content}
+            self.question = None
+            for event in self.events:
+                if event["event"] == "question":
+                    event["seen"] = True
+            self.state = question["before"] if question["before"] not in ("question", "idle") else "working"
+            self.cond.notify_all()
+        self.acp.respond(question["id"], reply)
+        log(self.name, "answered", action=reply["action"])
+        return {"answered": reply["action"]}
+
+    # ---- prompts
+
+    def send_prompt(self, text):
+        """A new turn. Called under tell_lock, never while a prompt is open (a second prompt would replace the first)."""
+        with self.cond:
+            self.text, self.unprompted = [], False
+            self.quiet = False
+            self.prompt = "sending"
+            self.state = "working"
+            self.cond.notify_all()
+        self.counts["prompts"] += 1
+        try:
+            ident = self.acp.request("session/prompt", {"sessionId": self.session, "prompt": [{"type": "text", "text": text}]},
+                                     then=self.prompt_done)
+        except FirstboatError:
+            with self.cond:
+                self.prompt = None
+            raise
+        with self.cond:
+            if self.prompt == "sending":
+                self.prompt = ident
+        log(self.name, "prompt", prompts=self.counts["prompts"])
+
+    def prompt_done(self, result, error):
+        if isinstance(error, dict) and error.get("code") == -1:
+            return                     # Copilot ended: on_end tells it as died
+        stop = (result or {}).get("stopReason") if isinstance(result, dict) else None
+        found = {"stop": "error", "reason": short_error(error)} if error is not None else {"stop": stop or "end_turn"}
+        with self.cond:
+            self.prompt = None
+            if self.state == "died" or self.stopping:
+                return
+            if self.question:          # the turn is over: its question cannot be answered any more
+                self.question = None
+            later = self.heard and not self.quiet
+            self.state = "background" if later else "idle"
+            self.done_later = found if later else None
+            self.cond.notify_all()
+        if not later:
+            self.add_event("done", **found)
+        with self.tell_lock:
+            if self.queue and self.prompt is None and self.state != "died":
+                self.send_prompt(self.queue.pop(0) + STATUS_NOTE)
+
+    def op_tell(self, request):
+        text = request.get("text")
+        if not isinstance(text, str) or not text.strip():
+            raise FirstboatError(BAD_INPUT, "the message is empty")
+        with self.tell_lock:
+            if self.state in ("died", "starting"):
+                raise FirstboatError(UNREACHABLE, "%s is %s" % (self.name, self.state))
+            if self.question:
+                raise FirstboatError(REFUSED, "%s waits for the answer to its question first: answer it (or --decline), then tell" % self.name)
+            if self.prompt is None:
+                self.send_prompt(text + STATUS_NOTE if request.get("status", True) else text)
+                return {"how": "prompt"}
+            if not self.steering:
+                self.queue.append(text)
+                self.counts["queued"] += 1
+                log(self.name, "queued", queued=len(self.queue))
+                return {"how": "queued"}
+            reply = self.acp.request("_session/steering", {"sessionId": self.session, "prompt": [{"type": "text", "text": text}]}, timeout=60)
+            outcome = (reply or {}).get("outcome")
+            if outcome == "injected":
+                self.counts["steered"] += 1
+                log(self.name, "steered", steered=self.counts["steered"])
+                return {"how": "steered"}
+            if outcome == "promptRequired":
+                deadline = time.time() + 30       # the turn is ending right now: its answer comes in a moment
+                while self.prompt is not None and time.time() < deadline:
+                    time.sleep(0.05)
+                if self.prompt is None:
+                    self.send_prompt(text + STATUS_NOTE)
+                    return {"how": "prompt"}
+            raise FirstboatError(REFUSED, "Copilot did not take the message (%s)" % (outcome or "no outcome"))
+
+    # ---- what the calls see
+
+    def look(self):
+        with self.cond:
+            unseen = [event["event"] for event in self.events if not event["seen"]]
+            return {"name": self.name, "state": self.state, "session": bool(self.session), "steering": self.steering,
+                    "question": bool(self.question), "quiet": self.quiet, "queued": len(self.queue), "counts": dict(self.counts),
+                    "allowed": dict(self.allowed), "refused": len(self.refusals), "refusals": list(self.refusals[-20:]),
+                    "unseen": unseen, "credits": self.setup.get("credits"), "reason": self.reason or None}
+
+    def question_record(self):
+        return {"question": self.question["message"], "fields": self.question["fields"]}
+
+    def pending(self, standing):
+        """The first event a waiter should see, or None."""
+        if self.question and standing:
+            return {"event": "question", "seqs": [self.question["seq"]], **self.question_record()}
+        for event in self.events:
+            if event["seen"]:
+                continue
+            if event["event"] == "refused":
+                group = [one for one in self.events if one["event"] == "refused" and not one["seen"]]
+                return {"event": "refused", "seqs": [one["seq"] for one in group], "refusals": [one["refusal"] for one in group]}
+            if event["event"] == "question":
+                if not self.question:
+                    event["seen"] = True
+                    continue
+                return {"event": "question", "seqs": [event["seq"]], **self.question_record()}
+            record = {key: value for key, value in event.items() if key not in ("seen", "seq", "time")}
+            return dict(record, seqs=[event["seq"]])
+        return None
+
+    def op_wait(self, request, client):
+        deadline = time.time() + max(0.0, float(request.get("seconds") or 0))
+        standing = bool(request.get("standing", True))
+        with self.cond:
+            while True:
+                found = self.pending(standing)
+                if found:
+                    return dict(found, state=self.state)
+                if self.state == "idle":
+                    return {"event": "nothing", "state": self.state, "seqs": []}
+                left = deadline - time.time()
+                if left <= 0:
+                    return {"event": "timeout", "state": self.state, "seqs": []}
+                self.cond.wait(min(left, 0.5))
+                if closed(client):
+                    return None
+
+    def op_ack(self, request):
+        seqs = set(request.get("seqs") or [])
+        with self.cond:
+            for event in self.events:
+                if event["seq"] in seqs:
+                    event["seen"] = True
+        return {}
+
+    def op_read(self, request):
+        with self.cond:
+            text = "".join(self.text)
+        found = STATUS_LINE.findall(text)
+        record = {"state": self.state, "status": found[-1][:600] if found else None, "characters": len(text)}
+        if request.get("full"):
+            record["text"] = text
+        log(self.name, "read", full=bool(request.get("full")))
+        return record
+
+    def op_stop(self):
+        self.stopping = True
+        change_setup(self.name, stopped=fb_common.stamp())
+        log(self.name, "stopped")
+        threading.Thread(target=self.shutdown, daemon=True).start()
+        return {"stopping": True}
+
+    def shutdown(self):
+        time.sleep(0.2)          # the answer to stop goes out first
+        if self.process and self.process.poll() is None:
+            kill_tree(self.process.pid)    # at once: a Copilot that ends first leaves its children without a parent, out of the tree
+        self.drop_line()
+        os._exit(0)
+
+    # ---- the socket
+
+    def handle(self, client):
+        try:
+            client.settimeout(30)
+            raw = b""
+            while not raw.endswith(b"\n") and len(raw) < 2_000_000:
+                piece = client.recv(65536)
+                if not piece:
+                    return
+                raw += piece
+            client.settimeout(None)
+            request = json.loads(raw.decode("utf-8"))
+            if not isinstance(request, dict) or not hmac.compare_digest(str(request.get("key", "")).encode(), self.key.encode()):
+                self.counts["wrong_keys"] += 1
+                log(self.name, "wrong key", wrong_keys=self.counts["wrong_keys"])
+                reply = {"ok": False, "error": "wrong key", "code": REFUSED}
+            else:
+                reply = self.dispatch(request, client)
+                if reply is None:
+                    return
+        except FirstboatError as error:
+            reply = dict({"ok": False, "error": str(error), "code": error.code}, **{k: v for k, v in error.extra.items() if k != "rpc"})
+        except (ValueError, OSError) as error:
+            reply = {"ok": False, "error": type(error).__name__, "code": BAD_INPUT}
+        with contextlib.suppress(OSError):
+            client.sendall((json.dumps(reply, ensure_ascii=True) + "\n").encode("ascii"))
+        with contextlib.suppress(OSError):
+            client.close()
+
+    def dispatch(self, request, client):
+        op = request.get("op")
+        if op == "look":
+            return dict({"ok": True}, **self.look())
+        if op == "wait":
+            found = self.op_wait(request, client)
+            return None if found is None else dict({"ok": True, "name": self.name}, **found)
+        if op == "ack":
+            return dict({"ok": True}, **self.op_ack(request))
+        if op == "read":
+            return dict({"ok": True, "name": self.name}, **self.op_read(request))
+        if op == "stop":
+            return dict({"ok": True, "name": self.name}, **self.op_stop())
+        if op == "tell":
+            return dict({"ok": True, "name": self.name}, **self.op_tell(request))
+        if op == "answer":
+            return dict({"ok": True, "name": self.name}, **self.op_answer(request))
+        raise FirstboatError(BAD_INPUT, "unknown call %r" % op)
+
+    def serve(self):
+        server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        server.bind(("127.0.0.1", 0))
+        server.listen(32)
+        change_setup(self.name, daemon_pid=os.getpid(), ended=None, death_seen=False, stopped=None)
+        write_private(line_path(self.name), json.dumps({"host": "127.0.0.1", "port": server.getsockname()[1], "key": self.key}) + "\n")
+        log(self.name, "serving", woken=self.wake)
+        threading.Thread(target=self.accept_loop, args=(server,), daemon=True).start()
+        try:
+            self.launch()
+            self.open_session()
+        except (FirstboatError, OSError) as error:
+            text = str(error)
+            login = "auth" in text.lower() or "sign" in text.lower() or "login" in text.lower()
+            self.reason = ("Copilot is not signed in on this computer: the owner types `copilot login` in a terminal" if login
+                           else text) + ("" if not self.stderr else " | " + " / ".join(self.stderr[-5:]))
+            self.stopping = True
+            if self.process and self.process.poll() is None:
+                kill_tree(self.process.pid)
+            self.set_state("died")
+            change_setup(self.name, ended={"time": fb_common.stamp(), "code": None, "reason": self.reason}, death_seen=False)
+            self.add_event("login" if login else "died", reason=self.reason)
+        while self.state != "died":
+            time.sleep(0.5)
+        time.sleep(LINGER)
+        self.drop_line()
+        os._exit(0)
+
+    def drop_line(self):
+        """Remove line.json, but only while it is still this process's: a woken successor may have written its own."""
+        with contextlib.suppress(OSError, FirstboatError, AttributeError):
+            if (read_json(line_path(self.name)) or {}).get("key") == self.key:
+                os.remove(line_path(self.name))
+
+    def accept_loop(self, server):
+        while True:
+            client, _ = server.accept()
+            threading.Thread(target=self.handle, args=(client,), daemon=True).start()
+
+
+def closed(client):
+    """True when the caller hung up (wait --all ends the other waits that way)."""
+    try:
+        ready, _, _ = select.select([client], [], [], 0)
+        if ready:
+            return client.recv(1, socket.MSG_PEEK) == b""
+    except (OSError, ValueError):
+        return True
+    return False
+
+
+# ---------------------------------------------------------------- the short calls
+
+def call(name, op, timeout=30, **fields):
+    """One request to the background process of name; its answer. UNREACHABLE when nobody listens."""
+    line = read_json(line_path(name))
+    if not line:
+        raise FirstboatError(UNREACHABLE, "%s does not run" % name, running=False)
+    try:
+        with socket.create_connection((line["host"], int(line["port"])), timeout=10) as sock:
+            sock.settimeout(timeout)
+            sock.sendall((json.dumps(dict(fields, key=line["key"], op=op)) + "\n").encode("utf-8"))
+            raw = b""
+            while not raw.endswith(b"\n"):
+                piece = sock.recv(65536)
+                if not piece:
+                    break
+                raw += piece
+    except (OSError, KeyError, ValueError) as error:
+        raise FirstboatError(UNREACHABLE, "%s does not answer (%s)" % (name, type(error).__name__), running=False)
+    try:
+        reply = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        raise FirstboatError(UNREACHABLE, "%s ended during the call" % name, running=False)
+    if not reply.get("ok"):
+        raise FirstboatError(reply.get("code") or REFUSED, reply.get("error") or "refused", **{k: v for k, v in reply.items()
+                                                                                               if k not in ("ok", "error", "code")})
+    return reply
+
+
+def running(name):
+    """True while the background process of name answers and its Copilot lives (a dead one lingers a moment)."""
+    try:
+        return call(name, "look", timeout=10)["state"] != "died"
+    except FirstboatError as error:
+        if error.code == UNREACHABLE:
+            return False
+        raise
+
+
+def spawn(name, wake):
+    """Start the background process of name and wait until its session is ready (or failed)."""
+    with contextlib.suppress(OSError):
+        os.remove(line_path(name))
+    command = [sys.executable, os.path.abspath(__file__), "serve", name] + (["--wake"] if wake else [])
+    apart = {"creationflags": 0x8 | 0x200} if WINDOWS else {"start_new_session": True}    # DETACHED_PROCESS, CREATE_NEW_PROCESS_GROUP
+    child = subprocess.Popen(command, cwd=place(name), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             close_fds=True, **apart)
+    deadline = time.time() + READY_WAIT
+    while time.time() < deadline:
+        if os.path.exists(line_path(name)):
+            with contextlib.suppress(FirstboatError):
+                state = call(name, "look", timeout=10)
+                if state["state"] == "died":
+                    change_setup(name, death_seen=True)
+                    login = "not signed in" in (state.get("reason") or "")
+                    raise FirstboatError(EXIT["login" if login else "died"], "%s could not start: %s" % (name, state.get("reason")), name=name)
+                if state["state"] != "starting":
+                    child.returncode = 0
+                    return state
+        if child.poll() is not None:
+            setup = read_json(setup_path(name)) or {}
+            reason = (setup.get("ended") or {}).get("reason") or "the background process ended at once (exit %s)" % child.returncode
+            change_setup(name, death_seen=True)
+            raise FirstboatError(EXIT["login" if "not signed in" in reason else "died"], "%s could not start: %s" % (name, reason), name=name)
+        time.sleep(0.1)
+    raise FirstboatError(UNREACHABLE, "%s was not ready after %d s; stop it and look at Copilot by hand" % (name, READY_WAIT))
+
+
+def own_text(text, file, label):
+    if file:
+        try:
+            text = fb_common.read_text(file)
+        except OSError as error:
+            raise FirstboatError(BAD_INPUT, "%s cannot be read: %s" % (file, error))
+    if text is None:
+        raise FirstboatError(BAD_INPUT, "%s is missing" % label)
+    return fb_common.own_words(label, text)
+
+
+def folder_list(paths, base):
+    found = []
+    for path in paths or []:
+        full = real(path, base)
+        if not os.path.isdir(full):
+            raise FirstboatError(BAD_INPUT, "not a folder: %s" % path)
+        if full not in found:
+            found.append(full)
+    return found
+
+
+def cmd_start(args):
+    name = check_name(args.name)
+    folder = real(args.folder, os.getcwd())
+    if not os.path.isdir(folder):
+        raise FirstboatError(BAD_INPUT, "not a folder: %s" % args.folder)
+    task = own_text(args.task, args.task_file, "the task")
+    if args.credits is not None and args.credits < MIN_CREDITS:
+        raise FirstboatError(BAD_INPUT, "Copilot takes at least %d AI credits as a limit" % MIN_CREDITS)
+    for rule in args.allow_shell or []:
+        if always_refused(rule) or SHELL_SIGNS.search(rule) or not rule.strip():
+            raise FirstboatError(REFUSED, "%r cannot be allowed: it sends something out, or is no plain command" % rule)
+    old = read_json(setup_path(name))
+    if old is not None:
+        if running(name):
+            raise FirstboatError(REFUSED, "%s runs already: tell gives it a message, or choose another name" % name)
+        raise FirstboatError(REFUSED, "%s exists (stopped or ended): tell wakes it with its old conversation; for a new one choose "
+                                      "another name" % name)
+    setup = {"name": name, "folder": folder, "reads": folder_list(args.read, os.getcwd()), "writes": folder_list(args.write, os.getcwd()),
+             "shells": [" ".join(rule.split()) for rule in args.allow_shell or []], "credits": args.credits, "model": args.model,
+             "program": find_copilot(args.copilot), "session": None, "created": fb_common.stamp()}
+    copilot_command(setup)
+    os.makedirs(place(name), exist_ok=True)
+    change_setup(name, **setup)
+    log(name, "start", reads=len(setup["reads"]), writes=len(setup["writes"]), shells=len(setup["shells"]))
+    spawn(name, wake=False)
+    told = call(name, "tell", timeout=90, text=task)
+    fb_common.emit({"ok": True, "name": name, "state": "working", "how": told.get("how"), "folder": folder, "reads": setup["reads"],
+                    "writes": setup["writes"], "shells": setup["shells"], "credits": setup["credits"]})
+    return OK
+
+
+def wake(name):
+    setup = load_setup(name)
+    if not setup.get("session"):
+        raise FirstboatError(REFUSED, "%s never had a conversation to wake; start it anew under another name" % name)
+    log(name, "wake")
+    spawn(name, wake=True)
+
+
+def cmd_tell(args):
+    name = check_name(args.name)
+    text = own_text(args.text, args.file, "the message")
+    load_setup(name)
+    woken = False
+    if not running(name):
+        wake(name)
+        woken = True
+    told = call(name, "tell", timeout=90, text=text)
+    fb_common.emit({"ok": True, "name": name, "how": told.get("how"), "woken": woken})
+    return OK
+
+
+def cmd_answer(args):
+    name = check_name(args.name)
+    fields = {}
+    for pair in args.field or []:
+        if "=" not in pair:
+            raise FirstboatError(BAD_INPUT, "--field takes NAME=VALUE: %r" % pair)
+        key, value = pair.split("=", 1)
+        fields[key.strip()] = value
+    if args.decline and (args.text is not None or fields):
+        raise FirstboatError(BAD_INPUT, "--decline takes no answer")
+    if not args.decline and args.text is None and not fields:
+        raise FirstboatError(BAD_INPUT, "give the answer, --field NAME=VALUE, or --decline")
+    reply = call(name, "answer", text=args.text, fields=fields, decline=args.decline)
+    fb_common.emit({"ok": True, "name": name, "answered": reply.get("answered")})
+    return OK
+
+
+def all_names():
+    root = place()
+    if not os.path.isdir(root):
+        return []
+    return sorted(entry for entry in os.listdir(root) if NAME.fullmatch(entry) and os.path.exists(os.path.join(root, entry, "setup.json")))
+
+
+def ended_record(name, setup):
+    ended = setup.get("ended") or {}
+    event = "login" if "not signed in" in str(ended.get("reason")) else "died"
+    return {"ok": True, "event": event, "name": name, "state": "died", "reason": ended.get("reason") or "the background process is gone",
+            "code": ended.get("code")}
+
+
+def cmd_wait(args):
+    names = [check_name(one) for one in args.names] or all_names()
+    for name in names:
+        load_setup(name)
+    single = len(args.names) == 1
+    seconds = max(1.0, args.minutes * 60)
+    results = queue.Queue()
+    watched = []
+    for name in names:
+        setup = load_setup(name)
+        if running(name):
+            watched.append(name)
+        elif not setup.get("stopped") and (single or not setup.get("death_seen")):
+            change_setup(name, death_seen=True)
+            record = ended_record(name, setup)
+            fb_common.emit(record)
+            return EXIT[record["event"]]
+
+    def one(name):
+        try:
+            results.put((name, call(name, "wait", timeout=seconds + 30, seconds=seconds, standing=single)))
+        except FirstboatError as error:
+            results.put((name, error))
+
+    for name in watched:
+        threading.Thread(target=one, args=(name,), daemon=True).start()
+    states, left, timeouts = {}, len(watched), []
+    deadline = time.time() + seconds + 40
+    while left:
+        try:
+            name, found = results.get(timeout=max(0.1, deadline - time.time()))
+        except queue.Empty:
+            break
+        left -= 1
+        if isinstance(found, FirstboatError):
+            setup = read_json(setup_path(name)) or {}
+            if setup.get("stopped"):
+                states[name] = "stopped"
+                continue
+            change_setup(name, death_seen=True)
+            record = ended_record(name, setup)
+            fb_common.emit(record)
+            return EXIT[record["event"]]
+        states[name] = found.get("state")
+        if found["event"] == "timeout":
+            timeouts.append(name)
+        if found["event"] in ("nothing", "timeout"):
+            continue
+        if found.get("seqs"):
+            with contextlib.suppress(FirstboatError):
+                call(name, "ack", seqs=found["seqs"])
+        if found["event"] in ("died", "login"):
+            change_setup(name, death_seen=True)
+        record = {key: value for key, value in found.items() if key not in ("seqs",)}
+        record["others"] = {other: states.get(other, "waited on") for other in watched if other != name}
+        fb_common.emit(record)
+        return EXIT[found["event"]]
+    if left or timeouts:
+        fb_common.emit({"ok": True, "event": "timeout", "names": watched, "states": states, "minutes": args.minutes})
+        return EXIT["timeout"]
+    fb_common.emit({"ok": True, "event": "nothing", "names": names, "states": states,
+                    "note": "nothing works and nothing new is there: tell gives a Copilot work"})
+    return EXIT["nothing"]
+
+
+def cmd_look(args):
+    name = check_name(args.name)
+    setup = load_setup(name)
+    base = {"folder": setup["folder"], "reads": setup["reads"], "writes": setup["writes"], "shells": setup["shells"],
+            "credits": setup.get("credits")}
+    try:
+        record = call(name, "look")
+    except FirstboatError as error:
+        if error.code != UNREACHABLE:
+            raise
+        record = {"ok": True, "name": name, "state": "stopped" if setup.get("stopped") else "died",
+                  "reason": (setup.get("ended") or {}).get("reason"), "wakes": bool(setup.get("session"))}
+    fb_common.emit(dict(record, **base))
+    return OK
+
+
+def cmd_read(args):
+    name = check_name(args.name)
+    load_setup(name)
+    try:
+        record = call(name, "read", full=args.full)
+    except FirstboatError as error:
+        if error.code != UNREACHABLE:
+            raise
+        raise FirstboatError(UNREACHABLE, "%s does not run, and its text is kept nowhere else: tell wakes it, then ask it again" % name)
+    fb_common.emit(record)
+    return OK
+
+
+def cmd_stop(args):
+    name = check_name(args.name)
+    setup = load_setup(name)
+    asked = False
+    with contextlib.suppress(FirstboatError):
+        call(name, "stop", timeout=15)
+        asked = True
+    deadline = time.time() + 10
+    pids = [setup.get("daemon_pid"), setup.get("copilot_pid")]
+    while asked and time.time() < deadline and any(alive(pid) for pid in pids):
+        time.sleep(0.1)
+    killed = []
+    # What is left: ended only when its command line is the one this script started for this name.
+    if setup.get("copilot_pid") and alive(setup["copilot_pid"]) and "--acp" in process_command_line(setup["copilot_pid"]):
+        kill_tree(setup["copilot_pid"])
+        killed.append("copilot")
+    if setup.get("daemon_pid") and alive(setup["daemon_pid"]):
+        line = process_command_line(setup["daemon_pid"])
+        if "fb_copilot.py" in line and "serve" in line and name in line:
+            kill_tree(setup["daemon_pid"])
+            killed.append("background process")
+    change_setup(name, stopped=fb_common.stamp())
+    with contextlib.suppress(OSError):
+        os.remove(line_path(name))
+    log(name, "stop", asked=asked, killed=len(killed))
+    left = [pid for pid in pids if alive(pid)]
+    fb_common.emit({"ok": not left, "name": name, "stopped": not left, "killed": killed, "wakes": bool(setup.get("session"))})
+    return OK if not left else UNREACHABLE
+
+
+def cmd_list(args):
+    rows = []
+    for name in all_names():
+        setup = read_json(setup_path(name)) or {}
+        try:
+            state = call(name, "look", timeout=10)
+            row = {"name": name, "state": state["state"], "question": state["question"], "refused": state["refused"]}
+        except FirstboatError:
+            row = {"name": name, "state": "stopped" if setup.get("stopped") else "died", "wakes": bool(setup.get("session"))}
+        row["folder"] = setup.get("folder")
+        rows.append(row)
+    fb_common.emit({"ok": True, "copilots": rows})
+    return OK
+
+
+def cmd_serve(args):
+    name = check_name(args.name)
+    Line(name, args.wake).serve()
+    return OK
+
+
+def parser():
+    top = argparse.ArgumentParser(description="Hand tasks to GitHub Copilot CLI over ACP (see the top of this file).")
+    sub = top.add_subparsers(dest="command", required=True)
+    one = sub.add_parser("start")
+    one.add_argument("name")
+    one.add_argument("folder")
+    one.add_argument("task", nargs="?")
+    one.add_argument("--task-file")
+    one.add_argument("--read", action="append", metavar="DIR")
+    one.add_argument("--write", action="append", metavar="DIR")
+    one.add_argument("--allow-shell", action="append", metavar="CMD")
+    one.add_argument("--credits", type=int)
+    one.add_argument("--model")
+    one.add_argument("--copilot")
+    one = sub.add_parser("tell")
+    one.add_argument("name")
+    one.add_argument("text", nargs="?")
+    one.add_argument("--file")
+    one = sub.add_parser("answer")
+    one.add_argument("name")
+    one.add_argument("text", nargs="?")
+    one.add_argument("--field", action="append")
+    one.add_argument("--decline", action="store_true")
+    one = sub.add_parser("wait")
+    one.add_argument("names", nargs="*")
+    one.add_argument("--all", action="store_true")
+    one.add_argument("--minutes", type=float, default=60.0)
+    for word in ("look", "stop"):
+        sub.add_parser(word).add_argument("name")
+    one = sub.add_parser("read")
+    one.add_argument("name")
+    one.add_argument("--full", action="store_true")
+    sub.add_parser("list")
+    one = sub.add_parser("serve")
+    one.add_argument("name")
+    one.add_argument("--wake", action="store_true")
+    return top
+
+
+def main(argv=None):
+    try:
+        args = parser().parse_args(argv)
+    except SystemExit as leaving:
+        return BAD_INPUT if leaving.code else OK
+    if getattr(args, "all", False):
+        args.names = []
+    return {"start": cmd_start, "tell": cmd_tell, "answer": cmd_answer, "wait": cmd_wait, "look": cmd_look, "read": cmd_read,
+            "stop": cmd_stop, "list": cmd_list, "serve": cmd_serve}[args.command](args)
+
+
+if __name__ == "__main__":
+    sys.exit(fb_common.run_main(main))

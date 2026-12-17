@@ -1,0 +1,260 @@
+#!/usr/bin/env python3
+"""fb_fake_copilot.py - a stand-in for `copilot --acp`, for the tests of fb_copilot.py. It calls nobody and needs no login.
+
+It speaks the part of ACP (JSON-RPC 2.0, one object per line on stdin and stdout) that Copilot CLI 1.0.128 speaks:
+initialize (with _meta.steering.supported and agentCapabilities.loadSession), session/new, session/load (replays the old
+conversation), session/prompt, _session/steering, session/cancel, and the github.com/copilot/sessionEvent notifications
+assistant.turn_start, assistant.idle and session.idle when the client subscribed to them. It sends
+session/request_permission and elicitation/create to the client the way Copilot does.
+
+Its memory is $FAKE_COPILOT_DIR (default ~/.fake_copilot): sessions/<id>.json and copilot.log, one JSON line per event:
+{"event": "start", "argv", "pid", "cwd"}, "init", "new", "load", "prompt" (with its text), "steer" (with its text),
+"permission" (kind, paths, the option chosen), "elicitation" (the reply), "child" (pid), "done" (stop reason).
+Files in that folder change it: no-login (session/new and session/load answer "Authentication required"),
+no-steering (initialize does not offer steering), no-load (no loadSession).
+
+Every line of a prompt may be a command; any other line is only logged:
+  say TEXT              a chunk of agent text           ask QUESTION | a, b   a form question with these choices
+  askbool QUESTION      a yes/no question               askform               a question with two fields, name and count
+  read PATH             a read permission request       write PATH TEXT       an edit request; writes the file when allowed
+  run COMMAND           an execute request              fetch URL             a fetch request
+  steer-wait [SECONDS]  waits for a steering message    sleep SECONDS         sleeps
+  child                 starts a child that sleeps      die [CODE]            exits at once
+  background SECONDS    after the prompt's answer: a turn of its own that ends after SECONDS
+Each turn ends with the text "STATUS: fake done" unless a line says nostatus.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+import uuid
+
+HOME = os.environ.get("FAKE_COPILOT_DIR") or os.path.join(os.path.expanduser("~"), ".fake_copilot")
+OUT_LOCK = threading.Lock()
+STATE = {"events": [], "running": None, "steer": [], "next": 1000, "waiting": {}, "lock": threading.Lock()}
+
+
+def flag(name):
+    return os.path.exists(os.path.join(HOME, name))
+
+
+def log(**record):
+    os.makedirs(HOME, exist_ok=True)
+    with open(os.path.join(HOME, "copilot.log"), "a", encoding="utf-8") as handle:
+        handle.write(json.dumps(record) + "\n")
+
+
+def send(message):
+    data = json.dumps(message) + "\n"
+    with OUT_LOCK:
+        sys.stdout.write(data)
+        sys.stdout.flush()
+
+
+def notify(method, params):
+    send({"jsonrpc": "2.0", "method": method, "params": params})
+
+
+def event(session, kind, **data):
+    if kind in STATE["events"]:
+        notify("github.com/copilot/sessionEvent", {"sessionId": session, "type": kind, "data": data})
+
+
+def say(session, text):
+    notify("session/update", {"sessionId": session, "update": {"sessionUpdate": "agent_message_chunk",
+                                                                 "content": {"type": "text", "text": text}}})
+    remember(session, text)
+
+
+def remember(session, text):
+    path = os.path.join(HOME, "sessions", session + ".json")
+    with STATE["lock"]:
+        try:
+            with open(path, encoding="utf-8") as handle:
+                data = json.load(handle)
+        except (OSError, ValueError):
+            data = {"history": []}
+        data["history"].append(text)
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+
+
+def ask_client(method, params, timeout=600):
+    """Send a request to the client and wait for its answer."""
+    with STATE["lock"]:
+        ident = STATE["next"]
+        STATE["next"] += 1
+        box = {"event": threading.Event()}
+        STATE["waiting"][ident] = box
+    send({"jsonrpc": "2.0", "id": ident, "method": method, "params": params})
+    box["event"].wait(timeout)
+    return box.get("result"), box.get("error")
+
+
+OPTIONS = [{"optionId": "allow-once", "name": "Yes", "kind": "allow_once"},
+           {"optionId": "allow-always", "name": "Yes, and don't ask again", "kind": "allow_always"},
+           {"optionId": "reject-once", "name": "No", "kind": "reject_once"}]
+
+
+def permission(session, kind, title, paths=(), raw=None):
+    call = {"toolCallId": "call_%s" % uuid.uuid4().hex[:8], "title": title, "kind": kind, "status": "pending",
+            "locations": [{"path": path} for path in paths], "rawInput": raw if raw is not None else {"path": paths[0]} if paths else {}}
+    notify("session/update", {"sessionId": session, "update": dict(call, sessionUpdate="tool_call")})
+    result, error = ask_client("session/request_permission", {"sessionId": session, "toolCall": call, "options": OPTIONS})
+    chosen = ((result or {}).get("outcome") or {}).get("optionId")
+    log(event="permission", kind=kind, paths=list(paths), raw=raw, chosen=chosen, error=error)
+    return chosen == "allow-once" or chosen == "allow-always"
+
+
+def run_turn(session, text, ident):
+    STATE["running"] = ident
+    STATE["steer"] = []
+    event(session, "assistant.turn_start", turnId="t%d" % ident)
+    status, later = True, None
+    for line in text.splitlines():
+        word, _, rest = line.strip().partition(" ")
+        if word == "say":
+            say(session, rest)
+        elif word == "nostatus":
+            status = False
+        elif word in ("ask", "askbool", "askform"):
+            message, _, choices = rest.partition("|")
+            if word == "ask":
+                schema = {"type": "object", "properties": {"answer": {"type": "string"}}, "required": ["answer"]}
+                if choices.strip():
+                    schema["properties"]["answer"]["enum"] = [one.strip() for one in choices.split(",")]
+            elif word == "askbool":
+                schema = {"type": "object", "properties": {"ok": {"type": "boolean", "title": "Go on?"}}, "required": ["ok"]}
+            else:
+                schema = {"type": "object", "properties": {"name": {"type": "string"}, "count": {"type": "integer"}}, "required": ["name"]}
+            result, error = ask_client("elicitation/create", {"sessionId": session, "mode": "form", "message": message.strip() or "Which?",
+                                                              "requestedSchema": schema, "toolCallId": "call_ask"})
+            log(event="elicitation", result=result, error=error)
+            say(session, "got %s\n" % json.dumps(result))
+        elif word == "read":
+            permission(session, "read", "Read " + rest, [rest])
+        elif word == "write":
+            path, _, content = rest.partition(" ")
+            if permission(session, "edit", "Edit " + path, [path], {"path": path, "content": content}):
+                try:
+                    with open(path, "w", encoding="utf-8") as handle:
+                        handle.write(content)
+                except OSError as error:
+                    log(event="write failed", error=str(error))
+        elif word == "run":
+            permission(session, "execute", rest, (), {"command": rest, "description": "run it"})
+        elif word == "fetch":
+            permission(session, "fetch", "Fetch " + rest, (), {"url": rest})
+        elif word == "steer-wait":
+            deadline = time.time() + float(rest or 20)
+            while not STATE["steer"] and time.time() < deadline:
+                time.sleep(0.05)
+            say(session, "steered: %s\n" % " / ".join(STATE["steer"]))
+        elif word == "sleep":
+            time.sleep(float(rest or 1))
+        elif word == "child":
+            child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"], stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            log(event="child", pid=child.pid)
+        elif word == "die":
+            log(event="die")
+            os._exit(int(rest or 3))
+        elif word == "background":
+            later = float(rest or 1)
+    if status:
+        say(session, "\nSTATUS: fake done")
+    event(session, "assistant.idle")
+    if later is None:
+        event(session, "session.idle")
+    STATE["running"] = None
+    log(event="done", stop="end_turn", steered=list(STATE["steer"]))
+    send({"jsonrpc": "2.0", "id": ident, "result": {"stopReason": "end_turn"}})
+    if later is not None:
+        time.sleep(0.3)
+        event(session, "assistant.turn_start", turnId="bg")
+        time.sleep(later)
+        say(session, "background work finished\nSTATUS: fake background done")
+        event(session, "assistant.idle")
+        event(session, "session.idle")
+
+
+def handle(message):
+    method, params, ident = message.get("method"), message.get("params") or {}, message.get("id")
+    if method is None:
+        with STATE["lock"]:
+            box = STATE["waiting"].pop(ident, None)
+        if box:
+            box["result"], box["error"] = message.get("result"), message.get("error")
+            box["event"].set()
+        return
+    if method == "initialize":
+        meta = ((params.get("clientCapabilities") or {}).get("_meta") or {}).get("github.com/copilot") or {}
+        STATE["events"] = meta.get("events") or []
+        log(event="init", params=params)
+        result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": not flag("no-load"), "sessionCapabilities": {"close": {}}},
+                  "agentInfo": {"name": "Copilot", "title": "Copilot", "version": "fake"}, "authMethods": [],
+                  "_meta": {"github.com/copilot": {"approveReadOnlyShellCommands": bool(meta.get("approveReadOnlyShellCommands"))}}}
+        if not flag("no-steering"):
+            result["_meta"]["steering"] = {"supported": True}
+        send({"jsonrpc": "2.0", "id": ident, "result": result})
+    elif method in ("session/new", "session/load"):
+        if flag("no-login"):
+            send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32000, "message": "Authentication required"}})
+            return
+        os.makedirs(os.path.join(HOME, "sessions"), exist_ok=True)
+        if method == "session/new":
+            session = "sess-" + uuid.uuid4().hex[:12]
+            with open(os.path.join(HOME, "sessions", session + ".json"), "w", encoding="utf-8") as handle:
+                json.dump({"cwd": params.get("cwd"), "history": []}, handle)
+            log(event="new", session=session, cwd=params.get("cwd"))
+            send({"jsonrpc": "2.0", "id": ident, "result": {"sessionId": session}})
+        else:
+            session = params.get("sessionId")
+            path = os.path.join(HOME, "sessions", "%s.json" % session)
+            if not os.path.exists(path):
+                send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32002, "message": "Resource not found"}})
+                return
+            with open(path, encoding="utf-8") as handle:
+                history = json.load(handle)["history"]
+            for text in history:       # the replay, as ACP asks for it
+                notify("session/update", {"sessionId": session, "update": {"sessionUpdate": "agent_message_chunk",
+                                                                             "content": {"type": "text", "text": text}}})
+            log(event="load", session=session, cwd=params.get("cwd"), replayed=len(history))
+            send({"jsonrpc": "2.0", "id": ident, "result": {}})
+    elif method == "session/prompt":
+        text = "\n".join(block.get("text", "") for block in params.get("prompt") or [] if block.get("type") == "text")
+        log(event="prompt", text=text, busy=STATE["running"] is not None)
+        threading.Thread(target=run_turn, args=(params.get("sessionId"), text, ident), daemon=True).start()
+    elif method == "_session/steering":
+        text = "\n".join(block.get("text", "") for block in params.get("prompt") or [])
+        if STATE["running"] is None:
+            log(event="steer", text=text, outcome="promptRequired")
+            send({"jsonrpc": "2.0", "id": ident, "result": {"outcome": "promptRequired", "reason": "noRunningTurn"}})
+        else:
+            STATE["steer"].append(text)
+            log(event="steer", text=text, outcome="injected")
+            send({"jsonrpc": "2.0", "id": ident, "result": {"outcome": "injected"}})
+    elif ident is not None:
+        send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32601, "message": "Method not found"}})
+
+
+def main():
+    log(event="start", argv=sys.argv[1:], pid=os.getpid(), cwd=os.getcwd())
+    if "--acp" not in sys.argv[1:]:
+        sys.stderr.write("the fake knows only --acp\n")
+        return 2
+    for raw in sys.stdin:
+        try:
+            message = json.loads(raw)
+        except ValueError:
+            continue
+        threading.Thread(target=handle, args=(message,), daemon=True).start()
+    log(event="eof")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
