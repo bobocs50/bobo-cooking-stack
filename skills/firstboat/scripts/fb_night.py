@@ -789,17 +789,17 @@ Commands
   /night-boat help  this page; it starts nothing
 
 While the laptop is off
-  Goes on: the tasks on rented boats.
-  Stops:   the tasks in the laptop's terminals.
+  Goes on: tasks on rented boats. Stops: tasks in the laptop's terminals.
   Work that passed its test is merged into a branch of its own, night/<date>,
   never into main. Nothing lands without your yes.
-  Questions wait for you until /ahoy.
+  A Claude there reads that work against its brief and may send it back.
+  It answers questions only from the brief or notes; the rest wait for /ahoy.
 
 Close the laptop only when the answer says "You can close the laptop".
 
 Cost
-  The night boat costs a few cents an hour. The boats that work cost extra:
-  /firstboat cost shows the sum.
+  The night boat costs a few cents an hour, the working boats extra
+  (/firstboat cost). Its Claude uses your Claude limit; /ahoy shows its tokens.
 
 Right now"""
 

@@ -1070,6 +1070,8 @@ class Help(unittest.TestCase):
             self.assertFalse(os.path.exists(home))
         for words in ("/night-boat 2", "10 hours", "/ahoy", "never into main", "cents an hour", "No night is on."):
             self.assertIn(words, page)
+        for words in ("A Claude there reads that work against its brief", "only from the brief or notes", "uses your Claude limit", "shows its tokens"):
+            self.assertIn(words, " ".join(page.split()))
 
     def test_while_a_night_is_on_it_names_the_end_and_changes_nothing(self):
         with tempfile.TemporaryDirectory() as home:
