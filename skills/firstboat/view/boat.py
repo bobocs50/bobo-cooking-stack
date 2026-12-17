@@ -26,7 +26,8 @@ FAST, SLOW, AWAY = 1.0, 5.0, 10.0   # seconds between two looks: in front and ch
 # Claude's window: never narrower or lower than the scripts that read its screen need, and never 144 columns or wider, where
 # Claude opens its diff panel by itself. Measured 2026-12-17 with Claude Code 2.1.351 at 46 columns (six panes in a window
 # of 140): the input box, a permission dialog and "esc to interrupt" were read right at 16 rows, the trust question only from
-# 20 rows on (at 16 and 18 its first line had scrolled away).
+# 20 rows on (at 16 and 18 its first line had scrolled away). At 46 to 60 columns Claude cuts its footer ("· 1 shell · esc to interr…",
+# "/tasks to se…"): fb_common.claude_now then reads the status line above the input box, measured right at every width (scripts/screens/).
 LEAST, MOST = (46, 20), (143, 200)
 STALE = 8        # seconds after which the last picture counts as old and the strip says so
 
@@ -86,14 +87,12 @@ def parse(out):
             "question": "question" in words[3:], "busy": busy(lines), "lines": text.masked(lines, fb_common.mask)}
 
 
-RULE, TURN = re.compile("─{20,}"), re.compile(r"(?i)\besc to interrupt\b")
+RULE = re.compile("─{20,}")
 
 
 def busy(lines):
-    """Is Claude working on a turn? Its footer, below the input box, says "esc to interrupt" then (as the watcher reads it)."""
-    plain = [fb_common.plain(line) for line in lines if line.strip()]
-    rules = [at for at, line in enumerate(plain) if RULE.match(line)]   # Claude's own rules start at column 0
-    return bool(TURN.search("\n".join(plain[rules[-1] + 1:] if rules else plain[-2:])))
+    """Is Claude working on a turn? As every script reads it (fb_common.claude_now): also when a narrow pane cuts its footer."""
+    return fb_common.claude_now(lines) == fb_common.WORKS
 
 
 def back_script(name, size):

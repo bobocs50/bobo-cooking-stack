@@ -513,6 +513,14 @@ class Boats(unittest.TestCase):
         said = boat.parse("look 0 1x1\n\u25cf the words esc to interrupt in the talk above\n" + "\n".join(footer) + "\n  \u23f5\u23f5 auto mode on\n")
         self.assertFalse(said["busy"], "only the footer below the input box counts")
 
+    def test_a_narrow_pane_that_cuts_the_footer_still_works(self):
+        """boat-6 at 46 columns: '· 1 shell · esc to interr…' said finished while it worked. Every measured screen, with an old report.md."""
+        one = state_of("boat-2")["boats"][0]
+        for name, does, width, rows in screens.measured():
+            seen = boat.parse("look 0 %dx50 report\n" % width + "\n".join(rows) + "\n")
+            self.assertEqual(does == fb_common.WORKS, seen["busy"], name)
+            self.assertEqual("" if does == fb_common.WORKS else boat.FINISHED, boat.says(one, seen, {"state": "working"}, "running"), name)
+
     def test_up_to_six_panes_working_boats_first(self):
         names = ["boat-%d" % number for number in range(2, 10)]
         self.assertEqual(board.arrange(names[:6], {}), (names[:6], []))

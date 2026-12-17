@@ -175,8 +175,7 @@ RULE = "\u2500" * 20    # a line that starts with it, at column 0, is one of Cla
 DIM = re.compile(r"\x1b\[(?:[0-9;]*;)?2m.*?(?=\x1b\[(?:0|22)?m|\n|\Z)")
 # Claude's own cursor stands on the first letter of a grey hint: that letter is shown inverted, not dim
 HINT_CURSOR = re.compile(r"\x1b\[(?:[0-9;]*;)?7m(?:\x1b\[[0-9;]*m)*[^\x1b\n](?=(?:\x1b\[[0-9;]*m)*?\x1b\[(?:[0-9;]*;)?2m)")
-FOOTER = re.compile(r"(?i)\b(enter to (confirm|select)|space to select|esc to (cancel|exit|reject))\b")
-MARKED = re.compile(r"^[\s│]*❯\s*(?:\d+[.)]\s|(?:Yes|No)\b)")
+FOOTER, MARKED = fb_common.DIALOG, fb_common.DIALOG_MARK    # a question's own footer, its marked line: as fb_common.claude_now reads them
 OPTION = re.compile(r"^[\s│]*(❯)?\s*(?:\d+[.)]\s*)?((?:Yes|No)\b.*?)[\s│]*$")
 # The only two questions that are answered: name -> (words on the screen, its yes line)
 KNOWN = {"trust": ("accessing workspace", "Yes, I trust this folder"),
