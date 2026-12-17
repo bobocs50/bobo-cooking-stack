@@ -1,0 +1,50 @@
+
+[38;5;248m✻[39m [38;5;248mChurned for 1m 17s · done 9:47 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mStart [38;5;153msleep 900[38;5;231m with the Bash tool with run_in_background true. Do not wait [39m
+  [38;5;231mfor it. Then run [38;5;153msleep 40[38;5;231m in the foreground and say ok.[39m
+
+[49m  [38;5;248mRan [1m2[0m[38;5;248m shell commands [39m
+
+[38;5;231m●[39m ok
+
+  The [38;5;153msleep 900[39m is running in the background (ID bhrk63pai) and I haven't waited
+  for it.
+
+[38;5;248m✻[39m [38;5;248mWorked for 43s · done 9:48 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mStart one more [38;5;153msleep 900[38;5;231m with the Bash tool with run_in_background true. Then[39m
+  [38;5;231mrun [38;5;153msleep 40[38;5;231m in the foreground and say ok.[39m
+
+[49m  [38;5;248mRan [1m2[0m[38;5;248m shell commands [39m
+
+[38;5;231m●[39m ok
+
+  A second background [38;5;153msleep 900[39m is running (ID botkj1q6i). The first one
+  (bhrk63pai) is still running too.
+
+[38;5;248m✻[39m [38;5;248mBaked for 42s · done 9:50 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mStart two subagents in the background (run_in_background true), model haiku, [39m
+  [38;5;231meach told: run [38;5;153msleep 120[38;5;231m with Bash in the foreground, then reply ok. Then run[39m
+  [38;5;153msleep 40[38;5;231m yourself in the foreground and say ok.[39m
+
+[38;5;114m[49m●[39m [1m2[0m background agents launched [38;5;248m(↓ to manage)[39m
+   [38;5;248m├[39m [1mRun sleep 120 then reply ok[0m
+   [38;5;248m└[39m [1mRun sleep 120 then reply ok[0m
+
+[38;5;248m●[39m Sleeping 40 seconds in the foreground[38;5;248m · 30s[39m
+[38;5;248m  ⎿  $ sleep 40 (31s)[39m
+     [38;5;248m(ctrl+b twice to run in background)[39m
+
+[38;5;174m·[39m [38;5;180mWandering…[38;5;174m [38;5;248m(34s · ↓[39m [38;5;248m488 tokens)[39m
+[38;5;248m  ⎿  Tip: Use /btw to ask a side question without interrupting Claude[39m
+
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+[38;5;248m❯ [39m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;220m⏵⏵ auto mode on[38;5;248m · [38;5;44m4 background tasks[38;5;248m · esc to interrupt · ↓ to manage[39m
+
+  [1m● main[0m
+  [38;5;248m◯ general-purpose[39m  [38;5;248mRunning sleep 120 in foreground[39m      [38;5;248m31s · ↓ 19.7k tokens[39m
+  [38;5;248m◯ general-purpose[39m  [38;5;248mSleeping 120 seconds in foreground[39m   [38;5;248m31s · ↓ 19.9k tokens[39m

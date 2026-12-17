@@ -184,6 +184,26 @@ class Screen(unittest.TestCase):
             self.assertEqual(fb_crew.screen(pane), kind, pane)
 
 
+    def test_the_measured_screens(self):
+        """tell reads the screens measured from 46 to 140 columns (screens_fixture.py): the question, the input box, the message above it."""
+        import screens_fixture
+        typed = "A message from the first mate is in ~/firstboat/message-0123456789.md. Read it and follow it."
+        sent = "Start `sleep 900` with the Bash tool with run_in_background true. Do not wait for it. Then run `sleep 40` in the foreground and say ok."
+        for name, does, width, rows in screens_fixture.measured():
+            styled = "\n".join(rows)
+            kind = name.split("_")[0]
+            self.assertEqual({"trust": ("trust", False), "trust20": ("trust", False), "dialog": ("other", False),
+                              "dialog20": ("other", False)}.get(kind, ("ready", False)), fb_crew.screen(styled), name)
+            if does == fb_common.ASKS:
+                self.assertIsNone(fb_crew.input_box(styled), name)
+            else:
+                self.assertEqual(fb_crew.squeezed(typed) if kind == "typed" else "", fb_crew.squeezed(fb_crew.input_box(styled)), name)
+            if name.startswith("work_1shell"):
+                self.assertEqual(1, len(fb_crew.said(styled, sent)), name)
+            if kind == "trust":   # the mark moved to yes, as Down does it
+                yes = fb_common.plain(styled).replace("❯ No, exit", "  No, exit").replace("  Yes, I trust", "❯ Yes, I trust")
+                self.assertEqual(("trust", True), fb_crew.screen(yes), name)
+
 class Send(Case):
     needs_screen = False
 

@@ -291,7 +291,7 @@ def case_never_unassigned(world):
 
 def case_skill_text():
     print("\n[skill] SKILL.md step 6.10 says what to do when memory is low")
-    with open(os.path.join(os.path.dirname(HERE), "SKILL.md"), encoding="utf-8") as fh:
+    with open(os.path.join(os.path.dirname(HERE), "laptop.md"), encoding="utf-8") as fh:
         step6 = fh.read().split("## Step 6", 1)[-1].split("## Step 7", 1)[0]
     rule = step6.split("\n10. ", 1)[-1] if "\n10. " in step6 else ""
     for label, text in (("on low-memory, list comes first and changes nothing", "fc_clean.py list --repo \"<repo root>\"` first, which changes nothing"),

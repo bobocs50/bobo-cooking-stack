@@ -515,6 +515,14 @@ class Boats(unittest.TestCase):
         said = boat.parse("look 0 1x1\n\u25cf the words esc to interrupt in the talk above\n" + "\n".join(footer) + "\n  \u23f5\u23f5 auto mode on\n")
         self.assertFalse(said["busy"], "only the footer below the input box counts")
 
+    def test_a_narrow_pane_that_cuts_the_footer_still_works(self):
+        """boat-6 at 46 columns: '· 1 shell · esc to interr…' said finished while it worked. Every measured screen, with an old report.md."""
+        one = state_of("boat-2")["boats"][0]
+        for name, does, width, rows in screens.measured():
+            seen = boat.parse("look 0 %dx50 report\n" % width + "\n".join(rows) + "\n")
+            self.assertEqual(does == fb_common.WORKS, seen["busy"], name)
+            self.assertEqual("" if does == fb_common.WORKS else boat.FINISHED, boat.says(one, seen, {"state": "working"}, "running"), name)
+
     def test_up_to_six_panes_working_boats_first(self):
         names = ["boat-%d" % number for number in range(2, 10)]
         self.assertEqual(board.arrange(names[:6], {}), (names[:6], []))
@@ -547,9 +555,43 @@ class Boats(unittest.TestCase):
         self.assertEqual(client.list.call_count, 2, "not more often than every LIVE_EVERY seconds")
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
-        fb_common.write_text(os.path.join(holder.name, "said-boat-3.json"), json.dumps({"session": "alive", "report": True, "question": False, "busy": False}))
+        fb_common.write_text(os.path.join(holder.name, "said-boat-3.json"), json.dumps({"session": "alive", "report": True, "question": False, "busy": False,
+                                                                                         "id": "bx_boat-3", "task": "task-boat-3", "at": time.time()}))
         self.assertEqual(board.said_of(dict(state, night={"status": "on"}), ["boat-2", "boat-3"], {"boat-2": "stopped", "boat-3": "running"}, holder.name),
                          {"boat-2": "switched off by the night boat", "boat-3": "finished, the first mate checks it"})
+
+    def test_a_new_boat_under_an_old_name_is_not_finished(self):
+        """boat-6 was deleted, a new boat-6 started a minute later for another task: the old said-boat-6.json (alive, report) and the
+        old look say nothing about it."""
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        state = state_of("boat-6")
+        old = dict(state["boats"][0], id="bx_old", task="task-old", state="deleted")
+        state["boats"].insert(0, old)
+        said = {"session": "alive", "report": True, "question": False, "busy": False, "id": "bx_old", "task": "task-old", "at": time.time()}
+        fb_common.write_text(os.path.join(holder.name, "said-boat-6.json"), json.dumps(said))
+        self.assertEqual({"boat-6": ""}, board.said_of(state, ["boat-6"], {"boat-6": "running"}, holder.name))
+        self.assertNotIn("finished", text.bare("\n".join(board.rows(state, 120, board.KEYS, ["boat-6"], board.said_of(
+            state, ["boat-6"], {"boat-6": "running"}, holder.name), {}))))
+        mine = dict(said, id="bx_boat-6", task="task-boat-6")
+        fb_common.write_text(os.path.join(holder.name, "said-boat-6.json"), json.dumps(mine))
+        self.assertEqual({"boat-6": boat.FINISHED}, board.said_of(state, ["boat-6"], {"boat-6": "running"}, holder.name), "its own file counts")
+        fb_common.write_text(os.path.join(holder.name, "said-boat-6.json"), json.dumps(dict(mine, at=time.time() - boat.SAID_FRESH - 1)))
+        self.assertEqual({"boat-6": ""}, board.said_of(state, ["boat-6"], {"boat-6": "running"}, holder.name), "an old file says nothing")
+        # without a pane: the board's own look, of this boat only
+        rowed, look = boat.Rows(), boat.parse("look 0 140x50 report\n" + "\n".join(screens.real("narrow_143")) + "\n")
+        rowed.boats = {"boat-6": old}
+        rowed.watches["boat-6"] = watch = boat.Watch("boat-6")
+        watch.seen, watch.of = look, ("bx_old", "task-old")
+        rowed.boats = {"boat-6": state["boats"][1]}
+        self.assertEqual({}, rowed.seen())
+        self.assertEqual({"boat-6": ""}, board.said_of(state, ["boat-6"], {"boat-6": "running"}, None, rowed.seen()))
+        watch.of = ("bx_boat-6", "task-boat-6")
+        self.assertEqual({"boat-6": boat.FINISHED}, board.said_of(state, ["boat-6"], {"boat-6": "running"}, None, rowed.seen()))
+        # the pane of boat-6 forgets the picture of the old boat
+        watch.of = ("bx_old", "task-old")
+        watch.follow_boat(state["boats"][1])
+        self.assertEqual((None, None), (watch.seen, watch.of_boat(state["boats"][1])))
 
     def test_strip_names_the_key(self):
         one = state_of("boat-2")["boats"][0]

@@ -604,6 +604,41 @@ class Heartbeat(StandIn):
         self.assertEqual(len(self.extended), 2)
 
 
+class Narrow(StandIn):
+    """The screens measured from 46 to 140 columns (screens_fixture.py), as the probe gives them: plain text."""
+
+    def setUp(self):
+        super().setUp()
+        import screens_fixture
+        self.screens = [(name, does, fb_common.plain("\n".join(rows))) for name, does, width, rows in screens_fixture.measured()]
+
+    def test_a_turn_is_seen_at_every_width(self):
+        old = {"changed": self.now - fb_watch.BACKGROUND - 1}
+        for name, does, pane in self.screens:
+            look = {"session": "alive", "pane": pane, "report": None, "question": None}
+            self.assertEqual(does == fb_common.WORKS, fb_watch.works({"state": "working"}, {}, old, look, self.now), name)
+            self.assertIsNone(fb_watch.refusal(look), name)
+            self.assertEqual("", fb_watch.used_up(look), name)
+
+    def test_a_cut_footer_renews_the_boat(self):
+        for name, does, pane in self.screens:
+            if name.startswith(("work_", "done_long", "idle_start", "trust", "dialog")):   # no helpers in the background
+                self.assertEqual(["boat-1"] if does == fb_common.WORKS else [], self.renewed(pane=pane), name)
+
+    def test_the_running_clock_and_the_cut_footer_are_no_change(self):
+        for name, does, pane in self.screens:
+            if does == fb_common.WORKS:
+                left = "\n".join(fb_watch.screen(pane))
+                self.assertNotIn("esc to interr", left, name)
+                self.assertNotRegex(left, r"(?m)^\S+… ", name)
+
+    def renewed(self, pane, left=600):
+        self.change_boat(runs=[{"from": self.now, "until": None, "deadline": self.now + left}])
+        self.extended = []
+        self.see(pane=pane)
+        return self.extended
+
+
 class Login(StandIn):
     def screen(self, above="", line=None):
         return (REFUSED % (above, RULES, RULES)).replace("Please run /login · API Error: 401 Invalid authentication credentials", line or "Please run /login · API Error: 401 x")
