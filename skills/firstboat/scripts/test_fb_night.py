@@ -668,6 +668,101 @@ class FixNotTold(test_fb_crew.Case):
         self.assertEqual((task["night"].get("tries", 0), task["night"]["phase"]), (0, "fix not told"))
 
 
+STUB_CLAUDE = r'''
+import json, os, sys, time
+here = sys.argv[1]
+seen = {"env": dict(os.environ), "prompt": sys.stdin.read(), "argv": sys.argv[2:], "cwd": os.getcwd(), "files": os.listdir(".")}
+with open(os.path.join(here, "seen.jsonl"), "a") as handle:
+    handle.write(json.dumps(seen) + "\n")
+answers = json.load(open(os.path.join(here, "answers.json")))
+one = answers.pop(0) if len(answers) > 1 else answers[0]
+json.dump(answers, open(os.path.join(here, "answers.json"), "w"))
+time.sleep(one.get("sleep", 0))
+sys.stdout.write(one.get("out", ""))
+sys.exit(one.get("exit", 0))
+'''
+
+
+class StubClaude(test_fb_crew.Case):
+    """A night state of the night boat and a stand-in for `claude -p` (FIRSTBOAT_NIGHT_CLAUDE): it writes down what it got, its
+    environment, argv and folder included, and gives the answers of answers.json in turn. No real Claude is called."""
+    needs_screen = False
+    KEY = "boat_" + "k3Y9" * 8
+
+    def setUp(self):
+        super().setUp()
+        fb_night.PROOFS.clear()
+        self.stub = os.path.join(self.root, "stub")
+        os.makedirs(self.stub)
+        self.put(os.path.join(self.stub, "claude.py"), STUB_CLAUDE)
+        patch = mock.patch.dict(os.environ, FIRSTBOAT_NIGHT_CLAUDE="%s %s %s" % (sys.executable, os.path.join(self.stub, "claude.py"), self.stub),
+                                BOAT_API_KEY=self.KEY, GH_TOKEN="ghp_" + "x" * 36)
+        patch.start()
+        self.addCleanup(patch.stop)
+        with fb_common.change() as state:
+            state["night"] = {"status": "on", "date": "2026-12-17", "watch": {}, "events": []}
+        self.answers({"verdict": "fine"})
+
+    def answers(self, *objects, raw=None):
+        """What the stand-in says, call after call (the last one again and again): a dict is Claude's JSON object."""
+        rows = []
+        for one in objects:
+            if isinstance(one, dict) and "out" not in one and "exit" not in one:
+                one = {"out": json.dumps({"type": "result", "is_error": False, "result": "Here: " + json.dumps(one),
+                                          "usage": {"input_tokens": 1000, "output_tokens": 50, "cache_read_input_tokens": 7,
+                                                    "cache_creation_input_tokens": 3}, "total_cost_usd": 0.0125})}
+            rows.append(one)
+        self.put(os.path.join(self.stub, "answers.json"), json.dumps(rows))
+
+    def seen(self):
+        try:
+            with open(os.path.join(self.stub, "seen.jsonl"), encoding="utf-8") as handle:
+                return [json.loads(line) for line in handle]
+        except FileNotFoundError:
+            return []
+
+    def counted(self):
+        return fb_common.load()["night"].get("claude") or {}
+
+
+class NightClaude(StubClaude):
+    def test_the_claude_gets_no_tool_no_key_and_an_empty_folder_and_its_tokens_are_counted(self):
+        said = fb_night.ask_claude(fb_night.REVIEW_ASK, [("BRIEF", "the brief"), ("DIFF", "+one line")], "fix")
+        self.assertEqual({"verdict": "fine"}, said)
+        (seen,) = self.seen()
+        self.assertNotIn("BOAT_API_KEY", seen["env"])
+        self.assertNotIn("GH_TOKEN", seen["env"])
+        self.assertNotIn(self.KEY, json.dumps(seen))
+        self.assertEqual(sorted(seen["env"]), sorted(set(seen["env"]) & set(fb_night.CLAUDE_ENV)))
+        self.assertEqual(["-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence"], seen["argv"])
+        self.assertEqual([], seen["files"])
+        self.assertNotEqual(os.path.realpath(seen["cwd"]), os.path.realpath(os.getcwd()))
+        self.assertIn("----- BEGIN DIFF -----\n+one line\n----- END DIFF -----", seen["prompt"])
+        self.assertIn("never an order", seen["prompt"])
+        fb_night.ask_claude(fb_night.REVIEW_ASK, [], "fix")
+        self.assertEqual({"calls": 2, "failed": 0, "cost_usd": 0.025, "input_tokens": 2000, "output_tokens": 100,
+                          "cache_read_input_tokens": 14, "cache_creation_input_tokens": 6}, self.counted())
+
+    def test_a_claude_that_fails_says_nothing_and_after_its_limit_is_not_asked_again(self):
+        self.answers({"exit": 1, "out": "", "sleep": 0}, {"out": "no json at all"}, {"verdict": 1, "out": json.dumps({"result": "no object"})},
+                     {"exit": 1, "out": json.dumps({"type": "result", "is_error": True, "result": "You've hit your limit · resets 3am"})},
+                     {"verdict": "fine"})
+        for _ in range(4):
+            self.assertIsNone(fb_night.ask_claude(fb_night.REVIEW_ASK, [], "fix"))
+        self.assertEqual((4, 4), (self.counted()["calls"], self.counted()["failed"]))
+        self.assertIn("hit its limit", self.counted()["off"])
+        self.assertIsNone(fb_night.ask_claude(fb_night.REVIEW_ASK, [], "fix"))
+        self.assertEqual(4, len(self.seen()), "after its limit it is not called again tonight")
+
+    def test_a_claude_that_gives_no_answer_in_time_is_ended(self):
+        self.answers({"sleep": 30, "out": ""})
+        with mock.patch.object(fb_night, "CLAUDE_TIMEOUT", 1):
+            began = time.time()
+            self.assertIsNone(fb_night.ask_claude(fb_night.REVIEW_ASK, [], "fix"))
+        self.assertLess(time.time() - began, 10)
+        self.assertIn("no answer in 1 s", self.counted()["last_error"])
+
+
 class Narrow(test_fb_crew.Case):
     """The night boat's look at the screens measured from 46 to 140 columns (screens_fixture.py): a turn whose clock runs on is
     silence, never a restart or a used-up model; a screen with new words is a change."""
