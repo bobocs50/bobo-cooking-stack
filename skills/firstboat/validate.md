@@ -38,7 +38,7 @@ A red validation is never waved through by you. Only the user can say that a fai
 
 ## Step 3: The repo's own push pipeline (`ship-command`)
 
-Some repos land through their own script: it reviews, tests, pushes and sometimes opens the pull request. Then that script is the landing, and firstclaude neither replaces it nor adds a second one beside it.
+Some repos land through their own script: it reviews, tests, pushes and sometimes opens the pull request. Then that script is the landing, and the laptop crew neither replaces it nor adds a second one beside it.
 
 1. Set the row when [laptop-landing.md](laptop-landing.md) step 1 finds such a script, in the words the repo's rules use for it. The mode is `direct-PR`. If the rules forbid pushing by an agent, there is no `ship-command`: laptop-landing.md step 1.4 holds.
 2. `fc_brief.py new` reads the row and gives every ship brief written after it ([laptop.md](laptop.md) step 4) a last step, "when the work is committed and the proving command passes, run `<ship-command>` from your worktree and put its last lines and its exit code into your report", and in its rules "push only through that command, never with a plain `git push`" in place of "do not push". If the pipeline needs a go that only the user can give, the crewmate asks you first and you ask the user.

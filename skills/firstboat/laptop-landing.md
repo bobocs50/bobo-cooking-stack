@@ -48,7 +48,7 @@ Files this page adds to `.firstclaude/`: `config.md`. It fills the PR column of 
 7. A plain instruction from the user for one task ("open a pull request for this one", "do not push this") wins for that task and does not change the file. `yolo` changes only when the user says so; never switch it on yourself.
 8. Two optional keys are described in [validate.md](validate.md): `validate` (one row per command the repo checks a change with) and `ship-command` (the repo's own push pipeline).
 
-Firstmate's `no-mistakes` mode is not included. It runs a separate tool that reviews, tests and publishes a change before the pull request. In its place firstclaude has two things: the first mate runs the brief's proving command itself and reads the diff, and the repo's own CI runs on the pull request. If the user wants more than that, the answer is a stricter proving command or more CI, not a hand-made review round.
+Firstmate's `no-mistakes` mode is not included. It runs a separate tool that reviews, tests and publishes a change before the pull request. In its place the laptop crew has two things: the first mate runs the brief's proving command itself and reads the diff, and the repo's own CI runs on the pull request. If the user wants more than that, the answer is a stricter proving command or more CI, not a hand-made review round.
 
 ## Step 3: Before any landing
 

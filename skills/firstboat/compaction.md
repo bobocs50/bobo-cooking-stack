@@ -1,6 +1,6 @@
 # Compaction: when a session fills up
 
-A crew session fills up over a task and Claude Code compacts it, sometimes mid-task. After that the crewmate may no longer remember its brief. firstclaude meets this in five ways.
+A crew session fills up over a task and Claude Code compacts it, sometimes mid-task. After that the crewmate may no longer remember its brief. The laptop crew meets this in five ways.
 
 1. **The brief's rule.** Every brief says: if your conversation was compacted or cleared, read this brief again from the top and check `git -C "<worktree>" status --short` and `git -C "<worktree>" log --oneline -5` before you continue ([laptop.md](laptop.md) step 4). A crewmate that is confused after a compaction is pointed back to its brief, not re-explained in chat (step 6.5).
 2. **The after-compaction hook.** A sentence can be forgotten with the rest, so a hook repeats it. Right after a compaction, `scripts/fc_after_compact.py` tells the fresh session who it is, which task it holds, which brief to read again and where to check git. Details below.

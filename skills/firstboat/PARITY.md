@@ -1,8 +1,8 @@
-# firstclaude and firstmate: what matches and what does not
+# The laptop crew and firstmate: what matches and what does not
 
-This file lists what [firstmate](https://github.com/kunchenguid/firstmate) does, row by row, and says for each row whether firstclaude does it too. It exists so that "exactly like firstmate" is a claim with evidence behind it; today the claim is false, and the tables show where.
+This file lists what [firstmate](https://github.com/kunchenguid/firstmate) does, row by row, and says for each row whether the laptop crew does it too. It exists so that "exactly like firstmate" is a claim with evidence behind it; today the claim is false, and the tables show where.
 
-Reading the firstclaude column:
+Reading the laptop crew column:
 
 - `same`: a user gets the same behaviour; it was in `laptop.md` before this round.
 - `this round`: a user gets the same behaviour; built in this round, and the row names the file that carries it. A difference that does not change what the user gets is said in the row.
@@ -13,13 +13,13 @@ Reading the firstclaude column:
 
 Counts over the 133 rows below: 23 `same`, 29 `this round`, 22 `partly`, 46 `not yet`, 7 `not possible`, 6 `not applicable`.
 
-Every row marked `same`, `this round` or `partly` was checked on 2026-12-08 against firstmate's files (default branch of that day) and firstclaude's pages. In firstmate most of these behaviours are scripts that refuse; in firstclaude most are instructions the first mate follows. Where that difference matters to the user, the row says so. Nothing was run for the check: firstmate was read, not started. The three rows on several projects (one under Tasks and briefs, two under Scale) were moved to `partly` later the same day from firstclaude's pages and scripts only; firstmate's side of them was not read again.
+Every row marked `same`, `this round` or `partly` was checked on 2026-12-08 against firstmate's files (default branch of that day) and the laptop crew's pages. In firstmate most of these behaviours are scripts that refuse; in the laptop crew most are instructions the first mate follows. Where that difference matters to the user, the row says so. Nothing was run for the check: firstmate was read, not started. The three rows on several projects (one under Tasks and briefs, two under Scale) were moved to `partly` later the same day from the laptop crew's pages and scripts only; firstmate's side of them was not read again.
 
 Source paths are paths inside the firstmate repository.
 
 ## Talking to the first mate
 
-| firstmate capability | source | firstclaude | how |
+| firstmate capability | source | The laptop crew | how |
 |---|---|---|---|
 | The user talks to one agent only; workers never address the user | `AGENTS.md` | same | Intro and brief rules: a crewmate asks the first mate, never the user. The user still clicks a crewmate terminal's permission prompts, a launched one's included (`laptop.md` Limits); nobody is asked for a /clear |
 | Reports are outcomes, not mechanics, and the last message of a turn stands alone | `AGENTS.md` | this round | `laptop-talk.md` "The last message of a turn": every turn ends with a message that stands alone (what is done, how it was checked, what is open, what is asked, with the full URL or command); `laptop.md` "How the first mate talks" points to it. Text only, as in firstmate |
@@ -31,7 +31,7 @@ Source paths are paths inside the firstmate repository.
 | A current, concrete user instruction overrides a standing rule, within its exact scope and never by analogy | `AGENTS.md` | not yet | A short precedence section in `laptop.md` |
 | `/ahoy`: recap of what happened since the user's last message, from the visible session only | `.agents/skills/ahoy/SKILL.md` | this round | `ahoy.md` step 3; differs: the recap also reads the History section of `crew.md`, `decisions.md` and `events.log`, so it survives a compaction |
 | `/ahoy`: open decisions are walked through one at a time, most important first | `.agents/skills/ahoy/SKILL.md` | this round | `ahoy.md` step 4, with AskUserQuestion; the list comes from `decisions.md` |
-| `/bearings`: fresh four-part digest of the whole fleet, read from disk and not from the chat | `.agents/skills/bearings/SKILL.md` | this round | `ahoy.md` step 2 and the `bearings` command skill: four sections, all always shown, each with its empty sentence, a full picture and never a list of changes. Differs: the section names are firstclaude's own (Needs you, Recently landed, Running, Waiting), and the first mate reads the files and git itself where firstmate runs one snapshot script |
+| `/bearings`: fresh four-part digest of the whole fleet, read from disk and not from the chat | `.agents/skills/bearings/SKILL.md` | this round | `ahoy.md` step 2 and the `bearings` command skill: four sections, all always shown, each with its empty sentence, a full picture and never a list of changes. Differs: the section names are the laptop crew's own (Needs you, Recently landed, Running, Waiting), and the first mate reads the files and git itself where firstmate runs one snapshot script |
 | `/bearings file` and `include PRs`: dated report file and live pull request lookup | `.agents/skills/bearings/SKILL.md` | this round | The `bearings` command skill (`skills/bearings`): `file` writes `.firstclaude/reports/status-<time>.md`, `include PRs` lists open pull requests with `gh pr list` |
 | `/bearings lavish`: clickable board where the user answers decisions and clicks "merge" | `bin/fm-bearings-board.sh` | not possible | Nothing in this setup carries a click from a browser page back into the session |
 | Decisions are durable records: held for the user, deferred to a date, closed by the user's answer or by evidence the record names | `.agents/skills/captain-hold-lifecycle/SKILL.md`, `bin/fm-captain-hold.sh` | partly | `ahoy.md` steps 4 and 5, `.firstclaude/decisions.md`: held, and closed in the user's own words. Missing: a defer-until date that wakes the first mate ("later" only notes the date). Weaker: the first mate may close a decision as `moot` on its own reading (`ahoy.md` step 4.3), and nothing refuses a wrong close; in firstmate a script does |
@@ -48,7 +48,7 @@ Most important `not yet` here: the note inbox. Without it the user can reach the
 
 ## Crew and backends
 
-| firstmate capability | source | firstclaude | how |
+| firstmate capability | source | The laptop crew | how |
 |---|---|---|---|
 | The first mate starts its own workers; the user opens nothing | `bin/fm-spawn.sh` | partly | `launch.md`, `scripts/fc_launch.py spawn`, as an exception (`laptop.md` step 1.5): when the user has no terminal open, asks for more hands, or allowed launching (`Launch up to <N>`, default 0) and every crewmate is busy. By the owner's choice the default is the opposite: the terminals the user has open are the crew and come first. One real launch on Windows worked on 2026-12-08; macOS and Linux are untested, and the user answers each launched tab's trust and permission prompts |
 | Each worker runs somewhere the user can watch and type into | `README.md` | same | Crewmates are ordinary Claude Code terminals. What follows when the user types there is its own row above |
@@ -61,18 +61,18 @@ Most important `not yet` here: the note inbox. Without it the user can reach the
 | Answer a worker's trust or permission dialog | `.agents/skills/harness-adapters/SKILL.md` | not possible | A prompt in another terminal has to be clicked there (laptop.md Limits). The first mate learns of it from the crewmate's one line (the brief's dialog rule) and from the dialog hook's `dialog` event (laptop-watch.md "Dialogs") and tells the user at once |
 | Save a user-approved change of permission mode and relaunch the worker under it | `bin/fm-approval-failover.sh` | not yet | A launch flag recorded in `.firstclaude/config.md` |
 | Semantic busy state per worker, not just "screen changed" | `bin/fm-busy-lib.sh` | partly | `ListAgents` reports busy or idle. firstmate has four states (busy, idle, unknown, dead) from each agent's own turn events, and missing data is unknown, never idle. Since 51a1466 and e6d761e there are signs of life too: `fc_board.py --health` gives each open task one word, `alive`, `quiet`, `stalled`, `waiting` or `unknown` (missing data is `unknown`, as in firstmate), from the minutes since its fill record, branch commit, uncommitted file and report, and the watcher judges a user-opened crewmate by the same signs (`laptop-watch.md` `stalled`). Still weaker: a terminal waiting at a permission prompt cannot be told apart from an idle one, the signs are not the agent's own turn events, and whether a launched session is listed at all is unverified (`launch.md`) |
-| Ten terminal backends (tmux, Herdr, Zellij, cmux, Orca, Paseo, Rex, T3 Code, tern, hc) | `bin/fm-backend.sh` | not applicable | firstclaude has one transport and no multiplexer |
+| Ten terminal backends (tmux, Herdr, Zellij, cmux, Orca, Paseo, Rex, T3 Code, tern, hc) | `bin/fm-backend.sh` | not applicable | The laptop crew has one transport and no multiplexer |
 | Workers on other agents (Codex, Pi, Grok, OpenCode, Cursor and more) | `docs/configuration.md` | not applicable | Claude Code sessions only |
 | Rules that pick model and effort per task | `bin/fm-dispatch-resolve.sh` | not yet | `--model` at launch, rules in `.firstclaude/config.md` |
 | A declared cap on parallel workers per project, and a host headroom report | `bin/fm-capacity.sh` | partly | `Launch up to <N>`, asked once in `laptop.md` step 1.5 and kept by `fc_crew.py`, caps the terminals the first mate opens; `fc_launch.py spawn` and `relaunch` refuse over it (exit 9, `launch.md`). Differs: it counts launched terminals only, across all projects for the one global crew, not per project; the user's own terminals are not capped; no headroom report |
 | Worker tool exclusions and a pinned account per worker | `docs/configuration.md` | not yet | Launch flags; account pinning is unverified |
 | Worker folders are registered as trusted before launch, so the trust dialog does not appear | `.agents/skills/harness-adapters/references/harness/claude.md` | not yet | The trust question for a new worktree folder is answered by the user in that tab (`launch.md` "To prove in the live test"). Whether a launcher may register a folder beforehand is unverified |
 
-Most important `not yet` here: the durable message record. A SendMessage that arrives while a crewmate is compacting or restarting leaves no trace firstclaude can re-send from.
+Most important `not yet` here: the durable message record. A SendMessage that arrives while a crewmate is compacting or restarting leaves no trace the laptop crew can re-send from.
 
 ## Tasks and briefs
 
-| firstmate capability | source | firstclaude | how |
+| firstmate capability | source | The laptop crew | how |
 |---|---|---|---|
 | Two task shapes: ship (a change) and scout (a report, never a change) | `AGENTS.md` | same | Step 2.2 |
 | Ship is the default; no scout when known evidence already answers | `AGENTS.md` | same | Steps 2.2 and 2.3 |
@@ -82,7 +82,7 @@ Most important `not yet` here: the durable message record. A SendMessage that ar
 | Workers send sparse events only, never progress chatter | `AGENTS.md` | same | Brief rule: started, a question, the final report |
 | A durable queue of work items that outlives the session | `AGENTS.md` section 10, `bin/fm-tasks-axi.sh` | this round | Tasks and Backlog tables in `.firstclaude/crew.md` (`crew-busy.md`), changed only by `scripts/fc_task.py`, one atomic write per call that refuses a state move the skill does not allow, a damaged table, and taking an item that still waits. Weaker: an item has no id and no date gate, and nothing refuses a dispatch that has no item; in firstmate the spawn script does |
 | Queued work is looked at again after every landing and dispatched when its blocker clears | `AGENTS.md` | this round | `crew-busy.md` and `laptop.md` step 6.9: at every report, landing, user message and watcher wake-up, each idle crewmate gets the top ready Backlog item without asking; `laptop-landing.md` step 8.5 |
-| Independent tasks start at once with no cap; touching the same file is a risk signal, not a reason to wait | `AGENTS.md` | partly | The overlap half: step 2.5, both are dispatched and the overlap is named in both briefs. The "no cap" half is missing: a task starts only when a crew terminal is idle or the launch cap allows one more, and the rest wait in the Backlog (step 2.6). Five independent tasks and three terminals: firstmate starts five, firstclaude three |
+| Independent tasks start at once with no cap; touching the same file is a risk signal, not a reason to wait | `AGENTS.md` | partly | The overlap half: step 2.5, both are dispatched and the overlap is named in both briefs. The "no cap" half is missing: a task starts only when a crew terminal is idle or the launch cap allows one more, and the rest wait in the Backlog (step 2.6). Five independent tasks and three terminals: firstmate starts five, the laptop crew three |
 | A scout is promoted in place to a ship once building is authorised | `bin/fm-promote.sh` | partly | `laptop-landing.md` step 9.4 (`fc_brief.py append --promote` and `fc_task.py state --to sent --kind ship`), for a scout in a terminal the user opened: the same crewmate continues, the row's Kind becomes `ship` with a worktree and branch, the build steps and a new "Done when" are appended to the same brief, the report stays. Missing: a scout the first mate launched is closed at its report, so its change goes to a new task and a fresh terminal. By instruction, where firstmate has a script; not yet run with a real crew |
 | An investigation is complete only after its open questions for the user are inventoried | `.agents/skills/captain-hold-lifecycle/SKILL.md` (`scout-completion` points there) | partly | `laptop-landing.md` step 9.3: every question for the user becomes a row in `decisions.md` and is not closed by the scout ending. Missing: the gate. Steps 6.4 and 6.8 of `laptop.md` set the scout to its end state, and close a launched one, before `laptop-landing.md` step 9 is done, and nothing records "no questions" or blocks when the inventory is missing; in firstmate a script step records it and cleanup refuses without it |
 | A diagnosis or recommendation is evidence, never permission to change code | `AGENTS.md` | same | Scout rule in the brief |
@@ -94,7 +94,7 @@ Most important `not yet` here: the standing text for every brief. Today the firs
 
 ## Worktrees
 
-| firstmate capability | source | firstclaude | how |
+| firstmate capability | source | The laptop crew | how |
 |---|---|---|---|
 | One isolated worktree per task, never the user's checkout | `docs/architecture.md` | same | Step 3, for ship tasks; a read-only scout reads the main checkout and writes only its report under `.firstclaude/`. In firstmate the spawn script checks the isolation; here the brief's first rule does |
 | The worker checks it is in its own worktree before the first edit and stops otherwise | `bin/fm-brief.sh` | same | Brief rule for ship: `git -C "<worktree>" rev-parse --show-toplevel`, and every command names the worktree, because a user-opened terminal sits in another folder |
@@ -112,13 +112,13 @@ Most important `not yet` here: the warning when the user's own checkout was left
 
 ## Supervision and recovery
 
-| firstmate capability | source | firstclaude | how |
+| firstmate capability | source | The laptop crew | how |
 |---|---|---|---|
 | A background watcher that costs no tokens and wakes the first mate only when something needs it | `bin/fm-watch.sh` | this round | `laptop-watch.md`, `scripts/fc_watch.py`, started with background Bash: no tokens while it sleeps. Weaker: it also wakes for a `timeout` every two hours and for a commit that is not yet a report, each a silent turn; firstmate swallows an empty check in the script. And the first mate must start it (see the two turn-end rows) |
 | Wakes are queued on disk and acknowledged only after they are handled | `bin/fm-wake-drain.sh` | not yet | `events.log` is append-only and has no acknowledgement: an event counts as reported when it fires, not when it was handled. Needs a handled mark per line that the first mate writes |
 | Exactly one watcher per home | `docs/watcher-continuity.md` | this round | `laptop-watch.md`, `.firstclaude/watch.lock` |
 | A worker's message is an event, not the current truth; read the state before acting | `bin/fm-crew-state.sh` | same | Step 6.2, by instruction: two git commands on the worktree. firstmate has one script for it |
-| A report is a claim: read the diff before it is called done | `bin/fm-review-diff.sh` | same | Step 6.4. firstclaude goes further: the first mate also runs the brief's proving command itself. firstmate leaves the proof to the delivery path and forbids an extra review round outside it (see that row under Landing) |
+| A report is a claim: read the diff before it is called done | `bin/fm-review-diff.sh` | same | Step 6.4. The laptop crew goes further: the first mate also runs the brief's proving command itself. firstmate leaves the proof to the delivery path and forbids an extra review round outside it (see that row under Landing) |
 | Stuck worker ladder: look, answer from the brief, interrupt and redirect, relaunch, then report failure | `.agents/skills/stuck-crewmate-recovery/SKILL.md` | partly | What exists: read the worktree, one nudge, then tell the user (`laptop-watch.md` event `stalled`); a question the brief answers is pointed back to it (step 6.5); a dead launched crewmate is relaunched once on the first mate's own step, then the user decides (`launch.md` "Relaunch"). Missing or weaker: "look" is git only, there is no interrupt, a live but stuck crewmate is relaunched only on the user's choice, and nothing relaunches a user-opened terminal. There is no `failed` state |
 | A worker's declared wait is told apart from a blocker and re-checked on its own slow schedule | `bin/fm-classify-lib.sh` | partly | `fc_wait.py` and `laptop-watch.md` 'A declared wait is not a stall': a crewmate declares a wait with a reason and an end time, and the watcher holds off `stalled` until it ends, the task reports or the wait is cleared. Differs: firstmate re-checks a waiting worker on its own slow schedule; here nothing is checked during the wait, so a build that died early is noticed only at the end of the wait plus the stall time |
 | A worker busy too long without finishing is escalated (busy-turn bound, wedge timer, `demand-deep-inspection` from the third time); nothing is interrupted | `bin/fm-watch.sh` | this round | `scripts/fc_watch.py` event `long-running`: a `working` task that changes files but lands no commit or report for 20 minutes (`--long-running`, config.md `long-running`), again every 20, `inspect` from the third. The wake carries the changed files and the crewmate's newest session lines, so the first mate needs no extra look; firstmate's wake is one reason line. The busy signal is files and the fill record, not the agent's turn events. `test_fc_watch.py` `case_long_running` |
@@ -136,7 +136,7 @@ Most important `not yet` here: the turn-end backstop. The guard now blocks the s
 
 ## Landing and project modes
 
-| firstmate capability | source | firstclaude | how |
+| firstmate capability | source | The laptop crew | how |
 |---|---|---|---|
 | Never merge without the user's word | `AGENTS.md` | same | Step 7; `laptop-landing.md` steps 4 and 6 |
 | The repo's own rules outrank the skill | `AGENTS.md` | partly | Differs. `laptop-landing.md` step 1 puts the repo's `AGENTS.md` and `CLAUDE.md` first, also for how changes are pushed and merged. No such rule was found in firstmate: its workers load the project's files, but the delivery mode comes from firstmate's own project list |
@@ -152,18 +152,18 @@ Most important `not yet` here: the turn-end backstop. The guard now blocks the s
 | A lane waiting only on human review is parked without an agent and revived on review activity | `bin/fm-park.sh` | not yet | Stop the crewmate, let the watcher relaunch it |
 | After a merge, the worktree is cleaned and the local clone refreshed and pruned | `bin/fm-fleet-sync.sh` | this round | `scripts/fc_land.py refresh` and `cleanup` (`laptop-landing.md` step 8, `laptop.md` step 3.1): fetch, fast-forward the local base when the main checkout is on it and clean, else say what is in the way; the first mate runs it at every landing and before every new worktree, where firstmate's watcher does it at every merge. No prune of other stale remote branches |
 | Follow-up on the user's own open contributions: maintainer comments, unanswered reviews | `bin/fm-contributions.sh` | not yet | `gh` polling in the watch script |
-| No extra review layer outside the chosen delivery path; if more rigour is wanted, the question to the user is whether to use the pipeline | `AGENTS.md` | not yet | firstclaude does the opposite on two points: the first mate proves every report itself (step 6.4), and `crew-busy.md` makes an independent check by a second crewmate when the Backlog is empty. `laptop-landing.md` step 2 does say that more rigour means a stricter proving command, not a hand-made review round |
+| No extra review layer outside the chosen delivery path; if more rigour is wanted, the question to the user is whether to use the pipeline | `AGENTS.md` | not yet | The laptop crew does the opposite on two points: the first mate proves every report itself (step 6.4), and `crew-busy.md` makes an independent check by a second crewmate when the Backlog is empty. `laptop-landing.md` step 2 does say that more rigour means a stricter proving command, not a hand-made review round |
 | "Follow this pull request": any URL, also one no task owns, each state change shown as one line | `docs/configuration.md` (pr-follow) | not yet | A list of extra URLs the watch script polls; today only a task's own pull request is watched |
 
 A ready pull request that later turns red or conflicts now wakes the first mate (the health row above). The `not yet` rows left here: the mixed policy, other forges, parking a lane, follow-up on contributions and following any pull request.
 
 ## State and restart
 
-| firstmate capability | source | firstclaude | how |
+| firstmate capability | source | The laptop crew | how |
 |---|---|---|---|
 | All state on disk; a restart is a non-event | `docs/architecture.md` | same | Step 8, `.firstclaude/`. Weaker in one way: the History and decision lines are written by the first mate as things happen (History through `fc_task.py`), so what it did not write down is lost; `/stow` exists for that. With the digest hook installed, a fresh first mate session starts from the digest; the full restart read still starts when the user types the command (see the digest rows) |
 | On start, records are reconciled against what is really there | `.agents/skills/session-start-recovery/SKILL.md` | same | Steps 8.1 to 8.4: who is still there, each worktree's git state, the events missed. Narrower: no step for a worktree or branch that is gone, or for a crewmate still listed that lost its task |
-| A dead worker's worktree and commits are kept and offered for continuation | `.agents/skills/stuck-crewmate-recovery/SKILL.md` | same | Step 8.4, state `orphaned`. firstmate relaunches such a worker itself; firstclaude offers the user a hand-over, a relaunch or a drop |
+| A dead worker's worktree and commits are kept and offered for continuation | `.agents/skills/stuck-crewmate-recovery/SKILL.md` | same | Step 8.4, state `orphaned`. firstmate relaunches such a worker itself; the laptop crew offers the user a hand-over, a relaunch or a drop |
 | One ordered start-up digest produced by one command | `bin/fm-session-start.sh` | partly | `scripts/fc_digest.py` prints, for the first mate only: open tasks with state and age, the Backlog count, open and held decisions, away mode, whether a watcher lives, and the crewmates at or over `fresh-at` / `fresh-hard` (`ahoy.md` step 1). Missing: each worktree's git state and the watcher events not yet handled; step 8 still reads those |
 | The digest runs by itself when the session opens | `docs/sessionstart-nudge.md` | this round | The digest's SessionStart entry with no matcher, so it runs at startup, resume, clear and compact (`compaction.md` "Install"); the user switches it on in step 1.8. Not yet seen firing in a live session; its tests feed the hook input by hand |
 | A lock so two first mates cannot run the same home; the loser stays read-only | `bin/fm-lock.sh` | not yet | A lock file with pid under `.firstclaude/pids/` |
@@ -171,21 +171,21 @@ A ready pull request that later turns red or conflicts now wakes the first mate 
 | User preferences and learned facts kept in files that are read at every start | `docs/configuration.md` | this round | `memory.md`: `.firstclaude/preferences.md` (the user's wishes, in their words, dated) and `.firstclaude/learned.md` (repo facts with the task they came from), read in step 8 at every start, the lines that bind a task copied into its brief (step 4), written by `/stow` too, each kept under 40 lines by hand. Differs: they live in the repo's `.firstclaude/`, not in a private home, so they hold per repo |
 | `/stow`: before a reset, save what exists only in the chat and keep the memory files within a size budget | `.agents/skills/stow/SKILL.md` | this round | The `stow` command skill (`skills/stow`), in a simple form: it writes what is only in the chat into `crew.md`, `decisions.md`, the brief, `config.md`, `preferences.md` and `learned.md`. The two memory files have a 40-line cap kept by hand (`memory.md`); it lacks memory tiers and decay |
 | An append-only activity file with a documented format that other tools can follow | `docs/fleet-ledger.md` | not yet | `.firstclaude/events.log` could serve once its line format is written down as a contract |
-| Every optional behaviour is one small file under `config/`, off when absent (about 60) | `.agents/skills/operational-home-layout/SKILL.md` | not yet | firstclaude has one `config.md` with seven keys; most of its behaviours cannot be switched |
+| Every optional behaviour is one small file under `config/`, off when absent (about 60) | `.agents/skills/operational-home-layout/SKILL.md` | not yet | The laptop crew has one `config.md` with seven keys; most of its behaviours cannot be switched |
 | Stow guard: when the first mate's own session is nearly full or the last `/stow` is a day old, a hook asks for `/stow` before the turn ends (opt-in) | `bin/fm-stow-guard.sh` | not yet | A Stop hook that reads the status line's fill file for the first mate's own session; today the fill is read only for crewmates (`laptop.md` step 5.2). The fill counts toward compaction, not the whole context; measured 2026-12-08 on the owner's machine: `autoCompactWindow` 300000 set, the model's saved `auto` entry won, compaction at about 400k tokens on a 1M model (`launch.md` "Limits per platform") |
-| Install is a clone of firstmate and starting the agent in that folder; macOS and Linux | `README.md` | not applicable | firstclaude is a skill installed into Claude Code and runs in the user's own repo, on Windows too |
+| Install is a clone of firstmate and starting the agent in that folder; macOS and Linux | `README.md` | not applicable | The laptop crew is a skill installed into Claude Code and runs in the user's own repo, on Windows too |
 | A task's status history can be kept after cleanup (opt-in in firstmate, pruned after 30 days) | `docs/configuration.md` (task status archive) | same | `crew.md` "# History": one line per state change with its time, always kept and never pruned. It is the first mate's own record, not the worker's event stream |
 
-Most important `not yet` here: the session lock. Two terminals that both start firstclaude in one repo will both write `crew.md`; no write is lost, because `fc_task.py`, `fc_decisions.py`, `fc_crew.py` and `fc_init.py` hold the file's lock from read to rename, but nothing tells either first mate that the other is there.
+Most important `not yet` here: the session lock. Two terminals that both start the laptop crew's first mate in one repo will both write `crew.md`; no write is lost, because `fc_task.py`, `fc_decisions.py`, `fc_crew.py` and `fc_init.py` hold the file's lock from read to rename, but nothing tells either first mate that the other is there.
 
 ## Scale: projects, secondmates, remote hosts
 
-| firstmate capability | source | firstclaude | how |
+| firstmate capability | source | The laptop crew | how |
 |---|---|---|---|
 | One first mate for all of the user's projects, with a registry and clones | `.agents/skills/project-management/SKILL.md` | partly | `projects.md`, `scripts/fc_projects.py`: a registry in `~/.claude/firstclaude/projects.md`, a first mate in its own folder outside every project, `--repo` on every script call, one crew for all projects in `~/.claude/firstclaude/crew.md`, kept by `scripts/fc_crew.py`, with `fc_fill.py --free` and `--all`, the crewmate's pointer kept by `fc_pointer.py` and `fc_launch.py spawn`, which refuse a second open task, the two global files (`crew.md`, `projects.md`) written under a lock (`fc_text.locked`, exit 6 while another writer holds it, a9e4727 and 537049b), one board over all projects (`scripts/fc_board.py`, `ahoy.md`), the watcher guard and the start-up digest over every registered project. State stays per repo. Missing: clones (the user's own checkouts only), a single home, and a live test with two projects |
 | Add, create and remove projects, with consent before anything public and a preflight before removal | `.agents/skills/project-management/SKILL.md` | partly | `projects.md` steps 1 and 5: `add` registers an existing checkout, `remove` runs only on the user's word and refuses while the project has open tasks. Missing: creating a project (`gh repo create`) |
 | Delivery mode stored per project | `bin/fm-project-mode.sh` | this round | `laptop-landing.md`, one mode in `.firstclaude/config.md` for the one repo |
-| Secondmates: persistent sub-first-mates with their own home, queue and scope | `.agents/skills/secondmate-provisioning/SKILL.md` | not yet | A peer session running firstclaude in another repo, reporting by SendMessage |
+| Secondmates: persistent sub-first-mates with their own home, queue and scope | `.agents/skills/secondmate-provisioning/SKILL.md` | not yet | A peer session running a laptop crew in another repo, reporting by SendMessage |
 | Work is routed to a secondmate by its written scope; queued items can be handed over | `bin/fm-backlog-handoff.sh` | not yet | Depends on the row above |
 | A secondmate reaches the user only through a parent channel | `docs/secondmate-parent-channel.md` | not yet | Depends on secondmates |
 | A whole home on another machine over SSH | `docs/remote-secondmates.md` | not possible | ListAgents and SendMessage reach one machine; an SSH route is unverified |
@@ -195,9 +195,9 @@ Most important `not yet` here: secondmates. One first mate now works for several
 
 ## Extras: Relay, calm mode, quota arrays, self-update, hooks
 
-| firstmate capability | source | firstclaude | how |
+| firstmate capability | source | The laptop crew | how |
 |---|---|---|---|
-| Relay: answers public mentions on X and Discord and posts follow-ups when the work finishes | `.agents/skills/fmx-respond/SKILL.md` | not yet | Needs a relay service to poll; nothing in firstclaude talks to one |
+| Relay: answers public mentions on X and Discord and posts follow-ups when the work finishes | `.agents/skills/fmx-respond/SKILL.md` | not yet | Needs a relay service to poll; nothing in the laptop crew talks to one |
 | Spoken interface in front of the first mate | `docs/voice-relay.md` | not yet | Separate programs for audio; out of scope so far |
 | Mail: read, send, and wake on new mail | `bin/fm-mail.sh` | not yet | A poll in the watch script |
 | `/calm`: hides operational rows in the transcript | `docs/calm.md` | not possible | None of the listed tools changes how the transcript is drawn |
@@ -209,7 +209,7 @@ Most important `not yet` here: secondmates. One first mate now works for several
 | Guards on the watcher command and on `cd` in the primary session | `docs/arm-pretool-check.md` | not yet | PreToolUse hooks; unverified |
 | Trace ids handed to every worker for outside observers | `docs/trace-context.md` | not yet | An environment variable at launch |
 | Rules for contributing to firstmate's own repository | `.agents/skills/firstmate-self-repo/SKILL.md` | not applicable | Concerns firstmate's repo only |
-| Test runner, lab sessions and CI helpers for firstmate itself | `docs/scripts.md` | not applicable | firstclaude's scripts carry their own plain test files |
+| Test runner, lab sessions and CI helpers for firstmate itself | `docs/scripts.md` | not applicable | The laptop crew's scripts carry their own plain test files |
 
 Most important gap here: the subagent guard is text only (the rule at the top of `laptop.md`); its hook is not built. It is the one extra that protects the core promise, that work goes to visible crewmates.
 
