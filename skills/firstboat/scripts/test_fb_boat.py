@@ -434,6 +434,24 @@ class Start(Case):
         self.assertAlmostEqual(3600, row["runs"][0]["deadline"] - row["runs"][0]["from"], delta=10)
         self.assertEqual("waiting", fb_common.load()["tasks"][0]["state"])
 
+    def test_a_start_from_the_snapshot_writes_a_missing_template_row_and_keeps_one_that_is_there(self):
+        """A state from before the template row heals with the first crew boat copied from the snapshot."""
+        self.add_tasks("a", "b")
+        self.assertNotIn("template", fb_common.load())
+        fb_boat.start_boat("a")
+        self.assertEqual("snapshot", fb_common.load()["template"]["way"])
+        with fb_common.change() as state:
+            state["template"] = {"way": "snapshot", "saved": "the owner's day"}
+        fb_boat.start_boat("b")
+        self.assertEqual({"way": "snapshot", "saved": "the owner's day"}, fb_common.load()["template"], "a row that is there stays")
+
+    def test_a_start_refused_with_404_writes_no_template_row(self):
+        self.put_json("snapshots.json", {})
+        self.add_tasks("a")
+        self.assertIn("There is no template yet", self.refused(3, fb_boat.start_boat, "a"))
+        self.assertNotIn("template", fb_common.load())
+        self.assertFalse(fb_boat.ready()["template"])
+
     def test_the_reservation_is_saved_before_the_call(self):
         self.add_tasks("a")
         seen = []

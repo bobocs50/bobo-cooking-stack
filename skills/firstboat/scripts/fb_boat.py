@@ -710,6 +710,9 @@ def _landed(token, found):
     found = sorted(found, key=lambda live: live["state"] != "running")
     with fb_common.change() as state:
         row = _row(state, token)
+        # a crew boat copied from the saved snapshot proves the template: a state from before its row heals here; a row is never overwritten
+        if row["kind"] == "crew" and row.get("call") == "new" and not state.get("template"):
+            state["template"] = {"way": "snapshot", "saved": None, "known_from": row["name"]}
         _settle(row, found[0], now_epoch(), state["settings"]["ttl"])
         run = row["runs"][-1]
         run["deadline"] += max(0, now_epoch() - run["from"])   # the boat's own clock began somewhere during the call
