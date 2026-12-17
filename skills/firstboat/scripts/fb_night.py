@@ -234,7 +234,7 @@ def hand_over(client, date, number, hours, ttl, wait):
         change["night"]["copy"] = {"tasks": json.loads(json.dumps(tasks)), "boats": json.loads(json.dumps(rows))}
     no_claude(client, captain)
     ids = [row["id"] for row in rows] + [captain["id"]]
-    package = build_captain_state(state, json.loads(json.dumps(tasks)), json.loads(json.dumps(rows)), date, end, number, captain["id"])
+    package = build_captain_state(state, night_copy(state, tasks), json.loads(json.dumps(rows)), date, end, number, captain["id"])
     with tempfile.TemporaryDirectory(prefix="night") as box:
         stage_scripts(box)
         os.makedirs(os.path.join(box, "home", "briefs"))
@@ -277,6 +277,16 @@ def hand_over(client, date, number, hours, ttl, wait):
     return {"night": number, "date": date, "night_boat": captain["name"], "tasks": slugs, "boats": [row["name"] for row in rows],
             "ends": fb_common.stamp(end), "renewed": renewed, "locked": True, "watcher_ended": watcher_gone, "first_look": look,
             "say": "You can close the laptop. /ahoy takes the work back at any hour."}
+
+
+def night_copy(state, tasks):
+    """The tasks for the night boat's package. What a task waits on and dep_status calls done (a landed laptop task, a landed boat
+    task) has no row on the night boat, where can_still_run and reuse_boats would never start the task: it is left out of the copy.
+    The laptop's own state keeps it, also after take (apply_package)."""
+    cache, copied = {}, json.loads(json.dumps(tasks))
+    for task in copied:
+        task["waits_on"] = [dep for dep in task.get("waits_on") or [] if fb_task.dep_status(state, task, dep, cache) != "done"]
+    return copied
 
 
 RUN_SH = """#!/bin/bash
@@ -456,7 +466,7 @@ def apply_package(folder, data):
                 change["tasks"].append(task)
                 continue
             old_history = row.get("history", [])
-            row.update(task)
+            row.update(dict(task, waits_on=row.get("waits_on", [])))   # the package's waits_on is trimmed (night_copy): the laptop keeps its own
             row["history"] = old_history + [line for line in task.get("history", []) if line not in old_history]
         tokens = {boat["token"]: index for index, boat in enumerate(change["boats"])}
         bases = {}

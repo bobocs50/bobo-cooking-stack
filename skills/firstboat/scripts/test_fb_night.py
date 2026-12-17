@@ -525,6 +525,27 @@ class Night(test_fb_crew.Case):
         self.assertIn("login-fix (edat-72)", said["laptop_note"])
         fb_night.take(wait=30)
 
+    def test_tasks_on_a_landed_laptop_task_and_a_landed_boat_task_start_in_the_night_and_keep_their_waits_on(self):
+        self.laptop_crew("landed")
+        self.add_task("old")
+        self.add_task("api")
+        self.add_task("web")
+        with fb_common.change() as state:
+            state["tasks"] = [task for task in state["tasks"] if task["slug"] != "second"]
+            fb_common.find_task(state, "old")["state"] = "landed"
+            fb_common.find_task(state, "api")["waits_on"] = ["laptop:login-fix"]
+            fb_common.find_task(state, "web")["waits_on"] = ["old"]
+            state["settings"]["max"] = 1    # no free place at the handover: api and web wait in the package for fix's boat
+        given = self.give()
+        self.assertEqual((given["crew_started"], given["tasks"]), (["fix"], ["fix", "api", "web"]))
+        self.crew_say("boat-1", "commit new.txt", "write-report Outcome: A")
+        self.until_status(lambda s: s["tasks"].get("api") in ("sent", "working"), "api starts on fix's boat")
+        self.crew_say("boat-1", "commit api.txt", "write-report Outcome: api")
+        self.until_status(lambda s: s["tasks"].get("web") in ("sent", "working"), "web starts on the same boat")
+        fb_night.take(wait=30)
+        self.assertEqual(self.task("api")["waits_on"], ["laptop:login-fix"], "the laptop's own state keeps waits_on")
+        self.assertEqual(self.task("web")["waits_on"], ["old"])
+
     def test_a_night_with_only_laptop_work_is_refused_and_says_what_stops(self):
         self.laptop_crew("sent")
         with fb_common.change() as state:
