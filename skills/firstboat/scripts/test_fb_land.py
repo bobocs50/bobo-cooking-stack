@@ -227,6 +227,41 @@ class Landing(Case):
         self.assertIn("yes, land it", self.row("two")["history"][-1])
         self.assertIn(out["commit"], self.row("two")["history"][-1])
 
+    def worktree_beside(self, slug, landed=True):
+        """A laptop worktree beside the project, as laptop.md makes it: ../<folder>-fc-<slug> on fc/<slug>, its commit merged when landed."""
+        path = os.path.join(self.root, self.folder + "-fc-" + slug)
+        self.git("worktree", "add", "-q", path, "-b", "fc/" + slug, self.first)
+        fb_common.write_text(os.path.join(path, slug + ".txt"), slug + "\n")
+        fb_common.git(path, "-c", "commit.gpgSign=false", "add", "-A")
+        fb_common.git(path, "-c", "commit.gpgSign=false", "commit", "-q", "-m", slug)
+        if landed:
+            self.git("merge", "-q", "--no-edit", "fc/" + slug)
+        return path
+
+    def test_a_landing_sweeps_the_finished_worktrees(self):
+        done, busy = self.worktree_beside("done"), self.worktree_beside("busy", landed=False)
+        self.task("one", {"b.txt": "b\n"})
+        exit_code, out = self.land("one")
+        self.assertEqual((exit_code, out["state"]), (0, "landed"))
+        self.assertFalse(os.path.exists(done), out["swept"])
+        self.assertTrue(os.path.isdir(busy))
+        self.assertEqual([os.path.realpath(one["path"]) for one in out["swept"]["removed"]], [os.path.realpath(done)])
+        self.assertEqual([one["why"] for one in out["swept"]["stays"]], ["commits not in the base"])
+        self.assertTrue(out["swept"]["line"].startswith("Worktrees: 1 removed; 1 stay: 1 commits not in the base"), out["swept"]["line"])
+
+    def test_a_sweep_that_fails_leaves_the_landing_done(self):
+        done = self.worktree_beside("done")
+        os.makedirs(os.path.join(self.repo, ".firstclaude", "crew.md"))   # a crew.md that cannot be read: the sweep fails
+        fb_common.write_text(os.path.join(self.repo, ".git", "info", "exclude"), ".firstclaude/\n")
+        tip = self.task("one", {"b.txt": "b\n"})
+        exit_code, out = self.land("one")
+        self.assertEqual((exit_code, out["ok"], out["state"]), (0, True, "landed"))
+        self.assertEqual(self.row("one")["state"], "landed")
+        self.assertIn(tip, self.git("log", "--format=%H"))
+        self.assertIn("crew.md", out["swept"]["error"])
+        self.assertTrue(out["swept"]["line"].startswith("Worktrees: not swept"), out["swept"])
+        self.assertTrue(os.path.isdir(done))
+
     def test_the_proof_runs_on_the_commit_that_lands(self):
         self.task("one", {"b.txt": "b\n"})
         self.task("two", {"c.txt": "c\n"})

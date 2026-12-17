@@ -50,6 +50,8 @@ A folder with links back to the project's own files (npm workspaces) is refused:
 An editable install of Python does the same and is not noticed: --proof "env PYTHONPATH=src python -m pytest".
 
 After a landing the boats are cleaned up (fb_boat.housekeep); "cleaned" says what went, or null when nothing could go.
+Then the project's finished worktrees go (fc_sweep.py); "swept" holds that record, its "line" the one line for the owner. A sweep
+that fails says so there and never fails the landing.
 When it was the last open task of the order, "order_cost" holds what the order cost, in one line (fb_money.py).
 
 "look_at" names changed files that can run something by themselves, and links: read them before the owner says yes. It also
@@ -1270,6 +1272,20 @@ def stop_for_pull_request(environment, slug):
         return {"error": "the boat was not stopped: %s; run fb_boat.py stop" % fb_common.scrub(str(error))[:200]}
 
 
+def sweep_project(slug, base=None):
+    """The finished worktrees of the task's project go (fc_sweep.py), as after a landing on the laptop. Never makes the landing look failed."""
+    try:
+        state = fb_common.load()
+        task = fb_common.find_task(state, slug)
+        path = state["projects"][task["project"]]["path"]
+        if base is None:
+            base = next((boat["work"]["base"] for boat in reversed(state["boats"]) if (boat.get("work") or {}).get("branch") == "fb/" + slug), None)
+        import fc_sweep
+        return fc_sweep.safely(path, base=base)
+    except Exception as error:   # noqa: BLE001
+        return {"command": "sweep", "error": fb_common.scrub(str(error))[:200], "line": "Worktrees: not swept: %s." % fb_common.scrub(str(error))[:200]}
+
+
 # ---------------------------------------------------------------- command line
 
 def order_cost(slug):
@@ -1322,6 +1338,7 @@ def main(argv=None):
         record = {"pull_requests": rows}
         if landed:
             record["cleaned"] = tidy_up(whole)   # a merged pull request: its boat goes as after a landing
+            record["swept"] = sweep_project(landed[-1])
             record["order_cost"] = order_cost(landed[-1])
         fb_common.emit(dict({"ok": True}, **{key: value for key, value in record.items() if value is not None}))
         return 0
@@ -1360,6 +1377,7 @@ def main(argv=None):
         record["boat"] = stop_for_pull_request(whole, args.task)
     elif args.command == "land":
         record["cleaned"] = tidy_up(whole)
+        record["swept"] = sweep_project(args.task, record.get("base"))
         ended = order_cost(args.task)
         if ended:
             record["order_cost"] = ended   # the last task of the order: firstboat says it in one line

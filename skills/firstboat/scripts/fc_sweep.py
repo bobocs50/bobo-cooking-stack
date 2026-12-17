@@ -19,8 +19,9 @@ Every other linked worktree is listed as "not ours" and never removed.
 
 One of ours is removed, with plain `git worktree remove` (never --force), only when all of this holds:
   - it is not locked, and it is not the caller's current folder;
-  - it belongs to no open task: a row with that worktree or branch whose state is not landed or
-    dropped (a reported scout is over too);
+  - it belongs to no open task: a row with that worktree or branch (or, with those cells empty, the
+    branch <prefix><slug> or the folder <repo>-fc-<slug>) whose state is not landed or dropped (a
+    reported scout is over too);
   - git status shows nothing changed or untracked, except Python byte code (fc_land.py cleanup's
     rule), and no ignored file except caches (__pycache__, .ruff_cache, .pytest_cache, *.pyc):
     git worktree remove would delete an ignored .env without asking;
@@ -189,6 +190,17 @@ def held(path):
     return None
 
 
+def belongs(repo, tree, row, prefix):
+    """Is the worktree the task's? Its Worktree or Branch cell, or, for a row whose cells are not filled yet, the names
+    laptop.md step 3.1 gives it: <prefix><slug> and <repo>-fc-<slug>."""
+    path, slug = tree["path"], row.get("task", "")
+    cell = fc_land.resolve_worktree(repo, row.get("worktree", ""))
+    branch = row.get("branch", "")
+    if (cell and fc_land.same_path(cell, path)) or (tree["branch"] and branch.lower() not in fc_land.NO_VALUE and branch == tree["branch"]):
+        return True
+    return bool(slug) and (tree["branch"] == prefix + slug or os.path.basename(path) == "%s-fc-%s" % (os.path.basename(os.path.abspath(repo)), slug))
+
+
 def why_it_stays(repo, tree, prefix, named, open_tasks, refs, here, dry_run=False):
     """(why the worktree stays, byte code to delete first); why is None when it goes."""
     path = tree["path"]
@@ -201,8 +213,7 @@ def why_it_stays(repo, tree, prefix, named, open_tasks, refs, here, dry_run=Fals
     if inside(here, path):
         return "the current folder", []
     for row in open_tasks:
-        cell = fc_land.resolve_worktree(repo, row.get("worktree", ""))
-        if (cell and fc_land.same_path(cell, path)) or (tree["branch"] and row.get("branch", "") == tree["branch"]):
+        if belongs(repo, tree, row, prefix):
             return "open task %s" % row.get("task", "?"), []
     lost, byte_code = unsaved(path)
     if lost:

@@ -163,10 +163,54 @@ def test_no_crew(tmp):
     check("with --base the landed fc/ worktree beside the repo goes", removed(record, work) and not exists_branch(repo, "fc/x"), record["line"])
 
 
+def test_after_landing(tmp):
+    print("-- fc_land.py check and cleanup sweep by themselves")
+    import fc_land
+    repo = os.path.join(tmp, "c", "repo")
+    os.makedirs(os.path.dirname(repo))
+    new_repo(repo)
+    setup_state(repo, "local-only", [task("old", "landed"), task("new", "reported"), task("wip", "working")])
+    old = branch_with_worktree(repo, "old", [("old.txt", "old\n")])
+    new = branch_with_worktree(repo, "new", [("new.txt", "new\n")])
+    wip = branch_with_worktree(repo, "wip", [("wip.txt", "wip\n")])
+    merge(repo, "fc/old")
+    merge(repo, "fc/new")
+    proc = subprocess.run([sys.executable, os.path.join(HERE, "fc_land.py"), "check", "--repo", repo, "--slug", "new", "--no-gh"],
+                          cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    out = json.loads(proc.stdout.decode("utf-8"))
+    check("check: landed, exit 0, and the landed worktree of an earlier task is gone without a cleanup call",
+          proc.returncode == 0 and removed(out.get("sweep", {"removed": []}), old) and not os.path.exists(old), str(out.get("sweep")))
+    check("the task just checked is still an open task: its worktree stays until its row is landed",
+          os.path.isdir(new) and stays(out.get("sweep", {"stays": []}), new) == "open task new", str(out.get("sweep")))
+    check("the one line is in the record", out.get("sweep", {}).get("line", "").startswith("Worktrees: 1 removed"), str(out.get("sweep")))
+    proc = subprocess.run([sys.executable, os.path.join(HERE, "fc_land.py"), "check", "--repo", repo, "--slug", "wip", "--no-gh"],
+                          cwd=repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    check("a check that is not landed sweeps nothing", proc.returncode == 1 and "sweep" not in json.loads(proc.stdout.decode("utf-8")) and os.path.isdir(wip))
+
+    print("-- a sweep that fails never fails the landing")
+    original = fc_sweep.sweep
+
+    def broken(*_args, **_options):
+        raise RuntimeError("the disk is gone")
+    fc_sweep.sweep = broken
+    try:
+        import io
+        import contextlib
+        printed = io.StringIO()
+        with contextlib.redirect_stdout(printed):
+            code = fc_land.main(["check", "--repo", repo, "--slug", "new", "--no-gh"])
+        out = json.loads(printed.getvalue())
+    finally:
+        fc_sweep.sweep = original
+    check("check stays landed, exit 0", code == 0 and out["landed"] is True, str(out))
+    check("and its JSON line says the sweep failed", "the disk is gone" in out.get("sweep", {}).get("error", "") and out["sweep"]["line"].startswith("Worktrees: not swept"), str(out.get("sweep")))
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         test_sweep(tmp)
         test_no_crew(tmp)
+        test_after_landing(tmp)
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 

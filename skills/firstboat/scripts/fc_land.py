@@ -46,6 +46,12 @@ branch is kept and the user's word is needed), delete the remote branch only in
 direct-PR mode, only if it still exists and still points at the checked commit.
 --dry-run prints the same steps as "would ..." and changes nothing.
 
+After check says landed and after cleanup (exit 0 or 6) the whole repo is swept by
+fc_sweep.py: every finished worktree of this crew goes, without anyone asking.
+"sweep" holds its record and "sweep"."line" the one line for the user; a sweep that
+fails says so there ("error") and never changes the exit code. With --dry-run the
+sweep changes nothing either.
+
 Exit codes:
   0  done (check: landed; refresh: refreshed or nothing to do; cleanup: all steps done)
   1  check: not landed
@@ -712,8 +718,19 @@ def main(argv=None):
     except LandError as error:
         emit({"command": args.command, "error": error.message})
         return error.code
+    if (args.command == "check" and code == EXIT_OK) or (args.command == "cleanup" and code in (EXIT_OK, EXIT_BRANCH_KEPT)):
+        record["sweep"] = sweep_after(repo, dry_run=getattr(args, "dry_run", False))
     emit(record)
     return code
+
+
+def sweep_after(repo, dry_run=False):
+    """After a landing: the finished worktrees of the repo go (fc_sweep.py). Its failure is in the record, never in the exit code."""
+    try:
+        import fc_sweep  # it imports this module, so not at the top
+        return fc_sweep.safely(repo, dry_run=dry_run)
+    except Exception as error:   # noqa: BLE001 - the landing stays done
+        return {"command": "sweep", "error": str(error), "line": "Worktrees: not swept: %s." % error}
 
 
 if __name__ == "__main__":

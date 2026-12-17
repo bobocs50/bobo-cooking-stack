@@ -628,6 +628,31 @@ class LaptopBoard(Case):
         self.assertEqual([row["slug"] for row in listed["laptop"]], ["login-fix", "env-look", "old-fix", "ready-fix"])
         self.assertEqual(listed["tasks"][0]["slug"], "api")
 
+    def test_the_board_sweeps_the_finished_worktrees(self):
+        git = lambda folder, *args: subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.invalid",  # noqa: E731
+                                                    "-c", "commit.gpgsign=false"] + list(args), check=True, capture_output=True)
+        git(self.home, "init", "-q", "-b", "main")
+        git(self.home, "commit", "-q", "--allow-empty", "-m", "base")
+        self.crew([("done-fix", "ship", "edat-70", "landed"), ("open-fix", "ship", "edat-71", "working")])
+        with open(os.path.join(self.home, ".firstclaude", "config.md"), "w", encoding="utf-8") as handle:
+            handle.write("# Config\n\n| Key | Value |\n|---|---|\n| mode | local-only |\n| base | main |\n| branch-prefix | fc/ |\n")
+        made = {}
+        for slug in ("done-fix", "open-fix"):
+            made[slug] = self.home + "-fc-" + slug
+            self.addCleanup(shutil.rmtree, made[slug], ignore_errors=True)
+            git(self.home, "worktree", "add", "-q", made[slug], "-b", "fc/" + slug)
+            with open(os.path.join(made[slug], slug), "w", encoding="utf-8") as handle:
+                handle.write(slug)
+            git(made[slug], "add", slug)
+            git(made[slug], "commit", "-q", "-m", slug)
+            git(self.home, "merge", "-q", "--no-edit", "fc/" + slug)
+        done = self.raw("board", BOAT_BIN=os.path.join(self.home, "no-boat-here"))
+        self.assertEqual((done.returncode, done.stderr), (0, b""))
+        lines = self.sections(done.stdout.decode("utf-8"))["Worktrees"]
+        self.assertEqual(lines, ["  demo: Worktrees: 1 removed; 1 stay: 1 open task."], done.stdout.decode("utf-8"))
+        self.assertFalse(os.path.exists(made["done-fix"]))
+        self.assertTrue(os.path.isdir(made["open-fix"]))
+
     def test_a_damaged_crew_md_is_one_line_and_the_rest_stands(self):
         other = os.path.join(self.home, "other")
         self.crew([("login-fix", "ship", "edat-72", "working")])

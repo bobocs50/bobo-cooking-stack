@@ -19,7 +19,9 @@
   python fb_task.py list                                    every task and decision; "laptop": the .firstclaude tasks (laptop_rows)
   python fb_task.py board                                   plain text for the first mate: the boat tasks and, where a project
                                                             holds a .firstclaude/, the laptop's tasks and open decisions, each
-                                                            line with its place (boat-2, laptop: <crewmate>)
+                                                            line with its place (boat-2, laptop: <crewmate>); then, under
+                                                            Worktrees, it removes the finished worktrees of each such project
+                                                            (fc_sweep.py) and says in one line what went and what stays
   python fb_task.py told                                    what the owner typed to a boat in the live view and firstboat
                                                             has not read yet; afterwards it counts as read (the board shows it until then)
   python fb_task.py help   (or no command at all)          the short page of /firstboat help: the commands, right now, the next step
@@ -656,8 +658,22 @@ def board_lines(state, now):
 
 
 def cmd_board(args):
-    print("\n".join(board_lines(fb_common.load(), time.time())), flush=True)
+    state = fb_common.load()
+    print("\n".join(board_lines(state, time.time()) + sweep_lines(state)), flush=True)
     return 0
+
+
+def sweep_lines(state):
+    """With the board the finished worktrees of every laptop project go (fc_sweep.py): one line per project. A failure is that line."""
+    lines = []
+    for project in laptop_projects(state):
+        try:
+            import fc_sweep
+            found = fc_sweep.safely(project["path"])
+        except Exception as error:   # noqa: BLE001 - the board stands
+            found = {"line": "Worktrees: not swept: %s." % error}
+        lines.append("%s: %s" % (project["name"], short(found["line"], 300)))
+    return ["", "Worktrees"] + ["  " + line for line in lines] if lines else []
 
 
 # ---------------------------------------------------------------- help
