@@ -443,7 +443,9 @@ class Boats(unittest.TestCase):
         run = lambda command: subprocess.run(["bash", "-c", command], env=env, capture_output=True, text=True, timeout=30).stdout
         self.addCleanup(run, "tmux kill-session -t =boat-2")   # its own tmux in its own folder (TMUX_TMPDIR)
         run("tmux new-session -d -s boat-2 -x 140 -y 50 \"printf '\\033[48;5;22m green \\033[0m line\\n'; sleep 60\"")
-        time.sleep(0.5)
+        end = time.time() + 10
+        while "green" not in run("tmux capture-pane -p -t =boat-2:") and time.time() < end:   # the line stands in the pane
+            time.sleep(0.02)
         seen = boat.parse(run(boat.script("boat-2", (77, 21))))
         self.assertEqual((seen["session"], seen["size"], seen["report"]), ("alive", "77x21", False))
         self.assertIn("\x1b[48;5;22m green ", seen["lines"][0])   # the background stays
@@ -961,10 +963,13 @@ class Plain(Folder):
         import pty
         import select
         import signal
+        import struct
         import termios
         self.put()
         for leave in (b"q", b"\x03", signal.SIGTERM):
             ours, theirs = pty.openpty()
+            # a size, as a real terminal has: then the view paints, and the wait below ends when it did (not after its 20 seconds)
+            __import__("fcntl").ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
             before, seen = termios.tcgetattr(theirs), b""
             child = subprocess.Popen([sys.executable, fb_view.__file__, "--here"], stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True,
                                      preexec_fn=lambda: __import__("fcntl").ioctl(0, termios.TIOCSCTTY, 0))

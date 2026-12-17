@@ -31,6 +31,10 @@ needs_bash = unittest.skipUnless(HAS_BASH, "the fake boat needs bash to run comm
 needs_tmux = unittest.skipIf(fb_fake_boat.NO_TMUX, fb_fake_boat.NO_TMUX)
 
 
+# after a tmux line on a boat: wait (at most 10 s) until this text stands in the pane of boat-1
+SHOWN = "; for i in $(seq 500); do tmux capture-pane -p -t =boat-1: 2>/dev/null | grep -q '%s' && break; sleep 0.02; done"
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="fb-test-")
@@ -39,6 +43,11 @@ class Case(unittest.TestCase):
         self.home, self.fake = self.path("home"), self.path("fake")
         os.makedirs(self.fake)
         env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        # view and template-make put a terminal on the boat's screen; the fake boat runs that here, where it would open a real
+        # window on this machine's display (shared with every other test and the person at it): a stand-in that only writes it down
+        self.write(self.path("stand-ins", "gnome-terminal"), "#!/bin/sh\necho \"$*\" >> \"$HOME/gnome-terminal.log\"\n")
+        os.chmod(self.path("stand-ins", "gnome-terminal"), 0o755)
+        env["PATH"] = self.path("stand-ins") + os.pathsep + env.get("PATH", "")
         env.update(FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.fake, BOAT_BIN=FAKE, FIRSTBOAT_PAUSE="0.01", HOME=self.path("user"), USERPROFILE=self.path("user"),
                    GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
         patched = mock.patch.dict(os.environ, env, clear=True)
@@ -914,8 +923,8 @@ class Work(OnBoat):
         self.fetched()
         client = fb_boat.Client()
         # the crewmate writes something at the moment its session ends
-        client.exec(self.boat["id"], "tmux new-session -d -s boat-1 \"trap 'echo x > /home/user/work/p/late.txt; exit' HUP TERM; while :; do sleep 0.05; done\"")
-        time.sleep(0.3)
+        client.exec(self.boat["id"], "tmux new-session -d -s boat-1 \"trap 'echo x > /home/user/work/p/late.txt; exit' HUP TERM; echo trap set; "
+                                     "while :; do sleep 0.05; done\"" + SHOWN % "trap set")
         real = fb_boat.probe
 
         def slow(*args):
@@ -1410,8 +1419,7 @@ class Clean(OnBoat):
         self.task_is("landed")
         with open(os.path.join(self.box, "screen.ans"), "w", encoding="utf-8") as handle:
             handle.write("\n".join(screens_fixture.real("work_1shell_46")[:49]))
-        fb_boat.Client().exec(self.boat["id"], "tmux new-session -d -s boat-1 -x 46 -y 50 'cat screen.ans; sleep 50'")
-        time.sleep(0.3)
+        fb_boat.Client().exec(self.boat["id"], "tmux new-session -d -s boat-1 -x 46 -y 50 'cat screen.ans; sleep 50'" + SHOWN % "empty prompt")
         self.stays("working", "at work")
         self.assertEqual("alive", fb_boat.probe(fb_boat.Client(), self.row())["session"])
 
