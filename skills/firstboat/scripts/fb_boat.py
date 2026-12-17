@@ -29,6 +29,7 @@ FIRSTBOAT_PAUSE is a factor for all waiting times (the tests set it near 0).
 
 import argparse
 import base64
+import calendar
 import contextlib
 import fnmatch
 import hashlib
@@ -176,6 +177,29 @@ def kill_tree(child):
         return b"", b""
 
 
+def _epoch(text):
+    """Seconds since 1970 of a time as Boat writes it (2026-12-17T03:00:00.000Z), or None."""
+    if not isinstance(text, str):
+        return None
+    try:
+        return calendar.timegm(time.strptime(re.sub(r"\.[0-9]+Z$", "Z", text), "%Y-%m-%dT%H:%M:%SZ"))
+    except ValueError:
+        return None
+
+
+def true_ends(client):
+    """The automatic stop of every boat that runs, as Boat says it, into the ledger. Returns {name: deadline} of the rows it changed."""
+    ends = {live["id"]: live["ends"] for live in client.list() if live.get("ends") and live["state"] in ("running", "error")}
+    changed = {}
+    with fb_common.change() as state:
+        for row in state["boats"]:
+            run = row["runs"][-1] if row["runs"] else None
+            if row["state"] not in OVER and run and run["until"] is None and ends.get(row["id"]) and ends[row["id"]] != run["deadline"]:
+                run["deadline"] = ends[row["id"]]
+                changed[row["name"]] = run["deadline"]
+    return changed
+
+
 class Client:
     def __init__(self, program=None):
         self.program = find_program(program)
@@ -263,7 +287,7 @@ class Client:
                 break
             if not token or labels.get(LABEL) == token:
                 found.append({"id": row["id"], "name": str(row.get("name") or ""), "labels": labels or {},
-                              "state": LIVE_STATES.get(row["state"], "unknown")})
+                              "state": LIVE_STATES.get(row["state"], "unknown"), "ends": _epoch(row.get("archiveAfter"))})
         if not good:
             raise Unreachable("the answer of boat list was not understood or not complete; it does not count as \"no boats\"")
         return found

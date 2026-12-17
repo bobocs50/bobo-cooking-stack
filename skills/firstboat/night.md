@@ -32,7 +32,7 @@ A plain script (`fb_night.py serve`), no Claude, no GitHub login, on one small b
 
 ## The limited key
 
-The night boat holds a key made with `boat api-key create <NAME> --sandbox <ID> ... --actions sandbox.read,exec,file.read,file.write,sandbox.stop --ttl <hours>h --json` (look, run, read, write, stop): one `--sandbox` for each named boat, never none (a key without a boat reaches every boat). It ends with the night (whole hours, rounded up) and `take` revokes it (`boat api-key revoke <ID>`). The secret is shown once and goes to the night boat as `BOAT_API_KEY`. It cannot create, wake, extend or delete a boat. A lost key can stop boats, nothing more.
+The night boat holds a key made with `boat api-key create <NAME> --sandbox <ID> ... --actions sandbox.read,exec,file.read,file.write,sandbox.stop --ttl <hours>h --json` (look, run, read, write, stop): one `--sandbox` for each named boat, never none (a key without a boat reaches every boat). It ends with the night (whole hours, rounded up) and `take` revokes it (`boat api-key revoke <ID>`). The secret is shown once and goes to the night boat as `BOAT_API_KEY`. It cannot create, wake, extend or delete a boat. A lost key can stop boats, nothing more. So `give` renews the crew boats that run already to the end of the night before the key is made (`renewed` in its output), and `take` writes Boat's own stop times back into the ledger.
 
 ## What it merges
 
