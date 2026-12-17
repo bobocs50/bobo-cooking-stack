@@ -710,9 +710,17 @@ class Help(Case):
         page = self.page()
         self.assertEqual(page, self.page("help"))
         self.assertEqual(page, self.raw().stdout.decode("ascii"))
-        for name in ("/firstboat max 5: <order>", "/ahoy", "/bearings", "/night-boat 8", "/firstboat-view", "/firstboat cost",
-                     "/firstboat make the template", "/firstboat help"):
-            self.assertIn("  " + name + " ", page)
+        self.assertTrue(page.startswith("firstboat: one crew, in the laptop's terminals and on rented boats"), page.splitlines()[0])
+        names = ["/firstboat <order>", "/firstboat <order> on the laptop", "/firstboat <order> on boats", "/firstboat max 5 boats: <order>",
+                 "/ahoy", "/bearings", "/afk, /quiet, /stow", "/night-boat 8", "/firstboat-view", "/firstboat cost",
+                 "/firstboat make the template", "/firstboat max 3 as pull requests: <order>", "/firstboat help"]
+        commands = page.split("Commands\n", 1)[1].split("\n\n", 1)[0].splitlines()
+        firsts = [line[2:].split("  ")[0] for line in commands if not line.startswith("   ")]
+        self.assertEqual(names[:4], firsts[:4], "the order first, with the place of its tasks")
+        self.assertEqual(sorted(names), sorted(firsts))
+        self.assertIn("picks laptop or boat per task", page)
+        self.assertIn("Enter in a pane writes to that boat", " ".join(" ".join(commands).split()))
+        self.assertEqual([], [line for line in commands if len(line) > 80], "the commands fit 80 columns")
         self.assertLess(len(page.splitlines()), 30, "one short page")
         self.assertNotIn("state", page.lower())
         self.assertNotIn("exit code", page.lower())

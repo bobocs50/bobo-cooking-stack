@@ -36,6 +36,7 @@ import argparse
 import os
 import re
 import sys
+import textwrap
 import time
 
 import fb_common
@@ -652,16 +653,34 @@ def cmd_board(args):
 # ---------------------------------------------------------------- help
 
 COMMANDS = (
-    ("/firstboat max 5: <order>", "starts the crew on rented boats for the order, at most 5 at once (3 with no number)"),
-    ("/ahoy", "catches you up: where each task stands, then the open questions one by one; it also takes a night back"),
-    ("/bearings", "the board, fresh: boats, open questions, running and waiting tasks, money"),
-    ("/night-boat 8", "the crew works on for 8 hours while the laptop is off"),
-    ("/firstboat-view", "one live window with a pane per running boat"),
-    ("/firstboat cost", "what the boats cost: the last 24 hours, this order per task, the last 30 days"),
-    ("/firstboat make the template", "once, before the first order: the boat every other boat is copied from"),
-    ("/firstboat max 3 as pull requests: <order>", "the same, but each task lands as a pull request on GitHub that you merge there"),
-    ("/firstboat help", "this page (/firstboat with nothing after it shows it too)"),
+    ("/firstboat <order>", "the first mate picks laptop or boat per task"),
+    ("/firstboat <order> on the laptop", "every task in your other terminals, no boat"),
+    ("/firstboat <order> on boats", "every task on a rented boat"),
+    ("/firstboat max 5 boats: <order>", "at most 5 boats at once (3 with no number)"),
+    ("/ahoy", "where each task stands, then the questions"),
+    ("/bearings", "the board: boats, questions, tasks, money"),
+    ("/afk, /quiet, /stow", "away mode / fewer updates / save the chat"),
+    ("/night-boat 8", "works on for 8 hours with the laptop off"),
+    ("/firstboat-view", "live; Enter in a pane writes to that boat"),
+    ("/firstboat cost", "the cost: 24 hours, this order, 30 days"),
+    ("/firstboat make the template", "once: the boat every boat is copied from"),
+    ("/firstboat max 3 as pull requests: <order>", "each task a pull request you merge on GitHub"),
+    ("/firstboat help", "this page (/firstboat alone shows it too)"),
 )
+NAME_WIDTH = 32   # a longer name stands on its own line, its words below it
+
+
+def command_lines():
+    """The Commands rows in 80 columns: the name, then its words, wrapped under one another."""
+    indent = " " * (2 + NAME_WIDTH + 2)
+    lines = []
+    for name, what in COMMANDS:
+        if len(name) > NAME_WIDTH:
+            lines.append("  " + name)
+            lines += textwrap.wrap(what, 80, initial_indent=indent, subsequent_indent=indent)
+        else:
+            lines += textwrap.wrap(what, 80, initial_indent="  %s  " % name.ljust(NAME_WIDTH), subsequent_indent=indent)
+    return lines
 
 
 def plural(count, word):
@@ -734,9 +753,7 @@ NEXT_STEP = {
 def help_lines(now=None):
     """The page of /firstboat help. Reads the state only; a missing folder is an empty start, a damaged file is named."""
     now = time.time() if now is None else now
-    width = max(len(name) for name, _ in COMMANDS)
-    lines = ["firstboat: a crew of Claude Code sessions on rented boats, run from this laptop.", "", "Commands"]
-    lines += ["  %s  %s" % (name.ljust(width), what) for name, what in COMMANDS]
+    lines = ["firstboat: one crew, in the laptop's terminals and on rented boats.", "", "Commands"] + command_lines()
     lines += ["", "Right now"]
     try:
         state = fb_common.load()
