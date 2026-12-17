@@ -1,7 +1,7 @@
 """Writes the pictures of the skills' own pages, in the banner's family (its sea, tugboat, type):
 
     ../readme/page-<skill>.svg  900x230 top of each page: the skill's name, its promise, its emblem and a tug
-    ../trust-pyramid.svg, ../grilling-tree.svg, ../whiteboard-flow.svg, ../firstclaude-flow.svg, ../firstboat-flow.svg
+    ../trust-pyramid.svg, ../grilling-tree.svg, ../whiteboard-flow.svg, ../firstboat-flow.svg
                              the one drawing of each page, 900 wide, 12 s loop, drawn by about 6 s
 
     python3 make_pages_svg.py [<banner.svg> [<out_dir> [freeze_seconds]]]
@@ -129,7 +129,6 @@ SKILLS = {
     "glendonize": "The only harness you need.",
     "grilling": "Nothing gets built by guess.",
     "whiteboard": "Draw it instead of typing it.",
-    "firstclaude": "One session, a whole crew.",
     "firstboat": "A crew on rented machines.",
 }
 ALT_HEAD = {n: f"{n}. {t}" for n, t in SKILLS.items()}   # the name and the promise, as the picture says them
@@ -205,31 +204,6 @@ def wb():
     p.add(f'<g class="{p.anim(5.4)}">' + w("runs locally on 127.0.0.1, nothing installed", 22, 450, 376, F_BODY, FOAM, anchor=.5) + "</g>")
     return p.svg("whiteboard-flow", "Five steps: Claude writes a Mermaid file, the board opens hand-drawn, you move, rename and write, Send saves a PNG and the scene, Claude reads it and updates the Mermaid, which stays the record. It runs locally on 127.0.0.1, nothing installed.")
 
-def fc():
-    p = Pic(410)
-    # You | first mate | three crewmates ; reports come back along the bottom
-    p.add(f'<g class="{p.anim(0.4)}">' + card(p, 30, 40, 170, 140, "") + w("You", 28, 46, 84, F_NAME, INK) +
-          "".join(w(l, 22, 46, 118 + j * 26, F_BODY, FOAM) for j, l in enumerate(["one request"])) + "</g>")
-    p.add(arrow(204, 110, 246, 110, p.anim(1.0, dy=0)))
-    p.add(f'<g class="{p.anim(1.3)}">' + card(p, 250, 40, 200, 140, "") + w("First mate", 28, 266, 84, F_NAME, INK) +
-          "".join(w(l, 22, 266, 118 + j * 26, F_BODY, FOAM) for j, l in enumerate(["splits, writes", "briefs"])) + "</g>")
-    crew = [("Crewmate", "ship, own worktree"), ("Crewmate", "ship, own worktree"), ("Crewmate", "scout, read only")]
-    for k, (nm, ds) in enumerate(crew):
-        y = 40 + k * 56; t = 2.2 + k * 0.5
-        p.add(arrow(454, 110, 476, y + 24, p.anim(t - 0.3, dy=0)))
-        p.add(f'<g class="{p.anim(t)}"><rect x="480" y="{y}" width="390" height="48" rx="14" {GLASSFILL}/>'
-              f'<rect x="494" y="{y+12}" width="30" height="24" rx="6" fill="none" stroke="{FOAM}" stroke-width="2.4"/><path d="M501 {y+18}l5 5-5 5M510 {y+29}h7" fill="none" stroke="{SUN}" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>'
-              + w(nm, 24, 536, y + 32, F_NAME, INK) + w(ds, 22, 664, y + 32, F_BODY, FOAM) + "</g>")
-    # reports back
-    p.add(f'<g class="{p.anim(4.3)}">' + f'<path d="M870 190V232H150V186" fill="none" stroke="{ROPE}" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="2 9"/>'
-          f'<path d="M142 198L150 184L158 198" fill="none" stroke="{ROPE}" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/></g>')
-    ch, cw = chip(250, 216, "Reports back: the first mate runs the proof", F_NAME, p.anim(4.5), FOAM)
-    p.add(ch)
-    p.add(f'<g class="{p.anim(5.3)}"><rect x="30" y="262" width="840" height="64" rx="16" {GLASSFILL}/>' + check(66, 294, 16) +
-          w("You get the outcome, and the merge is yours", 26, 96, 303, F_NAME, INK) + "</g>")
-    p.add(f'<g class="{p.anim(5.8)}">' + w("the crew is Claude Code terminals you have open or it opens, no tmux", 22, 450, 366, F_BODY, FOAM, anchor=.5) + "</g>")
-    return p.svg("firstclaude-flow", "You give one request. The first mate splits it and writes briefs. Three crewmates in their own Claude Code terminals take them: two ship in their own worktree, one scouts read only. They report back and the first mate runs the proof. You get the outcome, and the merge is yours. The crew is Claude Code terminals you have open or it opens, no tmux.")
-
 def fb():
     p = Pic(410)
     # laptop on the left, three boats on the right, a status bar under both
@@ -264,7 +238,7 @@ def fb():
 OUT.mkdir(parents=True, exist_ok=True)
 for n in SKILLS:
     (OUT / "readme").mkdir(exist_ok=True); (OUT / "readme" / f"page-{n}.svg").write_text(header(n))
-for fn, f in (("trust-pyramid", pyramid), ("grilling-tree", grilling), ("whiteboard-flow", wb), ("firstclaude-flow", fc), ("firstboat-flow", fb)):
+for fn, f in (("trust-pyramid", pyramid), ("grilling-tree", grilling), ("whiteboard-flow", wb), ("firstboat-flow", fb)):
     (OUT / f"{fn}.svg").write_text(f())
-for fn in list(SKILLS) and [f"page-{n}" for n in SKILLS] + ["trust-pyramid", "grilling-tree", "whiteboard-flow", "firstclaude-flow", "firstboat-flow"]:
+for fn in list(SKILLS) and [f"page-{n}" for n in SKILLS] + ["trust-pyramid", "grilling-tree", "whiteboard-flow", "firstboat-flow"]:
     print(fn, (OUT / ("readme/" if fn.startswith("page-") else "") / f"{fn}.svg").stat().st_size)
