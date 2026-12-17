@@ -1,8 +1,8 @@
 # Validate: the repo's own checks on a clean copy, before landing
 
-The first mate reads the diff and runs the brief's proving command inside the crewmate's worktree ([SKILL.md](SKILL.md) step 6.4). That worktree can hold files that were never committed, so a proof there can pass on something the branch does not contain. `scripts/fc_validate.py` runs the repo's checks on the committed branch tip alone, in a throwaway copy. It follows firstmate's rule that work is validated before a pull request is opened, in the smallest form: the commands the repo already has, no reviewer and no fix loop of its own.
+The first mate reads the diff and runs the brief's proving command inside the crewmate's worktree ([laptop.md](laptop.md) step 6.4). That worktree can hold files that were never committed, so a proof there can pass on something the branch does not contain. `scripts/fc_validate.py` runs the repo's checks on the committed branch tip alone, in a throwaway copy. It follows firstmate's rule that work is validated before a pull request is opened, in the smallest form: the commands the repo already has, no reviewer and no fix loop of its own.
 
-Two optional rows in the Config table of `.firstclaude/config.md` ([landing.md](landing.md) step 2) switch it on:
+Two optional rows in the Config table of `.firstclaude/config.md` ([laptop-landing.md](laptop-landing.md) step 2) switch it on:
 
 ```markdown
 | validate | python -m pytest -q |
@@ -27,7 +27,7 @@ After your own proof passed and before the row is set to `reported`:
 
 | Exit | Verdict | What you do |
 |---|---|---|
-| 0 | `passed` | Go on to `reported` with `fc_task.py state --slug <slug> --to reported --sheet <path> --shows "<the visible change>"|--no-sheet --note "validated, <commit>"` ([SKILL.md](SKILL.md) step 6.4). The commit must be the one you note in [landing.md](landing.md) step 3.3 |
+| 0 | `passed` | Go on to `reported` with `fc_task.py state --slug <slug> --to reported --sheet <path> --shows "<the visible change>"|--no-sheet --note "validated, <commit>"` ([laptop.md](laptop.md) step 6.4). The commit must be the one you note in [laptop-landing.md](laptop-landing.md) step 3.3 |
 | 1 | `failed` | Not `reported`. Send the command and its output lines to the same crewmate; the row stays `working`. After the fix, prove and validate again |
 | 3 | `dirty` or `no commits` | Not `reported`. Ask the crewmate to commit or remove what `files` lists, or to say why nothing is committed |
 | 5 | `nothing to run` | No `validate` row exists. Say so in your report to the user in these words; never "validated", never "checks passed". Your own proof from step 6.4 is then all there is |
@@ -38,13 +38,13 @@ A red validation is never waved through by you. Only the user can say that a fai
 
 ## Step 3: The repo's own push pipeline (`ship-command`)
 
-Some repos land through their own script: it reviews, tests, pushes and sometimes opens the pull request. Then that script is the landing, and firstclaude neither replaces it nor adds a second one beside it.
+Some repos land through their own script: it reviews, tests, pushes and sometimes opens the pull request. Then that script is the landing, and the laptop crew neither replaces it nor adds a second one beside it.
 
-1. Set the row when [landing.md](landing.md) step 1 finds such a script, in the words the repo's rules use for it. The mode is `direct-PR`. If the rules forbid pushing by an agent, there is no `ship-command`: landing.md step 1.4 holds.
-2. `fc_brief.py new` reads the row and gives every ship brief written after it ([SKILL.md](SKILL.md) step 4) a last step, "when the work is committed and the proving command passes, run `<ship-command>` from your worktree and put its last lines and its exit code into your report", and in its rules "push only through that command, never with a plain `git push`" in place of "do not push". If the pipeline needs a go that only the user can give, the crewmate asks you first and you ask the user.
-3. The crewmate runs it, not you. You do not push the branch (landing.md step 5.2 is skipped), you do not run the pipeline a second time, and you add no `validate` row for a check the pipeline already runs.
+1. Set the row when [laptop-landing.md](laptop-landing.md) step 1 finds such a script, in the words the repo's rules use for it. The mode is `direct-PR`. If the rules forbid pushing by an agent, there is no `ship-command`: laptop-landing.md step 1.4 holds.
+2. `fc_brief.py new` reads the row and gives every ship brief written after it ([laptop.md](laptop.md) step 4) a last step, "when the work is committed and the proving command passes, run `<ship-command>` from your worktree and put its last lines and its exit code into your report", and in its rules "push only through that command, never with a plain `git push`" in place of "do not push". If the pipeline needs a go that only the user can give, the crewmate asks you first and you ask the user.
+3. The crewmate runs it, not you. You do not push the branch (laptop-landing.md step 5.2 is skipped), you do not run the pipeline a second time, and you add no `validate` row for a check the pipeline already runs.
 4. Your check is its output: the exit code and the lines in the report, and that the remote branch is at the commit the report names (`git -C "<repo root>" ls-remote origin fc/<slug>`, which only reads). A pipeline that failed or was cut short means the task is not `reported`; the output goes back to the crewmate.
-5. If the pipeline opened the pull request, write its URL into the PR cell and continue at landing.md step 5.5. If it only pushed, continue at step 5.3.
+5. If the pipeline opened the pull request, write its URL into the PR cell and continue at laptop-landing.md step 5.5. If it only pushed, continue at step 5.3.
 6. `fc_validate.py` never runs the `ship-command`, because it pushes. It prints it under `ship_command`, and with no `validate` row its verdict is `nothing to run`, which is correct here: the pipeline was the check.
 
 ## How a command line is read

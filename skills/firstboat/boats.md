@@ -19,6 +19,7 @@
 - The maximum counts every boat that may cost money now: starting, running, stopping, and one whose answer was lost. A stopped boat costs nothing and does not count, so waking one needs a free place.
 - `fb_boat.py set max <N>` changes it during an order. Lowering it stops no boat; it only holds back new ones.
 - A boat gets the lowest free number. A boat of the user that is already called `boat-1` keeps its name; the skill takes `boat-2`.
+- A crew boat's desktop (its livestream) shows Claude in a maximised terminal that only looks, from every start and restart on; the result's field `desktop` says when there is none.
 
 ## Money
 
@@ -48,8 +49,8 @@ Boat's docs, quoted: "`large` needs the $100 plan or higher." (pricing, limits).
 
 Made once, by the user's hand where a login is needed:
 
-1. `fb_boat.py template-make` starts an empty boat and opens its desktop.
-2. The user opens a terminal there, runs `claude`, logs in with `/login`, and installs what their projects need. They do not log in to GitHub there.
+1. `fb_boat.py template-make` starts an empty boat and opens its desktop, with a terminal open on it.
+2. In that terminal the user runs `claude`, logs in with `/login`, and installs what their projects need. They do not log in to GitHub there.
 3. `fb_boat.py template-save` checks that a Claude login is present and no GitHub login is. Then, on the $100 plan, it saves the snapshot `firstboat` and deletes the template boat (one that was named as kept is stopped). On the $20 plan, where Boat refuses the snapshot, it names the boat as kept and stops it: this boat, `firstboat-template`, is the template. `set from boat` does that on any plan.
 
 The template boat is firstboat's own, never `boat-1` or another boat of the user. While boats are copied from it, the cleaner and `delete` leave it alone (`delete` needs `--discard` with the owner's words). A stopped boat costs nothing, but Boat keeps its data only for at least 14 days. So when it was not switched on for 10 days, the next start says so (`said`), switches it on and off again (about a cent) and goes on.

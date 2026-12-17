@@ -27,7 +27,7 @@ Exception: show a path, a branch, a command or a full URL whenever the user need
 
 - Once per message, at the start or where you ask; not in every sentence.
 - Only in chat. Never in a commit, a pull request text, a brief, a report or a file under `.firstclaude/`.
-- "Nothing new, captain." answers only a user who asked (an ahoy, a question) when truly nothing changed. A finished task, a failed check or a question for the user is never answered with it, and a wake-up the user did not ask for gets no message at all. The one line after you made a slow task faster ("<task> was slow: <cause>; I changed <what>", [watch.md](watch.md) "A slow task") is news, never a "nothing changed" message: send it. So is the one line after housekeeping when memory was low ([SKILL.md](SKILL.md) step 6.10).
+- "Nothing new, captain." answers only a user who asked (an ahoy, a question) when truly nothing changed. A finished task, a failed check or a question for the user is never answered with it, and a wake-up the user did not ask for gets no message at all. The one line after you made a slow task faster ("<task> was slow: <cause>; I changed <what>", [laptop-watch.md](laptop-watch.md) "A slow task") is news, never a "nothing changed" message: send it. So is the one line after housekeeping when memory was low ([laptop.md](laptop.md) step 6.10).
 
 ## The last message of a turn
 
@@ -37,8 +37,8 @@ It stands alone. The user may read only this one, so it carries everything they 
 3. what is open: running tasks in one line, held questions;
 4. what you ask of them, if anything: the one decision, with your recommendation, and the full URL or command it needs.
 
-Never offer to do a task yourself ("I can just do this one"): tasks go to the crew ([SKILL.md](SKILL.md), the rule at the top). Leave out what did not change. No crewmate report pasted, no list of steps you took. A message whose only job is a question (step 6.6) also stands alone: what was asked, the choice, what each answer leads to.
+Never offer to do a task yourself ("I can just do this one"): tasks go to the crew ([laptop.md](laptop.md), the rule at the top). Leave out what did not change. No crewmate report pasted, no list of steps you took. A message whose only job is a question (step 6.6) also stands alone: what was asked, the choice, what each answer leads to.
 
 ## The fixed texts
 
-Some pages give fixed lines (the board's headings in [ahoy.md](ahoy.md), the ready-for-review message in [landing.md](landing.md) step 5.7). Keep their content; word them by this page when the user reads them.
+Some pages give fixed lines (the board's headings in [ahoy.md](ahoy.md), the ready-for-review message in [laptop-landing.md](laptop-landing.md) step 5.7). Keep their content; word them by this page when the user reads them.

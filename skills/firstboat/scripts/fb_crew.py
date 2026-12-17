@@ -6,6 +6,7 @@
   python fb_crew.py work --task S              start Claude in tmux and pass the folder-trust question
   python fb_crew.py restart --boat B [--note T]  start Claude again after a resume or a crash, in the same conversation
   python fb_crew.py tell --boat B --text T     clear the input line, type one line, send it, see that it arrived
+  (the live view calls from_owner: what the owner types into a boat's pane goes the same way, and is kept for the first mate)
   python fb_crew.py question --task S          the question it wrote, plain text, logins hidden
   python fb_crew.py answer --task S --text T   answer the crewmate's question (resumes the boat when it is stopped)
   python fb_crew.py read --boat B              the last lines of its screen, plain text, logins hidden
@@ -175,8 +176,7 @@ RULE = "\u2500" * 20    # a line that starts with it, at column 0, is one of Cla
 DIM = re.compile(r"\x1b\[(?:[0-9;]*;)?2m.*?(?=\x1b\[(?:0|22)?m|\n|\Z)")
 # Claude's own cursor stands on the first letter of a grey hint: that letter is shown inverted, not dim
 HINT_CURSOR = re.compile(r"\x1b\[(?:[0-9;]*;)?7m(?:\x1b\[[0-9;]*m)*[^\x1b\n](?=(?:\x1b\[[0-9;]*m)*?\x1b\[(?:[0-9;]*;)?2m)")
-FOOTER = re.compile(r"(?i)\b(enter to (confirm|select)|space to select|esc to (cancel|exit|reject))\b")
-MARKED = re.compile(r"^[\s│]*❯\s*(?:\d+[.)]\s|(?:Yes|No)\b)")
+FOOTER, MARKED = fb_common.DIALOG, fb_common.DIALOG_MARK    # a question's own footer, its marked line: as fb_common.claude_now reads them
 OPTION = re.compile(r"^[\s│]*(❯)?\s*(?:\d+[.)]\s*)?((?:Yes|No)\b.*?)[\s│]*$")
 # The only two questions that are answered: name -> (words on the screen, its yes line)
 KNOWN = {"trust": ("accessing workspace", "Yes, I trust this folder"),
@@ -287,6 +287,129 @@ def look_in_script(name):
     line = '[ ! -f "$HOME/firstboat/shell.sh" ] || . "$HOME/firstboat/shell.sh"'
     return ("{{ printf %s {text} > {remote}/shell.sh; grep -qxF {line} ~/.bashrc 2>/dev/null || printf '\\n%s\\n' {line} >> ~/.bashrc; }} "
             "2>/dev/null || true; ").format(text=quote(LOOK_IN.replace("@NAME@", quote("=" + name))), remote=REMOTE, line=quote(line))
+
+
+# ---------------------------------------------------------------- the boat's desktop: what the livestream shows
+
+# ~/firstboat/desktop.sh on the boat: one terminal, maximised and in front, that shows a tmux session and only looks (read only, and
+# ignore-size with a fixed window size, so its window never changes the session's width; through a session desktop-<S> of the same
+# group, without a status row and with a blank fill; ghostty's font is as large as the session's size lets it fill the screen). Opened again when it was closed, never
+# two (a lock, and a window of that title counts as open); it ends with the session. Arguments: session, terminal program, title.
+DESKTOP_LOOP = r"""#!/bin/bash
+S=$1; T=$2; NAME=$3; G="desktop-$1"
+exec 9>>"$HOME/firstboat/desktop.lock"
+flock -n 9 || exit 0
+export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
+STILL=${FIRSTBOAT_DESKTOP_STILL:-5}; EVERY=${FIRSTBOAT_DESKTOP_EVERY:-15}   # seconds; the tests make them short
+CAP="$HOME/firstboat/desktop.cap"   # columns x font and rows x font that ghostty showed last; at first those of a 1920x1080 desktop
+titles() { wmctrl -l 2>/dev/null | sed 's/^[^ ]* *[^ ]* *[^ ]* //'; }
+open() { command -v wmctrl >/dev/null 2>&1 && titles | grep -qxF "$NAME"; }
+front() {
+  command -v wmctrl >/dev/null 2>&1 || return 0
+  for i in $(seq 1 40); do
+    if open; then wmctrl -F -r "$NAME" -b add,maximized_vert,maximized_horz; wmctrl -F -a "$NAME"; return 0; fi
+    sleep 0.25
+  done
+}
+size() { tmux display-message -p -t "=$S:" '#{window_width} #{window_height}' 2>/dev/null; }
+# the largest whole font size at which a window of $1 x $2 fits the screen, 8 to 30, and below $3 (a size that cut it off)
+font_for() {
+  read cw ch < "$CAP" 2>/dev/null
+  case "$cw.$ch" in *[!0-9.]*|.*|*.) cw=2300; ch=500;; esac
+  awk -v cw="$cw" -v ch="$ch" -v w="$1" -v h="$2" -v cut="$3" 'BEGIN { f = cw / w; if (ch / h < f) f = ch / h; f = int(f);
+    if (f >= cut) f = cut - 1; if (f > 30) f = 30; if (f < 8) f = 8; print f }'
+}
+cut=99; cutsize=
+while tmux has-session -t "=$S" 2>/dev/null; do
+  if open; then sleep 3; continue; fi
+  # its own session in the group of S: the same window, without the status row there; other viewers keep theirs. A blank fill
+  # beside and below a window smaller than the terminal (the window's size is the live view's or launch's; this never sets it).
+  id=$(tmux display-message -p -t "=$S:" '#{session_id}'); [ -n "$id" ] || { sleep 1; continue; }
+  tmux set-option -w -t "=$S:" window-size manual \; set-option -w -t "=$S:" fill-character ' ' >/dev/null 2>&1
+  # tmux 3.4 does not find a session of a group by its =name: it is named by its id
+  ! tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -qxF "$G" || tmux kill-session -t "$G" 2>/dev/null
+  mine=$(tmux new-session -d -P -F '#{session_id}' -t "$id" -s "$G" 2>/dev/null) && tmux set-option -t "$mine" status off >/dev/null 2>&1 \
+    || { sleep 8; continue; }
+  look="tmux attach-session -r -f ignore-size -t $mine"
+  opened=$(size); read w h <<< "$opened"
+  [ "$opened" = "$cutsize" ] || cut=99
+  font=
+  case $T in
+    ghostty) font=$(font_for "$w" "$h" "$cut")
+             ghostty --gtk-single-instance=false --title="$NAME" --font-size="$font" --window-padding-x=0 --window-padding-y=0 \
+               --confirm-close-surface=false --keybind=clear -e $look 9>&- & ;;
+    gnome-terminal) gnome-terminal --wait --maximize --title="$NAME" -- $look 9>&- & ;;
+    *) "$T" -maximized -T "$NAME" -e $look 9>&- & ;;
+  esac
+  pid=$!; began=$SECONDS
+  front
+  up=$SECONDS; seen=$opened; since=$SECONDS; measured=; again=
+  # S ended (also a kill-session for the next task): its group must not keep the window, and with it the old Claude, alive.
+  # With a font of its own: a session that is cut off gets a smaller one at once; a size that changed and then stood still
+  # STILL seconds gets the right one, at most every EVERY seconds, so that dragging a window makes no flicker.
+  while kill -0 $pid 2>/dev/null && tmux has-session -t "$id" 2>/dev/null; do
+    sleep 0.5
+    [ -n "$font" ] || continue
+    now=$(size); [ -n "$now" ] || continue
+    [ "$now" = "$seen" ] || { seen=$now; since=$SECONDS; }
+    read w h <<< "$seen"
+    read cols rows <<< "$(tmux list-clients -t "$mine" -F '#{client_width} #{client_height}' 2>/dev/null | head -n 1)"
+    if [ -n "$rows" ] && [ $((SECONDS - up)) -ge 2 ]; then
+      [ -n "$measured" ] || { echo "$((cols * font)) $((rows * font))" > "$CAP"; measured=1; }
+      if [ "$seen" = "$opened" ] && [ "$font" -gt 8 ] && { [ "$cols" -lt "$w" ] || [ "$rows" -lt "$h" ]; }; then
+        cut=$font; cutsize=$seen; again=1; break
+      fi
+    fi
+    if [ $((SECONDS - since)) -ge "$STILL" ] && [ $((SECONDS - began)) -ge "$EVERY" ]; then
+      [ "$seen" = "$cutsize" ] || cut=99
+      [ "$(font_for "$w" "$h" "$cut")" = "$font" ] || { again=1; break; }
+    fi
+  done
+  tmux kill-session -t "$mine" 2>/dev/null
+  wait $pid
+  if [ -n "$again" ]; then for i in $(seq 1 12); do open || break; sleep 0.25; done
+  elif [ $((SECONDS - began)) -lt 3 ]; then sleep 8; else sleep 1; fi    # a terminal that cannot start is not tried in a hurry
+done
+"""
+
+# Finds the display and a terminal program, writes desktop.sh and starts it apart from this call. Prints one line "fb-desktop: ...".
+# FIRSTBOAT_X11_DIR and FIRSTBOAT_TERMINALS are for the tests (the fake boat sets the first): a real boat has neither.
+DESKTOP_START = r"""S=@SESSION@; NAME=@TITLE@
+X="${FIRSTBOAT_X11_DIR:-/tmp/.X11-unix}"
+n=$(ls "$X" 2>/dev/null | sed -n 's/^X\([0-9][0-9]*\)$/\1/p' | sort -n | head -n 1)
+if [ -z "$n" ]; then echo "fb-desktop: no desktop"; exit 0; fi
+term=
+for one in ${FIRSTBOAT_TERMINALS:-ghostty gnome-terminal xterm}; do
+  if command -v "$one" >/dev/null 2>&1; then term=$one; break; fi
+done
+if [ -z "$term" ]; then echo "fb-desktop: no terminal program"; exit 0; fi
+for need in flock setsid; do command -v $need >/dev/null 2>&1 || { echo "fb-desktop: error: no $need"; exit 0; }; done
+mkdir -p "$HOME/firstboat" && printf '%s' @LOOP@ > "$HOME/firstboat/desktop.sh" || { echo "fb-desktop: error: desktop.sh cannot be written"; exit 0; }
+DISPLAY=":$n" setsid nohup bash "$HOME/firstboat/desktop.sh" "$S" "$term" "$NAME" >/dev/null 2>&1 </dev/null &
+echo "fb-desktop: $term on :$n"
+"""
+DESKTOP_WAIT = 20    # seconds for that call at most
+
+
+def desktop_title(session):
+    return "firstboat " + session
+
+
+def show_on_desktop(client, boat, session=None):
+    """Put the boat's tmux session (its Claude, or the night boat's page) on its desktop, read only. Never raises and never stops a
+    start: returns the text for the result's field "desktop": "<terminal> on :<display>", "no desktop", "no terminal program" or
+    "error: ..."."""
+    session = session or boat["name"]
+    script = (DESKTOP_START.replace("@SESSION@", quote(session)).replace("@TITLE@", quote(desktop_title(session)))
+              .replace("@LOOP@", quote(DESKTOP_LOOP)))
+    try:
+        code, out, err = client.exec(boat["id"], script, timeout=DESKTOP_WAIT)
+    except Exception as error:    # noqa: BLE001 - whatever goes wrong here, the boat starts as without a desktop
+        return "error: " + cut(str(error), 200)
+    said = [line[len("fb-desktop: "):].strip() for line in (out or "").splitlines() if line.startswith("fb-desktop: ")]
+    if code != 0 or not said:
+        return "error: " + (cut(err or out or "", 200) or "exit %s" % code)
+    return said[-1]
 
 
 def style_option(client, boat):
@@ -505,7 +628,7 @@ def work(slug, client=None):
     confirmed = wait_for_claude(client, boat) if alive else launch(client, boat, mode, BRIEF_PROMPT, False, model_for(state, boat))
     if not boat.get("claude"):
         save_claude(boat, mode, False)
-    return {"boat": boat["name"], "task": slug, "started": not alive, "confirmed": confirmed}
+    return {"boat": boat["name"], "task": slug, "started": not alive, "confirmed": confirmed, "desktop": show_on_desktop(client, boat)}
 
 
 def restart(name, note="", client=None):
@@ -516,7 +639,7 @@ def restart(name, note="", client=None):
     note = message_line(text) if note else ""
     client = client or fb_boat.Client()
     if pane_of(client, boat)[0] == "alive":
-        return {"boat": name, "restarted": False, "why": "Claude still runs there; use tell"}
+        return {"boat": name, "restarted": False, "why": "Claude still runs there; use tell", "desktop": show_on_desktop(client, boat)}
     if len(note) > TEXT_MAX:
         note = as_file(client, boat, text)
     mode = state["settings"]["mode"]
@@ -528,7 +651,9 @@ def restart(name, note="", client=None):
             raise
         continued = False    # no conversation to continue: a fresh one
         confirmed = launch(client, boat, mode, (BRIEF_PROMPT + " " + note).strip(), False, model_for(state, boat))
-    return {"boat": name, "restarted": True, "continued": continued, "confirmed": confirmed, "restarts": save_claude(boat, mode, True)}
+    restarts = save_claude(boat, mode, True)
+    return {"boat": name, "restarted": True, "continued": continued, "confirmed": confirmed, "restarts": restarts,
+            "desktop": show_on_desktop(client, boat)}
 
 
 def input_box(styled):
@@ -637,13 +762,23 @@ def refuse_open_question(client, boat):
     """Only answer puts question.md aside: a question settled in any other way would stay open for the watcher."""
     if run(client, boat, "[ ! -f %s/question.md ] || echo open" % REMOTE, "looking for a question").strip():
         raise FirstboatError(REFUSED, "%s has an open question, so nothing was sent; read it with fb_crew.py question --task %s and settle it with "
-                             "fb_crew.py answer --task %s --text \"...\"" % (boat["name"], boat["task"], boat["task"]), told=False)
+                             "fb_crew.py answer --task %s --text \"...\"" % (boat["name"], boat["task"], boat["task"]), told=False,
+                             question=True)
+
+
+TELL_WAIT = 90.0    # seconds a tell waits for another one to the same boat to end
 
 
 def tell(name, text, client=None):
-    """Clear the input line, type, look that exactly this text stands there, press Enter, look that it arrived."""
+    """Clear the input line, type, look that exactly this text stands there, press Enter, look that it arrived.
+    One text at a time per boat, from the first mate and from the live view alike (fb_common.boat_lock)."""
     text = fb_common.own_words("--text", text)
     line = message_line(text)
+    with fb_common.boat_lock(name, TELL_WAIT):
+        return typed(name, text, line, client)
+
+
+def typed(name, text, line, client):
     boat = running(fb_common.find_boat(fb_common.load(), name))
     client = client or fb_boat.Client()
     refuse_open_question(client, boat)
@@ -687,6 +822,59 @@ def tell(name, text, client=None):
         raise FirstboatError(error.code, "it is not known whether the message arrived on %s; look with read before you tell it again: %s" % (name, error))
     raise FirstboatError(UNREACHABLE, "the message was not seen on the screen of %s after Enter; look with read before you tell it again" % name,
                          told=False, pane=shown(look[2]))
+
+
+# ---------------------------------------------------------------- the owner writes to a boat from the live view
+
+def owner_refusal(name, text, state):
+    """Why a text the owner typed in the live view must not go to the boat, as a plain sentence; "" when it may go."""
+    if not text.strip():
+        return "nothing was typed"
+    if any(unicodedata.category(char) == "Cc" and char != "\n" for char in text):
+        return "the text holds a control character (a Ctrl key or Esc); only text goes to a boat, so nothing was sent"
+    first = text.lstrip()[:1]
+    if first in "/!#":
+        return ("a text that starts with %s would be %s, not a message to Claude, so nothing was sent; begin it with a word"
+                % (first, {"/": "a command of Claude Code", "!": "a command of the shell", "#": "a note for Claude's memory"}[first]))
+    if fb_common.night_row(state):
+        return "the night boat is on duty: nothing goes to a boat from the view until the work is taken back (/ahoy)"
+    boat = next((boat for boat in reversed(state["boats"]) if boat["name"] == name and boat["state"] not in ("deleted", "gone")), None)
+    if boat is None:
+        return "%s is switched off, so nothing was sent" % name
+    if boat.get("kind") != "crew":
+        return "%s is no boat of the crew" % name
+    if boat["state"] != "running" or not boat.get("id"):
+        return "%s is %s, so nothing was sent; the first mate can wake it" % (name, "switched off" if boat["state"] in ("stopped", "deleted") else boat["state"])
+    return ""
+
+
+def from_owner(name, text, client=None):
+    """What the owner typed into a boat's pane of the live view: sent with tell, and then kept for the first mate (the state,
+    the board, the watcher's event told, and the task's brief under fb_task.TOLD_HEADING). A refusal or a failure is a
+    FirstboatError with a plain sentence; told=False means it did not arrive."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    why = owner_refusal(name, text, fb_common.load())
+    if why:
+        raise FirstboatError(BAD_INPUT if "nothing was typed" in why or "starts with" in why or "control" in why else REFUSED, why, told=False)
+    try:
+        result = tell(name, text, client=client)
+    except FirstboatError as error:
+        extra = error.extra
+        if extra.get("dialog"):
+            message = ("Claude on %s shows a question on its screen; Enter would answer it, so nothing was sent. Answer it on the boat "
+                       "itself (the first mate opens it)" % name)
+        elif extra.get("question"):
+            message = "%s has asked the first mate a question; the first mate answers it first, so nothing was sent" % name
+        elif "session" in extra:
+            message = "Claude does not run on %s now, so nothing was sent; the first mate can start it again" % name
+        else:   # the words for the first mate's command line, said for the pane
+            raise FirstboatError(error.code, str(error).replace("look with read before you tell it again", "look at the pane before you send it again"),
+                                 **extra)
+        raise FirstboatError(error.code, message, told=False)
+    with fb_common.change() as state:
+        boat = fb_common.find_boat(state, name)
+        row = fb_task.told_by_owner(state, name, boat.get("task"), text)
+    return dict(result, id=row["id"], task=row["task"])
 
 
 def tell_or_restart(client, boat, text):
@@ -924,10 +1112,13 @@ PROOF_NO_PID = 60.0    # seconds a proof may take to write its first note before
 PROOF_TAIL = 20        # lines of output that come back
 
 
-def proof_runner(commit, commands, timeout):
+def proof_runner(commit, commands, timeout, unset=()):
     """The shell script that runs on the boat, in the background (its argument is the work folder): a clean clone of exactly commit, the commands one after
     another (the first failure stops), then what they changed. It writes `result` last, in one move."""
     rows = " ".join(quote(line) for line in commands)
+    # the markers that let a paid run through (fb_harness.py) never reach the proof
+    clear = "".join("unset %s; " % name for name in unset if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name))
+    clear += "for v in $(compgen -e | grep -i '_PAID_OK$'); do unset \"$v\"; done; " if unset else ""
     return """#!/bin/bash
 cd "$(dirname "$0")" || exit 1
 echo $$ > pid.tmp && mv pid.tmp pid
@@ -938,7 +1129,7 @@ finish() {{ printf '%s\\n' "$@" > result.tmp && mv result.tmp result; exit 0; }}
 rows=()
 for line in {rows}; do
   echo "\\$ $line" >> out.log
-  ( cd copy && exec timeout --kill-after=10 {timeout} bash -c "$line" ) >> out.log 2>&1 < /dev/null
+  ( cd copy && {clear}exec timeout --kill-after=10 {timeout} bash -c "$line" ) >> out.log 2>&1 < /dev/null
   code=$?
   rows+=("exit $code")
   [ "$code" -eq 0 ] || break
@@ -947,7 +1138,7 @@ head=$(git -C copy rev-parse HEAD)
 git -C copy status --porcelain --untracked-files=no > changed.txt 2>&1
 git -C copy ls-files --others --exclude-standard > left.txt 2>&1
 finish "setup 0" "${{rows[@]}}" "head $head"
-""".format(commit=quote(commit), rows=rows, timeout=int(timeout))
+""".format(commit=quote(commit), rows=rows, timeout=int(timeout), clear=clear)
 
 
 def proof_look(folder_here, lines):
@@ -964,7 +1155,7 @@ def proof_look(folder_here, lines):
             "tail -n {lines} out.log").format(dir=quote(folder_here), lines=lines)
 
 
-def prove_in_clean_copy(client, boat, folder, commit, commands, timeout=900.0, poll=None):
+def prove_in_clean_copy(client, boat, folder, commit, commands, timeout=900.0, poll=None, unset=()):
     """Run the commands on the boat, in a clean clone of exactly commit made from the work folder, in the background, and look
     until they are done: a proof may take longer than the 600 s that one exec call allows. Nothing is written in the work folder.
     Returns {"commit", "command", "proof": [{"command", "exit"}], "exit", "passed", "why", "last_lines", "changed", "left_behind",
@@ -975,7 +1166,7 @@ def prove_in_clean_copy(client, boat, folder, commit, commands, timeout=900.0, p
         raise FirstboatError(BAD_INPUT, "not a full commit: %r" % commit)
     poll = PROOF_POLL if poll is None else poll
     folder_here = "%s/proofs/%s" % (REMOTE, hashlib.sha256(("%s %s %s" % (commit, time.time(), os.getpid())).encode()).hexdigest()[:16])
-    script = proof_runner(commit, commands, timeout)
+    script = proof_runner(commit, commands, timeout, unset)
     start = ("set -e; mkdir -p {dir}; echo {blob} | base64 -d > {dir}/run.sh; cd {dir}; "
              "setsid nohup bash run.sh {folder} > /dev/null 2>&1 < /dev/null & echo started").format(
                  dir=quote(folder_here), folder=quote(folder), blob=base64.b64encode(script.encode()).decode())
@@ -1062,7 +1253,8 @@ def base(slug, client=None):
     if identity:
         set_identity(client, boat, job["dir"], identity)    # a boat that runs already gets it with the base
     merge = "git merge " + quote("laptop/" + job["base"])
-    told = tell_or_restart(client, boat, ("The project's base moved on. In the work folder run `%s`, solve the conflicts, run the proof again, commit. "
+    told = tell_or_restart(client, boat, ("The base moved on. In the work folder run `%s`. No conflict: commit, run no test. Conflicts: solve them, "
+                            "run only the tests of the files the merge touched, commit; the first mate runs the full proof. "
                             "Then read the brief again from its end: %s Write a new full report as the last step.") % (merge, BRIEF_END))
     back_to_working(slug, "got the newest base " + newest[:12])
     return {"task": slug, "boat": boat["name"], "sent": True, "base": newest, "restarted": bool(told.get("restarted"))}

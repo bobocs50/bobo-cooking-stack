@@ -1,6 +1,6 @@
 # The night
 
-For `/night-boat [hours]` (its own skill; the user's words: "night boat", "the laptop will be off", "for the night") and for `/ahoy` or `/firstboat ahoy` when a night is given. `/afk` is firstclaude's and is not meant here. `/ahoy` is firstclaude's skill too: it runs `fb_night.py status` first and, when a night is on, `fb_night.py take`; without firstboat beside it, nothing changes for firstclaude.
+For `/night-boat [hours]` (its own skill; the user's words: "night boat", "the laptop will be off", "for the night") and for `/ahoy` or `/firstboat ahoy` when a night is given. `/afk` is the laptop crew's away mode with the laptop on and is not meant here; `/night-boat` is for the laptop off. `/ahoy` runs `fb_night.py status` first and, when a night is on, `fb_night.py take`.
 
 ## /night-boat [hours]: give the night
 
@@ -15,6 +15,8 @@ For `/night-boat [hours]` (its own skill; the user's words: "night boat", "the l
 | exit 5 | the boat did not answer: its `error`, plainly |
 | any other exit | its `error`, plainly |
 
+**What stops with the laptop.** `give` names it before anything else: `stops_with_laptop` (the laptop tasks in `sent` or `working`) and `waits_for_laptop` (the boat tasks that wait on one of them; they do not start tonight). Its `say` holds both in plain words, also in a refusal's `error`; `status` shows them too. Nothing on the laptop moves to a boat by itself.
+
 After any failure the key is revoked and the laptop is unlocked: the crew runs as in an ordinary order, and the user may try again. Never say "you can close the laptop" after a failure, and never from your own judgment.
 
 ## /ahoy (or /firstboat ahoy): take the night back
@@ -28,7 +30,7 @@ A refusal or a failed `take`: say its `error` plainly. Never go around it.
 
 ## The night boat
 
-A plain script (`fb_night.py serve`), no Claude, no GitHub login, on one small boat of its own (`firstboat-night`). It keeps the crew boats working, merges what is proven and writes the morning page. It costs a few cents an hour.
+A plain script (`fb_night.py serve`), no Claude, no GitHub login, on one small boat of its own (`firstboat-night`). It keeps the crew boats working, merges what is proven and writes the morning page. It costs a few cents an hour. Its desktop shows a plain page of the night (boats, done, waiting, the end), renewed by itself; `fb_boat.py view` looks in, also while it is on duty.
 
 ## The limited key
 

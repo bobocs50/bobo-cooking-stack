@@ -318,7 +318,7 @@ def fill_lines(names, values):
 def digest(repo, me, lines, now, with_fills=True):
     fc_dir = os.path.join(repo, ".firstclaude")
     values = config_values(fc_dir)
-    out = ["firstclaude digest: you are the first mate %s of the crew in %s (SKILL.md step 8 reads the rest).%s" % (me, repo, version_note() if with_fills else "")]
+    out = ["firstclaude digest: you are the first mate %s of the crew in %s (laptop.md step 8 reads the rest).%s" % (me, repo, version_note() if with_fills else "")]
     if with_fills:
         out.append(reread_line())
 
@@ -466,7 +466,7 @@ def message(event, now=None):
     if me and fc_text.is_name(me) and os.path.isfile(os.path.join(config_dir(), "firstclaude", "crew", fc_text.name_stem(me) + ".json")):
         return None
     return ("firstclaude: this repo has a crew whose first mate is %s. If you are taking over as its first mate, "
-            "type /firstboat ahoy; SKILL.md step 8 then re-announces you to the crew." % first_mate)
+            "type /firstboat ahoy; laptop.md step 8 then re-announces you to the crew." % first_mate)
 
 
 def main():

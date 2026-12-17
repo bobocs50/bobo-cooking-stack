@@ -420,6 +420,43 @@ class UsedUp(StandIn):
         self.assertEqual(fb_watch.EXIT["usedup"], 20)
 
 
+class Told(StandIn):
+    """What the owner typed to a boat in the live view is its own event, once, until the first mate has read it."""
+
+    def tell(self, text):
+        with fb_common.change() as state:
+            return fb_task.told_by_owner(state, "boat-1", "one", text)
+
+    def test_once_and_again_after_a_takeover_until_read(self):
+        self.tell("Bitte auch Windows prüfen")
+        line = self.see()
+        self.assertEqual((line["event"], self.code, line["boats"]), ("told", 21, ["boat-1"]))
+        message = line["evidence"]["boat-1"]["messages"][0]
+        self.assertEqual((message["id"], message["task"], message["text"]), ("M1", "one", "Bitte auch Windows prüfen"))
+        self.assertEqual(self.see(), {}, "told once")
+        self.restart()
+        self.assertEqual(self.see(), {}, "also after a restart of the watcher")
+        self.tell("und Linux")
+        self.assertEqual([one["id"] for one in self.see()["evidence"]["boat-1"]["messages"]], ["M2"])
+        self.restart()
+        self.watcher.tell_again()
+        self.assertEqual([one["id"] for one in self.see()["evidence"]["boat-1"]["messages"]], ["M1", "M2"], "a takeover tells the unread again")
+        with contextlib.redirect_stdout(io.StringIO()):
+            fb_task.main(["told"])
+        self.restart()
+        self.watcher.tell_again()
+        self.assertEqual(self.see(), {}, "read: no event")
+
+    def test_a_report_comes_first_and_the_message_goes_along(self):
+        self.see(report="done")   # a report is told after its second look
+        self.tell("auch die Hilfe")
+        line = self.see(3)
+        self.assertEqual(line["event"], "report")
+        self.assertEqual([part["event"] for part in line["other"]], ["told"])
+        self.assertLess(fb_watch.URGENCY.index("report"), fb_watch.URGENCY.index("told"))
+        self.assertLess(fb_watch.URGENCY.index("told"), fb_watch.URGENCY.index("stalled"))
+
+
 class Housekeeping(StandIn):
     def test_every_10_minutes_and_not_without_the_service(self):
         swept = []
@@ -565,6 +602,41 @@ class Heartbeat(StandIn):
         self.refuse = FirstboatError(5, "no answer")
         self.assertEqual([self.see(), self.see()], [{}, {}])
         self.assertEqual(len(self.extended), 2)
+
+
+class Narrow(StandIn):
+    """The screens measured from 46 to 140 columns (screens_fixture.py), as the probe gives them: plain text."""
+
+    def setUp(self):
+        super().setUp()
+        import screens_fixture
+        self.screens = [(name, does, fb_common.plain("\n".join(rows))) for name, does, width, rows in screens_fixture.measured()]
+
+    def test_a_turn_is_seen_at_every_width(self):
+        old = {"changed": self.now - fb_watch.BACKGROUND - 1}
+        for name, does, pane in self.screens:
+            look = {"session": "alive", "pane": pane, "report": None, "question": None}
+            self.assertEqual(does == fb_common.WORKS, fb_watch.works({"state": "working"}, {}, old, look, self.now), name)
+            self.assertIsNone(fb_watch.refusal(look), name)
+            self.assertEqual("", fb_watch.used_up(look), name)
+
+    def test_a_cut_footer_renews_the_boat(self):
+        for name, does, pane in self.screens:
+            if name.startswith(("work_", "done_long", "idle_start", "trust", "dialog")):   # no helpers in the background
+                self.assertEqual(["boat-1"] if does == fb_common.WORKS else [], self.renewed(pane=pane), name)
+
+    def test_the_running_clock_and_the_cut_footer_are_no_change(self):
+        for name, does, pane in self.screens:
+            if does == fb_common.WORKS:
+                left = "\n".join(fb_watch.screen(pane))
+                self.assertNotIn("esc to interr", left, name)
+                self.assertNotRegex(left, r"(?m)^\S+… ", name)
+
+    def renewed(self, pane, left=600):
+        self.change_boat(runs=[{"from": self.now, "until": None, "deadline": self.now + left}])
+        self.extended = []
+        self.see(pane=pane)
+        return self.extended
 
 
 class Login(StandIn):

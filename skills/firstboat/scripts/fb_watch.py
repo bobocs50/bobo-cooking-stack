@@ -12,7 +12,8 @@ Exit codes: 10 report, 11 question, 12 gone (the boat vanished or is broken, or 
 13 stopped (by itself: the files are safe, resume it), 14 stalled, 15 unreachable (5 samples in a row),
 16 limit (a renewal was refused for money), 17 timeout, 18 nothing to watch, 19 login (Claude's account was refused),
 20 usedup (the boat's own Claude prints "You've hit your Fable limit, resets ...": the first mate restarts it on the next model,
-Fable by Opus, Opus by Sonnet). Others: 0 --once, 2 bad input,
+Fable by Opus, Opus by Sonnet), 21 told (the owner typed a message to a boat in the live view and it arrived there: the evidence
+holds each message; fb_task.py told reads them). Others: 0 --once, 2 bad input,
 3 another watcher runs, 4 the state cannot be read, 5 another watcher took over.
 
 What counts as a change (it restarts the quiet clock): the branch head, the number of uncommitted files, or the
@@ -24,7 +25,8 @@ A new report or question is told when a second look 3 seconds later shows the sa
 It is also the heartbeat of the boats: while Claude works on a boat, its automatic stop is moved to ttl seconds
 from now (setting ttl, 1 hour unless the order named another time), at the latest when 10 minutes of it are used.
 Works means: the task is sent or working, no new report or question is there, and the screen shows a running turn
-("esc to interrupt") or helpers in the background that changed something in the last 30 minutes. A boat that is
+(fb_common.claude_now: "esc to interrupt", or the running clock above the input box when a narrow window cuts the footer)
+or helpers in the background that changed something in the last 30 minutes. A boat that is
 idle, asked, finished or does not answer is never renewed; it stops by itself and keeps its files. The spending
 limit comes first: fb_boat.extend_boat refuses, and that is the event limit.
 
@@ -52,8 +54,8 @@ import fb_task
 from fb_common import FirstboatError
 
 EXIT = {"report": 10, "question": 11, "gone": 12, "stopped": 13, "stalled": 14, "unreachable": 15, "limit": 16,
-        "timeout": 17, "nothing": 18, "login": 19, "usedup": 20}
-URGENCY = ("gone", "login", "question", "usedup", "limit", "stopped", "report", "stalled", "unreachable")
+        "timeout": 17, "nothing": 18, "login": 19, "usedup": 20, "told": 21}
+URGENCY = ("gone", "login", "question", "usedup", "limit", "stopped", "report", "told", "stalled", "unreachable")
 BUSY = ("sent", "working")
 WAITING = ("question", "reported")
 ENDED = ("stopped", "gone", "error")   # boat states
@@ -68,7 +70,7 @@ STATE_TRIES = 3
 
 # ---------------------------------------------------------------- what is on the screen
 
-NOISE_LINE = re.compile(r"(?i)esc to interrupt|\bretrying\b.*\battempt \d+/\d+|^\W*tip:|^\s*[^\w\s]\s*\w+(?:…|\.\.\.)\s*(?:\(.*)?$")
+NOISE_LINE = re.compile(r"(?i)esc to interr|^[·✢✳✶✻✽*]\s+\S[^…\n]*…\s*(?:\(.*)?$|\bretrying\b.*\battempt \d+/\d+|^\W*tip:|^\s*[^\w\s]\s*\w+(?:…|\.\.\.)\s*(?:\(.*)?$")
 NOISE_PART = re.compile(r"(?i)\b\d{1,2}:\d\d(?::\d\d)?(?:\s?[ap]m)?\b|\b(?:\d+[dhm])+\d+[hms]\b|\b\d+(?:\.\d+)?\s?(?:ms|s|sec|m|min|h)\b"
                         r"|\b\d+(?:\.\d+)?k?\s+tokens\b|[⠀-⣿]")
 
@@ -90,7 +92,6 @@ def mark(look):
 
 
 RULE = re.compile("─{20,}")
-TURN = re.compile(r"(?i)\besc to interrupt\b")
 HELPERS = re.compile(r"(?im)[·•]\s*\d+ (?:[a-z]+ )?(?:shells?|agents?|tasks?|monitors?|teammates?|workflows?)\b|^\s*◯")   # ◯: the row of a background agent
 
 
@@ -103,7 +104,7 @@ def works(task, boat, entry, look, now):
     lines = [line for line in (look.get("pane") or "").splitlines() if line.strip()]
     rules = [index for index, line in enumerate(lines) if RULE.search(line)]
     footer = "\n".join(lines[rules[-1] + 1:] if rules else lines[-2:])    # below the input line, never the talk above it
-    return bool(TURN.search(footer) or HELPERS.search(footer) and now - entry["changed"] < BACKGROUND)
+    return fb_common.claude_now(lines) == fb_common.WORKS or bool(HELPERS.search(footer) and now - entry["changed"] < BACKGROUND)
 
 
 SAYS = re.compile(r"^\s*([●⏺⎿∷❯])\s*(.*?)\s*$")
@@ -116,7 +117,7 @@ def refusal(look):
     line ends with the API refusing Claude's account, else None. The count in the first part tells a new refusal from the old one."""
     lines = [line for line in (look.get("pane") or "").splitlines() if line.strip()]
     rules = [index for index, line in enumerate(lines) if RULE.search(line)]
-    if len(rules) < 2 or TURN.search("\n".join(lines[rules[-1] + 1:])):
+    if len(rules) < 2 or fb_common.claude_now(lines) == fb_common.WORKS:
         return None
     said = [found.groups() for found in map(SAYS.match, lines[:rules[-2]]) if found]
     refused = [NO_LOGIN.match(text) if mark != "❯" else None for mark, text in said]
@@ -160,6 +161,14 @@ def sane(entry):
 
 def memory_path():
     return os.path.join(fb_common.home(), "watch.json")
+
+
+def read_told():
+    """The ids of the owner's messages the watcher has told already."""
+    try:
+        return set(json.loads(fb_common.read_text(memory_path())).get("told", []))
+    except (OSError, ValueError, TypeError, AttributeError):
+        return set()
 
 
 def read_memory():
@@ -293,6 +302,7 @@ class Watcher:
         self.interval, self.stall, self.beat, self.clock = interval, stall * 60, beat, clock
         self.client = client or fb_boat.Client()
         self.last, self.boats = read_memory()
+        self.told = read_told()
         self.first = True
         self.events = {}
         self.second = False   # a report or question was seen for the first time: look again soon
@@ -304,12 +314,13 @@ class Watcher:
         fetched = {boat.get("id"): (boat.get("work") or {}).get("fetched_report") for boat in steady(fb_common.load)["boats"]}
         for ident, entry in self.boats.items():
             entry.update(reported={"report": fetched[ident]} if fetched.get(ident) else {}, seen={}, dead="", over="", login="", misses=0)
+        self.told = set()
 
     def add(self, event, boat, **evidence):
         self.events.setdefault(event, {})[boat["name"]] = evidence
 
     def save(self):
-        fb_common.write_text(memory_path(), json.dumps({"last": self.last, "boats": self.boats}, indent=1) + "\n")
+        fb_common.write_text(memory_path(), json.dumps({"last": self.last, "boats": self.boats, "told": sorted(self.told)}, indent=1) + "\n")
 
     def skip_gap(self, now):
         """Time nobody watched is not quiet time: after a sleep the clocks start again, between two watchers they pause."""
@@ -351,10 +362,21 @@ class Watcher:
                 evidence.update(network=True)
         if listed:
             self.clean(now)
+        self.owner_told(state)
         # kept while the boat is there, also when its task is checked: it may be sent back
         there = {boat.get("id") for boat in state["boats"] if boat["state"] != "deleted"}
         self.boats = {ident: entry for ident, entry in self.boats.items() if ident in there}
         return self.events, len([1 for _, boat, _ in rows if boat["state"] not in ENDED])
+
+    def owner_told(self, state):
+        """Each message the owner typed to a boat in the live view, once, until the first mate has read it (fb_task.py told)."""
+        unread = fb_task.unread(state)
+        for row in unread:
+            if row["id"] not in self.told:
+                self.told.add(row["id"])
+                messages = self.events.setdefault("told", {}).setdefault(row["boat"], {"messages": []})["messages"]
+                messages.append({key: row[key] for key in ("id", "task", "time", "text")})
+        self.told &= {row["id"] for row in unread}   # a read one is forgotten
 
     def sync(self):
         """(the list of boats answered, ids of the boats that ran until now and are stopped)."""

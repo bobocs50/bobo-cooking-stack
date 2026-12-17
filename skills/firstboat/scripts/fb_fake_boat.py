@@ -20,7 +20,7 @@ is lost: a connection error), cut (a connection error, nothing done), garbage (d
 hang (done, then sleeps 60 s), plan (403), error (500, nothing done).
 
 `exec` runs the command with bash here, with HOME and /home/user pointing into the box, TMUX_TMPDIR inside it,
-and ~/bin (a fake `claude` can sit there) first on PATH. On Windows that is the bash that came with Git. `stop` kills the box's tmux server, as a real stop does.
+and ~/bin (a fake `claude` can sit there) first on PATH. Its desktop: a display only when a test puts a file X0 into ~/.fake-x11. On Windows that is the bash that came with Git. `stop` kills the box's tmux server, as a real stop does.
 Keys: with BOAT_API_KEY set the command is checked (401 key_invalid / key_revoked / key_expired; 403 key_scope for a command
 or right the key lacks; 404 sandbox_not_found for a boat it does not name). Without it the login is the laptop's own: all rights.
 Shapes follow docs.boat.dev and what was measured on 2026-12-15: JSON Lines for `new`, a last line with
@@ -148,7 +148,46 @@ def shell(box, text):
 
 def kill_programs(box):
     if shutil.which("tmux"):
-        subprocess.run(["tmux", "kill-server"], env=box_env(box), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        for server in (["tmux"], ["tmux", "-L", "desk"]):
+            subprocess.run(server + ["kill-server"], env=box_env(box), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if shutil.which("pkill"):    # the desktop's loop, as a real stop ends every program
+        subprocess.run(["pkill", "-f", os.path.join(box_home(box), "firstboat", "desktop.sh")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# A fake desktop for a boat's home: the display X0, a terminal program `ghostty` whose window is the tmux session "term" on the
+# server -L desk (120 x 40, or with --font-size=F a grid of FAKE_DESK_CAP / F, by default 2380/F x 520/F as ghostty on a 1920x1080
+# desktop, measured 2026-12-17; closing the window = killing that session; a key typed there = send-keys to it), and `wmctrl`, which lists
+# that window while it is open. Each call of either is one line in ~/desktop.log.
+FAKE_TERMINAL = r"""#!/bin/bash
+printf 'ghostty %s\n' "$*" >> "$HOME/desktop.log"
+title=; cols=120; rows=40
+read capw caph <<< "${FAKE_DESK_CAP:-2380 520}"
+while [ $# -gt 0 ]; do case $1 in
+  --title=*) title=${1#--title=};;
+  --font-size=*) f=${1#--font-size=}; cols=$((capw / f)); rows=$((caph / f));;
+  -e|--) shift; break;; esac; shift; done
+printf '%s' "$title" > "$HOME/.fake-x11/title"
+tmux -L desk new-session -d -s term -x $cols -y $rows "$(printf '%q ' env -u TMUX "$@")" || exit 1
+while tmux -L desk has-session -t =term 2>/dev/null; do sleep 0.2; done
+"""
+FAKE_WMCTRL = r"""#!/bin/bash
+printf 'wmctrl %s\n' "$*" >> "$HOME/desktop.log"
+if [ "$1" = -l ] && tmux -L desk has-session -t =term 2>/dev/null; then printf '0x01800004  0 N/A %s\n' "$(cat "$HOME/.fake-x11/title")"; fi
+exit 0
+"""
+
+
+def install_desktop(home):
+    os.makedirs(os.path.join(home, ".fake-x11"), exist_ok=True)
+    with open(os.path.join(home, ".fake-x11", "X0"), "w"):
+        pass
+    for name, text in (("ghostty", FAKE_TERMINAL), ("gnome-terminal", FAKE_TERMINAL.replace("ghostty %s", "gnome-terminal %s")),
+                       ("wmctrl", FAKE_WMCTRL)):
+        target = os.path.join(home, "bin", name)
+        os.makedirs(os.path.dirname(target), exist_ok=True)
+        with open(target, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write(text)
+        os.chmod(target, 0o755)
 
 
 def settle(boats):
@@ -184,6 +223,9 @@ def box_env(box):
     if os.name == "nt":
         env.update(USERPROFILE=home, GIT_CONFIG_NOSYSTEM="1")   # a boat is a Linux machine: no line ends changed by Git for Windows
     env.update(HOME=home, TMUX_TMPDIR=sockets, PATH=os.path.join(home, "bin") + os.pathsep + env.get("PATH", ""))
+    # the boat's desktop: an X display only when a test puts X<n> into ~/.fake-x11 (never the real one of the machine the tests run on)
+    env.pop("DISPLAY", None)
+    env["FIRSTBOAT_X11_DIR"] = os.path.join(home, ".fake-x11")
     return env
 
 

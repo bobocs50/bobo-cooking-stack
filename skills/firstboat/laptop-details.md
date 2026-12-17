@@ -1,6 +1,6 @@
-# firstclaude in detail
+# The laptop crew in detail
 
-The short page is the [README](README.md). Here is what it leaves out: a longer day with it, what needs you, the limits in full, the install script, how it is built, and the page list. The rules the first mate follows are in [SKILL.md](SKILL.md).
+The short page is the [README](README.md). Here is what it leaves out: a longer day with it, what needs you, the limits in full, the install script, how it is built, and the page list. The rules the first mate follows are in [laptop.md](laptop.md).
 
 ## How it relates to firstmate
 
@@ -8,7 +8,7 @@ It is [firstmate](https://github.com/kunchenguid/firstmate) without tmux: it rea
 
 ## A day with it
 
-- **You type** `/firstclaude fix the flaky date test and find where we parse time zones`. The first mate writes one brief per task, cuts a worktree and branch for the fix, sends each brief to a free terminal and starts a background watcher.
+- **You type** `/firstboat on the laptop: fix the flaky date test and find where we parse time zones`. The first mate writes one brief per task, cuts a worktree and branch for the fix, sends each brief to a free terminal and starts a background watcher.
 - **Then nothing.** It waits. The watcher wakes it on a report, a stall, a terminal gone, or a pull request merged, closed, or turned red or conflicting.
 - **A crewmate reports.** The first mate reads the diff and runs the brief's proving command itself; with check commands in `config.md` it also runs them on a clean copy of the commit.
 - **`/ahoy`** gives a board of what needs you, what runs and what waits; later a recap since your last message, then open decisions one by one.
@@ -21,8 +21,8 @@ Work no terminal has yet waits in a backlog and goes out as soon as a crewmate i
 
 - **Choosing the crew.** Your open terminals are the crew. It opens terminals itself only if you have none open, ask for more hands, or allowed it with a cap (`Launch up to <N>`, default 0).
 - **Permission prompts.** A crewmate's prompts, and the trust question for a new worktree folder, are clicked in that terminal's tab. The first mate cannot, and never answers one. A crewmate at a dialog sends the first mate one line with what it asks and its recommendation, and the first mate tells you at once which terminal waits on you.
-- **Pushes a repo guards.** If your repo pushes only through its own pipeline, or only you may run it, the first mate hands you the command ([landing.md](landing.md), [validate.md](validate.md)).
-- **The hooks.** It offers them once; you switch them on in `~/.claude/settings.json`: a start-up digest for the first mate, a reminder after a crewmate's compaction ([compaction.md](compaction.md)), a dialog hook that tells the watcher when a crewmate waits on you ([watch.md](watch.md)). The install adds one itself: a guard that holds a turn ending with an open task and no watcher ([launch.md](launch.md); `--no-guard` leaves it out).
+- **Pushes a repo guards.** If your repo pushes only through its own pipeline, or only you may run it, the first mate hands you the command ([laptop-landing.md](laptop-landing.md), [validate.md](validate.md)).
+- **The hooks.** It offers them once; you switch them on in `~/.claude/settings.json`: a start-up digest for the first mate, a reminder after a crewmate's compaction ([compaction.md](compaction.md)), a dialog hook that tells the watcher when a crewmate waits on you ([laptop-watch.md](laptop-watch.md)). The install adds one itself: a guard that holds a turn ending with an open task and no watcher ([launch.md](launch.md); `--no-guard` leaves it out).
 - **Decisions.** Anything only you can decide is written to `.firstclaude/decisions.md` before it is asked.
 
 ## Limits
@@ -35,7 +35,7 @@ Work no terminal has yet waits in a backlog and goes out as soon as a crewmate i
 
 ## Install from a checkout
 
-From a checkout, install or update to one commit with `python skills/firstclaude/scripts/fc_install.py install --from <checkout> [--commit <rev>]`. It copies over `<config dir>/skills`, deletes nothing, and writes a `VERSION` file; `fc_install.py version` says which commit a copy came from. A file you changed on purpose in the installed copy stays yours: pass `--keep <skill>/<path>` once. It goes into that skill's `KEEP` file, and every later install leaves it alone and lists it under `kept`.
+From a checkout, install or update to one commit with `python skills/firstboat/scripts/fc_install.py install --from <checkout> [--commit <rev>]`. It copies over `<config dir>/skills`, deletes nothing, and writes a `VERSION` file; `fc_install.py version` says which commit a copy came from. A file you changed on purpose in the installed copy stays yours: pass `--keep <skill>/<path>` once. It goes into that skill's `KEEP` file, and every later install leaves it alone and lists it under `kept`.
 
 ## Under the hood
 
@@ -45,4 +45,4 @@ One first mate can work for several of your projects: started in a folder of its
 
 ## Read more
 
-[SKILL.md](SKILL.md) holds the rules. The pages: [landing.md](landing.md) (landing modes), [watch.md](watch.md) (the watcher), [launch.md](launch.md) (opening terminals), [validate.md](validate.md), [ahoy.md](ahoy.md), [crew-busy.md](crew-busy.md), [compaction.md](compaction.md), [projects.md](projects.md), [memory.md](memory.md), [talk.md](talk.md).
+[laptop.md](laptop.md) holds the rules. The pages: [laptop-landing.md](laptop-landing.md) (landing modes), [laptop-watch.md](laptop-watch.md) (the watcher), [launch.md](launch.md) (opening terminals), [validate.md](validate.md), [ahoy.md](ahoy.md), [crew-busy.md](crew-busy.md), [compaction.md](compaction.md), [projects.md](projects.md), [memory.md](memory.md), [laptop-talk.md](laptop-talk.md).

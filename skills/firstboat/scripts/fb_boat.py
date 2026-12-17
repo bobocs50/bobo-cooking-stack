@@ -3,15 +3,19 @@
 
   order --max N [--limit D] [--hours H]   the most boats at once (1 to 30), dollars in any 24 hours, hours until a
                                      boat stops by itself; not named: 5 dollars and 1 hour, whatever the last order said
+  ready                              is the boat program found and a template known: {"ready", "boat", "template", "why"}; reads
+                                     only, never starts the program (with ready false, firstboat orders no boat)
   set <key> <value> | settings       one setting (boat max limit ttl size template from mode view) | show them
   allow --repo P --words W [--name N] | disallow --name N | projects
+  pull-requests --name P --to on|off --words W   land this project's tasks as pull requests on GitHub (fb_pull.py); off by default
   start --task S [--wait SECONDS]    one new boat for one waiting task, copied from the template
   list [--all] | sync                the ledger | compare the ledger with the real boats
   stop|resume|extend --boat B        resume takes --wait too
   delete --boat B [--discard W]      only when the work was fetched, or with the owner's words
   clean [--look]                     delete what is left over and holds nothing, and show every boat of the account in plain words
   keep --boat B [--off]              name a boat (also one of the owner's) as kept: it is never offered or deleted | end that
-  view --boat B                      open the boat's desktop in the browser, with its terminal in front
+  view --boat B                      open the boat's desktop in the browser, with its terminal in front (Claude or the night's
+                                     page, read only; also while the night boat is on duty)
   spend                              dollars spent, and the worst case
   cost                               plain text for /firstboat cost: the last 24 hours, what runs, this order per task, 30 days,
                                      the night (fb_money.py); reads only
@@ -202,6 +206,23 @@ def true_ends(client):
                 run["deadline"] = ends[row["id"]]
                 changed[row["name"]] = run["deadline"]
     return changed
+
+
+def program_found():
+    """(path of the boat program, None) or (None, why it was not found). Reads only: never starts it and builds no Client."""
+    try:
+        return find_program(), None
+    except FirstboatError as error:
+        return None, str(error)
+
+
+def ready():
+    """Can firstboat order a boat on this laptop? The boat program is found and a template is known. Reads only."""
+    program, why = program_found()
+    template = bool((fb_common.load().get("template") or {}).get("way"))
+    if program and not template:
+        why = "there is no template yet: /firstboat make the template, once, before the first order"
+    return {"ready": bool(program and template), "boat": program, "template": template, "why": why or "the boat program and a template are there"}
 
 
 class Client:
@@ -606,7 +627,8 @@ def _check_task(state, slug):
     if task["state"] != "waiting":
         raise FirstboatError(REFUSED, "the task %s is %s, not waiting; no boat is started for it" % (slug, task["state"]))
     by_slug = {other["slug"]: other for other in state["tasks"]}
-    open_ones = [name for name in task.get("waits_on") or [] if name not in by_slug or not _is_over(by_slug[name])]
+    open_ones = [name for name in task.get("waits_on") or [] if name not in by_slug or not _is_over(by_slug[name])
+                 or not fb_task.satisfied(by_slug[name], state)]   # merged on GitHub, not pulled yet
     if open_ones:
         raise FirstboatError(REFUSED, "the task %s waits for %s" % (slug, ", ".join(open_ones)))
     boat = fb_common.task_boat(state, slug)
@@ -1290,7 +1312,6 @@ GROUPS = (WORKING, KEPT, LEFT_OVER, TEMPLATE, NOT_OURS)
 NOT_MINE = "not mine, I do not touch it"
 FOR_NEW_BOATS = "needed for new boats"
 SWEPT = "cleaned up: "
-AT_WORK = re.compile(r"(?i)\besc to interrupt\b")
 
 
 def _log_swept(row):
@@ -1330,6 +1351,8 @@ def sort_boat(state, row):
             return KEPT, "it is %s, and task %s is not over" % (row["state"], slug)
         if stage == "waiting":
             return WORKING if awake else KEPT, "the start of task %s is not finished: dispatch it again" % slug
+        if stage == "checked" and fb_task.pr_open(task):
+            return KEPT, "task %s has pull request #%d open: it goes when the pull request is merged (fb_land.py look)" % (slug, task["pull_request"]["number"])
         if stage in ("reported", "checked") and task["kind"] == "ship":
             return KEPT, "task %s %s" % (slug, "waits for your yes to merge" if stage == "checked" else
                                          "is reported, its result is not landed yet: it waits for the check and your yes to merge")
@@ -1381,7 +1404,7 @@ def _sweep_one(client, row):
     if row["work"] is not None:
         if live["state"] == "running":
             seen = probe(client, row)
-            if seen["session"] == "alive" and AT_WORK.search("\n".join(seen["pane"].splitlines()[-5:])):
+            if seen["session"] == "alive" and fb_common.claude_now(seen["pane"].splitlines()) == fb_common.WORKS:
                 raise FirstboatError(REFUSED, "Claude is at work on %s" % row["name"], group=WORKING)
             if seen["question"] and task and task["state"] not in ("landed", "dropped"):
                 raise FirstboatError(REFUSED, "a question on %s waits for an answer" % row["name"], group=KEPT)
@@ -1806,7 +1829,9 @@ def allow(repo, words, name=None):
         for other, row in state["projects"].items():
             if (other == name) != _same_path(row["path"], path):
                 raise FirstboatError(REFUSED, "%s is already allowed as %s; pass another --name or disallow it first" % (row["path"], other))
-        state["projects"][name] = {"path": path, "allowed": fb_common.stamp(), "words": fb_common.scrub(words.strip())}
+        kept = (state["projects"].get(name) or {}).get("pull_requests")   # allowed again: the owner's switch for pull requests stays
+        state["projects"][name] = dict({"path": path, "allowed": fb_common.stamp(), "words": fb_common.scrub(words.strip())},
+                                       **({"pull_requests": kept} if kept else {}))
     tracked = [item for item in fb_common.git(path, "ls-files", "-z").split("\0") if item]
     look_at = [item for item in tracked if any(fnmatch.fnmatch(item.rsplit("/", 1)[-1].lower(), like) for like in LOGIN_FILES)]
     return dict({"name": name, "path": path, "look_at": look_at,
@@ -1878,10 +1903,22 @@ def view_boat(name, client=None):
         raise FirstboatError(REFUSED, "%s is %s; only a running boat can be looked into" % (name, row["state"]))
     client = client or Client()
     _owned(client, row)
-    inside = " -- tmux attach -t %s" % shlex.quote(name) if row["kind"] == "crew" else ""
-    code, _, _ = client.exec(row["id"], "DISPLAY=:0 setsid nohup gnome-terminal --maximize%s >/dev/null 2>&1 </dev/null &" % inside)
+    desktop = _view_terminal(client, row)
     _open_secret(client.desktop(row["id"]), name)
-    return {"boat": name, "opened": True, "terminal": code == 0}
+    return {"boat": name, "opened": True, "terminal": not desktop.startswith(("error", "no ")), "desktop": desktop}
+
+
+def _view_terminal(client, row):
+    """A crew boat shows its Claude, the night boat its page, both read only and never twice (fb_crew.show_on_desktop): looking in
+    changes nothing, so it also works while the night boat is on duty. The template boat gets a terminal to log Claude in."""
+    import fb_crew
+    if row["kind"] == "crew":
+        return fb_crew.show_on_desktop(client, row)
+    if row["kind"] == "captain":
+        return fb_crew.show_on_desktop(client, row, "page")
+    code, out, _ = client.exec(row["id"], '[ -e "${FIRSTBOAT_X11_DIR:-/tmp/.X11-unix}/X0" ] || { echo none; exit 0; }; '
+                               "DISPLAY=:0 setsid nohup gnome-terminal --maximize >/dev/null 2>&1 </dev/null &")
+    return "error: exit %s" % code if code else "no desktop" if out.strip() == "none" else "gnome-terminal on :0"
 
 
 def _open_secret(url, name):
@@ -1973,10 +2010,11 @@ def build_parser():
     sub = add("set")
     sub.add_argument("key")
     sub.add_argument("value")
-    for name in ("settings", "projects", "sync", "spend", "cost", "template-make", "template-save"):
+    for name in ("settings", "projects", "sync", "spend", "cost", "template-make", "template-save", "ready"):
         add(name)
     add("allow", "--repo", "--words", optional=("--name",))
     add("disallow", "--name")
+    add("pull-requests", "--name", "--to", "--words")
     add("start", "--task").add_argument("--wait", type=int, default=DEFAULT_WAIT)
     add("resume", "--boat").add_argument("--wait", type=int, default=DEFAULT_WAIT)
     add("list").add_argument("--all", action="store_true")
@@ -1988,7 +2026,7 @@ def build_parser():
     return parser
 
 
-READ_ONLY = ("settings", "projects", "list", "spend", "cost")   # the commands that still work while the night boat is on duty
+READ_ONLY = ("settings", "projects", "list", "spend", "cost", "ready", "view")   # the commands that still work while the night boat is on duty
 
 
 def run(args):
@@ -2005,11 +2043,15 @@ def run(args):
         save_settings(values)
         with fb_common.change() as state:
             state["order"] = {"started": now_epoch()}   # what /firstboat cost counts as this order; an older state has none
-        cleaned = housekeep(always=True)
+        program, why = program_found()
+        cleaned = housekeep(always=True) if program else None   # no boat program (a laptop-only order): nothing to clean, no error
         state = fb_common.load()
         running = sum(boat["state"] in COUNTED for boat in state["boats"])
         record = {"max": state["settings"]["max"], "limit": state["settings"]["limit"],
                   "hours": round(state["settings"]["ttl"] / 3600, 2), "running": running, "cleaned": cleaned}
+        if not program:
+            record["boat"] = None
+            record["why"] = why
         if running_before and any(state["settings"][key] != was[key] for key in was):
             # another session's boats run under the old values: say so, so that a night's work does not stop early unseen
             record["previous"] = {"max": was["max"], "limit": was["limit"], "hours": round(was["ttl"] / 3600, 2)}
@@ -2017,6 +2059,8 @@ def run(args):
                                  "Tell the user if another session's order was meant to keep them."
                                  % (running_before, was["max"], was["limit"], record["previous"]["hours"]))
         return record
+    if command == "ready":
+        return ready()
     if command == "set":
         return {"settings": save_settings({args.key: args.value})["settings"]}
     if command == "settings":
@@ -2025,6 +2069,9 @@ def run(args):
         return {"projects": fb_common.load()["projects"]}
     if command == "allow":
         return allow(args.repo, args.words, args.name)
+    if command == "pull-requests":
+        import fb_pull
+        return fb_pull.switch(args.name, args.to, args.words)
     if command == "disallow":
         with fb_common.change() as state:
             if state["projects"].pop(args.name, None) is None:
