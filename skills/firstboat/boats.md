@@ -19,6 +19,7 @@
 - The maximum counts every boat that may cost money now: starting, running, stopping, and one whose answer was lost. A stopped boat costs nothing and does not count, so waking one needs a free place.
 - `fb_boat.py set max <N>` changes it during an order. Lowering it stops no boat; it only holds back new ones.
 - A boat gets the lowest free number. A boat of the user that is already called `boat-1` keeps its name; the skill takes `boat-2`.
+- A crew boat's desktop (its livestream) shows Claude in a maximised terminal that only looks, from every start and restart on; the result's field `desktop` says when there is none.
 
 ## Money
 
