@@ -85,7 +85,10 @@ Why no copy is started with `--no-env`: Boat's docs say that flag removes Claude
 | working | its task is under way | nothing |
 | kept on purpose | a question waits, the work is not fetched or not landed, or the user named it as kept | answer, fetch or land |
 | left over | its task is over, but something speaks against deleting it: `why` says what | tell the user the reason; delete it only as `why` says |
+| template | the template boat that new boats are copied from: "needed for new boats" | nothing |
 | not ours | the user's own boat, or one of another laptop | leave it alone |
+
+For every boat that stays, `why` says in plain words why, and the one thing that ends it: "waits for your yes to merge", "holds work that was not saved: say keep or delete". `fb_task.py board` shows the same words beside each stopped boat, and the template apart. The boats of the account that firstboat did not start are named once, in one line of `lines`: "not mine, I do not touch it". They are never deleted.
 
 - It deletes a boat only if this skill started it, its task is landed, dropped or (a scout) fetched, and it holds nothing that was not fetched. A running boat is looked at first; a stopped one needs the proof from `fb_boat.py stop`.
 - A ship task that is reported or checked counts as landed when the commit fetched from its boat is in its base branch on the laptop already (merged by hand, a bundle): its history says "its commits are in <base> already", and its boat goes as after a landing. Not when the fetch brought no commit of its own, and not while the boat holds something that was not fetched.

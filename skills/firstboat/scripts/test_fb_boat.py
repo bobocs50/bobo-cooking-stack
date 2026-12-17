@@ -1326,7 +1326,7 @@ class Clean(OnBoat):
 
     def test_dropped_and_a_fetched_scout_count_as_over_and_a_waiting_landing_does_not(self):
         self.left_over("checked")
-        self.stays("kept on purpose", "not landed yet")
+        self.stays("kept on purpose", "task a waits for your yes to merge")
         self.task_is("reported", kind="scout")
         self.assertEqual(1, len(fb_boat.clean()["deleted"]))
         self.add_tasks("b", state="waiting")
@@ -1717,6 +1717,27 @@ class Today(Case):
             self.assertEqual(["deleted", "deleted"], [one["done"] for one in fb_boat.clean()["woken"]])
         self.assertEqual([("in", first["name"], 0), ("in", second["name"], 0)], order, "the second wakes after the first is gone")
 
+    # ---- step 4: every stopped boat says why it stays and the one thing that ends it
+    def test_each_stopped_boat_says_why_it_stays_and_what_ends_it(self):
+        self.put_json("boats.json", {ident: {"id": ident, "name": name, "state": "stopped", "labels": {}, "size": "small", "deadline": 0}
+                                     for ident, name in (("bx_owner1", "boat-1"), ("bx_owner2", "my-desk"))})
+        rep = self.reported("rep", merged=False)
+        chk = self.reported("chk", merged=False)
+        with fb_common.change() as state:
+            fb_boat.fb_task.set_state(state, "chk", "checked", "proven")
+        loose, _ = self.dropped_by_itself(loose=True)
+        self.assertNotIn("boat-1", (rep["name"], chk["name"], loose["name"]), "the owner's boat-1 keeps its name for itself")
+        out = fb_boat.clean()
+        why = {row["boat"]: row["why"] for row in out["boats"]}
+        self.assertEqual("task rep is reported, its result is not landed yet: it waits for the check and your yes to merge", why[rep["name"]])
+        self.assertEqual("task chk waits for your yes to merge", why[chk["name"]])
+        self.assertTrue(why[loose["name"]].startswith("holds work that was not saved: say keep or delete"), why[loose["name"]])
+        mine = [line for line in out["lines"] if "not mine" in line]
+        self.assertEqual(["not mine, I do not touch it: boat-1, my-desk"], mine, "named once")
+        self.assertEqual(2, sum(rep["name"] + " " in line or chk["name"] + " " in line for line in out["lines"]))
+        self.assertIn("kept on purpose: %s (stopped, task chk, " % chk["name"], "\n".join(out["lines"]))
+        self.assertEqual(["bx_owner1", "bx_owner2"], sorted(box["id"] for box in self.live() if box["id"].startswith("bx_owner")))
+
     def test_a_look_changes_nothing(self):
         self.reported("two")
         out = fb_boat.clean(look=True)
@@ -1941,8 +1962,9 @@ class Plan20(Case):
         fb_boat.keep_boat("firstboat-template", off=True)   # not even without the keep
         out = fb_boat.clean()
         row = next(row for row in out["boats"] if row["boat"] == "firstboat-template")
-        self.assertEqual(("kept on purpose", []), (row["group"], out["deleted"]))
-        self.assertIn("boats are copied from it", row["why"])
+        self.assertEqual(("template", []), (row["group"], out["deleted"]))
+        self.assertIn("needed for new boats: boats are copied from it", row["why"])
+        self.assertTrue(any(line.startswith("template: firstboat-template (stopped), needed for new boats") for line in out["lines"]), out["lines"])
         self.assertEqual([], self.calls("delete"))
         for words in (None, ""):
             self.refused(3 if words is None else 2, fb_boat.delete_boat, "firstboat-template", words)

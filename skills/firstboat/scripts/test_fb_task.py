@@ -467,7 +467,8 @@ class Board(Case):
         slugs = {title: [line.split()[0] for line in lines] for title, lines in parts.items()}
         self.assertEqual(slugs["Boats"], ["boat-1", "boat-2", "boat-4"])
         self.assertIn("stops in 1 h 30 min", parts["Boats"][0])
-        self.assertTrue(parts["Boats"][1].endswith("-"))
+        self.assertTrue(parts["Boats"][1].endswith("task rep is reported, its result is not landed yet: it waits for the check and your yes to merge"),
+                        parts["Boats"][1])
         self.assertIn("stop was due", parts["Boats"][2])
         self.assertEqual(slugs["Needs the owner"], ["D1", "land?"])
         self.assertIn("chk", parts["Needs the owner"][1])
@@ -491,6 +492,23 @@ class Board(Case):
             self.put_boats(row)
             line = fb_task.board_lines(fb_common.load(), now)[1]
             self.assertEqual("stopped %d days ago" % days in line, shown, line)
+
+    def test_a_stopped_boat_says_why_it_stays_and_the_template_stands_apart(self):
+        self.add("rep")
+        self.put("rep", "reported")
+        self.add("chk")
+        self.put("chk", "checked")
+        tpl = dict(boat(9, "stopped"), name="firstboat-template", kind="template")
+        self.put_boats(boat(1, "stopped", task="chk"), boat(2, "stopped", task=None), tpl)
+        with fb_common.change() as state:
+            state["template"] = {"way": "boat"}
+        parts = self.sections(self.raw("board").stdout.decode("utf-8"))
+        self.assertEqual(["boat-1", "boat-2"], [line.split()[0] for line in parts["Boats"]])
+        self.assertTrue(parts["Boats"][0].endswith("task chk waits for your yes to merge"), parts["Boats"][0])
+        self.assertTrue(parts["Boats"][1].endswith("say keep or delete"), parts["Boats"][1])
+        self.assertEqual(1, len(parts["Template"]))
+        self.assertIn("firstboat-template", parts["Template"][0])
+        self.assertIn("needed for new boats", parts["Template"][0])
 
     def test_money_line(self):
         self.fill()

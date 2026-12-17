@@ -1231,7 +1231,10 @@ def _vanished(state, row):
 
 # ---------------------------------------------------------------- housekeeping
 
-WORKING, KEPT, LEFT_OVER, NOT_OURS = "working", "kept on purpose", "left over", "not ours"
+WORKING, KEPT, LEFT_OVER, TEMPLATE, NOT_OURS = "working", "kept on purpose", "left over", "template", "not ours"
+GROUPS = (WORKING, KEPT, LEFT_OVER, TEMPLATE, NOT_OURS)
+NOT_MINE = "not mine, I do not touch it"
+FOR_NEW_BOATS = "needed for new boats"
 SWEPT = "cleaned up: "
 AT_WORK = re.compile(r"(?i)\besc to interrupt\b")
 
@@ -1246,34 +1249,42 @@ def _task_of(state, row):
 
 def sort_boat(state, row):
     """(group, why) of one boat of the ledger, by the ledger alone. LEFT_OVER without a why: nothing speaks against
-    deleting it; sweep() still looks at the boat itself before it does."""
+    deleting it; sweep() still looks at the boat itself before it does. For a boat that stays, why says in plain words why, and
+    the one thing that ends it."""
     if row["id"] in state.get("kept", {}):
-        return KEPT, "named as kept"
+        return KEPT, "named as kept: it stays until you say `fb_boat.py keep --boat %s --off`" % row["name"]
     awake, task, work = row["state"] != "stopped", _task_of(state, row), row["work"] or {}
     if row["kind"] == "captain":
-        return (WORKING, "the night boat runs on it") if awake else (KEPT, "the night boat's boat; fb_night.py take brings its work back")
+        return (WORKING, "the night boat runs on it") if awake else (KEPT, "the night boat's boat: /ahoy (fb_night.py take) brings its work back")
     if row["kind"] == "template":
         if awake:
             return WORKING, "the template is made on it"
         if _copied_from(state, row):
-            return KEPT, "boats are copied from it (boat fork); its data must not expire, so it is switched on and off at the next start after %d days" % TEMPLATE_DAYS
-        return LEFT_OVER, "the template's boat: keep it with `fb_boat.py keep`, or delete it once the template is saved"
+            return TEMPLATE, ("%s: boats are copied from it (boat fork); its data must not expire, so it is switched on and off at the next start "
+                              "after %d days" % (FOR_NEW_BOATS, TEMPLATE_DAYS))
+        return LEFT_OVER, "the template's boat, and no boat is copied from it: say keep (`fb_boat.py keep`) or delete, once the template is saved"
     if task is None:
-        return LEFT_OVER, "no task belongs to it, so nobody can say what it holds"
+        return LEFT_OVER, "no task belongs to it, so nobody can say what it holds: say keep or delete"
     slug, stage = task["slug"], task["state"]
     if (row.get("woken") or {}).get("why") and not awake and fb_common.unfetched(row):
         return (LEFT_OVER if stage in ("landed", "dropped") else KEPT), row["woken"]["why"]
     if stage == "question" or any(ask["task"] == slug and ask["state"] == "open" for ask in state["decisions"]):
-        return KEPT, "a question of task %s waits for an answer" % slug
+        return KEPT, "a question of task %s waits for your answer" % slug
     fetched_scout = task["kind"] == "scout" and stage in ("reported", "checked") and work.get("fetched_at")
     if stage not in ("landed", "dropped") and not fetched_scout:
         if row["state"] in ("unknown", "error"):
             return KEPT, "it is %s, and task %s is not over" % (row["state"], slug)
         if stage == "waiting":
-            return WORKING if awake else KEPT, "the start of task %s is not finished; dispatch it again" % slug
+            return WORKING if awake else KEPT, "the start of task %s is not finished: dispatch it again" % slug
+        if stage in ("reported", "checked") and task["kind"] == "ship":
+            return KEPT, "task %s %s" % (slug, "waits for your yes to merge" if stage == "checked" else
+                                         "is reported, its result is not landed yet: it waits for the check and your yes to merge")
         if stage in ("reported", "checked"):
-            return KEPT, "the result of task %s is not landed yet" % slug
-        return (WORKING, "task %s is %s" % (slug, stage)) if awake else (KEPT, "the work of task %s is not fetched" % slug)
+            return KEPT, "the result of scout %s is not fetched: fetch it" % slug
+        if awake:
+            return WORKING, "task %s is %s" % (slug, stage)
+        return KEPT, ("task %s is %s and its work is not fetched: it waits to be woken to go on (`fb_boat.py resume`, `fb_crew.py restart`), "
+                      "or for you to drop the task" % (slug, stage))
     if row["state"] not in ("running", "stopped"):
         return LEFT_OVER, "it is %s, so nobody can look at what it holds" % row["state"]
     if work and not work.get("fetched_at") and awake:
@@ -1433,7 +1444,8 @@ def _wake_one(client, row, landed):
             with fb_common.change() as state:
                 _row(state, token).pop("woken", None)
             return "waits", "not woken now: %s" % short(str(error), 200)
-        return "kept", _woken(client, token, "the wake failed: %s" % short(str(error), 200), stop=False)
+        return "kept", _woken(client, token, "woken once to fetch it, and the wake failed: %s; say keep or delete" % short(str(error), 200),
+                              stop=False)
     try:
         row = _row(fb_common.load(), token)
         seen = probe(client, row)
@@ -1451,7 +1463,7 @@ def _wake_one(client, row, landed):
     except FirstboatError as error:
         if error.code == fb_common.BAD_STATE:
             raise
-        return "kept", _woken(client, token, "woken once to fetch it, and that failed: %s" % short(str(error), 200))
+        return "kept", _woken(client, token, "woken once to fetch it, and that failed: %s; say keep or delete" % short(str(error), 200))
     return "deleted", "woken once, its branch fetched to the laptop, nothing was left on it"
 
 
@@ -1523,10 +1535,25 @@ def clean(client=None, look=False):
         raise FirstboatError(error.code, "the boats cannot be listed after the cleaning: %s" % error, **result)
     result["boats"] = survey(fb_common.load(), lives, stay, {row["boat"]: row["why"] for row in woken if row["done"] == "waits"})
     result["lines"] = ["landed: task %s, %s, so %s goes as after a landing" % (row["task"], "its commits are in %s already" % row["base"], row["boat"])
-                       for row in landed] + ["deleted: %s, %s" % (row["boat"], row["why"]) for row in result["deleted"]] + [
-        "%s: %s (%s, %s), holds %s, costs %s. %s" % tuple(row[key] for key in ("group", "boat", "state", "age", "holds", "costs", "why"))
-        for row in result["boats"]]
+                       for row in landed] + ["deleted: %s, %s" % (row["boat"], row["why"]) for row in result["deleted"]] + board_lines(result["boats"])
     return result
+
+
+def board_lines(rows):
+    """Plain lines of survey() rows: each boat with why it is there and the one thing that ends it; the template apart; the boats
+    that firstboat did not start named once."""
+    lines, strangers = [], []
+    for row in rows:
+        if row["group"] == NOT_OURS and row["why"] == NOT_MINE:
+            strangers.append(row["boat"] or row["id"])
+        elif row["group"] == TEMPLATE:
+            lines.append("template: %s (%s), %s" % (row["boat"], row["state"], row["why"]))
+        else:
+            lines.append("%s: %s (%s, %s%s), holds %s, costs %s. %s" % (row["group"], row["boat"], row["state"], "task %s, " % row["task"] if row["task"] else "",
+                                                                     row["age"], row["holds"], row["costs"], row["why"]))
+    if strangers:
+        lines.append("%s: %s" % (NOT_MINE, ", ".join(strangers)))
+    return lines
 
 
 def survey(state, lives, stay=None, waits=None):
@@ -1553,15 +1580,15 @@ def survey(state, lives, stay=None, waits=None):
         mark = live["labels"].get(LABEL)
         if live["id"] in known or mark and mark in tokens:
             continue
-        group, why = NOT_OURS, "the user's own boat; it is left alone"
+        group, why = NOT_OURS, NOT_MINE
         if mark:
-            why = "started by firstboat, but not known on this laptop; the user decides about it"
+            why = "started by firstboat, but not known on this laptop: you decide about it (stop or delete it with `boat`)"
         if live["id"] in state.get("kept", {}):
-            group, why = KEPT, "named as kept"
+            group, why = KEPT, "named as kept: it stays until you say `fb_boat.py keep --boat %s --off`" % (live["name"] or live["id"])
         found.append({"group": group, "boat": live["name"], "id": live["id"], "task": None, "state": live["state"], "age": "age not known",
                       "holds": "something this skill does not know",
                       "costs": "nothing while it is stopped" if live["state"] == "stopped" else "the hourly price of its size", "why": why})
-    return sorted(found, key=lambda row: (WORKING, KEPT, LEFT_OVER, NOT_OURS).index(row["group"]))
+    return sorted(found, key=lambda row: GROUPS.index(row["group"]))
 
 
 def _age(seconds):
