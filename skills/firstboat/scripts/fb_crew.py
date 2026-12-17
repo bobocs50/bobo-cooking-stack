@@ -640,10 +640,19 @@ def refuse_open_question(client, boat):
                              "fb_crew.py answer --task %s --text \"...\"" % (boat["name"], boat["task"], boat["task"]), told=False)
 
 
+TELL_WAIT = 90.0    # seconds a tell waits for another one to the same boat to end
+
+
 def tell(name, text, client=None):
-    """Clear the input line, type, look that exactly this text stands there, press Enter, look that it arrived."""
+    """Clear the input line, type, look that exactly this text stands there, press Enter, look that it arrived.
+    One text at a time per boat, from the first mate and from the live view alike (fb_common.boat_lock)."""
     text = fb_common.own_words("--text", text)
     line = message_line(text)
+    with fb_common.boat_lock(name, TELL_WAIT):
+        return typed(name, text, line, client)
+
+
+def typed(name, text, line, client):
     boat = running(fb_common.find_boat(fb_common.load(), name))
     client = client or fb_boat.Client()
     refuse_open_question(client, boat)

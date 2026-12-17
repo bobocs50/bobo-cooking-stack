@@ -683,6 +683,30 @@ class Tell(Case):
         self.assertEqual((told["told"], told["removed"], self.lines()), (True, "/login", ["say hello"]))
         self.assertNotIn("Unknown command", fb_crew.read("boat-1"))
 
+    def test_one_text_at_a_time_per_boat(self):
+        """A second tell waits for the first; a lock held by another process (the live view) keeps a tell out until it ends."""
+        import threading
+        done = []
+        other = threading.Thread(target=lambda: done.append(fb_crew.tell("boat-1", "say one from the view")["told"]))
+        other.start()
+        self.assertTrue(fb_crew.tell("boat-1", "say two from the first mate")["told"])
+        other.join(60)
+        self.assertEqual(done, [True])
+        self.assertEqual(sorted(self.lines()), ["say one from the view", "say two from the first mate"], "each whole, none glued")
+        holder = subprocess.Popen([sys.executable, "-c", "import sys, time; sys.path.insert(0, %r); import fb_common\n"
+                                   "with fb_common.boat_lock('boat-1'):\n print('held', flush=True); time.sleep(30)" % HERE],
+                                  stdout=subprocess.PIPE, encoding="utf-8")
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        with mock.patch.object(fb_crew, "TELL_WAIT", 0.5):
+            error = self.refused(6, fb_crew.tell, "boat-1", "say three")
+        self.assertIn("another message is being typed into boat-1", str(error))
+        holder.kill()
+        holder.wait()
+        holder.stdout.close()
+        self.assertTrue(fb_crew.tell("boat-1", "say three")["told"], "a lock of a process that ended is free")
+        self.assertEqual(len(self.lines()), 3)
+
     def test_a_grey_hint_under_the_cursor_is_no_typed_text(self):
         self.switch("hint")
         for text in ("say one", "say two"):

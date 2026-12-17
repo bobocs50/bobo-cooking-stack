@@ -273,6 +273,45 @@ def locked(path, wait=LOCK_WAIT, stale=LOCK_STALE):
                 retry_permission(lambda: os.remove(lock))
 
 
+@contextlib.contextmanager
+def boat_lock(name, wait=60.0, what="a message"):
+    """Hold the lock of one boat's input line: two texts typed into one Claude at the same moment would be glued together.
+    The system's own file lock, so it goes with a process that dies, also in the middle of a long tell; it holds between threads
+    of one process too, because every call opens the file anew."""
+    path = os.path.join(folder("locks"), "input-%s.lock" % name)
+    handle = open(path, "a+b")
+    try:
+        deadline = time.time() + wait
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() >= deadline:
+                    raise FirstboatError(LOCK_BUSY, "another message is being typed into %s right now, so %s was not sent; "
+                                         "try again in a moment" % (name, what), told=False)
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                import msvcrt
+                handle.seek(0)
+                with contextlib.suppress(OSError):
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    finally:
+        handle.close()
+
+
 def empty_state():
     return {"version": 1, "settings": dict(DEFAULT_SETTINGS), "projects": {}, "boats": [], "tasks": [], "decisions": []}
 
