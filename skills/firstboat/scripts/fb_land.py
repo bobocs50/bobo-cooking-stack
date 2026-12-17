@@ -4,6 +4,7 @@
   python fb_land.py check --task S --proof "<command>" [--proof ..] [--on boat|laptop] [--timeout <seconds>] [--link <folder> ..]
   python fb_land.py land  --task S --commit <tip> --proof "<command>" --words "<the owner's yes>" [the same options]
   python fb_land.py files --task S
+  python fb_land.py look [--task S]   what became of the open pull requests (pull requests on: fb_pull.py)
 
 --on boat (the default): check needs the task's commit to contain the newest base (else it refuses and names fb_crew.py base). It
 starts the proof itself on the task's boat, in a clean copy of exactly the fetched commit, in the background (longer than one exec call
@@ -77,6 +78,7 @@ import fb_boat  # noqa: E402
 import fb_common  # noqa: E402
 import fb_crew  # noqa: E402
 import fb_harness  # noqa: E402
+import fb_pull  # noqa: E402
 import fb_task  # noqa: E402
 from fb_common import BAD_INPUT, BAD_STATE, REFUSED, FirstboatError, git  # noqa: E402
 
@@ -961,7 +963,8 @@ def read_task(state, slug):
     if tip == work.get("base_commit"):
         refuse("%s has no commit of its own: there is nothing to land" % branch)
     first = next((line.strip() for line in str(task.get("ask") or "").splitlines() if line.strip()), slug)
-    return {"task": slug, "project": row["path"], "base": work["base"], "tip": tip, "sent": work["base_commit"], "message": "Merge %s: %s" % (branch, fb_common.scrub(first))}
+    return {"task": slug, "project": row["path"], "base": work["base"], "tip": tip, "sent": work["base_commit"], "message": "Merge %s: %s" % (branch, fb_common.scrub(first)),
+            "pull_request": fb_pull.wanted(state, task), "ask": task.get("ask")}
 
 
 def harness_proofs(job, base_tip, given):
@@ -1082,14 +1085,21 @@ def check_words(words, commit):
         raise FirstboatError(BAD_INPUT, "--commit is the task's commit that the owner said yes to, at least 7 characters of it: %r" % commit)
 
 
-def land(slug, proofs, links, timeout, words, commit, returns=()):
+def land(slug, proofs, links, timeout, words, commit, returns=(), environment=None):
     check_words(words, commit)
     job = read_task(fb_common.load(), slug)
     check_yes(slug, job["tip"], commit)
     links = [check_link(job["project"], name) for name in links]
-    check_main(job["project"], job["base"])   # before a long proof; looked at again before the base moves
+    if job["pull_request"]:
+        fb_pull.ready(job, environment)   # refused before a long proof, not after it
+    else:
+        check_main(job["project"], job["base"])   # before a long proof; looked at again before the base moves
     record = prove_again(slug, job, proofs, links, timeout, returns)
     back = "; back on the base: " + " ".join(returns) if returns else ""
+    if job["pull_request"]:
+        with land_lock(job["project"]):
+            check_yes(slug, read_task(fb_common.load(), slug)["tip"], job["tip"])   # fetched again while the proof ran
+            return as_pull_request(job, record, words, back, environment)
     with land_lock(job["project"]):
         try:
             check_yes(slug, read_task(fb_common.load(), slug)["tip"], job["tip"])   # fetched again while the proof ran
@@ -1183,13 +1193,15 @@ def check_on_boat(slug, proofs, timeout, returns=(), client=None, poll=None):
     return dict({"task": slug, "state": "checked"}, **record)
 
 
-def land_on_boat(slug, proofs, words, commit, returns=()):
-    """No test runs here. The base moves to exactly the commit with a recorded, passed proof of the same commands, if it still is the base of that proof."""
+def land_on_boat(slug, proofs, words, commit, returns=(), environment=None):
+    """No test runs here. The base moves to exactly the commit with a recorded, passed proof of the same commands, if it still is the base of that proof.
+    With pull requests on (fb_pull.py) the base does not move: fb/<task> is pushed at that commit and its pull request opened."""
     check_words(words, commit)
     job = read_task(fb_common.load(), slug)
     check_yes(slug, job["tip"], commit)
     project, base = job["project"], job["base"]
-    check_main(project, base)
+    if not job["pull_request"]:   # a pull request leaves the owner's checkout alone
+        check_main(project, base)
     proofs = harness_proofs(job, tip_of(project, base), proofs)[0]
 
     def proved_commit():
@@ -1214,6 +1226,8 @@ def land_on_boat(slug, proofs, words, commit, returns=()):
     with land_lock(project):
         check_yes(slug, read_task(fb_common.load(), slug)["tip"], job["tip"])   # fetched again meanwhile
         proved_commit()
+        if job["pull_request"]:
+            return as_pull_request(job, record, words, back + " (proven on the boat)", environment)
         with watch_settings(project, record):
             move_base(job, record, "the proof was for the older base: " + next_step(slug))
         try:
@@ -1225,7 +1239,47 @@ def land_on_boat(slug, proofs, words, commit, returns=()):
     return dict({"task": slug, "state": "landed", "push": push_command(project, base), "next": waiting}, **record)
 
 
+# ---------------------------------------------------------------- as a pull request (fb_pull.py)
+
+def as_pull_request(job, record, words, back, environment=None):
+    """Instead of the merge: push fb/<task> at the proven commit and open its pull request, or renew the open one. The task stays checked
+    and holds the pull request; fb_land.py look lands it when GitHub says it is merged."""
+    slug = job["task"]
+    found = fb_pull.open_pull_request(job, record, {"slug": slug, "ask": job["ask"]}, environment)
+    note = "pull request #%d %s at %s: %s; %s%s; the owner: %s" % (found["number"], "renewed by the push" if found["renewed"] else "opened",
+                                                                  job["tip"][:12], found["url"], proof_note(record), back, words)
+    with fb_common.change() as state:
+        task = fb_common.find_task(state, slug)
+        if task["state"] not in ("reported", "checked") or task.get("commit") != job["tip"]:
+            raise FirstboatError(REFUSED, "pull request #%d is open at %s, but the task %s changed meanwhile (it is %s); look at it"
+                                 % (found["number"], found["url"], slug, task["state"]), pull_request=found)
+        if task["state"] == "reported":
+            fb_task.set_state(state, task, "checked", "proven by land")
+        task["pull_request"] = dict(found, state="open", since=fb_common.stamp())
+        fb_common.add_history(task, note)
+    return dict({"task": slug, "state": "pull request open", "pull_request": task["pull_request"]}, **record)
+
+
+def stop_for_pull_request(environment, slug):
+    """The boat is stopped while the pull request is open: a fix goes back to it (fb_boat.py resume). Never makes the landing look failed."""
+    os.environ.update(environment)
+    try:
+        boat = boat_of_task(fb_common.load(), slug)
+        return {"stopped": fb_boat.stop_boat(boat["name"])["name"]} if boat else {"stopped": None}
+    except Exception as error:   # noqa: BLE001
+        return {"error": "the boat was not stopped: %s; run fb_boat.py stop" % fb_common.scrub(str(error))[:200]}
+
+
 # ---------------------------------------------------------------- command line
+
+def order_cost(slug):
+    """What the order cost when slug was its last open task, else None. The landing is done: nothing here may make it look failed."""
+    try:
+        import fb_money
+        return fb_money.end_of_order(fb_common.load(), slug)
+    except Exception:   # noqa: BLE001
+        return None
+
 
 class Parser(argparse.ArgumentParser):
     def error(self, message):
@@ -1240,6 +1294,7 @@ def main(argv=None):
     parser = Parser(description="Prove a fetched task on the newest base, and land it.", epilog="More: the top of this file.")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("files").add_argument("--task", required=True)
+    sub.add_parser("look", help="ask gh what became of the open pull requests").add_argument("--task")
     for name in ("check", "land"):
         part = sub.add_parser(name)
         part.add_argument("--task", required=True)
@@ -1262,6 +1317,14 @@ def main(argv=None):
         hold_back()
         fb_common.emit(dict({"ok": True}, **files_of(args.task)))
         return 0
+    if args.command == "look":
+        rows, landed = fb_pull.look(args.task)
+        record = {"pull_requests": rows}
+        if landed:
+            record["cleaned"] = tidy_up(whole)   # a merged pull request: its boat goes as after a landing
+            record["order_cost"] = order_cost(landed[-1])
+        fb_common.emit(dict({"ok": True}, **{key: value for key, value in record.items() if value is not None}))
+        return 0
     on_boat = args.on == "boat"
     held_back = [] if on_boat else hold_back()   # the boat program needs its own environment; nothing from a boat runs here
     if not 0 < args.timeout < 1000000:
@@ -1282,24 +1345,22 @@ def main(argv=None):
             if args.command == "check":
                 record = check_on_boat(args.task, args.proof, args.timeout, args.returns)
             else:
-                record = land_on_boat(args.task, args.proof, args.words, args.commit, args.returns)
+                record = land_on_boat(args.task, args.proof, args.words, args.commit, args.returns, whole)
         elif args.command == "check":
             record = check(args.task, args.proof, args.link, args.timeout, args.returns)
         else:
-            record = land(args.task, args.proof, args.link, args.timeout, args.words, args.commit, args.returns)
+            record = land(args.task, args.proof, args.link, args.timeout, args.words, args.commit, args.returns, whole)
     except FirstboatError as error:
         if "output" in error.extra and held_back:
             error.extra["held_back"] = held_back
         raise
     except KeyboardInterrupt as stop:
         refuse("stopped before the end; run %s again" % args.command, **getattr(stop, "extra", {}))
-    if args.command == "land":
+    if args.command == "land" and record.get("pull_request"):
+        record["boat"] = stop_for_pull_request(whole, args.task)
+    elif args.command == "land":
         record["cleaned"] = tidy_up(whole)
-        try:   # the landing is done: nothing here may make it look failed
-            import fb_money
-            ended = fb_money.end_of_order(fb_common.load(), args.task)
-        except Exception:   # noqa: BLE001
-            ended = None
+        ended = order_cost(args.task)
         if ended:
             record["order_cost"] = ended   # the last task of the order: the first mate says it in one line
     fb_common.emit(dict({"ok": True}, **record))

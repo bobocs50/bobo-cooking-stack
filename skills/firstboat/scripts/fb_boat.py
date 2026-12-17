@@ -7,6 +7,7 @@
                                      only, never starts the program (with ready false, firstboat orders no boat)
   set <key> <value> | settings       one setting (boat max limit ttl size template from mode view) | show them
   allow --repo P --words W [--name N] | disallow --name N | projects
+  pull-requests --name P --to on|off --words W   land this project's tasks as pull requests on GitHub (fb_pull.py); off by default
   start --task S [--wait SECONDS]    one new boat for one waiting task, copied from the template
   list [--all] | sync                the ledger | compare the ledger with the real boats
   stop|resume|extend --boat B        resume takes --wait too
@@ -625,7 +626,8 @@ def _check_task(state, slug):
     if task["state"] != "waiting":
         raise FirstboatError(REFUSED, "the task %s is %s, not waiting; no boat is started for it" % (slug, task["state"]))
     by_slug = {other["slug"]: other for other in state["tasks"]}
-    open_ones = [name for name in task.get("waits_on") or [] if name not in by_slug or not _is_over(by_slug[name])]
+    open_ones = [name for name in task.get("waits_on") or [] if name not in by_slug or not _is_over(by_slug[name])
+                 or not fb_task.satisfied(by_slug[name], state)]   # merged on GitHub, not pulled yet
     if open_ones:
         raise FirstboatError(REFUSED, "the task %s waits for %s" % (slug, ", ".join(open_ones)))
     boat = fb_common.task_boat(state, slug)
@@ -1348,6 +1350,8 @@ def sort_boat(state, row):
             return KEPT, "it is %s, and task %s is not over" % (row["state"], slug)
         if stage == "waiting":
             return WORKING if awake else KEPT, "the start of task %s is not finished: dispatch it again" % slug
+        if stage == "checked" and fb_task.pr_open(task):
+            return KEPT, "task %s has pull request #%d open: it goes when the pull request is merged (fb_land.py look)" % (slug, task["pull_request"]["number"])
         if stage in ("reported", "checked") and task["kind"] == "ship":
             return KEPT, "task %s %s" % (slug, "waits for your yes to merge" if stage == "checked" else
                                          "is reported, its result is not landed yet: it waits for the check and your yes to merge")
@@ -1824,7 +1828,9 @@ def allow(repo, words, name=None):
         for other, row in state["projects"].items():
             if (other == name) != _same_path(row["path"], path):
                 raise FirstboatError(REFUSED, "%s is already allowed as %s; pass another --name or disallow it first" % (row["path"], other))
-        state["projects"][name] = {"path": path, "allowed": fb_common.stamp(), "words": fb_common.scrub(words.strip())}
+        kept = (state["projects"].get(name) or {}).get("pull_requests")   # allowed again: the owner's switch for pull requests stays
+        state["projects"][name] = dict({"path": path, "allowed": fb_common.stamp(), "words": fb_common.scrub(words.strip())},
+                                       **({"pull_requests": kept} if kept else {}))
     tracked = [item for item in fb_common.git(path, "ls-files", "-z").split("\0") if item]
     look_at = [item for item in tracked if any(fnmatch.fnmatch(item.rsplit("/", 1)[-1].lower(), like) for like in LOGIN_FILES)]
     return dict({"name": name, "path": path, "look_at": look_at,
@@ -1995,6 +2001,7 @@ def build_parser():
         add(name)
     add("allow", "--repo", "--words", optional=("--name",))
     add("disallow", "--name")
+    add("pull-requests", "--name", "--to", "--words")
     add("start", "--task").add_argument("--wait", type=int, default=DEFAULT_WAIT)
     add("resume", "--boat").add_argument("--wait", type=int, default=DEFAULT_WAIT)
     add("list").add_argument("--all", action="store_true")
@@ -2049,6 +2056,9 @@ def run(args):
         return {"projects": fb_common.load()["projects"]}
     if command == "allow":
         return allow(args.repo, args.words, args.name)
+    if command == "pull-requests":
+        import fb_pull
+        return fb_pull.switch(args.name, args.to, args.words)
     if command == "disallow":
         with fb_common.change() as state:
             if state["projects"].pop(args.name, None) is None:

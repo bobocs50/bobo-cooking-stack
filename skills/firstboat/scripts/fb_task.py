@@ -3,10 +3,12 @@
 
   python fb_task.py add --task S --project P --kind ship|scout (--ask T | --ask-file PATH) --step T [--step T ...]
                         [--out-of-scope T ...] --done-when T --proof T [--waits-on S ...] [--model sonnet|opus|fable]
+                        [--pull-request on|off]
       a new task in state waiting, and its brief, <home>/briefs/<slug>.md, from fb_brief_template.md
       a ship in a project with the glendonize harness (fb_harness.py) may leave --proof out: its own free gate is the proof, and the
       brief names it with the rule for the targeted drills; a --proof that is not one of its own test commands is refused
       --model is the crewmate's own Claude model, kept with the task: sonnet for a ship, opus for a scout
+      --pull-request on|off: this task of the order ('as pull requests') lands as a pull request, or not, whatever its project says (fb_pull.py)
   python fb_task.py append --task S --heading H --text T    a dated section at the end of the brief (fb_crew.py send delivers it)
   python fb_task.py state --task S --to X [--note T]        move a task, only along NEXT; "order_cost" when a drop ends the order
   python fb_task.py model --task S --to sonnet|opus|fable   the model of the next start of its Claude
@@ -74,12 +76,21 @@ def succeeded(task):
     return task["state"] == "landed" or (task["kind"] == "scout" and task["state"] == "checked")
 
 
+def pr_open(task):
+    """The task's pull request is open on GitHub (fb_pull.py): it lands when the owner merges it there."""
+    return (task.get("pull_request") or {}).get("state") == "open"
+
+
 def is_over(task):
     return task["state"] == "dropped" or succeeded(task)
 
 
-def satisfied(task):
-    """A task that others may build on: over, or (at night) merged into the night branch with its proof passed."""
+def satisfied(task, state=None):
+    """A task that others may build on: over, or (at night) merged into the night branch with its proof passed. A pull request merged on
+    GitHub counts once the owner's local base holds it (fb_pull.waits_for_pull): a new task starts from that base."""
+    if (task.get("pull_request") or {}).get("state") == "merged" and task["state"] == "landed":
+        import fb_pull
+        return fb_pull.waits_for_pull(state if state is not None else fb_common.load(), task) is None
     return is_over(task) or bool(task.get("night_merged"))
 
 
@@ -183,7 +194,7 @@ def dep_status(state, task, dep, cache=None):
     other = next((row for row in state["tasks"] if row["slug"] == dep), None)
     if other is None:
         return "pending"
-    return "dropped" if other["state"] == "dropped" else "done" if satisfied(other) else "pending"
+    return "dropped" if other["state"] == "dropped" else "done" if satisfied(other, state) else "pending"
 
 
 def free_places(state):
@@ -308,6 +319,9 @@ def cmd_add(args):
         "done_when": fb_common.own_words("--done-when", args.done_when), "proof": None if args.proof is None else fb_common.own_words("--proof", args.proof),
         "waits_on": list(dict.fromkeys(args.waits_on)), "model": args.model or model_of({"kind": args.kind}), "boat": None, "commit": None, "history": [],
         "created": fb_common.stamp()}
+    if args.pull_request is not None:
+        import fb_pull
+        task["as_pull_request"] = fb_pull.order_value(args.pull_request)
     with fb_common.change() as state:
         if args.project not in state["projects"]:
             raise FirstboatError(REFUSED, "the project %s is not allowed: the owner allows it first (fb_boat.py allow)" % args.project)
@@ -425,7 +439,8 @@ def plan(state):
         if dropped:
             blocked.append({"task": task["slug"], "dropped": dropped})
         elif pending:
-            waiting.append({"task": task["slug"], "on": pending})
+            pulls = pull_waits(state, [row for row in state["tasks"] if row["slug"] in pending])
+            waiting.append(dict({"task": task["slug"], "on": pending}, **({"why": pulls} if pulls else {})))
         elif boat and boat["state"] in COUNTS_AS_RUNNING:
             going_on.append(task["slug"])
         else:
@@ -434,6 +449,17 @@ def plan(state):
     left = max(0, places - len(wake))
     return {"free_places": places, "wake": wake, "next": ready[:left], "continue": going_on,
             "waiting_for_place": len(ready[left:]), "waiting": waiting, "blocked": blocked, "undecided": undecided}
+
+
+def pull_waits(state, tasks):
+    """"waits for your pull of <project>: <the pull line>" for the tasks merged on GitHub that the local base does not hold yet, else ""."""
+    import fb_pull
+    lines = []
+    for task in tasks:
+        line = fb_pull.waits_for_pull(state, task)
+        if line and "waits for your pull of %s: %s" % (task["project"], line) not in lines:
+            lines.append("waits for your pull of %s: %s" % (task["project"], line))
+    return "; ".join(lines)
 
 
 def cmd_next(args):
@@ -541,7 +567,7 @@ def waiting_reasons(state):
     """{slug: why it waits} for every waiting task."""
     found = plan(state)
     reasons = {item["task"]: "blocked: %s was dropped" % ", ".join(item["dropped"]) for item in found["blocked"]}
-    reasons.update((item["task"], "waits on " + ", ".join(item["on"])) for item in found["waiting"])
+    reasons.update((item["task"], item.get("why") or "waits on " + ", ".join(item["on"])) for item in found["waiting"])
     reasons.update((slug, "waits for the owner's answer") for slug in found["undecided"])
     reasons.update((slug, "free to go") for slug in found["next"])
     reasons.update((slug, "start broke off or is under way") for slug in found["continue"])
@@ -580,6 +606,9 @@ def board_lines(state, now):
             done.append(place([slug, task["state"], ask], where))
         elif task["state"] == "waiting":
             waiting.append(place([slug, reasons.get(slug, "waits for a free place"), ask], where))
+        elif task["state"] == "checked" and pr_open(task):
+            owner.append(place(["PR #%d" % task["pull_request"]["number"], slug, "pull request open, the owner merges it on GitHub: %s"
+                                % short(task["pull_request"]["url"], 100)], where, 2))
         elif task["state"] == "checked":
             owner.append(place(["land?", slug, "checked, waits for a yes to land: " + ask], where, 2))
         else:
@@ -630,6 +659,7 @@ COMMANDS = (
     ("/firstboat-view", "one live window with a pane per running boat"),
     ("/firstboat cost", "what the boats cost: the last 24 hours, this order per task, the last 30 days"),
     ("/firstboat make the template", "once, before the first order: the boat every other boat is copied from"),
+    ("/firstboat max 3 as pull requests: <order>", "the same, but each task lands as a pull request on GitHub that you merge there"),
     ("/firstboat help", "this page (/firstboat with nothing after it shows it too)"),
 )
 
@@ -652,10 +682,12 @@ def right_now(state, now):
     except (ImportError, FirstboatError):
         lines.append("  Money: not known (a boat of a size without a known price)")
     questions = [row for row in state["decisions"] if row["state"] == "open"]
-    yes = [task["slug"] for task in state["tasks"] if task["kind"] == "ship" and task["state"] == "checked"]
+    yes = [task["slug"] for task in state["tasks"] if task["kind"] == "ship" and task["state"] == "checked" and not pr_open(task)]
     blocked = [item["task"] for item in plan(state)["blocked"]]
     wants = (["%s: %s" % (row["id"], short(row["question"], 60)) for row in questions]
              + ["%s waits for your yes to land" % slug for slug in yes]
+             + ["%s: pull request #%d is open, merge it on GitHub" % (task["slug"], task["pull_request"]["number"])
+                for task in state["tasks"] if task["state"] == "checked" and pr_open(task)]
              + ["%s waited on a task that was dropped: drop it or add it again" % slug for slug in blocked])
     lines.append("  Waits for you: %s" % ("nothing" if not wants else wants[0]))
     lines += ["                 " + item for item in wants[1:]]
@@ -735,7 +767,7 @@ def build_parser():
     must, many = {"required": True}, {"nargs": "+", "action": "extend", "default": []}
     add = command("add", cmd_add, task=must, project=must, kind={"required": True, "choices": ("ship", "scout")},
                   step=dict(many, required=True), out_of_scope=many, done_when=must, proof={}, waits_on=many,
-                  model={"choices": MODELS})
+                  model={"choices": MODELS}, pull_request={"choices": ("on", "off")})
     ask = add.add_mutually_exclusive_group(required=True)
     ask.add_argument("--ask")
     ask.add_argument("--ask-file")
