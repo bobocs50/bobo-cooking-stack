@@ -233,7 +233,7 @@ def main():
         import fc_install  # type: ignore[import-not-found]
 
         for call, label in ((lambda: fc_install.split_keep("firstclaude\n/SKILL.md"), "--keep 'firstclaude\\n/SKILL.md'"),
-                            (lambda: fc_install.install(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), target=os.path.join(tmp, "skills-out"), skills=["firstclaude\n"]), "--skill 'firstclaude\\n'")):
+                            (lambda: fc_install.install(os.path.dirname(os.path.dirname(os.path.dirname(HERE))), target=os.path.join(tmp, "skills-out"), skills=["firstboat\n"]), "--skill 'firstclaude\\n'")):
             try:
                 call()
                 code = 0

@@ -82,7 +82,7 @@ def check_swarm(kind, text):
 
 
 def skill_says_swarm():
-    skill = read(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "SKILL.md"))
+    skill = read(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "laptop.md"))
     step4 = skill.split("## Step 4", 1)[-1].split("## Step 5", 1)[0]
     step6 = skill.split("## Step 6", 1)[-1].split("## Step 7", 1)[0]
     check("SKILL.md: a swarm only for a better or faster result inside a crew terminal, never one of the first mate's own",
