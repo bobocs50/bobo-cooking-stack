@@ -1518,7 +1518,8 @@ class Today(Case):
         work = os.path.join(home, "work", "p")
         subprocess.run(["git", "clone", "-q", self.project, work], check=True, capture_output=True)
         self.git(work, "checkout", "-q", "-b", "fb/" + slug)
-        self.edit(row["name"], work={"dir": "/home/user/work/p", "base": "main", "base_commit": self.start, "branch": "fb/" + slug,
+        sent = self.git(self.project, "rev-parse", "main")   # what the send bundled: main as it is now
+        self.edit(row["name"], work={"dir": "/home/user/work/p", "base": "main", "base_commit": sent, "branch": "fb/" + slug,
                                      "fetched_head": None, "fetched_report": None, "fetched_at": None})
         with fb_common.change() as state:
             fb_common.find_task(state, slug)["state"] = "working"
@@ -1737,6 +1738,46 @@ class Today(Case):
         self.assertEqual(2, sum(rep["name"] + " " in line or chk["name"] + " " in line for line in out["lines"]))
         self.assertIn("kept on purpose: %s (stopped, task chk, " % chk["name"], "\n".join(out["lines"]))
         self.assertEqual(["bx_owner1", "bx_owner2"], sorted(box["id"] for box in self.live() if box["id"].startswith("bx_owner")))
+
+    def deleted_on_the_owners_word(self, slug, merged=True, commit=True):
+        """A reported task whose boat was deleted with the owner's words; merged by hand into main or not."""
+        row, work, home = self.boat_for(slug)
+        if commit:
+            self.commit_on(work, slug + ".txt")
+        self.fetch_by_hand(row, work, home)
+        if merged:
+            self.merge_by_hand(slug)
+        fb_boat.delete_boat(row["name"], discard="the owner said: away with it")
+        self.assertEqual(("deleted", "reported"), (self.row(row["name"])["state"], self.task(slug)["state"]))
+        return row
+
+    def test_a_task_whose_boat_was_deleted_lands_when_its_commits_are_in_main(self):
+        """The owner's laptop: model-rule, plan-20 and view-readable stayed reported for ever, their boats deleted on the owner's word."""
+        for slug in ("model-rule", "plan-20", "view-readable"):
+            self.deleted_on_the_owners_word(slug)
+        self.deleted_on_the_owners_word("not-merged", merged=False)
+        self.deleted_on_the_owners_word("nothing-own", merged=False, commit=False)
+        out = fb_boat.clean()
+        self.assertEqual([("model-rule", "main", None), ("plan-20", "main", None), ("view-readable", "main", None)],
+                         [(row["task"], row["base"], row["boat"]) for row in out["landed"]])
+        for slug in ("model-rule", "plan-20", "view-readable"):
+            self.assertEqual("landed", self.task(slug)["state"])
+            self.assertIn("its commits are in main already", self.task(slug)["history"][-1])
+        self.assertIn("landed: task model-rule, its commits are in main already, and its boat was deleted before", out["lines"])
+        self.assertEqual(["reported", "reported"], [self.task(slug)["state"] for slug in ("not-merged", "nothing-own")])
+        self.assertEqual([], fb_boat.clean()["landed"])
+        self.assertEqual([], fb_boat.clean(look=True)["landed"])
+
+    def test_a_task_with_a_new_boat_is_judged_by_that_boat(self):
+        old = self.deleted_on_the_owners_word("again")
+        with fb_common.change() as state:
+            fb_common.find_task(state, "again")["state"] = "waiting"
+        fb_boat.start_boat("again")
+        with fb_common.change() as state:
+            fb_common.find_task(state, "again")["state"] = "reported"
+        self.assertEqual([], fb_boat.clean()["landed"], "its live boat was never fetched")
+        self.assertEqual("reported", self.task("again")["state"])
+        self.assertEqual("deleted", next(row for row in fb_common.load()["boats"] if row["token"] == old["token"])["state"])
 
     def test_a_look_changes_nothing(self):
         self.reported("two")

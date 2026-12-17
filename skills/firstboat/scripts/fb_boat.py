@@ -1445,6 +1445,36 @@ def land_from_base(client, only=None):
             fb_task.set_state(now, task, "landed", note)
         fb_common.log_event({"event": "landed", "task": task["slug"], "boat": row["name"], "why": note})
         landed.append({"task": task["slug"], "base": base, "boat": row["name"]})
+    if only is None:
+        landed += _land_without_boat()
+    return landed
+
+
+def _last_boat(state, slug):
+    """The newest row of the task's boats, when every one of them is over (deleted or gone), else None."""
+    rows = [row for row in state["boats"] if row.get("task") == slug and row["kind"] == "crew"]
+    return rows[-1] if rows and all(row["state"] in OVER for row in rows) else None
+
+
+def _land_without_boat():
+    """A reported or checked ship task whose boat was deleted (on the owner's word), and whose fetched commit is in its base on the laptop,
+    counts as landed too: there is no boat left to look at. Returns [{task, base, boat: None}]."""
+    landed, state = [], fb_common.load()
+    for task in state["tasks"]:
+        last = _last_boat(state, task["slug"])
+        base = last and _in_base(state, last)
+        if not base:
+            continue
+        note = "its commits are in %s already" % base
+        with fb_common.change() as now:
+            again, row = fb_common.find_task(now, task["slug"]), _last_boat(now, task["slug"])
+            if row is None or row["token"] != last["token"] or row["work"] != last["work"] or _in_base(now, row) != base:
+                continue   # changed meanwhile: the next clean looks again
+            if again["state"] == "reported":
+                fb_task.set_state(now, again, "checked", note)
+            fb_task.set_state(now, again, "landed", note + "; its boat %s was deleted before" % last["name"])
+        fb_common.log_event({"event": "landed", "task": task["slug"], "boat": None, "why": note})
+        landed.append({"task": task["slug"], "base": base, "boat": None})
     return landed
 
 
@@ -1588,7 +1618,8 @@ def clean(client=None, look=False):
     except BoatError as error:
         raise FirstboatError(error.code, "the boats cannot be listed after the cleaning: %s" % error, **result)
     result["boats"] = survey(fb_common.load(), lives, stay, {row["boat"]: row["why"] for row in woken if row["done"] == "waits"})
-    result["lines"] = ["landed: task %s, %s, so %s goes as after a landing" % (row["task"], "its commits are in %s already" % row["base"], row["boat"])
+    result["lines"] = [("landed: task %s, its commits are in %s already, " % (row["task"], row["base"]))
+                       + ("so %s goes as after a landing" % row["boat"] if row["boat"] else "and its boat was deleted before")
                        for row in landed] + ["deleted: %s, %s" % (row["boat"], row["why"]) for row in result["deleted"]] + board_lines(result["boats"])
     return result
 
