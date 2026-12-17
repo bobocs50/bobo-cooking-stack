@@ -14,8 +14,8 @@ A test that did not run is listed with its reason. A job that is red in the para
 other job running, and the output says so: green the second time = counted as passed but listed as flaky; still red = exit 1.
 
 FC_TEST_WORKERS=n sets the number of jobs at once (default: twice the CPUs, at most 16, held back when memory is short:
-most of a test's time is waiting for a fake boat, tmux or a child process). in_parts() runs the tests of one file in
-several processes at once when a test file is started by hand.
+most of a test's time is waiting for a fake boat, tmux or a child process; two jobs for each GB of free memory at most).
+in_parts() runs the tests of one file in several processes at once when a test file is started by hand.
 """
 
 import concurrent.futures
@@ -74,7 +74,8 @@ def in_parts(parts):
 
 
 def worker_count():
-    """Jobs at once: FC_TEST_WORKERS, else twice the CPUs (at most 16), but no more than GB of free memory."""
+    """Jobs at once: FC_TEST_WORKERS, else twice the CPUs (at most 16), but no more than two for each GB of free memory
+    (a job of one test needs well under half a GB; 8 CPUs: 8 at once 93 s, 12 at once 72 s, 16 at once 68 s)."""
     try:
         return max(1, int(os.environ["FC_TEST_WORKERS"]))
     except (KeyError, ValueError):
@@ -82,7 +83,7 @@ def worker_count():
     workers = min(2 * (os.cpu_count() or 2), 16)
     free = run_fc_tests.free_memory_gb()
     if free is not None:
-        workers = min(workers, max(1, int(free)))
+        workers = min(workers, max(1, int(2 * free)))
     return max(1, workers)
 
 
