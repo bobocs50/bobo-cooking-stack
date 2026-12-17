@@ -5,6 +5,7 @@ import contextlib
 import io
 import json
 import os
+import shlex
 import subprocess
 import sys
 import threading
@@ -32,7 +33,9 @@ class Night(test_fb_crew.Case):
         os.environ["FIRSTBOAT_NIGHT_INTERVAL"] = "0.2"
         self.addCleanup(lambda: os.environ.pop("FIRSTBOAT_NIGHT_INTERVAL", None))
         # firstclaude's registry and the cwd are the test's own, so a real .firstclaude on this laptop never reaches a night
-        config = mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=os.path.join(self.root, "config"))
+        # the night boat's Claude is the fake claude, which needs a terminal and fails at once: never a real claude of this machine
+        config = mock.patch.dict(os.environ, CLAUDE_CONFIG_DIR=os.path.join(self.root, "config"),
+                                 FIRSTBOAT_NIGHT_CLAUDE=" ".join(map(shlex.quote, (sys.executable, os.path.join(HERE, "fb_fake_claude.py")))))
         config.start()
         self.addCleanup(config.stop)
         self.addCleanup(os.chdir, os.getcwd())
@@ -88,6 +91,9 @@ class Night(test_fb_crew.Case):
         taken = fb_night.take(wait=30)
         self.assertTrue(taken["unlocked"])
         self.assertEqual((taken["problems"], taken["from"]), ([], "the night boat's own copy"))
+        # the fake claude of the template needs a terminal and fails: both tasks merged on their proofs, as without Claude
+        self.assertIn("- fix at %s: it gave no valid answer; the night went on as without Claude" % self.git("rev-parse", "fb/fix")[:12], taken["morning"])
+        self.assertIn("2 calls (2 failed)", taken["morning"])
         self.assertEqual(self.git("rev-parse", "main"), self.git("rev-parse", "main"))
         date = fb_common.load()["night"]["date"]
         night, one, two = (self.git("rev-parse", "night/" + date), self.git("rev-parse", "fb/fix"), self.git("rev-parse", "fb/second"))
@@ -695,7 +701,7 @@ class StubClaude(test_fb_crew.Case):
         self.stub = os.path.join(self.root, "stub")
         os.makedirs(self.stub)
         self.put(os.path.join(self.stub, "claude.py"), STUB_CLAUDE)
-        patch = mock.patch.dict(os.environ, FIRSTBOAT_NIGHT_CLAUDE="%s %s %s" % (sys.executable, os.path.join(self.stub, "claude.py"), self.stub),
+        patch = mock.patch.dict(os.environ, FIRSTBOAT_NIGHT_CLAUDE=" ".join(map(shlex.quote, (sys.executable, os.path.join(self.stub, "claude.py"), self.stub))),
                                 BOAT_API_KEY=self.KEY, GH_TOKEN="ghp_" + "x" * 36)
         patch.start()
         self.addCleanup(patch.stop)
@@ -926,6 +932,44 @@ class Questions(StubClaude):
         self.assertEqual(fb_night.ANSWERS_MAX, len(self.seen()), "not asked a third time")
         self.given = self.given[fb_night.ANSWERS_MAX:]
         self.assertIn("answered from the notes tonight already", self.kept())
+
+
+class Morning(unittest.TestCase):
+    """The morning page's part of the night boat's Claude."""
+
+    def test_read_sent_back_answered_the_decisions_by_weight_and_the_tokens(self):
+        data = {"claude": {"calls": 5, "failed": 1, "cost_usd": 0.31, "input_tokens": 52000, "output_tokens": 900,
+                           "cache_read_input_tokens": 10, "cache_creation_input_tokens": 4, "last_error": "api: exit 1"},
+                "tasks": [
+                    {"slug": "api", "night_merged": {"commit": "c" * 40}, "night": {"phase": "merged", "read": [
+                        {"verdict": "send back", "mistake": "the 404 case returns 200", "commit": "a" * 40},
+                        {"verdict": None, "why": "it gave no valid answer", "commit": "c" * 40}]}},
+                    {"slug": "web", "night": {"phase": "asked", "question": "Which price?", "kept": "neither the brief nor the project's notes answer it"}},
+                    {"slug": "hooks", "night": {"phase": "held", "why": "a file that runs by itself or steers Claude changed: .claude/settings.json",
+                                                "read": [{"verdict": "fine", "commit": "d" * 40}]}},
+                    {"slug": "docs", "night": {"phase": "merged", "read": [{"verdict": "fine", "commit": "e" * 40}],
+                                               "answers": [{"question": "Which file?", "place": "brief", "quote": "Write it to docs/a.md"}]}},
+                    {"slug": "late", "night": {"phase": "held", "why": "the proof passed, but the night boat's Claude still finds a mistake, "
+                                                                       "and the 2 fixes are used: x", "read": [{"verdict": "send back", "mistake": "x"}]}},
+                    {"slug": "slow", "night": {"phase": "held", "why": "the proof failed 3 times"}}]}
+        text = "\n".join(fb_night.claude_lines(data))
+        fine = text.split("Read and found fine:\n")[1].split("\nSent back:")[0]
+        self.assertEqual("- hooks at dddddddddddd\n- docs at eeeeeeeeeeee", fine)
+        self.assertIn("- api at aaaaaaaaaaaa: the 404 case returns 200", text.split("Sent back:")[1].split("Answered:")[0])
+        self.assertIn('- docs asked "Which file?": answered from brief, which says "Write it to docs/a.md"', text)
+        self.assertIn("- api at cccccccccccc: it gave no valid answer; the night went on as without Claude", text)
+        decide = text.split("weightiest first:\n")[1].splitlines()
+        self.assertEqual(["1. hooks", "2. late", "3. slow", "4. web", "5. api"], [line.split(" is ")[0].split(" asks")[0].split(" was ")[0]
+                                                                              for line in decide[:5]])
+        self.assertIn("(read: fine)", decide[0])
+        self.assertIn("kept: neither the brief", decide[3])
+        self.assertIn("5 calls (1 failed), input_tokens 52000, output_tokens 900, cache_read_input_tokens 10, cache_creation_input_tokens 4; $0.3100", text)
+
+    def test_a_night_without_its_notes_or_without_a_call_says_so(self):
+        self.assertIn("could not be read", fb_night.claude_lines(None)[-1])
+        text = "\n".join(fb_night.claude_lines({"tasks": [], "claude": {}}))
+        self.assertIn("it was not called tonight", text)
+        self.assertIn("For you to decide, the weightiest first:\n- nothing", text)
 
 
 class Narrow(test_fb_crew.Case):

@@ -648,12 +648,71 @@ def morning_page(state, data, found, how):
         lines.append(line)
     for row in found or []:
         lines.append("- %s on %s: %s" % (row["task"], row["boat"], ", ".join("%s=%s" % pair for pair in row.items() if pair[0] not in ("task", "boat"))))
+    lines += claude_lines(data)
     asked = [row for row in state["decisions"] if row["state"] == "open"]
     lines += ["", "Open questions: %s" % ("none" if not asked else "")]
     lines += ["- %s (%s): %s" % (row["id"], row["task"], row["question"]) for row in asked]
     lines += ["", "Boat time since the start: $%.2f. Problems: %s" % (money(state, since), "; ".join(night.get("problems") or []) or "none"),
               "Nothing is landed. Read each diff, resume the task's boat (fb_boat.py resume), prove it again there with fb_land.py check, land it after the yes."]
     return "\n".join(lines) + "\n"
+
+
+def weighed(tasks):
+    """What the owner has to decide after the night, the weightiest first: held for files that steer Claude, held by the reading,
+    held after failed proofs, a question kept, work merged on the proof alone without a reading."""
+    rows = []
+    for task in tasks:
+        info = task.get("night") or {}
+        why, read = info.get("why") or "", (info.get("read") or [{}])[-1]
+        said = {"fine": "read: fine", "send back": "read: " + str(read.get("mistake"))}.get(read.get("verdict"), "not read")
+        if info.get("phase") == "held":
+            weight = 0 if why.startswith("a file that runs by itself") else 1 if "Claude" in why else 2
+            rows.append((weight, "%s is held: %s (%s)" % (task["slug"], why, said)))
+        elif info.get("phase") == "asked":
+            rows.append((3, "%s asks: %s (%s)" % (task["slug"], " ".join(str(info.get("question")).split())[:300],
+                                                  "kept: " + info["kept"] if info.get("kept") else "kept")))
+        elif task.get("night_merged") and info.get("read") and not read.get("verdict"):
+            rows.append((4, "%s was merged on its proof alone, not read (%s)" % (task["slug"], read.get("why"))))
+    return ["%d. %s" % (number, text) for number, (_, text) in enumerate(sorted(rows, key=lambda row: row[0]), 1)]
+
+
+def claude_lines(data):
+    """The morning page's part of the night boat's Claude: what it read and found fine, what it sent back and why, what it answered
+    and from where, what the owner has to decide, the weightiest first, and its tokens as the claude CLI reported them."""
+    if data is None:
+        return ["", "The night boat's Claude: what it did is on the night boat's disk, which could not be read."]
+    fine, back, answered, unread = [], [], [], []
+    for task in data.get("tasks") or []:
+        info = task.get("night") or {}
+        for row in info.get("read") or []:
+            at = "%s at %s" % (task["slug"], (row.get("commit") or "")[:12])
+            if row.get("verdict") == "fine":
+                fine.append("- " + at)
+            elif row.get("verdict") == "send back":
+                back.append("- %s: %s" % (at, row.get("mistake")))
+            else:
+                unread.append("- %s: %s; the night went on as without Claude" % (at, row.get("why")))
+        for row in info.get("answers") or []:
+            answered.append('- %s asked "%s": answered from %s, which says "%s"' % (
+                task["slug"], " ".join(str(row.get("question")).split())[:200], row.get("place"), row.get("quote")))
+    count = data.get("claude") or {}
+    lines = ["", "The night boat's Claude (it reads and answers; the script acts and merges only what is proven)",
+             "Read and found fine:"] + (fine or ["- nothing"])
+    lines += ["Sent back:"] + (back or ["- nothing"]) + ["Answered:"] + (answered or ["- nothing"])
+    if unread:
+        lines += ["Not read:"] + unread
+    if count.get("off"):
+        lines.append("Not asked again after " + count["off"])
+    lines += ["", "For you to decide, the weightiest first:"] + (weighed(data.get("tasks") or []) or ["- nothing"])
+    if count.get("calls"):
+        lines.append("Its tokens, as the claude CLI reported them: %d calls (%d failed), %s; $%.4f." % (
+            count["calls"], count.get("failed", 0), ", ".join("%s %d" % (name, count.get(name, 0)) for name in TOKEN_FIELDS),
+            count.get("cost_usd", 0.0)))
+        if count.get("last_error"):
+            lines.append("Its last failure: " + count["last_error"])
+    else:
+        lines.append("Its tokens: it was not called tonight.")
+    return lines
 
 
 TAKES_BACK = " /ahoy takes the work back."
@@ -1337,7 +1396,7 @@ def pack():
         for name in os.listdir(reports):
             shutil.copyfile(os.path.join(reports, name), os.path.join(out, "reports", name))
     data = {"number": state["night"]["number"], "date": state["night"]["date"], "tasks": state["tasks"], "boats": state["boats"],
-            "projects": projects, "events": state["night"].get("events", [])}
+            "projects": projects, "events": state["night"].get("events", []), "claude": state["night"].get("claude") or {}}
     fb_common.write_text(os.path.join(out, "package.json"), json.dumps(data, indent=1) + "\n")
     with tarfile.open(os.path.join(night_dir(), "out.tar"), "w") as tar:
         tar.add(out, arcname="out")
