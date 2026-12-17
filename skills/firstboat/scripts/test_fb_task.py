@@ -593,6 +593,64 @@ class Board(Case):
         self.assertIn("2 older", lines[5])
 
 
+class LaptopBoard(Board):
+    def decisions(self, repo, *rows):
+        with open(os.path.join(repo, ".firstclaude", "decisions.md"), "w", encoding="utf-8") as handle:
+            handle.write("# Decisions\n\n| ID | Asked | Task | Question | State | Answer | Closed |\n|---|---|---|---|---|---|---|\n"
+                         + "".join("| %s | 2026-12-17 09:00 | %s | %s | %s | - | - |\n" % row for row in rows))
+
+    def test_both_places_and_the_laptop_decisions(self):
+        self.crew([("login-fix", "ship", "edat-72", "working"), ("env-look", "scout", "edat-73", "reported"),
+                   ("old-fix", "ship", "edat-70", "landed"), ("ready-fix", "ship", "edat-71", "reported")])
+        self.decisions(self.home, ("L1", "login-fix", "Keep the old route?", "open"), ("L2", "-", "Answered one", "answered"))
+        self.add("api", "--waits-on", "laptop:login-fix")
+        self.add("run")
+        self.put("run", "working")
+        self.put_boats(boat(2, task="run"))
+        done = self.raw("board", BOAT_BIN=os.path.join(self.home, "no-boat-here"))
+        self.assertEqual((done.returncode, done.stderr), (0, b""))
+        parts = self.sections(done.stdout.decode("utf-8"))
+        line = lambda title, slug: next(row.split() for row in parts[title] if row.split()[0] == slug or row.split()[1] == slug)  # noqa: E731
+        self.assertEqual(line("Running", "run")[:3], ["run", "boat-2", "working"])
+        self.assertEqual(line("Running", "login-fix")[:4], ["login-fix", "laptop:", "edat-72", "working"])
+        self.assertEqual(line("Waiting", "api")[:5], ["api", "boat", "waits", "on", "laptop:login-fix"])
+        self.assertEqual(line("Done", "env-look")[:4], ["env-look", "laptop:", "edat-73", "reported"])
+        self.assertEqual(line("Done", "old-fix")[3], "landed")
+        self.assertIn("reported, waits for the first mate's proof", " ".join(line("Needs the owner", "ready-fix")))
+        laptop_ask = " ".join(line("Needs the owner", "L1"))
+        self.assertIn("laptop: demo", laptop_ask)
+        self.assertIn("login-fix laptop: demo Keep the old route?", laptop_ask)
+        self.assertNotIn("Answered one", done.stdout.decode("utf-8"))
+        listed = self.run_task("list")
+        self.assertEqual([row["slug"] for row in listed["laptop"]], ["login-fix", "env-look", "old-fix", "ready-fix"])
+        self.assertEqual(listed["tasks"][0]["slug"], "api")
+
+    def test_a_damaged_crew_md_is_one_line_and_the_rest_stands(self):
+        other = os.path.join(self.home, "other")
+        self.crew([("login-fix", "ship", "edat-72", "working")])
+        os.makedirs(os.path.join(other, ".firstclaude"))
+        with open(os.path.join(other, ".firstclaude", "crew.md"), "w", encoding="utf-8") as handle:
+            handle.write("# Crew\n\n# Tasks\n\n| Task | Kind |\n|---|---|\n| a | b | c |\n")
+        self.add("api")
+        with fb_common.change() as state:
+            state["projects"]["other"] = {"path": other, "allowed": "x", "words": "yes"}
+        done = self.raw("board")
+        self.assertEqual((done.returncode, done.stderr), (0, b""))
+        text = done.stdout.decode("utf-8")
+        self.assertIn("cannot read other", text)
+        self.assertIn("login-fix", text)
+        self.assertIn("api", text)
+
+    def test_no_firstclaude_anywhere_gives_the_board_of_today_and_makes_nothing(self):
+        self.fill()
+        before = self.raw("board").stdout
+        os.makedirs(os.path.join(self.home, "elsewhere", ".firstclaude"))   # a .firstclaude outside the three places is not read
+        self.assertEqual(self.raw("board", BOAT_BIN=os.path.join(self.home, "no-boat-here")).stdout, before)
+        self.assertNotIn(b"laptop", before)
+        self.assertEqual(self.run_task("list")["laptop"], [])
+        self.assertFalse(os.path.exists(os.path.join(self.config, "firstclaude")))
+
+
 class Damaged(Case):
     def test_exit_4_and_nothing_changed(self):
         path = fb_common.state_path()
