@@ -1775,6 +1775,12 @@ class Desktop(Case):
         self.assertIn(DESKTOP_SECRET, opened[0])
         self.assertIn("tmux attach-session -r -f ignore-size -t =$S", self.calls("exec")[-1][-1])    # Claude, read only (test_fb_desktop.py)
         self.assertIn('"desktop": "no desktop"', text)                                                  # the fake boat has none here
+        with fb_common.change() as state:      # the template boat gets a terminal to log in; the fake boat's has no display
+            state["boats"][0]["kind"] = "template"
+        with mock.patch.object(fb_boat.webbrowser, "open", lambda url: True):
+            self.assertEqual("no desktop", fb_boat.view_boat("boat-1")["desktop"])
+        with fb_common.change() as state:
+            state["boats"][0]["kind"] = "crew"
         failed = [self.in_process("view", "--boat", "boat-1", browser=browser) for browser in (broken, lambda url: False)]
         self.fault("desktop", "garbage")
         failed.append(self.in_process("view", "--boat", "boat-1"))

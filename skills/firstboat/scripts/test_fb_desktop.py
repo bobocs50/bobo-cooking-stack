@@ -48,6 +48,10 @@ class Desktop(Case):
         except FileNotFoundError:
             return []
 
+    def desktop_log(self):
+        with open(self.home("desktop.log"), encoding="utf-8") as handle:
+            return handle.read()
+
     def window_up(self):
         return self.desk("has-session -t =term && echo yes").strip() == "yes"
 
@@ -65,8 +69,8 @@ class Desktop(Case):
         self.assertIn(LOOK, line)
         self.assertIn("--keybind=clear", line)
         self.assertIn("--title=firstboat boat-1", line)
-        self.until(lambda: "-b add,maximized_vert,maximized_horz" in open(self.home("desktop.log")).read(), "maximised")
-        self.until(lambda: "wmctrl -F -a firstboat boat-1" in open(self.home("desktop.log")).read(), "in front")
+        self.until(lambda: "-b add,maximized_vert,maximized_horz" in self.desktop_log(), "maximised")
+        self.until(lambda: "wmctrl -F -a firstboat boat-1" in self.desktop_log(), "in front")
         self.until(lambda: "Claude" in self.desk("capture-pane -p -t =term:"), "the window shows Claude's screen")
 
     def test_a_key_typed_on_the_desktop_changes_nothing(self):

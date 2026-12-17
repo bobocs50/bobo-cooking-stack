@@ -1616,8 +1616,9 @@ def _view_terminal(client, row):
         return fb_crew.show_on_desktop(client, row)
     if row["kind"] == "captain":
         return fb_crew.show_on_desktop(client, row, "page")
-    code, _, _ = client.exec(row["id"], "DISPLAY=:0 setsid nohup gnome-terminal --maximize >/dev/null 2>&1 </dev/null &")
-    return "gnome-terminal on :0" if code == 0 else "error: exit %s" % code
+    code, out, _ = client.exec(row["id"], '[ -e "${FIRSTBOAT_X11_DIR:-/tmp/.X11-unix}/X0" ] || { echo none; exit 0; }; '
+                               "DISPLAY=:0 setsid nohup gnome-terminal --maximize >/dev/null 2>&1 </dev/null &")
+    return "error: exit %s" % code if code else "no desktop" if out.strip() == "none" else "gnome-terminal on :0"
 
 
 def _open_secret(url, name):
