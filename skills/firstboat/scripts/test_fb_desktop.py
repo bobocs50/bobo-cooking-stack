@@ -3,6 +3,7 @@
 its fake desktop (fb_fake_boat.install_desktop). python test_fb_desktop.py"""
 
 import os
+import re
 import subprocess
 import sys
 import time
@@ -118,6 +119,80 @@ class Desktop(Case):
         self.until(lambda: self.on_boat("tmux ls 2>/dev/null").strip() == "", "no session is left")
         self.until(lambda: not os.path.exists("/proc/%d" % pid) or open("/proc/%d/stat" % pid).read().split()[2] == "Z", "the old Claude ended")
         self.until(lambda: self.loops() == 0, "the loop ended with the session")
+
+    def until(self, check, what, seconds=10):
+        end = time.time() + seconds
+        while time.time() < end:
+            try:
+                if check():
+                    return
+            except (OSError, ValueError, IndexError):
+                pass
+            time.sleep(0.1)
+        self.fail("did not happen: " + what)
+
+    def env(self, **values):
+        for name, value in values.items():
+            os.environ[name] = value
+            self.addCleanup(os.environ.pop, name, None)
+
+    def resize(self, width, height):
+        """As the live view does (view/boat.py)."""
+        self.on_boat("tmux set-option -w -t =boat-1: window-size manual \\; resize-window -t =boat-1: -x %d -y %d" % (width, height))
+
+    def fonts(self):
+        return [int(re.search(r"--font-size=(\d+)", line).group(1)) for line in self.opened()]
+
+    def test_the_font_follows_the_sessions_size_and_fills_the_screen(self):
+        self.env(FIRSTBOAT_DESKTOP_STILL="1", FIRSTBOAT_DESKTOP_EVERY="2")
+        self.start()
+        self.wait_open(1)
+        self.assertEqual([10], self.fonts())                       # 140 x 50: 10 stays right
+        self.until(lambda: os.path.exists(self.home("firstboat", "desktop.cap")), "the terminal measured the screen")
+        for (width, height), font in (((46, 20), 26), ((60, 30), 17), ((140, 50), 10)):
+            count = len(self.opened())
+            self.resize(width, height)
+            self.until(lambda: len(self.opened()) == count + 1 and self.window_up(), "opened again for %dx%d" % (width, height), 20)
+            self.assertEqual(font, self.fonts()[-1])
+            grid = self.desk("display-message -p -t =term: '#{window_width} #{window_height}'").split()
+            self.assertTrue(int(grid[0]) >= width and int(grid[1]) >= height, grid)       # the whole session is shown
+            self.assertLess(int(grid[1]), height + height // 10 + 2, "and it fills the screen")
+        time.sleep(3)
+        self.assertEqual([10, 26, 17, 10], self.fonts(), "no opening without a change")
+
+    def test_dragging_a_window_makes_no_flicker(self):
+        self.env(FIRSTBOAT_DESKTOP_STILL="2", FIRSTBOAT_DESKTOP_EVERY="6")
+        self.start()
+        self.wait_open(1)
+        began = time.time()
+        for width in range(50, 130, 8):                       # a size that changes every half second
+            self.resize(width, 30)
+            time.sleep(0.5)
+        self.assertEqual(1, len(self.opened()), "not while it changes")
+        self.until(lambda: len(self.opened()) == 2, "once when it stood still", 20)
+        self.resize(46, 20)                                    # the next change: not before EVERY after the last opening
+        opened = time.time()
+        self.until(lambda: len(self.opened()) == 3, "and then the next", 30)
+        self.assertGreaterEqual(time.time() - opened, 4)
+        self.assertGreaterEqual(opened - began, 5)
+
+    def test_a_session_that_is_cut_off_gets_a_smaller_font_at_once(self):
+        self.env(FAKE_DESK_CAP="2380 480", FIRSTBOAT_DESKTOP_EVERY="60")   # a screen with fewer rows than the first guess
+        self.start()
+        self.until(lambda: self.fonts()[-2:] == [10, 9] and self.window_up(), "a smaller font, without waiting EVERY")
+        rows = int(self.desk("display-message -p -t =term: '#{window_height}'").strip())
+        self.assertGreaterEqual(rows, 50)
+        time.sleep(4)
+        self.assertEqual([10, 9], self.fonts(), "and it stays")
+
+    def test_a_terminal_without_a_font_keeps_its_own(self):
+        self.env(FIRSTBOAT_TERMINALS="gnome-terminal", FIRSTBOAT_DESKTOP_STILL="1", FIRSTBOAT_DESKTOP_EVERY="2")
+        self.assertEqual("gnome-terminal on :0", self.start()["desktop"])
+        self.until(lambda: "gnome-terminal --wait --maximize" in self.desktop_log() and self.window_up(), "open")
+        self.resize(46, 20)
+        time.sleep(5)
+        self.assertNotIn("--font-size", self.desktop_log())
+        self.assertEqual(1, self.desktop_log().count("gnome-terminal --wait"))
 
     def test_a_closed_terminal_opens_again_and_there_are_never_two(self):
         self.start()

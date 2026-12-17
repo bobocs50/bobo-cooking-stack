@@ -155,14 +155,19 @@ def kill_programs(box):
 
 
 # A fake desktop for a boat's home: the display X0, a terminal program `ghostty` whose window is the tmux session "term" on the
-# server -L desk (120 x 40; closing the window = killing that session; a key typed there = send-keys to it), and `wmctrl`, which lists
+# server -L desk (120 x 40, or with --font-size=F a grid of FAKE_DESK_CAP / F, by default 2380/F x 520/F as ghostty on a 1920x1080
+# desktop, measured 2026-12-17; closing the window = killing that session; a key typed there = send-keys to it), and `wmctrl`, which lists
 # that window while it is open. Each call of either is one line in ~/desktop.log.
 FAKE_TERMINAL = r"""#!/bin/bash
 printf 'ghostty %s\n' "$*" >> "$HOME/desktop.log"
-title=
-while [ $# -gt 0 ]; do case $1 in --title=*) title=${1#--title=};; -e) shift; break;; esac; shift; done
+title=; cols=120; rows=40
+read capw caph <<< "${FAKE_DESK_CAP:-2380 520}"
+while [ $# -gt 0 ]; do case $1 in
+  --title=*) title=${1#--title=};;
+  --font-size=*) f=${1#--font-size=}; cols=$((capw / f)); rows=$((caph / f));;
+  -e|--) shift; break;; esac; shift; done
 printf '%s' "$title" > "$HOME/.fake-x11/title"
-tmux -L desk new-session -d -s term -x 120 -y 40 "$(printf '%q ' env -u TMUX "$@")" || exit 1
+tmux -L desk new-session -d -s term -x $cols -y $rows "$(printf '%q ' env -u TMUX "$@")" || exit 1
 while tmux -L desk has-session -t =term 2>/dev/null; do sleep 0.2; done
 """
 FAKE_WMCTRL = r"""#!/bin/bash
@@ -176,7 +181,8 @@ def install_desktop(home):
     os.makedirs(os.path.join(home, ".fake-x11"), exist_ok=True)
     with open(os.path.join(home, ".fake-x11", "X0"), "w"):
         pass
-    for name, text in (("ghostty", FAKE_TERMINAL), ("wmctrl", FAKE_WMCTRL)):
+    for name, text in (("ghostty", FAKE_TERMINAL), ("gnome-terminal", FAKE_TERMINAL.replace("ghostty %s", "gnome-terminal %s")),
+                       ("wmctrl", FAKE_WMCTRL)):
         target = os.path.join(home, "bin", name)
         os.makedirs(os.path.dirname(target), exist_ok=True)
         with open(target, "w", encoding="utf-8", newline="\n") as handle:

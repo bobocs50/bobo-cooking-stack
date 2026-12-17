@@ -293,13 +293,15 @@ def look_in_script(name):
 
 # ~/firstboat/desktop.sh on the boat: one terminal, maximised and in front, that shows a tmux session and only looks (read only, and
 # ignore-size with a fixed window size, so its window never changes the session's width; through a session desktop-<S> of the same
-# group, without a status row and with a blank fill). Opened again when it was closed, never
+# group, without a status row and with a blank fill; ghostty's font is as large as the session's size lets it fill the screen). Opened again when it was closed, never
 # two (a lock, and a window of that title counts as open); it ends with the session. Arguments: session, terminal program, title.
 DESKTOP_LOOP = r"""#!/bin/bash
 S=$1; T=$2; NAME=$3; G="desktop-$1"
 exec 9>>"$HOME/firstboat/desktop.lock"
 flock -n 9 || exit 0
 export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
+STILL=${FIRSTBOAT_DESKTOP_STILL:-5}; EVERY=${FIRSTBOAT_DESKTOP_EVERY:-15}   # seconds; the tests make them short
+CAP="$HOME/firstboat/desktop.cap"   # columns x font and rows x font that ghostty showed last; at first those of a 1920x1080 desktop
 titles() { wmctrl -l 2>/dev/null | sed 's/^[^ ]* *[^ ]* *[^ ]* //'; }
 open() { command -v wmctrl >/dev/null 2>&1 && titles | grep -qxF "$NAME"; }
 front() {
@@ -309,6 +311,15 @@ front() {
     sleep 0.25
   done
 }
+size() { tmux display-message -p -t "=$S:" '#{window_width} #{window_height}' 2>/dev/null; }
+# the largest whole font size at which a window of $1 x $2 fits the screen, 8 to 30, and below $3 (a size that cut it off)
+font_for() {
+  read cw ch < "$CAP" 2>/dev/null
+  case "$cw.$ch" in *[!0-9.]*|.*|*.) cw=2300; ch=500;; esac
+  awk -v cw="$cw" -v ch="$ch" -v w="$1" -v h="$2" -v cut="$3" 'BEGIN { f = cw / w; if (ch / h < f) f = ch / h; f = int(f);
+    if (f >= cut) f = cut - 1; if (f > 30) f = 30; if (f < 8) f = 8; print f }'
+}
+cut=99; cutsize=
 while tmux has-session -t "=$S" 2>/dev/null; do
   if open; then sleep 3; continue; fi
   # its own session in the group of S: the same window, without the status row there; other viewers keep theirs. A blank fill
@@ -320,19 +331,44 @@ while tmux has-session -t "=$S" 2>/dev/null; do
   mine=$(tmux new-session -d -P -F '#{session_id}' -t "$id" -s "$G" 2>/dev/null) && tmux set-option -t "$mine" status off >/dev/null 2>&1 \
     || { sleep 8; continue; }
   look="tmux attach-session -r -f ignore-size -t $mine"
+  opened=$(size); read w h <<< "$opened"
+  [ "$opened" = "$cutsize" ] || cut=99
+  font=
   case $T in
-    ghostty) ghostty --gtk-single-instance=false --title="$NAME" --font-size=10 --window-padding-x=0 --window-padding-y=0 \
+    ghostty) font=$(font_for "$w" "$h" "$cut")
+             ghostty --gtk-single-instance=false --title="$NAME" --font-size="$font" --window-padding-x=0 --window-padding-y=0 \
                --confirm-close-surface=false --keybind=clear -e $look 9>&- & ;;
     gnome-terminal) gnome-terminal --wait --maximize --title="$NAME" -- $look 9>&- & ;;
     *) "$T" -maximized -T "$NAME" -e $look 9>&- & ;;
   esac
   pid=$!; began=$SECONDS
   front
-  # S ended (also a kill-session for the next task): its group must not keep the window, and with it the old Claude, alive
-  while kill -0 $pid 2>/dev/null && tmux has-session -t "$id" 2>/dev/null; do sleep 0.5; done
+  up=$SECONDS; seen=$opened; since=$SECONDS; measured=; again=
+  # S ended (also a kill-session for the next task): its group must not keep the window, and with it the old Claude, alive.
+  # With a font of its own: a session that is cut off gets a smaller one at once; a size that changed and then stood still
+  # STILL seconds gets the right one, at most every EVERY seconds, so that dragging a window makes no flicker.
+  while kill -0 $pid 2>/dev/null && tmux has-session -t "$id" 2>/dev/null; do
+    sleep 0.5
+    [ -n "$font" ] || continue
+    now=$(size); [ -n "$now" ] || continue
+    [ "$now" = "$seen" ] || { seen=$now; since=$SECONDS; }
+    read w h <<< "$seen"
+    read cols rows <<< "$(tmux list-clients -t "$mine" -F '#{client_width} #{client_height}' 2>/dev/null | head -n 1)"
+    if [ -n "$rows" ] && [ $((SECONDS - up)) -ge 2 ]; then
+      [ -n "$measured" ] || { echo "$((cols * font)) $((rows * font))" > "$CAP"; measured=1; }
+      if [ "$seen" = "$opened" ] && [ "$font" -gt 8 ] && { [ "$cols" -lt "$w" ] || [ "$rows" -lt "$h" ]; }; then
+        cut=$font; cutsize=$seen; again=1; break
+      fi
+    fi
+    if [ $((SECONDS - since)) -ge "$STILL" ] && [ $((SECONDS - began)) -ge "$EVERY" ]; then
+      [ "$seen" = "$cutsize" ] || cut=99
+      [ "$(font_for "$w" "$h" "$cut")" = "$font" ] || { again=1; break; }
+    fi
+  done
   tmux kill-session -t "$mine" 2>/dev/null
   wait $pid
-  if [ $((SECONDS - began)) -lt 3 ]; then sleep 8; else sleep 1; fi    # a terminal that cannot start is not tried in a hurry
+  if [ -n "$again" ]; then for i in $(seq 1 12); do open || break; sleep 0.25; done
+  elif [ $((SECONDS - began)) -lt 3 ]; then sleep 8; else sleep 1; fi    # a terminal that cannot start is not tried in a hurry
 done
 """
 
