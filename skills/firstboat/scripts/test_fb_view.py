@@ -778,6 +778,22 @@ class Readable(unittest.TestCase):
         self.assertEqual(text.apart(lines), (lines, 0))
 
 
+class Captured(unittest.TestCase):
+    """The real screens of the fault: Claude's diff panel on a 200-column boat, and the same work at 143 columns."""
+
+    def test_the_screens_show_the_fault_and_nothing_private(self):
+        for name in ("panel_dialog_200", "panel_done_200", "panel_no_border_200", "narrow_143"):
+            rows = screens.real(name)
+            self.assertEqual(len(rows), 50, name)
+            whole = "\n".join(rows)
+            for private in ("/tmp/", "scratchpad", "claude-1000", "file://", "/home/"):
+                self.assertNotIn(private, whole, name)
+            border = sum(text.bars(row)[-1:] == [110] for row in rows)
+            self.assertEqual(border >= 40, name.endswith("_200") and "no_border" not in name, (name, border))
+        self.assertIn("1 file changed", text.bare(screens.real("panel_no_border_200")[1])[110:])
+        self.assertFalse([row for row in screens.real("narrow_143") if len(text.bare(row)) > 143])
+
+
 class Command(unittest.TestCase):
     def test_page_and_lists(self):
         skills = os.path.dirname(os.path.dirname(fb_view.VIEW))
