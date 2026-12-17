@@ -11,6 +11,7 @@ Laptop (the user's /night-boat and /ahoy):
                                                  (held ones too), stop the night boat's boat, unlock; writes the morning page
   python fb_night.py status                      the night as it stands (the night boat's own report when it can be read), and the
                                                  laptop's tasks that stop with it (stops_with_laptop, waits_for_laptop)
+  python fb_night.py help                        the short page of /night-boat help; reads the state only, also while a night is on
   python fb_night.py keytest --boat B            real try 1: a limited key on one boat; the five rights work, create, wake, extend and delete
                                                  are refused, a revoked key is refused. Use a throwaway boat: a refused delete that is not
                                                  refused deletes it.
@@ -713,6 +714,42 @@ def status(client=None):
     return result
 
 
+HELP = """night boat: your crew works on while the laptop is off.
+
+Commands
+  /night-boat 2     for two hours; with no number it is 10 hours
+  /ahoy             takes the work back at any hour and shows the report
+  /night-boat help  this page; it starts nothing
+
+While the laptop is off
+  Goes on: the tasks on rented boats.
+  Stops:   the tasks in the laptop's terminals.
+  Work that passed its test is merged into a branch of its own, night/<date>,
+  never into main. Nothing lands without your yes.
+  Questions wait for you until /ahoy.
+
+Close the laptop only when the answer says "You can close the laptop".
+
+Cost
+  The night boat costs a few cents an hour. The boats that work cost extra:
+  /firstboat cost shows the sum.
+
+Right now"""
+
+
+def help_page():
+    """The page of /night-boat help. Reads the state file only: no boat, no key, nothing written."""
+    try:
+        night = fb_common.night_row()
+    except FirstboatError as error:
+        return HELP + "\n  firstboat's file of boats and tasks cannot be read: %s" % error
+    if not night:
+        return HELP + "\n  No night is on."
+    end = night.get("end")
+    until = "\n  It ends at %s at the latest." % fb_common.stamp(end) if end else ""
+    return HELP + "\n  A night is on since %s.%s\n  Type /ahoy to take the work back." % (night.get("since", "?"), until)
+
+
 def keytest(boat_name, client=None):
     """Real try 1: the five rights work with a limited key on one boat, create, wake, extend and delete are refused, revoke is at once."""
     client = client or fb_boat.Client()
@@ -1162,6 +1199,7 @@ def main(argv=None):
     one.add_argument("--wait", type=float, default=180.0)
     commands.add_parser("take").add_argument("--wait", type=float, default=180.0)
     commands.add_parser("status")
+    commands.add_parser("help")
     commands.add_parser("keytest").add_argument("--boat", required=True)
     commands.add_parser("init")
     commands.add_parser("pack")
@@ -1170,6 +1208,9 @@ def main(argv=None):
     loop.add_argument("--interval", type=float, default=float(os.environ.get("FIRSTBOAT_NIGHT_INTERVAL", INTERVAL)))
     loop.add_argument("--steps", type=int)
     args = parser.parse_args(argv)
+    if args.command == "help":
+        print(help_page(), flush=True)
+        return 0
     if args.command == "init":
         return init()
     if args.command == "pack":

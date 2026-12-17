@@ -671,6 +671,7 @@ COMMANDS = (
     ("/bearings", "the board: boats, questions, tasks, money"),
     ("/afk, /quiet, /stow", "away mode / fewer updates / save the chat"),
     ("/night-boat 8", "works on for 8 hours with the laptop off"),
+    ("/night-boat help", "what goes on at night, what stops, the cost"),
     ("/firstboat-view", "live; Enter in a pane writes to that boat"),
     ("/firstboat cost", "the cost: 24 hours, this order, 30 days"),
     ("/firstboat make the template", "once: the boat every boat is copied from"),
