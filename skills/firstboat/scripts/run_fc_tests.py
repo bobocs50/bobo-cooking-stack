@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""run_tests.py - every test of firstclaude in one run. Exit 0 when all pass.
+"""run_fc_tests.py - every test_fc_* of the firstclaude part of firstboat in one run. Exit 0 when all pass.
+run_tests.py runs the test_fb_* files and then this runner, so one command runs all.
 
-  python run_tests.py              all test_*.py beside this file, several at once
-  python run_tests.py clean task   only test_fc_clean.py and test_fc_task.py
+  python run_fc_tests.py              all test_fc_*.py beside this file, several at once
+  python run_fc_tests.py clean task   only test_fc_clean.py and test_fc_task.py
 
 test_fc_watch.py is the long one, so it is cut by its case_ functions: each case_ runs on its own in a child process
 (the module is imported there and the one function called), and what the case leaves behind is removed after it.
@@ -12,7 +13,7 @@ A job that is red in the parallel phase is run once more ALONE, with no other jo
 but it is listed as flaky. Red again: exit 1.
 
 FC_TEST_WORKERS=n sets the number of jobs at once (default: by CPUs and free memory). FC_TEST_DIR=folder runs the
-test_*.py of that folder instead of the one beside this file (used to try the runner itself).
+test_fc_*.py of that folder instead of the one beside this file (used to try the runner itself).
 """
 
 import ast
@@ -153,7 +154,8 @@ def tail(out):
 
 
 def main(names):
-    files = sorted(glob.glob(os.path.join(TEST_DIR, "test_*.py")))
+    os.environ.setdefault("BOAT_BIN", os.path.join(HERE, "fb_fake_boat.py"))   # no test may find the real boat program: that costs money
+    files = sorted(glob.glob(os.path.join(TEST_DIR, "test_fc_*.py")))
     if names:
         files = [path for path in files if os.path.basename(path)[len("test_fc_"):-len(".py")] in names]
     if not files:
