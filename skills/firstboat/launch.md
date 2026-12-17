@@ -98,7 +98,7 @@ Without a watcher nothing wakes you, and the watcher runs only if you start it a
 
 ```json
 {"hooks": {"Stop": [
-  {"hooks": [{"type": "command", "command": "python \"<this skill's folder>/scripts/fc_watch_guard.py\"", "timeout": 10}]}
+  {"hooks": [{"type": "command", "command": "python \"<firstboat folder>/scripts/fc_watch_guard.py\"", "timeout": 10}]}
 ]}}
 ```
 

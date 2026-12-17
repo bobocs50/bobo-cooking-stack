@@ -1,6 +1,6 @@
 # ahoy
 
-What the first mate does when the user says "ahoy", `/ahoy` or `/firstclaude ahoy`. It follows firstmate's `/ahoy` and its status board: a board on the first ahoy, a recap on every later one, then the open decisions one at a time.
+What the first mate does when the user says "ahoy", `/ahoy` or `/firstboat ahoy`. It follows firstmate's `/ahoy` and its status board: a board on the first ahoy, a recap on every later one, then the open decisions one at a time.
 
 Files this page adds to `.firstclaude/`: `decisions.md` (open and closed decisions) and `away.md` (exists only while the user is away). It reads `crew.md` (with its History section), `config.md` and `events.log` and does not change their shape. Column names and task states are the ones in [laptop.md](laptop.md) step 1.
 

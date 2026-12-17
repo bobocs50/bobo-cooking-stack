@@ -1,4 +1,4 @@
-# firstclaude in detail
+# The laptop crew in detail
 
 The short page is the [README](README.md). Here is what it leaves out: a longer day with it, what needs you, the limits in full, the install script, how it is built, and the page list. The rules the first mate follows are in [laptop.md](laptop.md).
 
@@ -8,7 +8,7 @@ It is [firstmate](https://github.com/kunchenguid/firstmate) without tmux: it rea
 
 ## A day with it
 
-- **You type** `/firstclaude fix the flaky date test and find where we parse time zones`. The first mate writes one brief per task, cuts a worktree and branch for the fix, sends each brief to a free terminal and starts a background watcher.
+- **You type** `/firstboat on the laptop: fix the flaky date test and find where we parse time zones`. The first mate writes one brief per task, cuts a worktree and branch for the fix, sends each brief to a free terminal and starts a background watcher.
 - **Then nothing.** It waits. The watcher wakes it on a report, a stall, a terminal gone, or a pull request merged, closed, or turned red or conflicting.
 - **A crewmate reports.** The first mate reads the diff and runs the brief's proving command itself; with check commands in `config.md` it also runs them on a clean copy of the commit.
 - **`/ahoy`** gives a board of what needs you, what runs and what waits; later a recap since your last message, then open decisions one by one.
@@ -35,7 +35,7 @@ Work no terminal has yet waits in a backlog and goes out as soon as a crewmate i
 
 ## Install from a checkout
 
-From a checkout, install or update to one commit with `python skills/firstclaude/scripts/fc_install.py install --from <checkout> [--commit <rev>]`. It copies over `<config dir>/skills`, deletes nothing, and writes a `VERSION` file; `fc_install.py version` says which commit a copy came from. A file you changed on purpose in the installed copy stays yours: pass `--keep <skill>/<path>` once. It goes into that skill's `KEEP` file, and every later install leaves it alone and lists it under `kept`.
+From a checkout, install or update to one commit with `python skills/firstboat/scripts/fc_install.py install --from <checkout> [--commit <rev>]`. It copies over `<config dir>/skills`, deletes nothing, and writes a `VERSION` file; `fc_install.py version` says which commit a copy came from. A file you changed on purpose in the installed copy stays yours: pass `--keep <skill>/<path>` once. It goes into that skill's `KEEP` file, and every later install leaves it alone and lists it under `kept`.
 
 ## Under the hood
 

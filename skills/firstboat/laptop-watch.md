@@ -9,7 +9,7 @@ Exit codes: `0` `--once` finished. `2` bad arguments. `3` refused, another watch
 1. Start it after every dispatch, and again after every wake-up while any task is `sent` or `working`, or a `reported` row has a pull request URL in its PR cell. Use the Bash tool with `run_in_background: true` and this command, with absolute paths:
 
    ```
-   python "<this skill's folder>/scripts/fc_watch.py" --repo "<repo root>"
+   python "<firstboat folder>/scripts/fc_watch.py" --repo "<repo root>"
    ```
 
 2. Start one watcher per repo. A second start prints `{"event": "locked", "pid": ...}` and exits `3`. That means a watcher is already running; do nothing.
@@ -85,7 +85,7 @@ What a crewmate does:
 1. Before it starts the long step, one command, with the first mate's repo root (the checkout that holds `.firstclaude/`, not the task's worktree):
 
    ```
-   python "<this skill's folder>/scripts/fc_wait.py" declare --repo "<repo root>" --slug <slug> --minutes <n> --reason "<what you wait on>"
+   python "<firstboat folder>/scripts/fc_wait.py" declare --repo "<repo root>" --slug <slug> --minutes <n> --reason "<what you wait on>"
    ```
 
    It writes `.firstclaude/waits/<slug>.json` and prints one JSON line with the end time. Nobody writes that file by hand. A second `declare` replaces the first, so a wait that takes longer is declared again.
@@ -152,7 +152,7 @@ Install it with the other hooks (laptop.md step 1.8), at user level in `~/.claud
 ```json
 {"hooks": {"Notification": [
   {"matcher": "permission_prompt|elicitation_dialog|agent_needs_input",
-   "hooks": [{"type": "command", "command": "python \"<this skill's folder>/scripts/fc_dialog.py\""}]}
+   "hooks": [{"type": "command", "command": "python \"<firstboat folder>/scripts/fc_dialog.py\""}]}
 ]}}
 ```
 
