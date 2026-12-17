@@ -468,6 +468,19 @@ class Boats(unittest.TestCase):
         self.assertEqual(boat.says(one, None, {}, "stopped"), "switched off")
         self.assertEqual(boat.says(one, dict(alive, session="dead"), {}, "running"), "Claude has ended")
 
+    def test_a_boat_sent_back_to_work_is_not_finished(self):
+        one = state_of("boat-2")["boats"][0]
+        footer = ["\u2500" * 60, "\u276f ", "\u2500" * 60]
+        working = boat.parse("look 0 140x50 report question\n" + "\n".join(["\u25cf I go on with the fix"] + footer +
+                                                                             ["  \x1b[2m\u23f5\u23f5 auto mode on (shift+tab to cycle) \u00b7 esc to interrupt\x1b[0m"]) + "\n")
+        resting = boat.parse("look 0 140x50 report\n" + "\n".join(screens.real("narrow_143")) + "\n")
+        self.assertEqual((working["busy"], resting["busy"]), (True, False))
+        self.assertEqual(boat.says(one, working, {"state": "working"}, "running"), "", "an old report.md: it works again")
+        self.assertEqual(boat.says(one, dict(working, report=False), {"state": "question"}, "running"), "")
+        self.assertEqual(boat.says(one, resting, {"state": "working"}, "running"), "finished, waits for your check")
+        said = boat.parse("look 0 1x1\n\u25cf the words esc to interrupt in the talk above\n" + "\n".join(footer) + "\n  \u23f5\u23f5 auto mode on\n")
+        self.assertFalse(said["busy"], "only the footer below the input box counts")
+
     def test_more_than_four_boats_one_large_and_the_others_one_row(self):
         names = ["boat-%d" % number for number in range(2, 8)]
         self.assertEqual(board.arrange(names[:4], {}), (names[:4], []))
@@ -490,7 +503,7 @@ class Boats(unittest.TestCase):
         self.assertEqual(client.list.call_count, 2, "not more often than every LIVE_EVERY seconds")
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
-        fb_common.write_text(os.path.join(holder.name, "said-boat-3.json"), json.dumps({"session": "alive", "report": True, "question": False}))
+        fb_common.write_text(os.path.join(holder.name, "said-boat-3.json"), json.dumps({"session": "alive", "report": True, "question": False, "busy": False}))
         self.assertEqual(board.said_of(dict(state, night={"status": "on"}), ["boat-2", "boat-3"], {"boat-2": "stopped", "boat-3": "running"}, holder.name),
                          {"boat-2": "switched off by the night boat", "boat-3": "finished, waits for your check"})
 

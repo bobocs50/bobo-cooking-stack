@@ -8,6 +8,7 @@ One look at a time per boat: the look, the size and the flags are one `boat exec
 
 import json
 import os
+import re
 import shlex
 import sys
 import time
@@ -73,12 +74,22 @@ def parse(out):
     if not words or words[0] != "look":
         raise ValueError("not an answer of the look")
     if words[1:2] == ["none"]:
-        return {"session": "none", "size": None, "report": False, "question": False, "lines": []}
+        return {"session": "none", "size": None, "report": False, "question": False, "busy": False, "lines": []}
     lines = screen.split("\n")
     if lines and lines[-1] == "":
         lines.pop()
     return {"session": "dead" if words[1] == "1" else "alive", "size": words[2], "report": "report" in words[3:],
-            "question": "question" in words[3:], "lines": text.masked(lines, fb_common.mask)}
+            "question": "question" in words[3:], "busy": busy(lines), "lines": text.masked(lines, fb_common.mask)}
+
+
+RULE, TURN = re.compile("─{20,}"), re.compile(r"(?i)\besc to interrupt\b")
+
+
+def busy(lines):
+    """Is Claude working on a turn? Its footer, below the input box, says "esc to interrupt" then (as the watcher reads it)."""
+    plain = [fb_common.plain(line) for line in lines if line.strip()]
+    rules = [at for at, line in enumerate(plain) if RULE.search(line)]
+    return bool(TURN.search("\n".join(plain[rules[-1] + 1:] if rules else plain[-2:])))
 
 
 class Watch:
@@ -124,6 +135,8 @@ def says(boat, seen, task=None, live=None, night=False):
         if night:
             return "done, switched off by the night boat" if task.get("night_merged") or (seen or {}).get("report") else "switched off by the night boat"
         return "switched off"
+    if (seen or {}).get("busy"):   # sent back to work: an old report.md or question.md says nothing now
+        return ""
     if task.get("state") in ("reported", "checked", "landed") or (seen or {}).get("report"):
         return "finished, waits for your check"
     if task.get("state") == "question" or (seen or {}).get("question"):
@@ -196,7 +209,7 @@ def main(name):
         width, height = text.size()
         watch.wanted = fit(width, height - 1)
         if boat and watch.due(front(), time.time()) <= 0 and watch.look(boat):
-            flags = {key: watch.seen[key] for key in ("session", "report", "question")}
+            flags = {key: watch.seen.get(key) for key in ("session", "report", "question", "busy")}
             if flags != told:   # for the board: a finished boat's pane goes
                 fb_common.write_text(os.path.join(fb_common.folder("view"), "said-%s.json" % name), json.dumps(flags) + "\n")
                 told = flags
