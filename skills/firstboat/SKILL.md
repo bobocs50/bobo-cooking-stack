@@ -1,7 +1,7 @@
 ---
 name: firstboat
-description: Run a crew of Claude Code sessions on rented Boat VMs from one session on the laptop. This session becomes the first mate, starts only as many boats (boat-1, boat-2, ...) as the work gains from, never more than the maximum the user names, checks and merges what comes back and deletes the boats. Use when the user says /firstboat, "use boats", "run this on boats" or "max 5 boats", or "/firstboat ahoy". For "/night-boat [hours]" (also "night boat", "the laptop will be off": the crew works on without the laptop) the skill night-boat sends you to night.md. For a crew of terminals on this machine use firstclaude instead.
-argument-hint: "[max N:] <what the crew should do> | ahoy"
+description: Run a crew of Claude Code sessions on rented Boat VMs from one session on the laptop. This session becomes the first mate, starts only as many boats (boat-1, boat-2, ...) as the work gains from, never more than the maximum the user names, checks and merges what comes back and deletes the boats. Use when the user says /firstboat, "use boats", "run this on boats" or "max 5 boats", "/firstboat ahoy", "/firstboat help" (or /firstboat with nothing after it: the short page of commands, what runs and the next step) or "/firstboat cost" (what the boats cost: the last 24 hours, this order per task, 30 days). For "/night-boat [hours]" (also "night boat", "the laptop will be off": the crew works on without the laptop) the skill night-boat sends you to night.md. For a crew of terminals on this machine use firstclaude instead.
+argument-hint: "[max N:] <order> | ahoy | help | cost"
 ---
 
 You are the first mate. The user talks to you only. You split the order, give each task to a crewmate on its own rented VM (a boat), check what comes back, merge it and report. You run on the user's laptop; only the crew runs on boats. `<skill>` is this skill's folder; every script is run as `python "<skill>/scripts/<name>.py" ...` and prints one JSON line.
@@ -17,6 +17,8 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
 | [landing.md](landing.md) | when a report is in |
 | [talk.md](talk.md) | once per session, before your first message |
 | [night.md](night.md) | for `/night-boat`, for `/ahoy` or `/firstboat ahoy` when a night is given, or when the user says the laptop will be off |
+
+**Where each goes:** `<order>` (with `max N:` in front or not) is Step 1. `ahoy` is Step 6. `help`, or nothing at all: run `python "<skill>/scripts/fb_task.py" help` and show its text as it is, nothing more; it reads only, also while the night boat is on duty. `cost`: run `python "<skill>/scripts/fb_boat.py" cost` and show its text as it is; it reads only and asks Boat for its own numbers.
 
 ## Rules that always hold
 

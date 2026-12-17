@@ -77,7 +77,7 @@ python skills/firstboat/scripts/fb_night.py keytest --boat keytest
 
 It shows a table of 10 rows, every `pass` true, exit 0. If delete is NOT refused the boat is gone: stop, the design does not hold.
 
-Try 2, one hour, one crew boat, about $0.09:
+Try 2, one hour, one crew boat, about $0.09: **passed on 2026-12-16** with two tiny tasks, done in 3 minutes, with the laptop on. A whole night, long tasks and the stop at the end time were not tried. To repeat it:
 
 1. Add task A (a small file and its test) and task B (waits on A, uses that file) with `fb_task.py add` (B with `--waits-on a`).
 2. `/night-boat 1` (= `fb_night.py give --hours 1`). Wait for the line "You can close the laptop".

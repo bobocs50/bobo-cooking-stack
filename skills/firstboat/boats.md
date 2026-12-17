@@ -23,7 +23,7 @@
 ## Money
 
 - A `default` boat costs $0.036 an hour, a `large` one $0.072 (`fb_boat.py set size large`, only on the $100 plan). The sum follows the size of each boat. The limit (default $5 in any 24 hours) counts the worst case: what was spent, plus every running boat up to its automatic stop. A start, a resume or a renewal that could pass the limit is refused.
-- `fb_boat.py spend` shows it. `fb_boat.py set limit <dollars>` changes it for this order, only on the user's word.
+- `fb_boat.py spend` shows it; `fb_boat.py cost` (the user's `/firstboat cost`) shows it in plain words, this order per task and Boat's own count. `fb_boat.py set limit <dollars>` changes it for this order, only on the user's word.
 - It is the skill's own sum from list prices. It does not know other boats of the user, saved snapshots, or Claude's own usage. The bill is in `boat billing status`.
 - The automatic stop is the guard if the laptop disappears: one hour after the start. While a boat works and the laptop is awake, the watcher moves it to one hour from now again. An idle boat, one that asked and one that is done are not renewed.
 - Another time for one order: `fb_boat.py order --max <N> --hours <n>` (0.25 to 24), for example 10 for a night with the laptop closed. The next order without `--hours` is back at 1, and one without `--limit` back at $5. The limit counts all these hours before a start, so a long night needs room: 3 boats for 10 hours are $2.16. Given while boats run, it reaches a boat at its next renewal, so leave the laptop awake until `fb_boat.py list` shows the new time. A shorter time than before reaches a boat only when less than that time is left on it, and an idle one never: `fb_boat.py extend --boat <boat>` sets it at once.
