@@ -593,7 +593,9 @@ class Board(Case):
         self.assertIn("2 older", lines[5])
 
 
-class LaptopBoard(Board):
+class LaptopBoard(Case):
+    fill, sections = Board.fill, Board.sections
+
     def decisions(self, repo, *rows):
         with open(os.path.join(repo, ".firstclaude", "decisions.md"), "w", encoding="utf-8") as handle:
             handle.write("# Decisions\n\n| ID | Asked | Task | Question | State | Answer | Closed |\n|---|---|---|---|---|---|---|\n"
@@ -603,7 +605,8 @@ class LaptopBoard(Board):
         self.crew([("login-fix", "ship", "edat-72", "working"), ("env-look", "scout", "edat-73", "reported"),
                    ("old-fix", "ship", "edat-70", "landed"), ("ready-fix", "ship", "edat-71", "reported")])
         self.decisions(self.home, ("L1", "login-fix", "Keep the old route?", "open"), ("L2", "-", "Answered one", "answered"))
-        self.add("api", "--waits-on", "laptop:login-fix")
+        added = self.raw(*self.add_args("api", "--waits-on", "laptop:login-fix"), BOAT_BIN=os.path.join(self.home, "no-boat-here"))
+        self.assertEqual((added.returncode, added.stderr), (0, b""), "add needs no boat program")
         self.add("run")
         self.put("run", "working")
         self.put_boats(boat(2, task="run"))
