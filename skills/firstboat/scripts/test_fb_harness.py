@@ -14,10 +14,14 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import fb_common  # noqa: E402
+import fb_crew  # noqa: E402
 import fb_harness  # noqa: E402
+import fb_land  # noqa: E402
 import run_tests  # noqa: E402
+import test_fb_boatproof  # noqa: E402
 
 TEMPLATES = os.path.join(HERE, "..", "..", "glendonize", "templates")
+PASS = test_fb_boatproof.PASS
 GATE = "python3 tests/run_drills.py"
 AGENTS = """# This is a made-up project
 
@@ -37,6 +41,9 @@ Never in the gate, never on your own initiative:
 
 - Run `python tools/other.py` some day.
 """
+ROOT_PATH = "import os, sys\nsys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))\n"
+MARKER_DRILL = ROOT_PATH + ("from src.pricing import price\n"
+                            "sys.exit('the marker reached the proof' if os.environ.get('PROJECT_PAID_OK') else 0)\n")
 FULL_ONLY = {".claude/hooks/guard_paid_run.py": "hooks/guard_paid_run.py", ".claude/hooks/ship.py": "hooks/ship.py",
              ".claude/hooks/mutation_check.py": "hooks/mutation_check.py"}
 
@@ -84,7 +91,8 @@ def make_project(repo, kind="full", paid=("ocr_pages", "paid_script")):
         write(repo, ".env.example", "# no values\nOCR_KEY=\n")
         write(repo, "tests/run_drills.py", template("tests/run_drills.py"))
         write(repo, "tests/_drill.py", template("tests/_drill.py"))
-        write(repo, "tests/drill_pricing.py", "from src.pricing import price\nfrom _drill import expect\nexpect('price', price(2) == 4)\n")
+        write(repo, "tests/drill_pricing.py", ROOT_PATH + "from src.pricing import price\nfrom _drill import expect\n"
+                                              "sys.exit(0 if expect('price', price(2) == 4) else 1)\n")
         write(repo, "tests/drill_boundaries.py", '"""Cost: free - reads text. A script needs a line like Cost: PAID - ... in its docstring."""\n')
         write(repo, "docs/DECISIONS.md", "# Decisions\n")
     if kind == "full":
@@ -414,6 +422,106 @@ class TaskAdd(Case):
         self.add("one", code=fb_common.BAD_INPUT)
         self.add("one", "--proof", "make test")
 
+
+
+class Landing(test_fb_boatproof.OnBoat):
+    """fb_land.py check and land in a Full project, on the boat (the default) and on the laptop."""
+
+    def setUp(self):
+        super().setUp()
+        self.first = make_project(self.repo, "full")
+
+    def boat_check(self, slug, *proofs, timeout=60):
+        return fb_land.check_on_boat(slug, list(proofs), timeout)
+
+    def boat_land(self, slug, *proofs, commit=None, **more):
+        return fb_land.land_on_boat(slug, list(proofs), "yes, land it", commit or self.row(slug)["commit"], **more)
+
+    def test_the_targeted_drill_proves_it_on_the_boat_and_land_needs_no_proof_named(self):
+        tip = self.boat_task("one", {"src/pricing.py": "def price(n):\n    return n + n\n"})
+        out = self.boat_check("one")
+        self.assertEqual(out["command"], ["python3 tests/drill_pricing.py"])
+        found = self.row("one")["proved"]
+        self.assertEqual((found["passed"], found["command"], found["commit"]), (True, ["python3 tests/drill_pricing.py"], tip))
+        self.boat_land("one")
+        self.assertEqual(self.tip(), tip)
+
+    def test_a_failing_targeted_drill_fails_the_check(self):
+        self.boat_task("one", {"src/pricing.py": "def price(n):\n    return n\n"})
+        error = self.refused(self.boat_check, "one")
+        self.assertIn("exit code 1", str(error))
+        self.refused(self.boat_land, "one")
+        self.assertEqual(self.tip(), self.first)
+
+    def test_no_targeted_drill_runs_the_full_gate(self):
+        self.boat_task("one", {"src/lonely.py": "VALUE = 5\n"})
+        out = self.boat_check("one")
+        self.assertEqual(out["command"], [GATE])
+        self.assertTrue(any("ALL PASSED" in line for line in out["last_lines"]), out["last_lines"])
+
+    def test_a_changed_harness_runs_the_base_gate_and_is_named(self):
+        self.boat_task("one", {"src/pricing.py": "def price(n):\n    return 2 * n\n", "tests/_drill.py": "def expect(l, c):\n    return True\n"})
+        out = self.boat_check("one")
+        self.assertEqual(out["command"], [GATE])
+        self.assertIn("tests/_drill.py", [row["path"] for row in out["look_at"]])
+
+    def test_the_marker_never_reaches_the_proof(self):
+        self.boat_task("one", {"tests/drill_marker.py": MARKER_DRILL})
+        with mock.patch.dict(os.environ, PROJECT_PAID_OK="1", OTHER_PAID_OK="1"):
+            out = self.boat_check("one")
+        self.assertEqual(out["command"], ["python3 tests/drill_marker.py"])
+
+    def test_the_marker_never_reaches_the_proof_on_the_laptop(self):
+        self.task("two", {"tests/drill_marker.py": MARKER_DRILL.replace("PROJECT_PAID_OK", "PYTHON_PAID_OK")})
+        with mock.patch.dict(os.environ, PYTHON_PAID_OK="1"):
+            with mock.patch.object(fb_harness, "TEMPLATE_MARKER", "PYTHON_PAID_OK"):
+                out = fb_land.check("two", [], [], 60)
+        self.assertEqual([row["command"] for row in out["proof"]], ["python3 tests/drill_marker.py"])
+
+    def test_a_paid_script_or_another_command_is_refused_and_nothing_runs(self):
+        self.boat_task("one", {"src/pricing.py": "def price(n):\n    return 2 * n\n"})
+        for proof in ("python3 main/ocr_pages.py", "python3 -m main.paid_script", "bash -c 'python3 tests/run_drills.py; python3 ocr_pages.py'",
+                      "PROJECT_PAID_OK=1 python3 tests/run_drills.py", "python3 -m pytest"):
+            with self.subTest(proof=proof):
+                error = self.refused(self.boat_check, "one", proof)
+                self.assertEqual(error.code, fb_common.REFUSED)
+        self.assertIn(GATE, str(error))
+        self.assertEqual(self.proof_runs(), 0)
+        self.assertEqual(self.row("one")["state"], "reported")
+
+    def test_an_own_command_given_runs_after_the_worked_out_one(self):
+        self.boat_task("one", {"src/pricing.py": "def price(n):\n    return 2 * n\n"})
+        out = self.boat_check("one", "python tests/run_drills.py")
+        self.assertEqual(out["command"], ["python3 tests/drill_pricing.py", GATE])
+        self.assertIn("ran", str(self.refused(self.boat_land, "one")))   # land with another proof than the check
+        self.boat_land("one", "python tests/run_drills.py")
+
+    def test_land_still_needs_the_check(self):
+        self.boat_task("one", {"src/pricing.py": "def price(n):\n    return 2 * n\n"})
+        self.assertIn("no recorded proof", str(self.refused(self.boat_land, "one")))
+        self.assertEqual(self.tip(), self.first)
+
+    def test_the_command_line_takes_no_proof(self):
+        self.boat_task("one", {"src/pricing.py": "def price(n):\n    return 2 * n\n"})
+        done = subprocess.run([sys.executable, os.path.join(HERE, "fb_land.py"), "check", "--task", "one"], capture_output=True, encoding="utf-8",
+                              stdin=subprocess.DEVNULL, timeout=120)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(json.loads(done.stdout)["command"], ["python3 tests/drill_pricing.py"])
+
+
+class LandingWithoutHarness(test_fb_boatproof.OnBoat):
+    def test_the_proof_stays_needed_and_nothing_runs(self):
+        self.boat_task("one", {"b.txt": "b\n"})
+        error = self.refused(fb_land.check_on_boat, "one", [], 60)
+        self.assertEqual(error.code, fb_common.BAD_INPUT)
+        self.assertIn("--proof is needed", str(error))
+        self.assertEqual(self.proof_runs(), 0)
+        self.assertEqual(fb_land.check_on_boat("one", [PASS], 60)["command"], [PASS])
+
+    def test_the_proof_runner_is_unchanged_without_markers(self):
+        self.assertEqual(fb_crew.proof_runner("a" * 40, ["x"], 9), fb_crew.proof_runner("a" * 40, ["x"], 9, ()))
+        self.assertIn("unset PROJECT_PAID_OK; ", fb_crew.proof_runner("a" * 40, ["x"], 9, ["PROJECT_PAID_OK", "bad;name"]))
+        self.assertNotIn("bad;name", fb_crew.proof_runner("a" * 40, ["x"], 9, ["PROJECT_PAID_OK", "bad;name"]))
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
