@@ -1,12 +1,13 @@
 # The night
 
-For `/night-boat [hours]` (its own skill; the user's words: "night boat", "the laptop will be off", "for the night") and for `/ahoy` or `/firstboat ahoy` when a night is given. `/afk` is firstclaude's and is not meant here. `/ahoy` is firstclaude's skill too: it runs `fb_night.py status` first and, when a night is on, `fb_night.py take`; without firstboat beside it, nothing changes for firstclaude.
+For `/night-boat [hours]` (its own skill; the user's words: "night boat", "the laptop will be off", "for the night") and for `/ahoy` or `/firstboat ahoy` when a night is given. `/afk` is the laptop crew's away mode with the laptop on and is not meant here; `/night-boat` is for the laptop off. `/ahoy` runs `fb_night.py status` first and, when a night is on, `fb_night.py take`.
 
 ## /night-boat [hours]: give the night
 
 1. `fb_task.py board`. No tasks (no firstboat crew): say so in one line and stop. The user starts one with `/firstboat <what should be done>`.
-2. Hours: the number the user typed; none, or "for the night", is 10.
-3. Run `fb_night.py give --hours <H>`, as every script, with `python "<skill>/scripts/fb_night.py"` (`<skill>` is firstboat's folder). It prints one JSON line.
+2. **What stops with the laptop.** Before anything else, run `python "<skill>/scripts/fc_board.py"` (it only reads; it covers this project and every registered one) and take each laptop task in `sent` or `working`. They stop when the laptop goes off; nothing on the laptop moves to a boat by itself. A boat task you hold back for one of them (it waits on a laptop task, [SKILL.md](SKILL.md) "One board over both") does not start tonight either. Name both to the user in plain words before you give the night, for example "On the laptop these stop until you open it again: login-fix (edat-72). These boat tasks wait for them: api-tests." No laptop task open: say nothing about it.
+3. Hours: the number the user typed; none, or "for the night", is 10.
+4. Run `fb_night.py give --hours <H>`, as every script, with `python "<skill>/scripts/fb_night.py"` (`<skill>` is firstboat's folder). It prints one JSON line.
 
 | Result | Say |
 |---|---|
