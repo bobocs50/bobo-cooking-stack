@@ -17,18 +17,29 @@ Every line of a prompt may be a command; any other line is only logged:
   say TEXT              a chunk of agent text           ask QUESTION | a, b   a form question with these choices
   askbool QUESTION      a yes/no question               askform               a question with two fields, name and count
   read PATH             a read permission request       write PATH TEXT       an edit request; writes the file when allowed
+  peek PATH             a read the way the real one does it: inside the folder, an --add-dir folder or the system temp
+                        folder (from TEMP/TMP/TMPDIR, as Copilot 1.0.127 does under --acp, whatever --disallow-temp-dir says)
+                        it reads WITHOUT asking (logged as "silent"); elsewhere it asks
   run COMMAND           an execute request              fetch URL             a fetch request
   steer-wait [SECONDS]  waits for a steering message    sleep SECONDS         sleeps
   child                 starts a child that sleeps      die [CODE]            exits at once
   background SECONDS    after the prompt's answer: a turn of its own that ends after SECONDS
 Each turn ends with the text "STATUS: fake done" unless a line says nostatus.
+
+Like Copilot 1.0.127 on the laptop: a request the client answers with reject_once ENDS THE TURN, with only the text
+"Info: Operation cancelled by user" and stopReason end_turn (the file go-on makes it carry on instead, for the tests of the rules).
+A shell command named by a --deny-tool=shell(...) rule is refused without any request, and the turn goes on. With
+--max-ai-credits each turn says "Info: Session limits: 21.85/30 AI credits used." With the file stubborn, a prompt that says a
+request "was refused by the rules of this task" makes it try the refused line again.
 """
 
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 import uuid
 
@@ -109,13 +120,30 @@ def permission(session, kind, title, paths=(), raw=None):
     return chosen == "allow-once" or chosen == "allow-always"
 
 
+FOLLOW_UP = "was refused by the rules of this task"
+
+
+def denied_by_rule(command):
+    """True when a --deny-tool=shell(...) rule of the command line names the command: Copilot refuses it without asking."""
+    words = command.split()
+    for arg in sys.argv[1:]:
+        found = re.fullmatch(r"--deny-tool=shell\((.+)\)", arg)
+        if found and words[:len(found.group(1).split())] == found.group(1).split():
+            return True
+    return False
+
+
 def run_turn(session, text, ident):
     STATE["running"] = ident
     STATE["steer"] = []
     event(session, "assistant.turn_start", turnId="t%d" % ident)
-    status, later = True, None
-    for line in text.splitlines():
+    status, later, cancelled = True, None, False
+    lines = text.splitlines()
+    if FOLLOW_UP in text and flag("stubborn") and STATE.get("refused_line"):
+        lines = [STATE["refused_line"]]        # it tries the refused thing again
+    for line in lines:
         word, _, rest = line.strip().partition(" ")
+        allowed = True
         if word == "say":
             say(session, rest)
         elif word == "nostatus":
@@ -134,20 +162,33 @@ def run_turn(session, text, ident):
                                                               "requestedSchema": schema, "toolCallId": "call_ask"})
             log(event="elicitation", result=result, error=error)
             say(session, "got %s\n" % json.dumps(result))
+        elif word == "peek":
+            path = os.path.realpath(rest)
+            free = [os.path.realpath(os.getcwd()), os.path.realpath(tempfile.gettempdir())] + [
+                os.path.realpath(arg.split("=", 1)[1]) for arg in sys.argv[1:] if arg.startswith("--add-dir=")]
+            if any(path == root or path.startswith(root.rstrip(os.sep) + os.sep) for root in free):
+                log(event="silent", path=rest, temp=tempfile.gettempdir())
+            else:
+                allowed = permission(session, "read", "Read " + rest, [rest])
         elif word == "read":
-            permission(session, "read", "Read " + rest, [rest])
+            allowed = permission(session, "read", "Read " + rest, [rest])
         elif word == "write":
             path, _, content = rest.partition(" ")
-            if permission(session, "edit", "Edit " + path, [path], {"path": path, "content": content}):
+            allowed = permission(session, "edit", "Edit " + path, [path], {"path": path, "content": content})
+            if allowed:
                 try:
                     with open(path, "w", encoding="utf-8") as handle:
                         handle.write(content)
                 except OSError as error:
                     log(event="write failed", error=str(error))
         elif word == "run":
-            permission(session, "execute", rest, (), {"command": rest, "description": "run it"})
+            if denied_by_rule(rest):
+                log(event="denied-by-rules", command=rest)     # no request reaches the client; the turn goes on
+                say(session, "The command %s was denied by a rule; going on without it.\n" % rest.split()[0])
+            else:
+                allowed = permission(session, "execute", rest, (), {"command": rest, "description": "run it"})
         elif word == "fetch":
-            permission(session, "fetch", "Fetch " + rest, (), {"url": rest})
+            allowed = permission(session, "fetch", "Fetch " + rest, (), {"url": rest})
         elif word == "steer-wait":
             deadline = time.time() + float(rest or 20)
             while not STATE["steer"] and time.time() < deadline:
@@ -164,13 +205,22 @@ def run_turn(session, text, ident):
             os._exit(int(rest or 3))
         elif word == "background":
             later = float(rest or 1)
-    if status:
+        if not allowed:
+            STATE["refused_line"] = line.strip()
+            if not flag("go-on"):          # Copilot 1.0.127 ends the turn on reject_once ("denied interactively by user")
+                cancelled = True
+                break
+    if any(arg.startswith("--max-ai-credits=") for arg in sys.argv[1:]):
+        say(session, "\nInfo: Session limits: 21.85/30 AI credits used.\n")
+    if cancelled:
+        say(session, "Info: Operation cancelled by user")
+    elif status:
         say(session, "\nSTATUS: fake done")
     event(session, "assistant.idle")
     if later is None:
         event(session, "session.idle")
     STATE["running"] = None
-    log(event="done", stop="end_turn", steered=list(STATE["steer"]))
+    log(event="done", stop="end_turn", steered=list(STATE["steer"]), cancelled=cancelled)
     send({"jsonrpc": "2.0", "id": ident, "result": {"stopReason": "end_turn"}})
     if later is not None:
         time.sleep(0.3)
@@ -242,7 +292,8 @@ def handle(message):
 
 
 def main():
-    log(event="start", argv=sys.argv[1:], pid=os.getpid(), cwd=os.getcwd())
+    temp = tempfile.gettempdir()
+    log(event="start", argv=sys.argv[1:], pid=os.getpid(), cwd=os.getcwd(), temp=temp, temp_files=sorted(os.listdir(temp)))
     if "--acp" not in sys.argv[1:]:
         sys.stderr.write("the fake knows only --acp\n")
         return 2

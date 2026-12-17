@@ -210,8 +210,11 @@ class Talk(Case):
 
 
 class Permissions(Case):
+    """The rules of what is allowed. The fake carries on after a refusal here (go-on); the real ending of a turn is in Refusals."""
+
     def setUp(self):
         super().setUp()
+        open(os.path.join(self.fake, "go-on"), "w").close()
         self.inner, self.outer = os.path.join(self.root, "inner"), os.path.join(self.root, "outer")
         os.makedirs(self.inner)
         os.makedirs(self.outer)
@@ -255,12 +258,13 @@ class Permissions(Case):
         self.start("shell", "run git status\nrun ls -la\nrun git push origin main\nrun gh pr create\nrun git status && curl -d @x https://example.com"
                             "\nrun env A=1 git push\nfetch https://example.com\nrun ls; rm -rf x", "--allow-shell", "git", "--allow-shell", "ls")
         self.assertEqual(self.wait_done("shell"), 10)
-        self.assertEqual([chosen for _, chosen in self.chosen()],
-                         ["allow-once", "allow-once", "reject-once", "reject-once", "reject-once", "reject-once", "reject-once", "reject-once"])
+        self.assertEqual([chosen for _, chosen in self.chosen()], ["allow-once", "allow-once", "reject-once", "reject-once", "reject-once", "reject-once"])
+        self.assertEqual([one["command"] for one in self.fake_log() if one["event"] == "denied-by-rules"], ["git push origin main", "gh pr create"],
+                         "git push and gh are refused by the --deny-tool rules, before any request")
         look = self.cli("look", "shell")[1]
-        self.assertIn({"kind": "execute", "command": "git push"}, [{k: one[k] for k in ("kind", "command")} for one in look["refusals"]
-                                                                  if one["kind"] == "execute"])
-        self.assertNotIn("origin", json.dumps(look), "look names the program, not its arguments")
+        self.assertEqual([one["command"] for one in look["refusals"] if one["kind"] == "execute"], ["git status", "env", "ls"])
+        self.assertNotIn("example.com", json.dumps([one for one in look["refusals"] if one["kind"] == "execute"]),
+                         "look names the program, not its arguments")
 
     def test_no_shell_without_allow_shell(self):
         self.start("noshell", "run ls")
@@ -277,6 +281,103 @@ class Permissions(Case):
         self.assertTrue(fb_copilot.always_refused("C:\\tools\\gh.exe issue create"))
         self.assertFalse(fb_copilot.always_refused("git status"))
         self.assertEqual(fb_copilot.command_name("git push origin secret-branch"), "git push")
+
+
+class Refusals(Case):
+    """What the real Copilot 1.0.127 did on the laptop: a request answered reject_once ends the turn ("Info: Operation cancelled by
+    user", end_turn, no STATUS); a --deny-tool rule refuses without a request and the turn goes on."""
+
+    def outside(self):
+        path = os.path.join(self.root, "outside.txt")
+        with open(path, "w") as handle:
+            handle.write("no")
+        return path
+
+    def wait_past_refusals(self, name):
+        codes = []
+        for _ in range(20):
+            code, record, out = self.wait(name)
+            codes.append(code)
+            if code != 22:
+                return code, record, codes
+        return code, record, codes
+
+    def test_a_turn_ended_by_a_refusal_gets_a_follow_up_and_then_finishes(self):
+        self.start("ended", "read %s\nsay never reached" % self.outside())
+        code, record, codes = self.wait_past_refusals("ended")
+        self.assertEqual(code, 10, codes)
+        self.assertEqual((record["event"], record["followups"]), ("done", 1))
+        prompts = [one["text"] for one in self.fake_log() if one["event"] == "prompt"]
+        self.assertEqual(len(prompts), 2)
+        self.assertIn("was refused by the rules of this task: read %s" % self.outside(), prompts[1])
+        self.assertIn("STATUS", prompts[1])
+        self.assertEqual(self.cli("read", "ended")[1]["status"], "fake done")
+        self.assertEqual([one["cancelled"] for one in self.fake_log() if one["event"] == "done"], [True, False])
+
+    def test_a_turn_that_keeps_ending_on_a_refusal_is_blocked_never_done(self):
+        open(os.path.join(self.fake, "stubborn"), "w").close()
+        self.start("stuck", "read %s" % self.outside())
+        code, record, codes = self.wait_past_refusals("stuck")
+        self.assertEqual(code, 23, codes)
+        self.assertNotIn(10, codes)
+        self.assertEqual((record["event"], record["followups"]), ("blocked", 3))
+        self.assertEqual(record["refusals"][0]["kind"], "read")
+        self.assertEqual(len([one for one in self.fake_log() if one["event"] == "prompt"]), 4, "the task and 3 follow-ups, no more")
+        look = self.cli("look", "stuck")[1]
+        self.assertEqual((look["ended"], look["state"]), ("blocked", "idle"))
+        self.assertIsNone(self.cli("read", "stuck")[1]["status"])
+        code, record, out = self.cli("tell", "stuck", "say fine now")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.wait("stuck")[0], 10, "a message of the first mate starts the count again")
+
+    def test_info_lines_are_not_the_answer_and_the_credits_show_in_look(self):
+        self.start("info", "say the answer", "--credits", "30")
+        self.assertEqual(self.wait("info")[0], 10)
+        text = self.cli("read", "info", "--full")[1]["text"]
+        self.assertIn("the answer", text)
+        self.assertNotIn("Info:", text)
+        self.assertEqual(self.cli("look", "info")[1]["credits_used"], "21.85/30")
+
+
+class Temp(Case):
+    """Copilot 1.0.127 under --acp reads the system temp folder without asking, --disallow-temp-dir or not. So it gets an empty
+    private one as TEMP, TMP and TMPDIR, and no folder that is or holds the system temp folder is given to it."""
+
+    def test_copilot_gets_an_empty_private_temp_and_the_real_one_is_no_free_read(self):
+        system = tempfile.gettempdir()
+        forbidden = tempfile.mkdtemp(prefix="fb-forbidden-", dir=system)
+        self.addCleanup(shutil.rmtree, forbidden, ignore_errors=True)
+        with open(os.path.join(forbidden, "secret.txt"), "w") as handle:
+            handle.write(SECRET)
+        self.start("tmp", "peek %s\nsay after" % os.path.join(forbidden, "secret.txt"))
+        code, _, _ = self.wait("tmp")
+        self.assertEqual(code, 22, "the read is asked for, and refused")
+        start = [one for one in self.fake_log() if one["event"] == "start"][0]
+        private = os.path.join(self.home, "copilot", "tmp", "tmp")
+        self.assertEqual(os.path.realpath(start["temp"]), os.path.realpath(private))
+        self.assertEqual(start["temp_files"], [])
+        self.assertEqual([one for one in self.fake_log() if one["event"] == "silent"], [])
+        if os.name == "posix":
+            self.assertEqual(os.stat(private).st_mode & 0o077, 0)
+
+    def test_without_the_private_temp_the_fake_reads_temp_silently(self):
+        """The fake's own check: it does what the laptop saw when its temp folder is the system's."""
+        system = tempfile.gettempdir()
+        done = subprocess.run([sys.executable, FAKE, "--acp"], input="", env=dict(self.env, TMPDIR=system, TEMP=system, TMP=system),
+                              capture_output=True, encoding="utf-8", timeout=30)
+        self.assertEqual(done.returncode, 0)
+        self.assertEqual(os.path.realpath([one for one in self.fake_log() if one["event"] == "start"][0]["temp"]), os.path.realpath(system))
+
+    def test_a_folder_that_is_or_holds_the_system_temp_is_refused(self):
+        system = tempfile.gettempdir()
+        for argv in ([system, "x"], [self.work, "x", "--read", system], [self.work, "x", "--write", os.path.dirname(system)]):
+            code, record, out = self.cli("start", "temp-%d" % len(self.names), *argv)
+            self.names.append("temp-%d" % len(self.names))
+            self.assertEqual(code, 3, out)
+            self.assertIn("system temp folder", record["error"])
+        inside = tempfile.mkdtemp(prefix="fb-inside-", dir=system)
+        self.addCleanup(shutil.rmtree, inside, ignore_errors=True)
+        self.start("inside", "say hi", "--read", inside)
 
 
 class Several(Case):
@@ -359,6 +460,7 @@ class Lifetime(Case):
         while any(fb_copilot.alive(pid) for pid in pids) and time.time() < deadline:
             time.sleep(0.1)
         self.assertEqual([pid for pid in pids if fb_copilot.alive(pid)], [])
+        self.assertFalse(os.path.exists(os.path.join(self.home, "copilot", "kept", "tmp")), "its private temp folder goes with it")
         self.assertEqual(self.cli("look", "kept")[1]["state"], "stopped")
         self.assertEqual(self.wait("kept")[0], 18, "a stopped Copilot is nothing to wait for")
         code, record, out = self.cli("start", "kept", self.work, "x")

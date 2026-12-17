@@ -26,10 +26,19 @@ Permissions: deny by default. Copilot's requests (session/request_permission) ar
 a --read or a --write folder, for a change inside a --write folder, and for a shell command named by --allow-shell; every
 path is resolved first (.., links, junctions, case). git push, gh and every program that sends something out are refused
 always, also by --deny-tool at the start. Every refusal is counted and listed in look, and wakes wait.
+Copilot (1.0.127) ENDS ITS TURN when a request is answered with reject_once (ACP offers no "no, but go on"): then a follow-up
+prompt says what was refused and to go on without it, at most 3 in a row; a turn that still ends on a refusal is "blocked",
+never done. A refusal by a --deny-tool rule does not end the turn.
+
+Temp: under --acp, Copilot ignores --disallow-temp-dir and reads its temp folder without asking. It gets TEMP, TMP and TMPDIR
+set to an empty private folder (<name>/tmp, emptied at every launch, removed at stop), and a folder that is or holds the
+system temp folder is refused at start. Copilot's "Info:" lines are not its answer: read leaves them out, look shows the
+AI credits used from "Info: Session limits: 21.85/30 AI credits used."
 
 Exit codes: 0 ok, 2 bad input, 3 refused (wrong key, a name in use, a forbidden path), 4 a damaged file, 5 the background
 process cannot be reached. wait, as in fb_watch.py: 10 done, 11 question, 12 died (Copilot's process ended), 17 timeout,
-18 nothing to wait for, 19 login (Copilot is not signed in), 22 permission refused. Python 3, standard library only; works on Windows and Linux.
+18 nothing to wait for, 19 login (Copilot is not signed in), 22 permission refused, 23 blocked (the turn kept ending on a
+refusal; the task is not done). Python 3, standard library only; works on Windows and Linux.
 """
 
 import argparse
@@ -58,7 +67,7 @@ from fb_common import BAD_INPUT, BAD_STATE, OK, REFUSED, UNREACHABLE, FirstboatE
 WINDOWS = os.name == "nt"
 # Close to fb_watch.py: 10 done (its report), 11 question, 12 died (its gone), 17 timeout, 18 nothing, 19 login; 22 refused is new
 # (21 is fb_watch's told), so a watcher can take these over unchanged.
-EXIT = {"done": 10, "question": 11, "died": 12, "timeout": 17, "nothing": 18, "login": 19, "refused": 22}
+EXIT = {"done": 10, "question": 11, "died": 12, "timeout": 17, "nothing": 18, "login": 19, "refused": 22, "blocked": 23}
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 MIN_CREDITS = 30                       # copilot refuses --max-ai-credits below 30 ("Use at least 30 AI credits")
 READY_WAIT = float(os.environ.get("FB_COPILOT_READY", "90"))
@@ -81,6 +90,11 @@ STATUS_NOTE = ("\n\n(When you are finished, end your reply with one last line th
                "sentences whether the task is done, what is left, or what you need. Do not quote, summarise or name anything from "
                "the content of a document in that line.)")
 STATUS_LINE = re.compile(r"^\W{0,4}STATUS:\s*(.+?)\s*$", re.M)
+INFO_LINE = re.compile(r"^\s*Info:")      # Copilot's own notes in the text ("Info: Session limits: ...", "Info: Operation cancelled by user")
+CREDITS = re.compile(r"Session limits:\s*([0-9.,]+)\s*/\s*([0-9.,]+)\s*AI credits", re.I)
+FOLLOW_UPS = 3      # follow-up prompts in a row after a turn that ended on a refusal
+FOLLOW_UP = ("Your last request was refused by the rules of this task: %s. Do not try it again and do not try to reach it in another "
+             "way. Go on with the task without it. If the task cannot be finished without it, say in the STATUS line what is missing.")
 
 
 # ---------------------------------------------------------------- files
@@ -102,6 +116,36 @@ def setup_path(name):
 
 def line_path(name):
     return os.path.join(place(name), "line.json")
+
+
+def private_temp(name):
+    return os.path.join(place(name), "tmp")
+
+
+def fresh_temp(name):
+    """An empty folder only the owner can open, made anew at every launch. Copilot gets it as TEMP, TMP and TMPDIR."""
+    path = private_temp(name)
+    shutil.rmtree(path, ignore_errors=True)
+    os.makedirs(path, mode=0o700)
+    return path
+
+
+def system_temps():
+    """The system's temp folders as this process sees them: Python's own, TEMP, TMP, TMPDIR, and the usual places."""
+    import tempfile
+    found = [tempfile.gettempdir()] + [os.environ.get(key) for key in ("TEMP", "TMP", "TMPDIR")]
+    if WINDOWS:
+        found += [os.path.join(os.environ.get("LOCALAPPDATA") or "", "Temp") if os.environ.get("LOCALAPPDATA") else None,
+                  os.path.join(os.environ.get("SystemRoot") or "C:\\Windows", "Temp")]
+    else:
+        found += ["/tmp", "/var/tmp"]
+    temps = []
+    for path in found:
+        if path and os.path.isdir(path):
+            full = real(path, os.getcwd())
+            if full not in temps:
+                temps.append(full)
+    return temps
 
 
 def read_json(path):
@@ -197,7 +241,7 @@ def shell_words(command):
 
 
 def program_of(word):
-    base = re.split(r"[\\/]", word)[-1]
+    base = re.split(r"[\\/]", re.split(r"[;&|<>()`]", word)[0])[-1]
     return re.sub(r"(?i)\.(exe|cmd|bat|ps1)$", "", base).lower()
 
 
@@ -500,6 +544,11 @@ class Line:
         self.queue = []               # messages for a Copilot without steering: sent as the next prompt
         self.text = []                # Copilot's text of the current turn, in memory only
         self.loading = False
+        self.turn_refusals = []       # refusals since the last prompt
+        self.followups = 0            # follow-up prompts sent in a row after a turn that ended on a refusal
+        self.credits_used = None      # from Copilot's "Info: Session limits: 21.85/30 AI credits used."
+        self.ended = None             # how the last turn ended: done, blocked, error
+        self.finishing = False        # a turn ended and finish_turn has not yet decided: done, blocked or a follow-up
         self.unprompted = False
         self.quiet = True
         self.heard = False            # Copilot sent a sessionEvent: session.idle can be trusted to come
@@ -533,6 +582,10 @@ class Line:
         command = copilot_command(self.setup)
         env = dict(os.environ)
         env.setdefault("COPILOT_AUTO_UPDATE", "false")
+        # Under --acp, Copilot 1.0.127 and 1.0.128 ignore --disallow-temp-dir (only the interactive app reads that option) and read
+        # the system temp folder without asking. Its temp folder is taken from these variables: an empty private one instead.
+        temp = fresh_temp(self.name)
+        env.update(TEMP=temp, TMP=temp, TMPDIR=temp)
         extra = {"creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0)} if WINDOWS else {"start_new_session": True}
         self.process = subprocess.Popen(command, cwd=self.setup["folder"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=subprocess.PIPE, env=env, **extra)
@@ -611,6 +664,10 @@ class Line:
                         self.counts["chunks"] += 1
                         if sum(len(part) for part in self.text) > TEXT_MAX:
                             self.text = ["".join(self.text)[-TEXT_MAX:]]
+                        tail = "".join(self.text[-40:])[-2000:]
+                    found = CREDITS.findall(tail)
+                    if found:
+                        self.credits_used = "%s/%s" % found[-1]
             elif kind == "tool_call":
                 self.counts["tools"] += 1
         elif method == "github.com/copilot/sessionEvent":
@@ -641,7 +698,7 @@ class Line:
                         if self.state in ("working", "background"):
                             self.set_state("idle")
                 if later:
-                    self.add_event("done", **later)
+                    self.finish_turn(later)
                 elif unprompted:
                     self.add_event("done", stop="session.idle", source="background")
 
@@ -708,6 +765,7 @@ class Line:
             what["time"] = fb_common.stamp()
             with self.cond:
                 self.refusals = (self.refusals + [what])[-50:]
+                self.turn_refusals.append(what)
             self.add_event("refused", refusal=what)
         if chosen is None:
             return {"outcome": {"outcome": "cancelled"}}
@@ -762,10 +820,13 @@ class Line:
 
     # ---- prompts
 
-    def send_prompt(self, text):
+    def send_prompt(self, text, follow_up=False):
         """A new turn. Called under tell_lock, never while a prompt is open (a second prompt would replace the first)."""
         with self.cond:
             self.text, self.unprompted = [], False
+            self.turn_refusals = []
+            if not follow_up:
+                self.followups = 0
             self.quiet = False
             self.prompt = "sending"
             self.state = "working"
@@ -799,10 +860,52 @@ class Line:
             self.done_later = found if later else None
             self.cond.notify_all()
         if not later:
-            self.add_event("done", **found)
-        with self.tell_lock:
-            if self.queue and self.prompt is None and self.state != "died":
-                self.send_prompt(self.queue.pop(0) + STATUS_NOTE)
+            self.finish_turn(found)
+
+    def shown_text(self):
+        """Copilot's text of the turn without its own Info lines."""
+        with self.cond:
+            text = "".join(self.text)
+        return "\n".join(line for line in text.split("\n") if not INFO_LINE.match(line))
+
+    def finish_turn(self, found):
+        """The turn is over. Ended on a refusal (Copilot 1.0.127 ends the turn when a request is answered reject_once, and says only
+        'Info: Operation cancelled by user'): a follow-up prompt says what was refused and to go on without it, at most FOLLOW_UPS
+        in a row; then the turn is reported as blocked, never as done. Runs in a thread of its own: it may send a prompt."""
+        def run():
+            try:
+                decide()
+            finally:
+                with self.cond:
+                    self.finishing = False
+                    self.cond.notify_all()
+
+        def decide():
+            with self.tell_lock:
+                if self.prompt is not None or self.state in ("died", "starting") or self.stopping:
+                    return
+                with self.cond:
+                    refused = list(self.turn_refusals)
+                on_refusal = bool(refused) and found.get("stop") != "error" and not STATUS_LINE.search(self.shown_text())
+                if on_refusal and self.followups < FOLLOW_UPS:
+                    self.followups += 1
+                    what = "; ".join(" ".join(str(part) for part in (one.get("kind"), one.get("path") or one.get("command")) if part)
+                                     for one in refused[-5:])
+                    log(self.name, "follow-up", followups=self.followups, refused=len(refused))
+                    self.send_prompt(FOLLOW_UP % what + STATUS_NOTE, follow_up=True)
+                    return
+                if on_refusal:
+                    self.ended = "blocked"
+                    self.add_event("blocked", stop=found.get("stop"), followups=self.followups, refusals=refused[-10:],
+                                   reason="the turn ended on a refusal %d times; the task is not done" % (self.followups + 1))
+                else:
+                    self.ended = "error" if found.get("stop") == "error" else "done"
+                    self.add_event("done", followups=self.followups, **found)
+                if self.queue and self.prompt is None and self.state != "died":
+                    self.send_prompt(self.queue.pop(0) + STATUS_NOTE)
+        with self.cond:
+            self.finishing = True
+        threading.Thread(target=run, daemon=True).start()
 
     def op_tell(self, request):
         text = request.get("text")
@@ -844,7 +947,8 @@ class Line:
             return {"name": self.name, "state": self.state, "session": bool(self.session), "steering": self.steering,
                     "question": bool(self.question), "quiet": self.quiet, "queued": len(self.queue), "counts": dict(self.counts),
                     "allowed": dict(self.allowed), "refused": len(self.refusals), "refusals": list(self.refusals[-20:]),
-                    "unseen": unseen, "credits": self.setup.get("credits"), "reason": self.reason or None}
+                    "unseen": unseen, "credits": self.setup.get("credits"), "credits_used": self.credits_used,
+                    "followups": self.followups, "ended": self.ended, "reason": self.reason or None}
 
     def question_record(self):
         return {"question": self.question["message"], "fields": self.question["fields"]}
@@ -876,7 +980,7 @@ class Line:
                 found = self.pending(standing)
                 if found:
                     return dict(found, state=self.state)
-                if self.state == "idle":
+                if self.state == "idle" and not self.finishing:
                     return {"event": "nothing", "state": self.state, "seqs": []}
                 left = deadline - time.time()
                 if left <= 0:
@@ -894,8 +998,7 @@ class Line:
         return {}
 
     def op_read(self, request):
-        with self.cond:
-            text = "".join(self.text)
+        text = self.shown_text()
         found = STATUS_LINE.findall(text)
         record = {"state": self.state, "status": found[-1][:600] if found else None, "characters": len(text)}
         if request.get("full"):
@@ -1102,9 +1205,18 @@ def folder_list(paths, base):
         full = real(path, base)
         if not os.path.isdir(full):
             raise FirstboatError(BAD_INPUT, "not a folder: %s" % path)
+        refuse_temp(full, path)
         if full not in found:
             found.append(full)
     return found
+
+
+def refuse_temp(full, given):
+    """A folder that is the system temp folder or holds it is refused: Copilot reads its folders without asking, and temp holds
+    other programs' files."""
+    for temp in system_temps():
+        if inside(temp, [full]):
+            raise FirstboatError(REFUSED, "%s is or holds the system temp folder (%s); give Copilot a folder of its own" % (given, temp))
 
 
 def cmd_start(args):
@@ -1112,6 +1224,7 @@ def cmd_start(args):
     folder = real(args.folder, os.getcwd())
     if not os.path.isdir(folder):
         raise FirstboatError(BAD_INPUT, "not a folder: %s" % args.folder)
+    refuse_temp(folder, args.folder)
     task = own_text(args.task, args.task_file, "the task")
     if args.credits is not None and args.credits < MIN_CREDITS:
         raise FirstboatError(BAD_INPUT, "Copilot takes at least %d AI credits as a limit" % MIN_CREDITS)
@@ -1308,6 +1421,7 @@ def cmd_stop(args):
     change_setup(name, stopped=fb_common.stamp())
     with contextlib.suppress(OSError):
         os.remove(line_path(name))
+    shutil.rmtree(private_temp(name), ignore_errors=True)    # Copilot's temp files may hold what it read
     log(name, "stop", asked=asked, killed=len(killed))
     left = [pid for pid in pids if alive(pid)]
     fb_common.emit({"ok": not left, "name": name, "stopped": not left, "killed": killed, "wakes": bool(setup.get("session"))})
