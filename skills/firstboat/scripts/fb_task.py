@@ -450,6 +450,7 @@ COMMANDS = (
     ("/firstboat-view", "one live window with a pane per running boat"),
     ("/firstboat cost", "what the boats cost: the last 24 hours, this order per task, the last 30 days"),
     ("/firstboat make the template", "once, before the first order: the boat every other boat is copied from"),
+    ("/firstboat max 3 as pull requests: <order>", "the same, but each task lands as a pull request on GitHub that you merge there"),
     ("/firstboat help", "this page (/firstboat with nothing after it shows it too)"),
 )
 
