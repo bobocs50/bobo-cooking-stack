@@ -6,9 +6,32 @@ Claude Code 2.1.351 on 2026-12-17, paths and times replaced by others of the sam
   panel_done_200    200 columns: the panel, and Claude's answer at the end of its turn
   panel_no_border_200  200 columns: the panel drawn without its border (diff plugin switched off in the settings)
   narrow_143        143 columns: the same work, no panel
+Measured (screens/<state>_<width>.ans, 46, 50, 60, 80 and 140 columns, 50 rows, trust20_ and dialog20_ 20 rows; Claude Code 2.1.351,
+auto mode, 2026-12-17, the folder's path replaced by another of the same length): what each says is in the name.
+  work_long, work_minutes, work_short  a turn at 20 s, at 1 min 20 s and at 2 s (no clock yet at 46: "✽ Sock-hopping… ")
+  work_1shell, work_2shells, work_agents  a turn with 1 or 2 shells or 2 agents in the background: the footer is cut with …
+  idle_start, idle_1shell, idle_2shells, idle_agents  no turn; done_long, done_minutes  after a turn ("Churned for 1m 17s")
+  typed  a message typed in the input box; trust, trust20  the trust question; dialog, dialog20  a permission question
 """
 
 import os
+import fb_common
+
+MEASURED = ("work", "idle", "done", "typed", "trust", "trust20", "dialog", "dialog20")
+
+
+def measured():
+    """[(name, what Claude does then: works|asks|idle, its width, its rows)] of every measured screen."""
+    out = []
+    for name in sorted(os.listdir(os.path.join(HERE, "screens"))):
+        kind = name.split("_")[0]
+        if kind in MEASURED:
+            does = {"work": fb_common.WORKS, "trust": fb_common.ASKS, "trust20": fb_common.ASKS, "dialog": fb_common.ASKS,
+                    "dialog20": fb_common.ASKS}.get(kind, fb_common.IDLE)
+            with open(os.path.join(HERE, "screens", name), encoding="utf-8") as handle:
+                rows = handle.read().split("\n")
+            out.append((name[:-4], does, int(name[:-4].rsplit("_", 1)[1]), rows))
+    return out
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 

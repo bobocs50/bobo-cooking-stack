@@ -3,6 +3,8 @@
 
   order --max N [--limit D] [--hours H]   the most boats at once (1 to 30), dollars in any 24 hours, hours until a
                                      boat stops by itself; not named: 5 dollars and 1 hour, whatever the last order said
+  ready                              is the boat program found and a template known: {"ready", "boat", "template", "why"}; reads
+                                     only, never starts the program (with ready false, firstboat orders no boat)
   set <key> <value> | settings       one setting (boat max limit ttl size template from mode view) | show them
   allow --repo P --words W [--name N] | disallow --name N | projects
   pull-requests --name P --to on|off --words W   land this project's tasks as pull requests on GitHub (fb_pull.py); off by default
@@ -203,6 +205,23 @@ def true_ends(client):
                 run["deadline"] = ends[row["id"]]
                 changed[row["name"]] = run["deadline"]
     return changed
+
+
+def program_found():
+    """(path of the boat program, None) or (None, why it was not found). Reads only: never starts it and builds no Client."""
+    try:
+        return find_program(), None
+    except FirstboatError as error:
+        return None, str(error)
+
+
+def ready():
+    """Can firstboat order a boat on this laptop? The boat program is found and a template is known. Reads only."""
+    program, why = program_found()
+    template = bool((fb_common.load().get("template") or {}).get("way"))
+    if program and not template:
+        why = "there is no template yet: /firstboat make the template, once, before the first order"
+    return {"ready": bool(program and template), "boat": program, "template": template, "why": why or "the boat program and a template are there"}
 
 
 class Client:
@@ -1292,7 +1311,6 @@ GROUPS = (WORKING, KEPT, LEFT_OVER, TEMPLATE, NOT_OURS)
 NOT_MINE = "not mine, I do not touch it"
 FOR_NEW_BOATS = "needed for new boats"
 SWEPT = "cleaned up: "
-AT_WORK = re.compile(r"(?i)\besc to interrupt\b")
 
 
 def _log_swept(row):
@@ -1385,7 +1403,7 @@ def _sweep_one(client, row):
     if row["work"] is not None:
         if live["state"] == "running":
             seen = probe(client, row)
-            if seen["session"] == "alive" and AT_WORK.search("\n".join(seen["pane"].splitlines()[-5:])):
+            if seen["session"] == "alive" and fb_common.claude_now(seen["pane"].splitlines()) == fb_common.WORKS:
                 raise FirstboatError(REFUSED, "Claude is at work on %s" % row["name"], group=WORKING)
             if seen["question"] and task and task["state"] not in ("landed", "dropped"):
                 raise FirstboatError(REFUSED, "a question on %s waits for an answer" % row["name"], group=KEPT)
@@ -1979,7 +1997,7 @@ def build_parser():
     sub = add("set")
     sub.add_argument("key")
     sub.add_argument("value")
-    for name in ("settings", "projects", "sync", "spend", "cost", "template-make", "template-save"):
+    for name in ("settings", "projects", "sync", "spend", "cost", "template-make", "template-save", "ready"):
         add(name)
     add("allow", "--repo", "--words", optional=("--name",))
     add("disallow", "--name")
@@ -1995,7 +2013,7 @@ def build_parser():
     return parser
 
 
-READ_ONLY = ("settings", "projects", "list", "spend", "cost")   # the commands that still work while the night boat is on duty
+READ_ONLY = ("settings", "projects", "list", "spend", "cost", "ready")   # the commands that still work while the night boat is on duty
 
 
 def run(args):
@@ -2012,11 +2030,15 @@ def run(args):
         save_settings(values)
         with fb_common.change() as state:
             state["order"] = {"started": now_epoch()}   # what /firstboat cost counts as this order; an older state has none
-        cleaned = housekeep(always=True)
+        program, why = program_found()
+        cleaned = housekeep(always=True) if program else None   # no boat program (a laptop-only order): nothing to clean, no error
         state = fb_common.load()
         running = sum(boat["state"] in COUNTED for boat in state["boats"])
         record = {"max": state["settings"]["max"], "limit": state["settings"]["limit"],
                   "hours": round(state["settings"]["ttl"] / 3600, 2), "running": running, "cleaned": cleaned}
+        if not program:
+            record["boat"] = None
+            record["why"] = why
         if running_before and any(state["settings"][key] != was[key] for key in was):
             # another session's boats run under the old values: say so, so that a night's work does not stop early unseen
             record["previous"] = {"max": was["max"], "limit": was["limit"], "hours": round(was["ttl"] / 3600, 2)}
@@ -2024,6 +2046,8 @@ def run(args):
                                  "Tell the user if another session's order was meant to keep them."
                                  % (running_before, was["max"], was["limit"], record["previous"]["hours"]))
         return record
+    if command == "ready":
+        return ready()
     if command == "set":
         return {"settings": save_settings({args.key: args.value})["settings"]}
     if command == "settings":

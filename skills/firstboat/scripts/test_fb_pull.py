@@ -296,6 +296,15 @@ class Look(PullRequest):
         self.assertIn("one: pull request #1 is open, merge it on GitHub", "\n".join(lines))
         self.assertNotEqual("yes", about)
 
+    def test_with_laptop_tasks_on_the_board_the_row_has_its_place(self):
+        import fb_task
+        with mock.patch.object(fb_task, "laptop_projects", return_value=["shop"]), \
+                mock.patch.object(fb_task, "laptop_rows", return_value=[{"error": "x"}]), \
+                mock.patch.object(fb_task, "laptop_decisions", return_value=[]):
+            board = fb_task.board_lines(fb_common.load(), 0)
+        line = next(line for line in board if "PR #1" in line).split()
+        self.assertEqual(["PR", "#1", "one", self.row("one")["boat"]], line[:4], board)
+
     def test_open_then_merged_lands_the_task_and_its_boat_goes(self):
         out = self.look()
         self.assertEqual(("open", "#1 open, waits for the owner's merge on GitHub"), (out["pull_requests"][0]["seen"], out["pull_requests"][0]["line"]))
