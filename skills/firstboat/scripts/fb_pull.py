@@ -23,7 +23,7 @@ import tempfile
 import fb_common
 from fb_common import BAD_INPUT, REFUSED, FirstboatError
 
-GH_TIMEOUT, PUSH_TIMEOUT = 60, 300
+GH_TIMEOUT, PUSH_TIMEOUT = 45, 180   # under the land lock: three gh calls and the push stay below its 330 s
 GITHUB = re.compile(r"^(?:(?:https?|git)://(?:[^@/\s]+@)?github\.com/|(?:ssh://)?git@github\.com[:/])"
                     r"([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+?)(?:\.git)?/?$")
 SWITCH = ("on", "off")
