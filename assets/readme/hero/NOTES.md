@@ -1,6 +1,6 @@
-# Five tugs and an egg
+# Four tugs and an egg
 
-Five tugboats tow a fried egg the size of an island across a bright sea; each tug is one skill.
+Four tugboats tow a fried egg the size of an island across a bright sea; each tug is one skill.
 The sea swells (three moments of one ocean, cross-faded, plus a cross swell), foam and smoke stream past, the egg heaves, the tugs bob and the yolk trembles. Loop: 14 s.
 
 ## Build

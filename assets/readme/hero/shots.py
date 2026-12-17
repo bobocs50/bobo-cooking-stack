@@ -7,7 +7,7 @@ class S(http.server.SimpleHTTPRequestHandler):
     def translate_path(s,p):p=p.lstrip('/');return str((HERE if p.endswith('.html') else W)/p)
 srv=http.server.ThreadingHTTPServer(('127.0.0.1',0),S);threading.Thread(target=srv.serve_forever,daemon=True).start()
 n=lambda k:max(8,int(k*q))
-YAW=[.30,.15,0,-.15,-.30]
+YAW=[.27,.09,-.09,-.27]     # one tug per skill, the same as build.py
 J={'egg':dict(w=1320,h=1040,wid=660,mode=0,spp=n(700)),'eggshade':dict(w=1320,h=1040,wid=660,mode=1,raw=1,spp=n(260))}
 for i,a in enumerate(YAW):
     J[f'tug{i}']=dict(w=720,h=540,wid=2.8,ctr=[0,.3],mode=10,yaw=a,spp=n(700));J[f'tugshade{i}']=dict(w=480,h=360,wid=4.2,ctr=[.3,0],mode=11,raw=1,yaw=a,spp=n(200))

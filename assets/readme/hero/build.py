@@ -61,11 +61,11 @@ foam=np.maximum(lace(21,4.2),.9*sm(.6,1.6,spectrum(SW,FH,px,lambda kx,kz:np.exp(
 foam2=rgba([.96,.995,1.],np.roll(foam[::-1],(310,420),(0,1)));foam=rgba([.96,.995,1.],foam)
 # --- placing -------------------------------------------------------------
 EX,EY=224,345                         # where the egg's middle sits
-TUG=[(588,180),(634,254),(658,328),(634,402),(588,476)];YAW=[.30,.15,0,-.15,-.30];TW=110
-NAMES=['glendonize','grilling','whiteboard','firstclaude','firstboat']
+TUG=[(600,196),(650,284),(650,372),(600,460)];YAW=[.27,.09,-.09,-.27];TW=110   # four tugs, one per skill, on the same arc as before, 88 apart
+NAMES=['glendonize','grilling','whiteboard','firstboat']
 CA,CB=np.array([176.,14.,-158.]),np.array([196.,15.,160.])
 def scr(p):return EX+p[0],EY+p[2]*SP-p[1]*CP
-hook=[scr(CA+(CB-CA)*(.1+.2*i)+np.array([4,3,0])) for i in range(5)]
+hook=[scr(CA+(CB-CA)*((i+.5)/len(TUG))+np.array([4,3,0])) for i in range(len(TUG))]   # the ropes sit evenly along the beam
 K=2;gy,gx2=np.mgrid[0:FH*K,0:FW*K];PX,PY=(gx2+.5)/K,(gy+.5)/K
 def put(im,cx,cy,w):
     hgt=w*im.height/im.width;im=im.resize((round(w*K),round(hgt*K)),Image.LANCZOS);o=Image.new(im.mode,(FW*K,FH*K),0 if im.mode!='L' else 255);o.paste(im,(round((cx-w/2)*K),round((cy-hgt/2)*K)));return o
@@ -126,7 +126,7 @@ N=lambda v:f'{v:.1f}'.rstrip('0').rstrip('.')
 def pan(u,w,cls,extra='',id=None):
     id=id or cls
     n=int(np.ceil(FW/w))+1;return f'<g class="{cls}"{extra}><image id="{id}i" width="{w}" height="{FH}" preserveAspectRatio="none" href="{u}"/>'+''.join(f'<use href="#{id}i" x="{w*i}"/>' for i in range(1,n))+'</g>'
-S=[f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {FW} {FH}" width="{FW}" height="{FH}" role="img" aria-label="bobo-cooking-stack. The only way to use agents. glendonize, grilling, whiteboard, firstclaude, firstboat"><title>bobo-cooking-stack: The only way to use agents.</title>']
+S=[f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {FW} {FH}" width="{FW}" height="{FH}" role="img" aria-label="bobo-cooking-stack. The only way to use agents. glendonize, grilling, whiteboard, firstboat"><title>bobo-cooking-stack: The only way to use agents.</title>']
 css=f'''@keyframes a{{to{{transform:translateX(-{SW}px)}}}}@keyframes b{{to{{transform:translateX(-{GW}px)}}}}
 .s,.f{{animation:a {T}s linear infinite}}.g{{animation:b {T}s linear infinite}}
 @keyframes sb{{0%,66.67%,100%{{opacity:0}}33.33%,66.6%{{opacity:1}}}}@keyframes sc{{0%,33.33%,100%{{opacity:0}}66.67%{{opacity:1}}}}

@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="assets/readme/hero.svg" width="100%" alt="bobo-cooking-stack, the only way to use agents. Five tugboats tow a fried egg across a blue sea, one tug per skill: glendonize, grilling, whiteboard, firstclaude, firstboat.">
+<img src="assets/readme/hero.svg" width="100%" alt="bobo-cooking-stack, the only way to use agents. Four tugboats tow a fried egg across a blue sea, one tug per skill: glendonize, grilling, whiteboard, firstboat.">
 
 **The only way to use agents.**
 
