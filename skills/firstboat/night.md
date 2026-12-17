@@ -32,7 +32,7 @@ A plain script (`fb_night.py serve`), no Claude, no GitHub login, on one small b
 
 ## The limited key
 
-The night boat holds a key made with `boat api-key create <NAME> --sandbox <ID> ... --actions sandbox.read,exec,file.read,file.write,sandbox.stop --ttl <hours>h --json` (look, run, read, write, stop): one `--sandbox` for each named boat, never none (a key without a boat reaches every boat). It ends with the night (whole hours, rounded up) and `take` revokes it (`boat api-key revoke <ID>`). The secret is shown once and goes to the night boat as `BOAT_API_KEY`. It cannot create, wake, extend or delete a boat. A lost key can stop boats, nothing more.
+The night boat holds a key made with `boat api-key create <NAME> --sandbox <ID> ... --actions sandbox.read,exec,file.read,file.write,sandbox.stop --ttl <hours>h --json` (look, run, read, write, stop): one `--sandbox` for each named boat, never none (a key without a boat reaches every boat). It ends with the night (whole hours, rounded up) and `take` revokes it (`boat api-key revoke <ID>`). The secret is shown once and goes to the night boat as `BOAT_API_KEY`. It cannot create, wake, extend or delete a boat. A lost key can stop boats, nothing more. So `give` renews the crew boats that run already to the end of the night before the key is made (`renewed` in its output), and `take` writes Boat's own stop times back into the ledger.
 
 ## What it merges
 
@@ -77,7 +77,7 @@ python skills/firstboat/scripts/fb_night.py keytest --boat keytest
 
 It shows a table of 10 rows, every `pass` true, exit 0. If delete is NOT refused the boat is gone: stop, the design does not hold.
 
-Try 2, one hour, one crew boat, about $0.09:
+Try 2, one hour, one crew boat, about $0.09: **passed on 2026-12-16** with two tiny tasks, done in 3 minutes, with the laptop on. A whole night, long tasks and the stop at the end time were not tried. To repeat it:
 
 1. Add task A (a small file and its test) and task B (waits on A, uses that file) with `fb_task.py add` (B with `--waits-on a`).
 2. `/night-boat 1` (= `fb_night.py give --hours 1`). Wait for the line "You can close the laptop".

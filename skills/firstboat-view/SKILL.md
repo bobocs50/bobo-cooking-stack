@@ -5,7 +5,7 @@ description: firstboat's live window on demand. Use when the user types /firstbo
 
 # /firstboat-view
 
-One window on the user's laptop: each running boat has a pane that shows its Claude session, and the board below says what runs, what is next, what waits for the user and what was spent today. A new boat gets its pane by itself, a finished one's pane goes about 15 seconds later.
+One window on the user's laptop: each working boat has a pane that shows its Claude session exactly as Claude draws it (the boat's window takes the pane's size), and the board below says what runs, what is next, what waits for the user and what was spent today. A new boat gets its pane by itself, up to six in an even grid; a finished or asking boat keeps its pane and says so in its title row. A switched-off boat, and every boat past six, is one line on the board; a free pane goes to the next working boat by itself.
 
 Run `python "<skill>/../firstboat/scripts/fb_view.py"` (`<skill>` is this skill's folder). It prints one JSON line. Answer in one line:
 
@@ -35,10 +35,10 @@ Python alone is the standard and needs nothing extra. WezTerm is the nicer optio
 | window size | the terminal's own | Alt+M: two thirds of the screen (as it opens) or maximized |
 | close | q | Alt+Q |
 
-In a small normal terminal the boats are shown one at a time.
+In a small normal terminal one boat is large and the others are one row each.
 
 ## What it never does
 
-It only reads. It starts, stops and changes no boat, and closing the window stops none.
+It starts and stops no boat and changes nothing on one but the size of Claude's window; closing the window stops none.
 
 The whole desktop of one boat is something else: `fb_boat.py view --boat <boat>` opens it in the browser ([firstboat](../firstboat/SKILL.md) step 4).

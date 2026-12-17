@@ -33,6 +33,8 @@ One Claude Code session on your laptop hands tasks to Claude Code agents on rent
 | `/night-boat [hours]` | Hands the crew to the night boat (default 10 hours); `/ahoy` takes the night back in the morning |
 | `/bearings` | Shows the board fresh: boats, open questions, running and waiting tasks, the money |
 | `/firstboat-view` | Opens the live window with one pane per running boat |
+| `/firstboat cost` | What the boats cost: the last 24 hours against the limit, what runs, this order per task, 30 days, the night; beside Boat's own count |
+| `/firstboat help` | One short page: the commands, what runs and what waits for you right now, and the next step (`/firstboat` alone shows it too) |
 
 ## Start in three steps
 
@@ -47,7 +49,7 @@ One Claude Code session on your laptop hands tasks to Claude Code agents on rent
 | First mate | Your session: splits the order, checks, merges; never builds |
 | Crew (boats) | One machine per task, only as many as useful |
 | Watcher | Runs in the background, costs no tokens; wakes the first mate on a report, a question, a stall, a used-up limit or a stopped boat, and keeps working boats alive |
-| Live window | One pane per running boat: a plain Python window, or WezTerm (a terminal app) when switched on |
+| Live window | One pane per working boat, showing Claude's screen exactly as Claude draws it: a plain Python window, or WezTerm (a terminal app) when switched on |
 | Landing | Runs the tests on the task's own boat, then merges exactly the version that passed, after your yes; your laptop runs no tests |
 | Night boat | A plain script on one small boat, no Claude: it watches the crew, tests each result on its boat and merges it into `night/<date>`, never `main`; your laptop is locked until `/ahoy` |
 | Cleaner | Deletes finished boats, never unsaved work |
@@ -72,7 +74,7 @@ Claude: Landed, the boats are deleted. Push with the line below (you run it).
 
 - The `boat` program signed in, a Boat plan of $20 or more, Python 3.8 or newer and git. Boats commit with your git name and address.
 - A boat of the size `default` costs $0.036 an hour, a stopped one nothing ([boats.md](boats.md)).
-- The default spending limit is $5 in any 24 hours; boats stop by themselves after one hour without the laptop.
+- The spending limit ($5 in any 24 hours unless you name one) is a safety stop, not a bill.
 - A whole night was not tried yet.
 - Boats run Linux: ask for laptop tests when a project needs Windows.
 - **Never share the saved template.** It holds your Claude login.
@@ -82,6 +84,10 @@ Claude: Landed, the boats are deleted. Push with the line below (you run it).
 ```sh
 npx skills@latest add bobocs50/bobo-cooking-stack --skill firstboat
 ```
+
+| Live window, six boats, one finished | Eight boats: the finished and the asking one are rows |
+|---|---|
+| ![Six boats, one finished](pictures/view_boats6.png) | ![Eight boats: two are rows](pictures/view_boats8.png) |
 
 Plugin install: see the [root README](../../README.md#install). More in [details.md](details.md) (the live window's keys, looking at one boat, the guards, tests), [boats.md](boats.md) (boats and money) and [SKILL.md](SKILL.md) (the rules).
 

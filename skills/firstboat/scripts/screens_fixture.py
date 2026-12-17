@@ -1,4 +1,22 @@
-"""Made-up Claude screens for the view's tests: a side panel, a table, a diff, and a plain one. Not a test file."""
+"""Claude screens for the view's tests. Not a test file.
+
+Made up: a side panel, a table, a diff, and a plain one. Real (screens/*.ans, captured with `tmux capture-pane -e -p` from
+Claude Code 2.1.351 on 2026-12-17, paths and times replaced by others of the same width):
+  panel_dialog_200  200 columns: the diff panel from column 110 on, and a question to run a command
+  panel_done_200    200 columns: the panel, and Claude's answer at the end of its turn
+  panel_no_border_200  200 columns: the panel drawn without its border (diff plugin switched off in the settings)
+  narrow_143        143 columns: the same work, no panel
+"""
+
+import os
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def real(name):
+    """The rows of a captured screen, with their colours."""
+    with open(os.path.join(HERE, "screens", name + ".ans"), encoding="utf-8") as handle:
+        return [line.rstrip("\n") for line in handle.read().split("\n")][:50]
 
 PROSE = ("I read the three scripts and the brief. The view reflows a boat's screen to the width of the pane, and on a wide screen "
          "Claude now draws a side panel beside the text, which the view took for part of the sentence.")

@@ -177,12 +177,24 @@ def start_crew(client, slugs, wait):
     return started
 
 
+def renew_crew(client, slugs, end):
+    """The crew boats of tonight that ran already keep their old automatic stop, and the night's key cannot renew them: they are
+    renewed here to the end of the night (settings.ttl is the night's by now), before the key is made. Returns their names."""
+    renewed = []
+    for row in fb_common.load()["boats"]:
+        if row.get("task") in slugs and row["state"] == "running" and row["runs"] and row["runs"][-1]["deadline"] < end - 60:
+            fb_boat.extend_boat(row["name"], client)
+            renewed.append(row["name"])
+    return renewed
+
+
 def hand_over(client, date, number, hours, ttl, wait):
+    slugs = fb_common.load()["night"]["tasks"]
+    end = time.time() + ttl
+    renewed = renew_crew(client, slugs, end)
     state = fb_common.load()
-    slugs = state["night"]["tasks"]
     tasks = [task for task in state["tasks"] if task["slug"] in slugs]
     rows = [boat for boat in state["boats"] if boat.get("task") in slugs and boat["state"] == "running"]
-    end = time.time() + ttl
     captain = fb_boat.start_captain(client, wait=int(wait))
     with fb_common.change() as change:
         change["night"]["captain"] = captain["name"]
@@ -231,7 +243,7 @@ def hand_over(client, date, number, hours, ttl, wait):
     with fb_common.change() as change:
         change["night"]["status"] = "on"
     return {"night": number, "date": date, "night_boat": captain["name"], "tasks": slugs, "boats": [row["name"] for row in rows],
-            "ends": fb_common.stamp(end), "locked": True, "watcher_ended": watcher_gone, "first_look": look,
+            "ends": fb_common.stamp(end), "renewed": renewed, "locked": True, "watcher_ended": watcher_gone, "first_look": look,
             "say": "You can close the laptop. /ahoy takes the work back at any hour."}
 
 
@@ -323,6 +335,8 @@ def take(client=None, wait=180.0):
         found = None
         apply_package(package["dir"], package["data"])
     fb_boat.sync(client)
+    with contextlib.suppress(FirstboatError):
+        fb_boat.true_ends(client)    # the night boat's copy has the stop times of the give: Boat's own count
     result = finish_take(client, night, row, how, found, package["data"] if package else None)
     if package:
         shutil.rmtree(package["dir"], ignore_errors=True)
@@ -496,14 +510,53 @@ def morning_page(state, data, found, how):
     return "\n".join(lines) + "\n"
 
 
+TAKES_BACK = " /ahoy takes the work back."
+
+
+def night_boat_word(state, night, client):
+    """What the night boat is while the night is on: (word, since, sentence, says). word is "running" while it answers, else
+    "done" (it stopped before its end time: it stops itself when its work is finished), "stopped" (at or after its end time, or its
+    boat is not there) or "no answer" (it runs and its report cannot be read, or Boat does not answer). Reads only: Boat's live list,
+    never a sync, so the ledger is not changed. since is the time of the stop when the ledger knows it, else None."""
+    row = next((boat for boat in state["boats"] if boat["name"] == night.get("captain") and boat.get("kind") == "captain"), None)
+    if row is None or not row.get("id"):
+        return "stopped", None, "The night boat's boat is not in the ledger.", None
+    try:
+        live = next((one for one in client.list() if one["id"] == row["id"]), None)
+    except FirstboatError:
+        return "no answer", None, "Boat does not answer, so it is not known how the night boat is.", None
+    if live is not None and live["state"] == "running":
+        says = read_status(client, row)
+        if says is None:
+            return "no answer", None, "The night boat runs but does not answer.", None
+        if says.get("finished"):
+            return "done", None, "The night boat is done: it has finished its work.", says
+        return "running", None, None, says
+    run = row["runs"][-1] if row.get("runs") else {}
+    until = run.get("until")
+    since = fb_common.stamp(until) if until else None
+    at = " since %s" % since if since else ""
+    if live is None:
+        return "stopped", since, "The night boat's boat is not there any more%s." % at, None
+    if run.get("deadline") and (until or time.time()) < run["deadline"]:
+        return "done", since, "The night boat is done: it stopped itself before its end time%s, as it does when its work is finished." % at, None
+    return "stopped", since, "The night boat is stopped%s: its time ran out, or it was stopped." % at, None
+
+
 def status(client=None):
     state = fb_common.load()
     night = state.get("night") or {}
     result = {"night": {key: night.get(key) for key in ("status", "number", "date", "since", "hours", "captain", "tasks")}}
-    row = next((boat for boat in state["boats"] if boat["name"] == night.get("captain") and boat["state"] == "running"), None)
     result["night"]["night_boat"] = result["night"].pop("captain")
-    if row and fb_common.night_row(state):
-        result["night_boat_says"] = read_status(client or fb_boat.Client(), row)
+    if fb_common.night_row(state):
+        word, since, sentence, says = night_boat_word(state, night, client or fb_boat.Client())
+        if says is not None:
+            result["night_boat_says"] = says
+        if word != "running":
+            result["night_boat_is"] = word
+            result["night_boat_note"] = sentence + TAKES_BACK
+            if since:
+                result["night_boat_since"] = since
     return result
 
 

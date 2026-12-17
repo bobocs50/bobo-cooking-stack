@@ -89,6 +89,8 @@ class Night(test_fb_crew.Case):
         self.git("merge-base", "--is-ancestor", one, two)
         self.assertEqual({row["state"] for row in fb_common.load()["boats"] if row["state"] != "gone"} - {"stopped", "deleted"}, set())
         self.assertEqual(self.task("fix")["state"], "reported")
+        second = next(row for row in fb_common.load()["boats"] if row["task"] == "second" and row["state"] != "gone")
+        self.assertEqual(["fix"], [item["task"] for item in second["held"]], "a boat that took the next task notes when, for its cost")
         # the proof after the night is the boat's, not the laptop's: the boat is stopped by then, and the task's own boat is found
         # also where the night boat gave it to the next task. The refusal names fb_boat.py resume; after it the proof runs on the boat.
         with self.assertRaises(fb_common.FirstboatError) as stopped:
@@ -96,6 +98,53 @@ class Night(test_fb_crew.Case):
         self.assertIn("fb_boat.py resume --boat boat-1", str(stopped.exception))
         fb_boat.resume_boat("boat-1", fb_boat.Client())
         self.assertTrue(fb_land.check_on_boat("fix", ["true"], 60, poll=0.1)["passed"])
+
+    def test_status_says_done_when_the_night_boat_finished_and_stopped_itself(self):
+        self.give()
+        done = os.path.join(self.captain_box(), "done")
+        self.crew_say("boat-1", "commit new.txt", "write-report Outcome: A")
+        self.until_status(lambda s: s["tasks"].get("second") in ("sent", "working"), "B started on the same boat")
+        self.crew_say("boat-1", "commit two.txt", "write-report Outcome: B")
+        self.until(lambda: os.path.exists(done), "the night boat is done")
+        self.until(lambda: fb_night.status().get("night_boat_is") == "done", "status says done")
+        said = fb_night.status()
+        self.assertTrue(said["night_boat_note"].endswith("/ahoy takes the work back."), said)
+        self.assertIn("done", said["night_boat_note"])
+        self.assertNotIn("night_boat_since", said, "the laptop did not see when it stopped: no time is made up")
+        self.assertEqual("running", next(b for b in fb_common.load()["boats"] if b["kind"] == "captain")["state"], "status changes no ledger")
+        with fb_common.change() as state:     # a time the ledger knows is given
+            run = next(b for b in state["boats"] if b["kind"] == "captain")["runs"][-1]
+            run["until"] = time.time() - 60
+        said = fb_night.status()
+        self.assertEqual("done", said["night_boat_is"])
+        self.assertEqual(fb_common.stamp(run["until"]), said["night_boat_since"])
+        self.assertIn("since " + said["night_boat_since"], said["night_boat_note"])
+        fb_night.take(wait=30)
+
+    def test_status_tells_stopped_and_no_answer_apart_from_done(self):
+        self.give()
+        self.until_status(lambda s: "fix" in s["tasks"], "a look")
+        self.assertNotIn("night_boat_is", fb_night.status())      # it answers: night_boat_says only
+        with mock.patch.object(fb_night, "read_status", return_value=None):
+            said = fb_night.status()
+        self.assertEqual(said["night_boat_is"], "no answer")
+        self.assertIn("does not answer", said["night_boat_note"])
+        self.assertTrue(said["night_boat_note"].endswith("/ahoy takes the work back."))
+        self.assertNotIn("night_boat_says", said)
+        with mock.patch.object(fb_boat.Client, "list", side_effect=fb_boat.Unreachable("boat list did not answer within 30 s")):
+            said = fb_night.status()             # Boat itself does not answer
+        self.assertEqual(said["night_boat_is"], "no answer")
+        self.assertIn("Boat does not answer", said["night_boat_note"])
+        with fb_common.change() as state:      # its time ran out: stopped at its end time, not before
+            row = next(b for b in state["boats"] if b["kind"] == "captain")
+            row["runs"][-1]["until"] = row["runs"][-1]["deadline"]
+            ident = row["id"]
+        subprocess.run([sys.executable, test_fb_crew.FAKE, "stop", ident, "--json"], stdout=subprocess.DEVNULL, check=True)
+        said = fb_night.status()
+        self.assertEqual(said["night_boat_is"], "stopped")
+        self.assertIn("since", said["night_boat_note"])
+        self.assertTrue(said["night_boat_note"].endswith("/ahoy takes the work back."))
+        fb_night.take(wait=30)
 
     def test_what_the_night_boat_commits_itself_is_signed_with_the_owners_name(self):
         self.git("config", "user.name", "Ada Lovelace")
@@ -345,6 +394,45 @@ class Night(test_fb_crew.Case):
         self.assertIsNone(fb_common.task_boat(fb_common.load(), "asked"))
         self.assertNotIn("asked", fb_common.load()["night"]["tasks"])
         self.assertEqual(self.task("fix")["state"], "sent")
+
+    def fake_ends(self):
+        with open(os.path.join(self.fake, "boats.json"), encoding="utf-8") as handle:
+            return {box["name"]: box["deadline"] for box in json.load(handle).values() if box["state"] != "deleted"}
+
+    def ledger_ends(self):
+        return {row["name"]: row["runs"][-1]["deadline"] for row in fb_common.load()["boats"] if row["state"] not in ("deleted", "gone")}
+
+    def test_give_renews_the_crew_boats_that_run_already_to_the_end_of_the_night(self):
+        """/night-boat 3 with a boat that had 1 hour left: before the fix it kept its stop, and stopped 2 hours before the night's end."""
+        self.start()
+        self.assertAlmostEqual(3600, self.fake_ends()["boat-1"] - time.time(), delta=60)
+        given = fb_night.give(3, wait=30)
+        end = fb_common.load()["night"]["end"]
+        self.assertEqual(["boat-1"], given["renewed"])
+        self.assertAlmostEqual(end, self.fake_ends()["boat-1"], delta=30)
+        self.assertAlmostEqual(end, self.ledger_ends()["boat-1"], delta=30)
+        names = [call[0] if call[0] != "api-key" else "api-key " + call[1] for call in self.calls()]
+        self.assertLess(names.index("extend"), names.index("api-key create"), "renewed before the key is made")
+        captain = json.loads(open(os.path.join(self.captain_box(), "home", "state.json"), encoding="utf-8").read())
+        self.assertAlmostEqual(end, next(row for row in captain["boats"] if row["name"] == "boat-1")["runs"][-1]["deadline"], delta=30)
+
+    def test_a_boat_started_by_give_is_not_renewed_again(self):
+        self.assertEqual([], fb_night.give(3, wait=30)["renewed"])
+        self.assertEqual([], self.calls("extend"))
+
+    def test_take_brings_back_the_true_end_times(self):
+        self.start()
+        fb_night.give(3, wait=30)
+        with open(os.path.join(self.fake, "boats.json"), encoding="utf-8") as handle:
+            boxes = json.load(handle)
+        for box in boxes.values():
+            if box["name"] == "boat-1":
+                box["deadline"] = int(time.time()) + 5000    # Boat's own count differs from what the ledger and the night boat's copy say
+        with open(os.path.join(self.fake, "boats.json"), "w", encoding="utf-8") as handle:
+            json.dump(boxes, handle)
+        fb_night.take(wait=30)
+        self.assertEqual("running", next(row for row in fb_common.load()["boats"] if row["name"] == "boat-1")["state"])
+        self.assertEqual(self.fake_ends()["boat-1"], self.ledger_ends()["boat-1"])
 
     def test_keytest_leaves_no_live_key_when_a_call_fails(self):
         self.start()

@@ -64,6 +64,8 @@ Opens a hand-drawn board in your browser. You draw the structure, Claude reads i
 - `/stow`: saves what is only in the chat before a reset
 - `/firstboat max 5: <order>`: the same crew on rented machines, at most 5
 - `/firstboat make the template`: the one-time template
+- `/firstboat cost`: what the boats cost, this order and the last 24 hours
+- `/firstboat help`: the commands, what runs now and the next step
 - `/night-boat [hours]`: the crew works on while the laptop is off; `/ahoy` takes the night back
 - `/firstboat-view`: all running boats live in one window
 

@@ -9,3 +9,4 @@ The user sees outcomes, not machinery. Someone who reads only your last message 
 - A command or address the user needs is written out in full, once. Never a desktop address: open it for them.
 - Nothing changed and they asked: "Nothing new, captain." Nothing changed and nobody asked: no message.
 - At the end of an order, say that no boat is running, after `fb_boat.py list` showed it.
+- When the output of `fb_land.py land` or of the drop (`fb_task.py state --to dropped`) holds `order_cost`, the order is over: say that line to the user, in one line, without being asked.

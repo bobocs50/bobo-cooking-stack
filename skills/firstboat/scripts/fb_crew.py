@@ -55,6 +55,10 @@ RESTART_PROMPT = ("The boat was restarted. Read %s/brief.md again, look at git s
 ANSWER_PROMPT = "The answer is in ~/firstboat/answer.md. Read it and continue."
 STYLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "crew_style.md")
 STYLES = ("short", "normal")
+# Claude's tmux window. Claude Code 2.1.351 opens its diff panel by itself from 144 columns on (at 200 it stood at column 110 and the
+# live view read it into the text); /diff opens it from 110. 140 stays below both and keeps long rows whole. "manual": a person who
+# attaches with a wide terminal does not widen it again. Measured 2026-12-17.
+SIZE = (140, 50)
 quote = shlex.quote
 
 
@@ -314,11 +318,13 @@ def launch(client, boat, mode, prompt, resume, model="sonnet"):
     script = ("test -d {folder} || {{ echo 'the work folder is gone' >&2; exit 1; }}; "
               "if tmux has-session -t {name} 2>/dev/null; then "
               "[ \"$(tmux display-message -p -t {pane} '#{{pane_dead}}')\" = 1 ] || exit 0; "
+              "tmux set-option -w -t {pane} window-size manual \\; resize-window -t {pane} -x {width} -y {height}; "   # a session of an older start
               "tmux respawn-pane -k -t {pane} -c {folder} bash -lc {claude}; exit; fi; "
               "new() {{ tmux start-server \\; set-option -g remain-on-exit on \\; "
-              "new-session -d -s {plain} -x 200 -y 50 -c {folder} bash -lc {claude}; }}; "
+              "new-session -d -s {plain} -x {width} -y {height} -c {folder} bash -lc {claude} \\; set-option -w window-size manual; }}; "
               "new || {{ sleep 1; tmux has-session -t {name} 2>/dev/null || new; }}").format(
-                  folder=folder, name=name, pane=quote("=%s:" % boat["name"]), plain=quote(boat["name"]), claude=quote(claude))
+                  folder=folder, name=name, pane=quote("=%s:" % boat["name"]), plain=quote(boat["name"]), claude=quote(claude),
+                  width=SIZE[0], height=SIZE[1])
     run(client, boat, look_in_script(boat["name"]) + script, "starting Claude")
     return wait_for_claude(client, boat)
 
@@ -1124,6 +1130,7 @@ def reuse(boat_name, slug, client=None):
         with boat_row(boat) as (state, row):
             ghost = dict(row, token=row["token"] + "-" + row["task"], state="gone", runs=[], call=None, kind="crew")
             state["boats"].insert(state["boats"].index(row), ghost)
+            row.setdefault("held", []).append({"task": row["task"], "until": fb_boat.now_epoch()})   # its cost is split by time
             row.update(task=slug, claude=None, work={"dir": folder, "base": old["base"], "base_commit": tip, "branch": branch,
                                                       "fetched_head": None, "fetched_report": None, "fetched_at": None})
             row.pop("sending", None)

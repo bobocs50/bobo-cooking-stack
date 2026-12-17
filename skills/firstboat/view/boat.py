@@ -1,15 +1,34 @@
-"""One pane of the live view: `boat.py boat-2` shows the Claude session on that boat. It only reads."""
+"""One pane of the live view: `boat.py boat-2` shows the Claude session on that boat, cell by cell as it is. It only reads,
+and it gives the boat's tmux window the size of the pane, so that Claude lays itself out for it.
 
+Looks: about one a second while the window is in front and the screen changes, slower when nothing changes, every
+AWAY seconds while the window is behind. A look that fails keeps the last picture and puts a mark on the strip.
+One look at a time per boat: the look, the size and the flags are one `boat exec`.
+"""
+
+import contextlib
+import json
 import os
+import re
+import shlex
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
 import fb_boat
 import fb_common
+import fb_crew
 import text
 
-EVERY = 3   # seconds between two looks
+EVERY = 3        # seconds between two rounds of the board
+FAST, SLOW, AWAY = 1.0, 5.0, 10.0   # seconds between two looks: in front and changing, in front and still, window behind
+# Claude's window: never narrower or lower than the scripts that read its screen need, and never 144 columns or wider, where
+# Claude opens its diff panel by itself. Measured 2026-12-17 with Claude Code 2.1.351 at 46 columns (six panes in a window
+# of 140): the input box, a permission dialog and "esc to interrupt" were read right at 16 rows, the trust question only from
+# 20 rows on (at 16 and 18 its first line had scrolled away).
+LEAST, MOST = (46, 20), (143, 200)
+STALE = 8        # seconds after which the last picture counts as old and the strip says so
 
 
 def crew(state):
@@ -25,43 +44,271 @@ def left(boat):
         return ""
 
 
-def screen(boat):
-    """The lines of the boat's Claude session with their colours, without anything that looks like a login. There are no
-    earlier ones to ask for: Claude draws on the alternate screen, of which tmux keeps no history (measured 2026-12-16)."""
+def works(boat, now=None):
+    """How long the boat works on its task, in words."""
     try:
-        code, out, _ = fb_boat.Client().exec(boat["id"], "tmux -u capture-pane -e -p -t '=%s:'" % boat["name"], 20)
-    except (fb_common.FirstboatError, OSError) as error:
-        return ["no answer just now (%s)" % type(error).__name__]
-    return [line.rstrip() for line in fb_common.scrub(out).splitlines()] if code == 0 else ["no Claude session on this boat"]
+        minutes = int(((now or time.time()) - boat["runs"][0]["from"]) // 60)
+    except (KeyError, IndexError, TypeError):
+        return ""
+    return "works %d min" % minutes if minutes < 60 else "works %d h %02d min" % (minutes // 60, minutes % 60)
 
 
-def rows(name, boat, lines, width, height, key="Alt+%s"):
-    """The pane: a strip with the boat's name, key, task and time, below it the end of Claude's screen."""
-    if boat is None:
-        return [text.STRIP + text.DIM + (" %s" % name).ljust(width), "", text.DIM + " finished or switched off; this pane closes in a moment"]
+def fit(width, height):
+    """The size Claude's window gets for a pane of this size."""
+    return (min(max(width, LEAST[0]), MOST[0]), min(max(height, LEAST[1]), MOST[1]))
+
+
+def script(name, size=None):
+    """One shell line for the boat: the window gets the size (only when it has another one), then the flags and the screen."""
+    target = shlex.quote("=%s:" % name)
+    resize = ""
+    if size:
+        resize = ("[ \"$(tmux display-message -p -t {t} '#{{window_width}}x#{{window_height}}')\" = {w}x{h} ] || "
+                  "{{ tmux set-option -w -t {t} window-size manual \\; resize-window -t {t} -x {w} -y {h}; sleep 0.3; }}; ").format(t=target, w=size[0], h=size[1])
+    return ("tmux has-session -t {s} 2>/dev/null || {{ echo 'look none'; exit 0; }}; {resize}"
+            "echo \"look $(tmux display-message -p -t {t} '#{{pane_dead}} #{{window_width}}x#{{window_height}}')"
+            " $(test -f ~/firstboat/report.md && echo report) $(test -f ~/firstboat/question.md && echo question)\"; "
+            "tmux -u capture-pane -e -p -t {t}").format(s=shlex.quote("=" + name), t=target, resize=resize)
+
+
+def parse(out):
+    """{"session": none|dead|alive, "size", "report", "question", "lines"} from the answer of script()."""
+    head, _, screen = out.partition("\n")
+    words = head.split()
+    if not words or words[0] != "look":
+        raise ValueError("not an answer of the look")
+    if words[1:2] == ["none"]:
+        return {"session": "none", "size": None, "report": False, "question": False, "busy": False, "lines": []}
+    lines = screen.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return {"session": "dead" if words[1] == "1" else "alive", "size": words[2], "report": "report" in words[3:],
+            "question": "question" in words[3:], "busy": busy(lines), "lines": text.masked(lines, fb_common.mask)}
+
+
+RULE, TURN = re.compile("─{20,}"), re.compile(r"(?i)\besc to interrupt\b")
+
+
+def busy(lines):
+    """Is Claude working on a turn? Its footer, below the input box, says "esc to interrupt" then (as the watcher reads it)."""
+    plain = [fb_common.plain(line) for line in lines if line.strip()]
+    rules = [at for at, line in enumerate(plain) if RULE.match(line)]   # Claude's own rules start at column 0
+    return bool(TURN.search("\n".join(plain[rules[-1] + 1:] if rules else plain[-2:])))
+
+
+def back_script(name, size):
+    """One shell line: the window gets the size of a boat without a view again, but only if it still has `size`, the size this
+    viewer gave it; another viewer that is still open keeps its own."""
+    target = shlex.quote("=%s:" % name)
+    return ("[ \"$(tmux display-message -p -t {t} '#{{window_width}}x#{{window_height}}' 2>/dev/null)\" = {w}x{h} ] && "
+            "tmux resize-window -t {t} -x {x} -y {y}; true").format(t=target, w=size[0], h=size[1], x=fb_crew.SIZE[0], y=fb_crew.SIZE[1])
+
+
+def give_back(pairs, wait=5.0):
+    """When the view closes: each (Watch, boat) puts its boat's window back to the size without a view, all at once, waiting
+    at most `wait` seconds in all; a boat that does not answer in time keeps the size."""
+    import threading
+    threads = [threading.Thread(target=watch.give_back, args=(boat,), daemon=True) for watch, boat in pairs if watch.asked and boat]
+    for thread in threads:
+        thread.start()
+    end = time.time() + wait
+    for thread in threads:
+        thread.join(max(0.0, end - time.time()))
+
+
+class Watch:
+    """What one viewer knows of one boat: the last picture, when it was seen, and when to look next."""
+
+    def __init__(self, name, client=None):
+        self.name, self.client = name, client
+        self.seen, self.at, self.good, self.failed, self.still = None, 0.0, 0.0, "", 0
+        self.asked = None      # the size this viewer gave the window last
+        self.wanted = None     # the size of the pane now
+
+    def due(self, front, now):
+        """Seconds until the next look."""
+        if self.wanted != self.asked:
+            return 0.0
+        wait = AWAY if not front else min(SLOW, FAST * (1.5 ** self.still))
+        return max(0.0, self.at + wait - now) if not self.failed else max(0.0, self.at + FAST * 2 - now)
+
+    def give_back(self, boat):
+        with contextlib.suppress(Exception):   # closing must not fail on a boat that does not answer
+            (self.client or fb_boat.Client()).exec(boat["id"], back_script(self.name, self.asked), 10)
+
+    def look(self, boat, now=None):
+        """One look. A failure keeps the last picture."""
+        size = self.wanted if self.wanted != self.asked else None
+        try:
+            code, out, _ = (self.client or fb_boat.Client()).exec(boat["id"], script(self.name, size), 20)
+            if code != 0:
+                raise ValueError("exit code %d" % code)
+            seen = parse(out)
+        except (fb_common.FirstboatError, OSError, ValueError, IndexError) as error:
+            self.failed = type(error).__name__
+            self.at = now or time.time()
+            return False
+        if size:
+            self.asked = size
+        self.still = self.still + 1 if self.seen and seen["lines"] == self.seen["lines"] else 0
+        self.seen, self.failed, self.at = seen, "", now or time.time()
+        self.good = self.at
+        return True
+
+
+FINISHED, ASKS, ENDED = "finished, the first mate checks it", "asks a question", "Claude has ended"
+TONE = {FINISHED: text.IRIS, ASKS: text.GOLD, ENDED: text.ROSE, "Claude does not run": text.ROSE}
+
+
+def says(boat, seen, task=None, live=None, night=False):
+    """What the boat is doing in a few words, when it is not simply working; '' while it works. Only a boat that says
+    "switched off" loses its pane."""
+    task = task or {}
+    if live in ("stopped", "stopping", "deleted", "error") or (boat or {}).get("state") in ("stopped", "deleted"):
+        if night:
+            return "done, switched off by the night boat" if task.get("night_merged") or (seen or {}).get("report") else "switched off by the night boat"
+        return "switched off"
+    if seen and seen["session"] == "dead":
+        return ENDED
+    if seen and seen["session"] == "none":
+        return "Claude does not run"
+    if (seen or {}).get("busy"):   # sent back to work: an old report.md or question.md says nothing now
+        return ""
+    if task.get("state") in ("reported", "checked", "landed") or (seen or {}).get("report"):
+        return FINISHED
+    if task.get("state") == "question" or (seen or {}).get("question"):
+        return ASKS
+    return ""
+
+
+DOING = re.compile(r"^\s*([●⏺])\s+(\S.*?)\s*(?:│.*)?$")
+
+
+def doing(lines):
+    """What Claude does now, in one line: its last line of talk or work (marked ●) above the input box."""
+    plain = [fb_common.plain(line).rstrip() for line in lines]
+    rules = [at for at, line in enumerate(plain) if RULE.match(line)]   # Claude's own rules start at column 0
+    above = plain[:rules[-2]] if len(rules) >= 2 else plain
+    found = [match.group(2) for match in map(DOING.match, above) if match]
+    return found[-1][:100] if found else ""
+
+
+class Rows:
+    """Boats without a pane: one look every AWAY seconds each, in its own thread, for their row on the board. Never a size."""
+
+    def __init__(self):
+        self.watches, self.boats, self.threads = {}, {}, {}
+
+    def follow(self, state, names):
+        byname = {boat["name"]: boat for boat in crew(state)}
+        self.boats = {name: byname[name] for name in names if name in byname}
+        for name in self.boats:
+            if name not in self.threads or not self.threads[name].is_alive():
+                self.watches.setdefault(name, Watch(name))
+                self.threads[name] = threading.Thread(target=self.run, args=(name,), daemon=True)
+                self.threads[name].start()
+
+    def run(self, name):
+        while name in self.boats:
+            watch = self.watches[name]
+            if watch.due(False, time.time()) <= 0:
+                watch.look(self.boats[name])
+            time.sleep(0.5)
+        self.watches.pop(name, None)
+
+    def doing(self):
+        return {name: doing(watch.seen["lines"]) for name, watch in list(self.watches.items()) if watch.seen}
+
+
+def strip(name, boat, width, watch=None, key="Alt+%s", state="", now=None):
+    """The top row of a pane: the boat's name, key, task, how long it works, and a mark when the picture is old."""
+    now = now or time.time()
+    lines = watch.seen["lines"] if watch and watch.seen else []
     count = text.agents(lines)
-    info = ("%d agent%s   " % (count, "" if count == 1 else "s") if count else "") + left(boat)
+    old = int(now - watch.good) if watch and watch.failed and watch.seen and now - watch.good >= STALE else 0
+    info = ("%d agent%s   " % (count, "" if count == 1 else "s") if count else "") + works(boat or {}, now)
+    mark = (text.GOLD + "no answer for %d s  " % old) if old else ""
     number = name.split("-")[1]
-    label = (key % number + "  " if len(number) == 1 else "") + (boat.get("task") or "")
-    room = max(0, width - len(name) - len(info) - 5)   # 5: the spaces around the three parts
-    strip = "%s%s%s %s\x1b[22m%s  %s %s " % (text.STRIP, text.BOLD, text.colour(name), name, text.DIM, label[:room].ljust(room), info)
-    return text.wrap(strip, width, 1) + text.claude(lines, width)[-(height - 1):]
+    label = (key % number + "  " if len(number) == 1 else "") + ((boat or {}).get("task") or "").replace("-", " ")
+    said = " · " + state if state else ""
+    if len(name) + len(said) + len(info) + len(label) + len(text.bare(mark)) + 5 > width:
+        info = ""   # a narrow pane: what the boat does goes before how long it works, and before its key and task
+        if state and len(name) + len(state) + len(label) + len(text.bare(mark)) + 8 > width:
+            label, said = "", state
+    room = max(0, width - len(name) - len(info) - len(text.bare(mark)) - 5)
+    said = said[:room]
+    label = label[:room - len(said)]
+    gap = " " * (room - len(label) - len(said))
+    row = (text.STRIP + text.BOLD + text.colour(name) + " " + name + "\x1b[22m" + text.DIM + "  " + label + text.BOLD + TONE.get(state, text.GOLD)
+           + said + "\x1b[22m" + text.DIM + gap + " " + mark + text.DIM + info + " ")
+    return text.wrap(row, width, 1)[0]
+
+
+def rows(name, boat, watch, width, height, key="Alt+%s", state="", now=None):
+    """The pane: the strip, below it Claude's screen as it is."""
+    if boat is None:
+        return [strip(name, None, width, None, key, "finished or switched off", now)] + [" " * width] * (height - 1)
+    if watch is None or watch.seen is None:
+        first = text.DIM + (" no answer yet (%s), trying again" % watch.failed if watch and watch.failed else " looking")
+        return [strip(name, boat, width, watch, key, state, now), text.wrap(first, width, 1)[0]] + [" " * width] * max(0, height - 2)
+    return [strip(name, boat, width, watch, key, state, now)] + text.copy(watch.seen["lines"], width, height - 1)
+
+
+# ---------------------------------------------------------------- the pane in WezTerm
+
+def front():
+    """Is the view's window in front? boats.lua writes it into a file; without the file: yes."""
+    path = os.environ.get("FIRSTBOAT_FOCUS", "")
+    try:
+        return fb_common.read_text(path).strip() != "0" if path else True
+    except OSError:
+        return True
+
+
+def live_states():
+    """What the board last heard from Boat: name -> running|stopped|..., and whether the night boat is on duty."""
+    try:
+        saved = json.loads(fb_common.read_text(os.path.join(fb_common.folder("view"), "live.json")))
+        return saved.get("boats", {}), bool(saved.get("night"))
+    except (OSError, ValueError, AttributeError):
+        return {}, False
 
 
 def main(name):
+    watch, last = Watch(name), {}
+    try:
+        follow(name, watch, last)
+    finally:
+        give_back([(watch, last.get("boat"))])
+
+
+def follow(name, watch, last):
+    painter, told = text.Painter(), None
     while True:
         try:
-            boat = next((boat for boat in crew(fb_common.load()) if boat["name"] == name), None)
-            lines = screen(boat) if boat else []
-            text.show(lambda width, height: rows(name, boat, lines, width, height), EVERY)
-        except (fb_common.FirstboatError, OSError) as error:
-            fault = text.ROSE + " could not read (%s), trying again" % error
-            text.show(lambda width, height: text.wrap(fault, width, 3), EVERY)
+            state = fb_common.load()
+        except (fb_common.FirstboatError, OSError):
+            time.sleep(1)
+            continue
+        boat = next((boat for boat in crew(state) if boat["name"] == name), None)
+        last["boat"] = boat or last.get("boat")
+        task = next((task for task in state["tasks"] if boat and task["slug"] == boat.get("task")), None)
+        width, height = text.size()
+        watch.wanted = fit(width, height - 1)
+        if boat and watch.due(front(), time.time()) <= 0 and watch.look(boat):
+            flags = {key: watch.seen.get(key) for key in ("session", "report", "question", "busy")}
+            if flags != told:   # for the board: a finished boat's pane goes
+                fb_common.write_text(os.path.join(fb_common.folder("view"), "said-%s.json" % name), json.dumps(flags) + "\n")
+                told = flags
+        live, night = live_states()
+        painter.paint(rows(name, boat, watch, width, height, state=says(boat, watch.seen, task, live.get(name), night)), height)
+        time.sleep(0.2)
 
 
 if __name__ == "__main__":
     fb_common.utf8_output()
     try:
-        main(sys.argv[1])
+        with text.own_screen():
+            main(sys.argv[1])
     except KeyboardInterrupt:
         pass
