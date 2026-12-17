@@ -19,7 +19,7 @@ Four Claude Code skills for building real software with AI agents.
 <td width="50%" align="center" valign="top">
 <a href="skills/glendonize/README.md"><img src="assets/glendonize.svg" width="64" alt="glendonize"></a><br>
 <h3><a href="skills/glendonize/README.md">glendonize</a></h3>
-<b>The only harness you need.</b> Drills for every function, a push pipeline that verifies, screenshot proof, and every decision remembered. You check proof, not code.<br><br>
+<b>The only harness you need.</b> Drills for every function, a push pipeline that verifies, screenshot proof, every decision remembered. You check proof, not code.<br><br>
 <code>/glendonize</code>
 </td>
 <td width="50%" align="center" valign="top">
