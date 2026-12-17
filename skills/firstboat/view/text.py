@@ -1,7 +1,9 @@
 """Terminal text for the view: Claude's screen copied cell by cell, wrapping for the board and the strips, and the drawing."""
 
+import contextlib
 import re
 import shutil
+import signal
 import sys
 import time
 import unicodedata
@@ -173,7 +175,7 @@ class Painter:
         changed = [at for at, row in enumerate(rows) if at >= len(self.last) or self.last[at] != row]
         codes = "".join("\x1b[%d;1H%s%s\x1b[K" % (at + 1, row, RESET) for at, row in enumerate(rows) if at in changed)
         if len(self.last) != height:
-            codes = "\x1b[H\x1b[2J" + "".join("\x1b[%d;1H%s%s\x1b[K" % (at + 1, row, RESET) for at, row in enumerate(rows))
+            codes = "\x1b[H\x1b[2J\x1b[3J" + "".join("\x1b[%d;1H%s%s\x1b[K" % (at + 1, row, RESET) for at, row in enumerate(rows))
         self.last = rows
         out = self.out or sys.stdout
         out.write("\x1b[?25l" + codes)
@@ -182,6 +184,29 @@ class Painter:
 
     def forget(self):
         self.last = []
+
+
+@contextlib.contextmanager
+def own_screen(out=None):
+    """A pane's own page (the alternate screen): nothing it paints goes into the terminal's scrollback, and the page goes when
+    the pane ends, however it ends (a closed pane or a kill ends it like Ctrl-C)."""
+    out = out or sys.stdout
+    before = {name: signal.getsignal(getattr(signal, name)) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)}
+
+    def leave(*_):
+        raise SystemExit(0)
+
+    for name in before:
+        signal.signal(getattr(signal, name), leave)
+    out.write("\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l")
+    out.flush()
+    try:
+        yield
+    finally:
+        out.write(RESET + "\x1b[?25h\x1b[?1049l")
+        out.flush()
+        for name, old in before.items():
+            signal.signal(getattr(signal, name), old)
 
 
 def draw(rows, height):

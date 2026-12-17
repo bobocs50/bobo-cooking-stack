@@ -208,6 +208,7 @@ def main(name):
 if __name__ == "__main__":
     fb_common.utf8_output()
     try:
-        main(sys.argv[1])
+        with text.own_screen():
+            main(sys.argv[1])
     except KeyboardInterrupt:
         pass

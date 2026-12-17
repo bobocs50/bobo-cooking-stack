@@ -246,6 +246,7 @@ def main():
 if __name__ == "__main__":
     fb_common.utf8_output()
     try:
-        main()
+        with text.own_screen():
+            main()
     except KeyboardInterrupt:
         pass

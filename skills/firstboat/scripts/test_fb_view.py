@@ -880,6 +880,60 @@ class Plain(Folder):
             os.close(theirs)
 
 
+class OwnScreen(Folder):
+    """A pane paints on its own page: after a change of size no old title row stands in the terminal's scrollback."""
+
+    def test_a_full_paint_clears_the_scrollback(self):
+        out = io.StringIO()
+        painter = text.Painter(out)
+        painter.paint(["title", "a"], 2)
+        self.assertIn("\x1b[3J", out.getvalue())
+        out.truncate(0)
+        out.seek(0)
+        painter.paint(["title", "b"], 2)
+        self.assertNotIn("\x1b[3J", out.getvalue())   # a small change paints only its row
+        painter.paint(["title", "b", "c"], 3)
+        self.assertIn("\x1b[3J", out.getvalue())       # a new size paints all, and the old picture is not kept
+
+    def test_the_page_is_left_however_the_pane_ends(self):
+        import signal
+        for end in (None, KeyboardInterrupt, "SIGTERM"):
+            out = io.StringIO()
+            with contextlib.suppress(KeyboardInterrupt, SystemExit):
+                with text.own_screen(out):
+                    if end == "SIGTERM":
+                        os.kill(os.getpid(), signal.SIGTERM)
+                        time.sleep(1)
+                    elif end:
+                        raise end()
+            self.assertTrue(out.getvalue().startswith("\x1b[?1049h"), end)
+            self.assertTrue(out.getvalue().endswith("\x1b[?25h\x1b[?1049l"), end)
+        self.assertIs(signal.getsignal(signal.SIGTERM), signal.SIG_DFL)
+
+    @unittest.skipIf(plain.WINDOWS, "needs a pseudo terminal, which Windows' Python does not have")
+    def test_a_wezterm_pane_in_a_real_pseudo_terminal(self):
+        import pty
+        import select
+        import signal
+        fb_common.write_text(fb_common.state_path(), json.dumps(state_of()))
+        for leave in (signal.SIGHUP, signal.SIGINT):
+            ours, theirs = pty.openpty()
+            child = subprocess.Popen([sys.executable, os.path.join(fb_view.VIEW, "boat.py"), "boat-2"], stdin=theirs, stdout=theirs, stderr=theirs,
+                                     start_new_session=True)
+            seen, end = b"", time.time() + 20
+            while b"finished or switched off" not in seen and time.time() < end:
+                if select.select([ours], [], [], 0.2)[0]:
+                    seen += os.read(ours, 65536)
+            child.send_signal(leave)
+            self.assertEqual(child.wait(20), 0, leave)
+            while select.select([ours], [], [], 0.2)[0]:
+                seen += os.read(ours, 65536)
+            self.assertTrue(seen.startswith(b"\x1b[?1049h"), seen[:40])
+            self.assertTrue(seen.endswith(b"\x1b[?1049l"), (leave, seen[-40:]))
+            os.close(ours)
+            os.close(theirs)
+
+
 class Captured(unittest.TestCase):
     """The real screens of the fault: Claude's diff panel on a 200-column boat, and the same work at 143 columns."""
 
