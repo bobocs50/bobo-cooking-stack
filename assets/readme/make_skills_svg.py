@@ -1,4 +1,4 @@
-"""Writes skills.svg: the five skills as a list of glass panels on the banner's sea, a banner tug at each name,
+"""Writes skills.svg: the four skills as a list of glass panels on the banner's sea, a banner tug at each name,
 beside one stage where their scenes take turns (compact: 900x640, readable on a phone).
 
     python3 make_skills_svg.py [<banner.svg> [<out_dir> [freeze_seconds]]]
@@ -33,9 +33,9 @@ GLASSFILL = f'fill="{NAVY}" fill-opacity=".8" stroke="{FOAM}" stroke-opacity=".3
 # ---- animation: every drawing is finished in the plain svg; a class replays it on the loop
 CSS = []
 _seen = {}
-LOOP = 22                          # seconds the scenes' loop takes on screen; the times below are in the old 42 s units and are squeezed to it
-L = 42                              # the scenes' loop: one at a time needs more time than the sea's 28 s
-T = [0.8, 9.2, 17.6, 26.0, 34.4]   # when each scene starts on the stage; it is wiped 0.9 s before its turn comes round again
+LOOP = 17.6                        # seconds the scenes' loop takes on screen (4.4 s a skill); the times below are in the old 42 s units and are squeezed to it
+L = 33.6                            # the scenes' loop, four turns of 8.4: one at a time needs more time than the sea's 28 s
+T = [0.8, 9.2, 17.6, 26.0]         # when each scene starts on the stage; it is wiped 0.9 s before its turn comes round again
 EASE = "cubic-bezier(.45,0,.25,1)"
 
 def anim(sc, t_in, frm, shown, dur=0.6, exit=None, kind="pop"):
@@ -117,33 +117,33 @@ def wobbly(x, y, bw, bh):
     return (f"M{x+5} {y+4}Q{x+bw/2} {y-2} {x+bw-4} {y+5}Q{x+bw+2} {y+bh/2} {x+bw-5} {y+bh-3}"
             f"Q{x+bw/2} {y+bh+3} {x+4} {y+bh-4}Q{x-3} {y+bh/2} {x+6} {y+3}")
 
-# ---- the picture: a list of the five on the left, one stage on the right where their scenes take turns
-LX, LW, RH, RG, Y0 = 30, 270, 72, 8, 112          # list panels
+# ---- the picture: a list of the four on the left, one stage on the right where their scenes take turns
+LX, LW, RG, Y0 = 30, 270, 8, 112                 # list panels
 SX, SW = LX + LW + 16, 900 - 30 - (LX + LW + 16)      # the stage
-SH = 5 * RH + 4 * RG
+SH = 392                                              # the stage keeps its height, so the scenes keep their size
+RH = (SH - 3 * RG) / 4                                # four panels fill it
 SCALE = 1.12                                          # scenes are drawn in a 470 x 242 box, a little larger here
 SKILLS = [
     ("glendonize", "You check proof, not code."),
     ("grilling", "Nothing gets built by guess."),
     ("whiteboard", "You draw, Claude reads it back."),
-    ("firstclaude", "One session, a whole crew."),
-    ("firstboat", "The same crew on rented machines. Their work comes back, the boats go."),
+    ("firstboat", "One session, a whole crew, on your laptop and on boats."),
 ]
 H = Y0 + SH + 24
 body = []
 body.append(w("WHAT EACH SKILL DOES", 44, 40, 62, F_TITLE, INK, track=1.2))
-body.append(w("Five Claude Code skills for building real software with AI agents.", 26, 40, 96, F_BODY, FOAM))
+body.append(w("Four Claude Code skills for building real software with AI agents.", 26, 40, 96, F_BODY, FOAM))
 body.append(f'<rect x="{SX}" y="{Y0}" width="{SW}" height="{SH}" rx="22" {GLASSFILL}/>')
 
 for i, (name, cap) in enumerate(SKILLS):
     px, py = LX, Y0 + i * (RH + RG)
     t0 = T[i]
-    on = anim(i, t0 - 0.3, "opacity:0", "opacity:1", 0.5, exit=(T[i + 1] - 1.4 if i < 4 else L - 1.6, "opacity:0", 0.4))
+    on = anim(i, t0 - 0.3, "opacity:0", "opacity:1", 0.5, exit=(T[i + 1] - 1.4 if i < len(SKILLS) - 1 else L - 1.6, "opacity:0", 0.4))
     hide = "" if i == 0 else " rmh"      # without motion only the first scene is on the stage
     body.append(f'<rect x="{px}" y="{py}" width="{LW}" height="{RH}" rx="20" {GLASSFILL}/>')
     body.append(f'<g class="{on}{" rms" if i == 0 else hide}" style="opacity:0"><rect x="{px}" y="{py}" width="{LW}" height="{RH}" rx="20" fill="{SUN}" fill-opacity=".12" stroke="{SUN}" stroke-width="3"/>'
                 f'<path d="M{px+LW+3} {py+RH/2-9}l9 9-9 9" fill="{SUN}"/></g>')
-    body.append(f'<g transform="translate({px+8} {py+9}) scale(.66)"><use href="#tugi" class="bob" style="animation-delay:-{i*.7:.1f}s"/></g>')
+    body.append(f'<g transform="translate({px+8} {py+(RH-54.5)/2:.1f}) scale(.66)"><use href="#tugi" class="bob" style="animation-delay:-{i*.7:.1f}s"/></g>')
     body.append(w(name, 30, px + 92, py + RH / 2 + 10, F_NAME, INK))
     stage = []
     for j, ln in enumerate(wrap(cap, 28, SW - 46, F_BODY)):
@@ -191,39 +191,30 @@ for i, (name, cap) in enumerate(SKILLS):
             t += 1.0
             if k < 2:
                 sc(drawn(arrows[k], ROPE, 4, draw(2, t, 0.6))); t += 0.6
-    elif i == 3:   # one terminal hands tasks to three and gets reports back
-        cx = sx + 240; ty, cy = sy + 8, sy + 136
-        crew = [cx - 150, cx, cx + 150]
-        for x in crew:
-            sc(f'<path d="M{cx} {ty+78}L{x} {cy}" stroke="{ROPE}" stroke-width="3" stroke-dasharray="3 9" stroke-linecap="round" opacity=".8"/>')
-        sc(terminal(cx - 74, ty, 148, 78))
-        for x in crew: sc(terminal(x - 52, cy, 104, 66))
-        for k, x in enumerate(crew):
-            dx, dy = x - cx, cy - 8 - (ty + 86)
-            sc(paper(cx, ty + 92, SUN, travel(3, t0 + 0.4 + k * 0.25, dx, dy, 1.3)))
-            sc(check(x + 40, cy + 66, 15, zoom(3, t0 + 2.2 + k * 0.25)))
-            sc(paper(x, cy - 12, INK, travel(3, t0 + 3.0 + k * 0.25, -dx, -dy, 1.3)))
-        sc(check(cx + 64, ty + 66, 17, zoom(3, t0 + 4.6)))
-    else:   # the laptop sends tasks to boats, the work comes back, the boats go
+    else:   # one crew: the laptop hands tasks to a terminal on it and to two boats, the work comes back, the boats go
         lx, ly = sx + 6, sy + 56
         GONE = t0 + 5.6
-        boats = [(sx + 270, sy + k * 78) for k in range(3)]
-        for bx, by in boats:
+        rows = [(sx + 254, sy + k * 78) for k in range(3)]   # a little left of where three boats stood: "terminal" is the longest label
+        for bx, by in rows:
             sc(f'<path d="M{lx+130} {ly+50}L{bx+4} {by+34}" stroke="{ROPE}" stroke-width="3" stroke-dasharray="3 9" stroke-linecap="round" opacity=".8"/>')
         sc(f'<rect x="{lx}" y="{ly}" width="132" height="86" rx="10" fill="{NAVY}" fill-opacity=".9" stroke="{FOAM}" stroke-width="3"/>'
            f'<path d="M{lx+26} {ly+26}l18 16 -18 16M{lx+56} {ly+62}h34" fill="none" stroke="{SUN}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>'
            f'<path d="M{lx-12} {ly+94}h156l-10 14h-136z" fill="{NAVY}" fill-opacity=".9" stroke="{FOAM}" stroke-width="3" stroke-linejoin="round"/>'
            + w("your laptop", 25, lx + 66, ly + 144, F_BODY, FOAM, anchor=.5))
-        for k, (bx, by) in enumerate(boats):
+        for k, (bx, by) in enumerate(rows):
             t = t0 + 0.3 + k * 0.3
-            there = anim(4, t, "opacity:0;transform:translateX(40px)", "opacity:1;transform:translateX(0)", 1.0,
-                         exit=(GONE + k * 0.3, "opacity:0;transform:translateX(30px)", 1.4))
-            sc(f'<g class="{there}"><g transform="translate({bx} {by}) scale(.95)"><use href="#tugi" class="bob" style="animation-delay:-{k*1.1:.1f}s"/></g>'
-               + w(f"boat-{k+1}", 25, bx + 112, by + 46, F_LAB, INK)
-               + check(bx + 92, by + 8, 14, zoom(4, t0 + 3.9 + k * 0.3)) + "</g>")
+            if k == 0:   # a terminal on the laptop: it stays
+                there = anim(3, t, "opacity:0;transform:translateX(40px)", "opacity:1;transform:translateX(0)", 1.0)
+                who = terminal(bx + 14, by + 12, 80, 56) + w("terminal", 25, bx + 112, by + 46, F_LAB, INK)
+            else:        # a boat: it goes when its work is back
+                there = anim(3, t, "opacity:0;transform:translateX(40px)", "opacity:1;transform:translateX(0)", 1.0,
+                             exit=(GONE + k * 0.3, "opacity:0;transform:translateX(30px)", 1.4))
+                who = (f'<g transform="translate({bx} {by}) scale(.95)"><use href="#tugi" class="bob" style="animation-delay:-{k*1.1:.1f}s"/></g>'
+                       + w(f"boat-{k}", 25, bx + 112, by + 46, F_LAB, INK))
+            sc(f'<g class="{there}">' + who + check(bx + 92, by + 8, 14, zoom(3, t0 + 3.9 + k * 0.3)) + "</g>")
             dx, dy = bx - 8 - (lx + 148), by + 38 - (ly + 50)
-            sc(paper(lx + 148, ly + 50, SUN, travel(4, t0 + 1.6 + k * 0.3, dx, dy, 1.4)))
-            sc(paper(bx - 8, by + 38, INK, travel(4, t0 + 4.4 + k * 0.3, -dx, -dy, 1.4)))
+            sc(paper(lx + 148, ly + 50, SUN, travel(3, t0 + 1.6 + k * 0.3, dx, dy, 1.4)))
+            sc(paper(bx - 8, by + 38, INK, travel(3, t0 + 4.4 + k * 0.3, -dx, -dy, 1.4)))
     TOP, BOT = 94, 10                      # the caption's room above the scene, the air below it
     SHT = 264 if i == 0 else 242           # glendonize's drawing is taller than the rest
     SC = min(SCALE, (SH - TOP - BOT) / SHT)
@@ -236,11 +227,10 @@ for i, (name, cap) in enumerate(SKILLS):
 
 defs_sea, sea_g = sea(A, W, H, r=22)
 defs_sea = defs_sea.replace('.62', '.3').replace('stop-opacity=".22"', 'stop-opacity=".08"')   # the veil of the banner, lighter: panels give the shade here
-ALT = ("Five skills in a list, glendonize, grilling, whiteboard, firstclaude and firstboat, beside one stage where their scenes take turns: "
+ALT = ("Four skills in a list, glendonize, grilling, whiteboard and firstboat, beside one stage where their scenes take turns: "
        "glendonize (You check proof, not code) gives a repo notes, checks and a harness, the code cites a numbered decision, and it ends in a shield; "
        "grilling (Nothing gets built by guess) settles the open nodes of a decision tree; whiteboard (You draw, Claude reads it back) draws boxes and arrows by hand; "
-       "firstclaude (One session, a whole crew) hands tasks from one terminal to three and gets their reports back; "
-       "firstboat (The same crew on rented machines. Their work comes back, the boats go) sends tasks from one laptop to three boats, the work comes back and the boats are gone.")
+       "firstboat (One session, a whole crew, on your laptop and on boats) sends tasks from one laptop to a terminal on it and to two boats, the work comes back with a check, and the boats are gone.")
 frz = "" if FREEZE is None else f"*{{animation-play-state:paused!important;animation-delay:-{FREEZE}s!important}}"
 style = (sea_css() + bob_css() + ".k{animation-duration:" + str(LOOP) + "s;animation-timing-function:" + EASE + ";animation-iteration-count:infinite}.bx{transform-box:fill-box;transform-origin:center}"
          + "".join(CSS) + frz + "@media (prefers-reduced-motion:reduce){.k,.bob,.sw,.fo{animation:none!important}.rmh{display:none}.rms{opacity:1!important}}")
