@@ -42,8 +42,8 @@ class WezTerm:
         return json.loads(self.call("list", "--format", "json"))
 
 
-KEYS = (" Alt+2 boat-2 and so on   Alt+0 board   Alt+Enter large and back   Alt+M window size   Alt+Q close"
-        "   Enter in a boat's pane writes to its Claude   A here writes to all working boats")
+KEYS = (" Enter in a boat's pane writes to it   A here: to all working boats   Alt+2 boat-2 and so on   Alt+0 board"
+        "   Alt+Enter large and back   Alt+M window size   Alt+Q close")
 
 
 GRID = 6   # at most so many panes; more boats are one row each on the board
@@ -268,7 +268,7 @@ def show(rows, seconds, painter, read, keys, talk):
         talk.tick()
         width, height = text.size()
         bottom = talk.rows(width)
-        above = rows(width, height)[:max(0, height - len(bottom))]
+        above = [text.wrap(row, width, 1)[0] for row in rows(width, height)[:max(0, height - len(bottom))]]
         painter.paint(above + [""] * (height - len(bottom) - len(above)) + bottom, height)
         if time.time() >= end:
             return

@@ -1079,11 +1079,12 @@ class Writing(Folder):
             return typed.pop(0) if typed else ""
         with mock.patch.object(text, "size", lambda: (width, height)):
             while typed:
-                board.show(lambda w, h: ["the board"], 0, painter, read, keys, talk)
+                board.show(lambda w, h: ["the board" + " and more" * 30], 0, painter, read, keys, talk)
                 if talk.mode == "sending":
                     talk.thread.join(10)
-                    board.show(lambda w, h: ["the board"], 0, painter, read, keys, talk)
+                    board.show(lambda w, h: ["the board" + " and more" * 30], 0, painter, read, keys, talk)
                 out.append("\n".join(text.bare(row) for row in painter.last))
+                self.assertTrue(all(len(text.bare(row)) <= width for row in painter.last), "no row is wider than the pane")
         return out
 
     def test_the_board_writes_to_all_working_boats_after_one_question(self):
