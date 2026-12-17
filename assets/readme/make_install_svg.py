@@ -17,7 +17,7 @@ A = load_assets(banner)
 T = LOOP
 P = lambda t: f"{t / T * 100:.3f}%"
 label_f, cmd_f = face(FONTS, 700, 24), face(FONTS, 560, 24)
-SKILLS = ["glendonize", "grilling", "whiteboard", "firstclaude", "firstboat"]
+SKILLS = ["glendonize", "grilling", "whiteboard", "firstboat"]
 CMDS = ["/plugin marketplace add bobocs50/bobo-cooking-stack", "/plugin install bobo-cooking-stack@bobo-cooking-stack"]
 SIZE = 25
 tx, ty, tw, th = 30, 16, 840, 132
@@ -64,12 +64,12 @@ for k, (cmd, (y, t0, t1)) in enumerate(zip(CMDS, lines)):
 css.append("@keyframes bl{0%,49%{opacity:1}50%,100%{opacity:.25}}.bl{animation:bl 1.4s steps(1) infinite}")
 body.append(f'<g>{"".join(inner)}</g>')
 
-# the five tugs arrive
+# the four tugs arrive, centred under the terminal
 CK = f'<path d="M-4.2 .2L-1.2 3.2L4.6 -3.2" fill="none" stroke="{NAVY}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>'
 tugs = []; labels = []
-tw_ = 100; cell = (W - 20) / 5
+tw_ = 100; cell = (W - 20) / 5          # the width each chip had with five, kept
 for k, name in enumerate(SKILLS):
-    cx = 10 + cell * (k + .5)
+    cx = W / 2 + cell * (k - (len(SKILLS) - 1) / 2)
     s0 = ARR + k * 0.5; s1 = s0 + 2.8
     css.append(f"@keyframes ar{k}{{0%,{P(s0)}{{transform:translateX(760px);opacity:0}}{P(s0+.01)}{{opacity:1}}{P(s1)},100%{{transform:none;opacity:1}}}}"
                f"@keyframes lb{k}{{0%,{P(s1-.4)}{{opacity:0}}{P(s1+.5)},100%{{opacity:1}}}}"
@@ -84,7 +84,7 @@ css.append(f".out{{animation:out {T}s linear infinite}}")
 body[1] = f'<g class="out">{body[1]}</g>'
 
 label = ("A terminal types /plugin marketplace add bobocs50/bobo-cooking-stack, then /plugin install "
-         "bobo-cooking-stack@bobo-cooking-stack. Five chips with a check appear: glendonize, grilling, whiteboard, firstclaude, firstboat.")
+         "bobo-cooking-stack@bobo-cooking-stack. Four chips with a check appear: glendonize, grilling, whiteboard, firstboat.")
 fz = f"*{{animation-delay:-{freeze:g}s!important;animation-play-state:paused!important}}" if freeze is not None else ""
 style = "@media (prefers-reduced-motion:no-preference){" + "".join(css) + "}" + fz
 svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" role="img" aria-label="{label}">'

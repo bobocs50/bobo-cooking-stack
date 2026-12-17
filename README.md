@@ -65,7 +65,7 @@ Four Claude Code skills for building real software with AI agents.
 
 ## Install
 
-<img src="assets/readme/install.svg" width="100%" alt="A terminal types /plugin marketplace add bobocs50/bobo-cooking-stack, then /plugin install bobo-cooking-stack@bobo-cooking-stack. Five chips with a check appear: glendonize, grilling, whiteboard, firstclaude, firstboat.">
+<img src="assets/readme/install.svg" width="100%" alt="A terminal types /plugin marketplace add bobocs50/bobo-cooking-stack, then /plugin install bobo-cooking-stack@bobo-cooking-stack. Four chips with a check appear: glendonize, grilling, whiteboard, firstboat.">
 
 As a Claude Code plugin:
 
