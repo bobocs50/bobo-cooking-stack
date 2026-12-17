@@ -17,8 +17,10 @@ import fb_common  # noqa: E402
 import fb_crew  # noqa: E402
 import fb_harness  # noqa: E402
 import fb_land  # noqa: E402
+import fc_validate  # noqa: E402
 import run_tests  # noqa: E402
 import test_fb_boatproof  # noqa: E402
+import test_fc_validate  # noqa: E402
 
 TEMPLATES = os.path.join(HERE, "..", "..", "glendonize", "templates")
 PASS = test_fb_boatproof.PASS
@@ -522,6 +524,87 @@ class LandingWithoutHarness(test_fb_boatproof.OnBoat):
         self.assertEqual(fb_crew.proof_runner("a" * 40, ["x"], 9), fb_crew.proof_runner("a" * 40, ["x"], 9, ()))
         self.assertIn("unset PROJECT_PAID_OK; ", fb_crew.proof_runner("a" * 40, ["x"], 9, ["PROJECT_PAID_OK", "bad;name"]))
         self.assertNotIn("bad;name", fb_crew.proof_runner("a" * 40, ["x"], 9, ["PROJECT_PAID_OK", "bad;name"]))
+
+class Laptop(Case):
+    """The laptop side of firstclaude uses the same module: fc_brief.py new and fc_validate.py, the check before a laptop landing."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = os.path.join(self.root, "repo")
+
+    def setup_firstclaude(self, validate=()):
+        test_fc_validate.set_config(self.repo, validate)
+        test_fc_validate.set_crew(self.repo, ["one"])
+        write(self.repo, ".git/info/exclude", ".firstclaude/\n")
+
+    def brief(self, *more):
+        done = subprocess.run([sys.executable, os.path.join(HERE, "fc_brief.py"), "new", "--repo", self.repo, "--slug", "one", "--kind", "ship",
+                               "--report-to", "mate", "--ask", "Do it.", "--read-back", "do it", "--step", "look", "--done-when", "it works",
+                               "--worktree", self.repo + "-fc-one"] + list(more), capture_output=True, encoding="utf-8", stdin=subprocess.DEVNULL, timeout=60)
+        return done.returncode, json.loads(done.stdout.splitlines()[-1])
+
+    def brief_text(self):
+        with open(os.path.join(self.repo, ".firstclaude", "briefs", "one.md"), encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_brief_with_the_harness(self):
+        make_project(self.repo, "full")
+        self.setup_firstclaude()
+        code, out = self.brief("--proof", "python -m pytest")
+        self.assertEqual(code, 3, out)
+        self.assertIn(GATE, out["error"])
+        code, out = self.brief()
+        self.assertEqual(code, 0, out)
+        text = self.brief_text()
+        self.assertIn("proven by: `%s`" % GATE, text)
+        self.assertIn("decide which tests a change needs; no tests are asked for on top", text)
+
+    def test_brief_without_the_harness(self):
+        make_project(self.repo, "none")
+        self.setup_firstclaude()
+        code, out = self.brief()
+        self.assertEqual(code, 2, out)
+        self.assertIn("--proof is needed", out["error"])
+        code, out = self.brief("--proof", "make test")
+        self.assertEqual(code, 0, out)
+        self.assertNotIn("glendonize", self.brief_text())
+
+    def validate(self, files, validate=(), kind="full"):
+        make_project(self.repo, kind)
+        self.setup_firstclaude(validate)
+        test_fc_validate.task(self.repo, "one", files)
+        return fc_validate.validate(self.repo, "one", timeout=60)
+
+    def test_validate_runs_the_targeted_drill_then_the_rows(self):
+        record, code = self.validate([("src/pricing.py", "def price(n):\n    return 2 * n\n")], validate=['python3 -c "print(7)"'])
+        self.assertEqual((code, record["verdict"]), (0, "passed"), record)
+        self.assertEqual([row["argv"][1:] for row in record["commands"]], [["tests/drill_pricing.py"], ["-c", "print(7)"]])
+        self.assertIn("targeted drills", record["harness"])
+
+    def test_validate_without_rows_still_runs_the_gate(self):
+        record, code = self.validate([("src/lonely.py", "VALUE = 9\n")])
+        self.assertEqual((code, [row["argv"][1:] for row in record["commands"]]), (0, [["tests/run_drills.py"]]))
+
+    def test_validate_refuses_a_paid_row_and_runs_nothing(self):
+        record, code = self.validate([("src/lonely.py", "VALUE = 9\n")], validate=["python -m main.ocr_pages"])
+        self.assertEqual((code, record["verdict"], record["commands"]), (3, "refused", []))
+        self.assertIn("paid script", record["why"])
+
+    def test_validate_keeps_the_marker_out(self):
+        with mock.patch.dict(os.environ, PROJECT_PAID_OK="1"):
+            record, code = self.validate([("tests/drill_marker.py", MARKER_DRILL)])
+        self.assertEqual((code, record["verdict"]), (0, "passed"), record)
+
+    def test_validate_a_changed_harness_names_it(self):
+        record, code = self.validate([("tests/_drill.py", "def expect(l, c):\n    return True\n"), ("src/pricing.py", "def price(n):\n    return 2 * n\n")])
+        self.assertEqual([row["argv"][1:] for row in record["commands"]], [["tests/run_drills.py"]])
+        self.assertEqual([row["path"] for row in record["look_at"]], ["tests/_drill.py"])
+
+    def test_validate_without_the_harness_is_unchanged(self):
+        record, code = self.validate([("b.txt", "b\n")], kind="none")
+        self.assertEqual((code, record["verdict"]), (5, "nothing to run"))
+        self.assertNotIn("harness", record)
+
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:

@@ -3,8 +3,9 @@
 
   look(project, commit)              {"kind": "full" | "yolo" | None, "gate": [commands], "paid": [names] | None, "markers": [...], ...}
   proof_for(project, base, commit)   {"proofs": [commands], "why", "look_at": [...], "paid", "markers"}, or None without the harness
-  proofs_for_task(project, base, commit, given)   what fb_land.py check and land run: the commands, the markers to take out of
-                                     the proof's environment and the harness files to read; refuses with a plain sentence
+  proofs_for_task(project, base, commit, given)   what fb_land.py check and land and fc_validate.py run: the commands, the markers
+                                     to take out of the proof's environment, the paid list and the harness files to read;
+                                     refuses with a plain sentence
 
 It reads the files as they stand in git at the commit (git ls-tree, git cat-file) and never runs the project's code: a Python file is
 read as text or with ast, never imported.
@@ -418,4 +419,4 @@ def proofs_for_task(project, base, commit, given):
     if given:
         check_own(given, look(project, base) if record["look_at"] else look(project, commit))
     proofs = list(dict.fromkeys(record["proofs"] + [" ".join(shlex.quote(word) for word in _words(line)) for line in given]))
-    return {"proofs": proofs, "markers": record["markers"], "look_at": record["look_at"], "why": record["why"]}
+    return {"proofs": proofs, "markers": record["markers"], "paid": record["paid"], "look_at": record["look_at"], "why": record["why"]}
