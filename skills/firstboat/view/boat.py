@@ -1,5 +1,6 @@
-"""One pane of the live view: `boat.py boat-2` shows the Claude session on that boat, cell by cell as it is. It only reads,
-and it gives the boat's tmux window the size of the pane, so that Claude lays itself out for it.
+"""One pane of the live view: `boat.py boat-2` shows the Claude session on that boat, cell by cell as it is, and gives the
+boat's tmux window the size of the pane, so that Claude lays itself out for it. Enter opens the input line at the bottom of
+the pane (line.py): what the owner types there goes to this boat's Claude through fb_crew.from_owner, nothing else does.
 
 Looks: about one a second while the window is in front and the screen changes, slower when nothing changes, every
 AWAY seconds while the window is behind. A look that fails keeps the last picture and puts a mark on the strip.
@@ -19,6 +20,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import fb_boat
 import fb_common
 import fb_crew
+import line
 import text
 
 EVERY = 3        # seconds between two rounds of the board
@@ -290,43 +292,79 @@ def live_states():
         return {}, False
 
 
-def main(name):
+def main(name, keyboard):
     watch, last = Watch(name), {}
     try:
-        follow(name, watch, last)
+        follow(name, watch, last, keyboard.read)
     finally:
         give_back([(watch, last.get("boat"))])
 
 
-def follow(name, watch, last):
-    painter, told = text.Painter(), None
-    while True:
+class Follower:
+    """The pane's looks, in a thread of their own, so that typing and the picture never wait for a boat."""
+
+    def __init__(self, name, watch, last):
+        self.name, self.watch, self.last, self.told = name, watch, last, None
+        self.state, self.boat, self.task, self.size = None, None, None, text.size()
+
+    def round(self):
         try:
             state = fb_common.load()
         except (fb_common.FirstboatError, OSError):
-            time.sleep(1)
-            continue
-        boat = next((boat for boat in crew(state) if boat["name"] == name), None)
-        last["boat"] = boat or last.get("boat")
-        watch.follow_boat(boat)
-        task = next((task for task in state["tasks"] if boat and task["slug"] == boat.get("task")), None)
-        width, height = text.size()
-        watch.wanted = fit(width, height - 1)
-        if boat and watch.due(front(), time.time()) <= 0 and watch.look(boat):
-            flags = {key: watch.seen.get(key) for key in ("session", "report", "question", "busy")}
+            return
+        boat = next((boat for boat in crew(state) if boat["name"] == self.name), None)
+        self.last["boat"] = boat or self.last.get("boat")
+        self.watch.follow_boat(boat)
+        self.task = next((task for task in state["tasks"] if boat and task["slug"] == boat.get("task")), None)
+        self.state, self.boat = state, boat
+        self.watch.wanted = fit(self.size[0], self.size[1] - 1)
+        if boat and self.watch.due(front(), time.time()) <= 0 and self.watch.look(boat):
+            flags = {key: self.watch.seen.get(key) for key in ("session", "report", "question", "busy")}
             flags.update(id=boat.get("id"), task=boat.get("task"))
+            told = self.told
             if not told or flags != told[0] or time.time() - told[1] >= SAID_AGAIN:   # for the board, tied to this very boat
-                fb_common.write_text(os.path.join(fb_common.folder("view"), "said-%s.json" % name), json.dumps(dict(flags, at=time.time())) + "\n")
-                told = flags, time.time()
+                fb_common.write_text(os.path.join(fb_common.folder("view"), "said-%s.json" % self.name), json.dumps(dict(flags, at=time.time())) + "\n")
+                self.told = flags, time.time()
+
+    def run(self):
+        while True:
+            self.round()
+            time.sleep(0.2)
+
+
+def talk_to(name, follower, send=None):
+    """The input line of this boat's pane."""
+    def why_not():
+        return fb_crew.owner_refusal(name, "x", follower.state) if follower.state else "the state is not read yet; try again in a moment"
+
+    def refuse(_, value):
+        return fb_crew.owner_refusal(name, value, follower.state or fb_common.load())
+    return line.Talk(lambda: [] if why_not() else [name], send or fb_crew.from_owner, refuse, why_not=why_not)
+
+
+def follow(name, watch, last, read, send=None, stop=None):
+    """Paint the pane and take its keys until Ctrl-C (or until the event `stop` is set, in a test). read(wait): what was typed."""
+    painter, keys, follower = text.Painter(), line.Keys(), Follower(name, watch, last)
+    threading.Thread(target=follower.run, daemon=True).start()
+    talk = talk_to(name, follower, send)
+    while not (stop and stop.is_set()):
+        for event in keys.feed(read(0.05)):
+            if event[0] == "quit":
+                raise KeyboardInterrupt
+            if not talk.key(event) and event[0] == "enter":
+                talk.start()
+        talk.tick()
+        width, height = follower.size = text.size()
         live, night = live_states()
-        painter.paint(rows(name, boat, watch, width, height, state=says(boat, watch.of_boat(boat), task, live.get(name), night)), height)
-        time.sleep(0.2)
+        bottom = talk.rows(width)
+        said = says(follower.boat, watch.of_boat(follower.boat), follower.task, live.get(name), night)
+        painter.paint(rows(name, follower.boat, watch, width, height - len(bottom), state=said) + bottom, height)
 
 
 if __name__ == "__main__":
     fb_common.utf8_output()
     try:
-        with text.own_screen():
-            main(sys.argv[1])
+        with text.own_screen(), line.Keyboard() as keyboard:
+            main(sys.argv[1], keyboard)
     except KeyboardInterrupt:
         pass

@@ -15,6 +15,7 @@ It prints one JSON line: `event`, `boats`, `evidence`, and under `other` what el
 | 16 | `limit`: a renewal was refused for money | Tell the user which boats stop and when, and ask for a new limit. Their files stay |
 | 19 | `login`: Claude's account was refused on this boat | Tell the user what `say` says, then "A refused login" below |
 | 20 | `usedup`: the boat's own Claude printed that a model's limit is used up (`line` in `evidence`) | Restart it on the next model at once, Fable by Opus, Opus by Sonnet, and say so in the report: `fb_task.py` keeps the model with the task, so `fb_task.py model --task <name> --to <next>`, then restart as for exit 12. Tell the user in one line |
+| 21 | `told`: the owner typed a message to a boat in the live view, and it arrived there (`messages` in `evidence`) | Nothing to send: the boat has it. `fb_task.py told` marks it read (the board shows it until then); it stands in the task's brief under "The owner told the boat directly", so check the report against it too. Tell the user in one line that you saw it |
 | 17 | `timeout` | Start it again. No message |
 | 18 | `nothing` to watch | Go on with landing, or report |
 | 3 | another watcher runs | Nothing if you know it runs. If you stopped it or lost it: `--takeover` |
