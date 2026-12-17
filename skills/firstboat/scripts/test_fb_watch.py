@@ -420,6 +420,43 @@ class UsedUp(StandIn):
         self.assertEqual(fb_watch.EXIT["usedup"], 20)
 
 
+class Told(StandIn):
+    """What the owner typed to a boat in the live view is its own event, once, until the first mate has read it."""
+
+    def tell(self, text):
+        with fb_common.change() as state:
+            return fb_task.told_by_owner(state, "boat-1", "one", text)
+
+    def test_once_and_again_after_a_takeover_until_read(self):
+        self.tell("Bitte auch Windows prüfen")
+        line = self.see()
+        self.assertEqual((line["event"], self.code, line["boats"]), ("told", 21, ["boat-1"]))
+        message = line["evidence"]["boat-1"]["messages"][0]
+        self.assertEqual((message["id"], message["task"], message["text"]), ("M1", "one", "Bitte auch Windows prüfen"))
+        self.assertEqual(self.see(), {}, "told once")
+        self.restart()
+        self.assertEqual(self.see(), {}, "also after a restart of the watcher")
+        self.tell("und Linux")
+        self.assertEqual([one["id"] for one in self.see()["evidence"]["boat-1"]["messages"]], ["M2"])
+        self.restart()
+        self.watcher.tell_again()
+        self.assertEqual([one["id"] for one in self.see()["evidence"]["boat-1"]["messages"]], ["M1", "M2"], "a takeover tells the unread again")
+        with contextlib.redirect_stdout(io.StringIO()):
+            fb_task.main(["told"])
+        self.restart()
+        self.watcher.tell_again()
+        self.assertEqual(self.see(), {}, "read: no event")
+
+    def test_a_report_comes_first_and_the_message_goes_along(self):
+        self.see(report="done")   # a report is told after its second look
+        self.tell("auch die Hilfe")
+        line = self.see(3)
+        self.assertEqual(line["event"], "report")
+        self.assertEqual([part["event"] for part in line["other"]], ["told"])
+        self.assertLess(fb_watch.URGENCY.index("report"), fb_watch.URGENCY.index("told"))
+        self.assertLess(fb_watch.URGENCY.index("told"), fb_watch.URGENCY.index("stalled"))
+
+
 class Housekeeping(StandIn):
     def test_every_10_minutes_and_not_without_the_service(self):
         swept = []
