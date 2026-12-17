@@ -62,10 +62,10 @@ A task may land only when all of this holds:
 ## Step 4: local-only
 
 1. Report to the user: what now works, how it was checked, what is open, the branch name. Ask whether to merge, with its `decisions.md` row first ([laptop.md](laptop.md) step 6.6). No word, no merge. Nothing is pushed in this mode. While `away.md` exists the word cannot come, so the question is held ([ahoy.md](ahoy.md) step 6) and only `yolo: on` merges.
-   With `yolo: on`, do not ask: merge yourself when your own proof passed on the commit from step 3.3 and the change stays inside what the brief asked for. Step 6.4 still applies. Tell the user afterwards in one line.
+   `yolo: on` counts for laptop tasks only; it never lands a boat task. With `yolo: on`, do not ask: merge yourself when your own proof passed on the commit from step 3.3 and the change stays inside what the brief asked for. Step 6.4 still applies. Tell the user afterwards in one line.
 2. On the user's word, or under `yolo: on` as above, in the main checkout: `git -C "<repo root>" status --short` must print nothing and `git -C "<repo root>" branch --show-current` must print the base branch. If not, stop and say what is in the way.
 3. `git -C "<repo root>" rev-parse fc/<slug>` must print the commit from step 3.3; if it differs, prove again first. Then `git -C "<repo root>" merge --ff-only fc/<slug>`, and `python <skill>/scripts/fc_task.py history --repo "<repo root>" --slug <slug> --line "merged locally by <user's word or yolo>, <commit>"`. Then step 8.
-4. If git refuses because the base moved: do not merge another way. Have a crewmate run `git -C "<worktree>" rebase <base>`: who takes it, and the row at `working` meanwhile, as step 5.8 says, because the one that built it may hold its next task by now. Then run the proving command again in the worktree (step 3.4), set the row back to `reported`, and repeat from 2.
+4. If git refuses because the base moved: do not merge another way. A boat task that landed first ([landing.md](landing.md)) moves the base too. Have a crewmate run `git -C "<worktree>" rebase <base>`: who takes it, and the row at `working` meanwhile, as step 5.8 says, because the one that built it may hold its next task by now. Then run the proving command again in the worktree (step 3.4), set the row back to `reported`, and repeat from 2.
 
 ## Step 5: direct-PR
 

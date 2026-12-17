@@ -20,6 +20,8 @@ Everything that is open and not sent goes there:
 
 An item goes in with `python <skill>/scripts/fc_task.py backlog-add --repo "<repo root>" --item <what> --kind ship|scout --from <source> [--waits-on <slug or Dn>]` (Waits on defaults to `nothing`). Once what it waits on is done: `backlog-wait --item <item or its number> --waits-on nothing`. When it is dispatched, `backlog-take --item <item or number> --slug <slug> --crewmate <name> [--worktree <abs> --branch fc/<slug>]` makes it a Tasks row in `sent` with its History line and takes it out of the Backlog in the same write; an item that still waits is refused. Waits on is `nothing` only when the item can start now.
 
+An item that waits on a boat task says `--waits-on boat:<name>`. It is ready when `fb_task.py board` shows that task `landed` (a ship) or `checked` (a scout): then `backlog-wait --waits-on nothing`. If the boat task is dropped, ask the user. You judge this at each check below; no script does it for you.
+
 ## When you check
 
 At each of these moments: a report arrives, a task lands, the user sends any message, the watcher wakes you.
