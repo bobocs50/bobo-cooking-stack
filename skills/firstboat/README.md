@@ -85,10 +85,9 @@ Claude: Landed, the boats are deleted. Push with the line below (you run it).
 npx skills@latest add bobocs50/bobo-cooking-stack --skill firstboat
 ```
 
-The live window with four boats, and with six in a small window (one large, the others one row each; pictures of the Python view):
-
-![Four boats in a wide window](pictures/view_boats4_wide.png)
-![Six boats in a small window](pictures/view_boats6_narrow.png)
+| Live window, four boats | Six boats in a small window: one large, the others one row each |
+|---|---|
+| ![Four boats in a wide window](pictures/view_boats4_wide.png) | ![Six boats in a small window](pictures/view_boats6_narrow.png) |
 
 Plugin install: see the [root README](../../README.md#install). More in [details.md](details.md) (the live window's keys, looking at one boat, the guards, tests), [boats.md](boats.md) (boats and money) and [SKILL.md](SKILL.md) (the rules).
 
