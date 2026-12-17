@@ -9,7 +9,7 @@ Two places hold a Crew table, and every command works on either:
     firstboat of that repo alone. That crew.md must exist and hold a Crew table
     (fc_init.py --crew local writes one); a crew.md without one belongs to the
     one crew, and --repo refuses rather than split the crew in two. Only the Crew
-    table and the Launch line are rewritten; the Firstboat line, Tasks, Backlog
+    table and the Launch line are rewritten; the First mate: line, Tasks, Backlog
     and History stay byte for byte, line endings included.
 
 The table is

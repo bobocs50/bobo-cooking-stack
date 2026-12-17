@@ -198,7 +198,7 @@ class CrewFile(object):
             with open(self.path, "rb") as handle:
                 raw = handle.read()
         except FileNotFoundError:
-            raise TaskError(EXIT_FILE, "no %s: write its Firstboat line first (SKILL.md step 1.7)" % self.path)
+            raise TaskError(EXIT_FILE, "no %s: write its First mate: line first (SKILL.md step 1.7)" % self.path)
         except OSError as error:
             raise TaskError(EXIT_FILE, "cannot read %s: %s" % (self.path, error))
         # fc_text refuses UTF-16 and non-UTF-8; a UTF-8 BOM is no part of the first line

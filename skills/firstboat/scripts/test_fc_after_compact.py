@@ -109,7 +109,7 @@ def main():
         check("a renamed firstboat in crew.md is the one named", "mate-2" in out and "mate-1" not in out, out)
         write(os.path.join(repo, ".firstclaude", "crew.md"), (CREW % "working").replace("First mate: mate-1 [abc123]\n", ""))
         code, out, _ = run(home, event())
-        check("no Firstboat line: says 'firstboat', still prints the brief", "firstboat" in out and brief in out, out)
+        check("no First mate: line: says 'firstboat', still prints the brief", "firstboat" in out and brief in out, out)
         write(os.path.join(repo, ".firstclaude", "crew.md"), CREW % "working")
 
         code, out, _ = run(home, event(session_id="unknown", session_title="crew-a"))
@@ -221,7 +221,7 @@ def main():
         check("a Crewmate cell in backticks still names this crewmate", code == 0 and "fix-date" in out, out)
         write(crew3, (CREW % "working").replace("First mate: mate-1 [abc123]\n", "") + "\nFirst mate: mate-9\n")
         code, out, _ = run(home3, event())
-        check("a Firstboat look-alike under History is never named as firstboat", code == 0 and "fix-date" in out and "mate-9" not in out, out)
+        check("a First mate: look-alike under History is never named as firstboat", code == 0 and "fix-date" in out and "mate-9" not in out, out)
         write(crew3, CREW % "working")
         write(os.path.join(home3, ".claude", "firstclaude", "crew", "crew-b.json"), json.dumps(
             {"repo": repo3, "slug": "fix-date", "brief": brief3, "worktree": worktree3, "first_mate": "mate-1", "time": "2026-12-08 10:05"}))

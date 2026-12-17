@@ -89,7 +89,7 @@ def spaced_names():
         check("--first-mate '%s': exit 0 and the line 'First mate: %s [ab12]'" % (name, name), code == 0 and ("First mate: %s [ab12]\n" % name) in text, out)
         code, out = init(repo, "--first-mate", "two words")
         text = open(crew, encoding="utf-8").read() if os.path.isfile(crew) else ""
-        check("--first-mate 'two words' on that repo rewrites only the Firstboat line", code == 0 and "First mate: two words\n" in text and name not in text, out)
+        check("--first-mate 'two words' on that repo rewrites only the First mate: line", code == 0 and "First mate: two words\n" in text and name not in text, out)
         row = "| other | scout | api | - | - | sent | 2026-12-08 09:59 | |"
         code, out, text = overlapped(crew, [INIT, "--repo", repo, "--first-mate", "third mate"], env, lambda seen: seen.replace("\n# Backlog", row + "\n\n# Backlog"))
         check("--first-mate beside another writer: the new line and the other's row are both there", code == 0 and "First mate: third mate\n" in text and row in text, out + text)
@@ -132,7 +132,7 @@ def main():
         with open(os.path.join(state, "crew.md"), encoding="utf-8") as fh:
             crew = fh.read()
         print(crew)
-        check("crew.md is the step 1.7 shape: Firstboat line, Crew table, Launch up to 0, Tasks, Backlog, History", crew == "\n".join([
+        check("crew.md is the step 1.7 shape: First mate: line, Crew table, Launch up to 0, Tasks, Backlog, History", crew == "\n".join([
             "# Crew", "", "First mate: mate [aa11]", "", "| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |", "|---|---|---|---|---|---|", "", "Launch up to 0", "",
             "# Tasks", "", "| Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |", "|---|---|---|---|---|---|---|---|", "",
             "# Backlog", "", "| Item | Kind | From | Waits on |", "|---|---|---|---|", "", "# History"]) + "\n", crew)
@@ -193,7 +193,7 @@ def main():
             fh.write("# Crew\n\n| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |\n|---|---|---|---|---|---|\n\nLaunch up to 0\n\n" + history)
         code, data, out, _ = run("fc_init.py", "--repo", repo, "--first-mate", "newfm")
         got = open(crew_path, encoding="utf-8").read()
-        check("a Firstboat look-alike under History is left alone; the line goes under # Crew", code == 0 and got.endswith(history) and got.startswith("# Crew\n\nFirst mate: newfm\n\n| Crewmate |"), got)
+        check("a First mate: look-alike under History is left alone; the line goes under # Crew", code == 0 and got.endswith(history) and got.startswith("# Crew\n\nFirst mate: newfm\n\n| Crewmate |"), got)
         with open(crew_path, "wb") as fh:
             fh.write(saved)
 

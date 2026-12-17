@@ -129,7 +129,7 @@ def main():
             subprocess.run(["git", "init", "-q", repo], check=True)
             before = get(path)
             code, out = run("fc_init.py", "--repo", repo, "--first-mate", "mate-2")
-            check("only the Firstboat line changes, it keeps its LF", code == 0 and get(path) == before.replace("First mate: mate\n", "First mate: mate-2\n"), out + get(path))
+            check("only the First mate: line changes, it keeps its LF", code == 0 and get(path) == before.replace("First mate: mate\n", "First mate: mate-2\n"), out + get(path))
         else:
             check("git is on PATH for the fc_init.py case", False)
 
@@ -155,7 +155,7 @@ def main():
         check("fc_config.py set keeps the BOM and changes nothing else", code == 0 and get(os.path.join(bom_repo, ".firstclaude", "config.md")) == BOM + "# Config\n\n| Key | Value |\n|---|---|\n| mode | local-only |\n| yolo | on |\n", get(os.path.join(bom_repo, ".firstclaude", "config.md")))
         import fc_pointer  # type: ignore[import-not-found]
 
-        check("fc_pointer.py reads the Firstboat line of a crew.md with a BOM", fc_pointer.first_mate_of(bom_repo) == "mate", str(fc_pointer.first_mate_of(bom_repo)))
+        check("fc_pointer.py reads the First mate: line of a crew.md with a BOM", fc_pointer.first_mate_of(bom_repo) == "mate", str(fc_pointer.first_mate_of(bom_repo)))
 
         print("-- a UTF-16 or Latin-1 file is refused with exit 4 and left as it is")
         enc_repo = os.path.join(tmp, "encrepo")

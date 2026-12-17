@@ -40,7 +40,7 @@ def stamp(minutes_ago):
 
 
 def crew_md(tasks, backlog):
-    """A repo's crew.md in the one-crew shape: Firstboat line, Tasks, Backlog, History; no Crew table."""
+    """A repo's crew.md in the one-crew shape: First mate: line, Tasks, Backlog, History; no Crew table."""
     lines = ["First mate: mate [aa11]", "", "# Tasks", "", "| Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |", "|---|---|---|---|---|---|---|---|"]
     lines += ["| %s | %s | %s | - | - | %s | %s | %s |" % row for row in tasks]
     lines += ["", "# Backlog", "", "| Item | Kind | From | Waits on |", "|---|---|---|---|"]
@@ -334,7 +334,7 @@ def main():
         subprocess.run([sys.executable, PROJECTS, "add", "--path", look, "--name", "look"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=home)
         code, out, err = run("--first-mate", "mate-9", "--json")
         data = json.loads(out)
-        check("a Firstboat look-alike under History does not make mate-9 the project's firstboat",
+        check("a First mate: look-alike under History does not make mate-9 the project's firstboat",
               code == 0 and "look" not in [p["name"] for p in data["projects"] if p["status"] == "ok"], out[:300])
         code, out, err = run()
         table_lines = [line for line in out.split("\n") if line.startswith("|")]

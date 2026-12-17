@@ -51,7 +51,7 @@ def write(path, text):
 
 
 def repo_crew(first_mate, tasks, crew_table=False):
-    """A repo's crew.md: Firstboat line, Tasks, Backlog, History; a Crew table only on request."""
+    """A repo's crew.md: First mate: line, Tasks, Backlog, History; a Crew table only on request."""
     stamp = time.strftime("%Y-%m-%d %H:%M")
     lines = ["# Crew", "", "First mate: %s [aa11]" % first_mate, ""]
     if crew_table:

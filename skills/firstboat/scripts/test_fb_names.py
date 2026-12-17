@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The session that runs the crew is called firstboat in every text a person, a Copilot or a crewmate reads: never "first mate".
-Fails on each "first mate" (any case) in a file of the repo that is not one of the allowed places below.
+Fails on each "first mate" (any case), and each "Firstboat line" (the line of crew.md is named as it stands on disk, the "First mate:" line), in a file of the repo that is not one of the allowed places below.
 Run `python test_fb_names.py` (exit 0 or 1)."""
 
 import os
@@ -45,7 +45,7 @@ def offenders():
             rest = line
             for allowed in ALLOWED:
                 rest = allowed.sub("", rest)
-            if re.search(r"first mate", rest, re.IGNORECASE):
+            if re.search(r"first mate|Firstboat( line|:? look-alike)", rest, re.IGNORECASE):
                 found.append("%s:%d: %s" % (rel, number, line.strip()[:100]))
     return found
 
@@ -58,6 +58,7 @@ class Names(unittest.TestCase):
         """Without this the walk could silently find nothing."""
         self.assertGreater(len(list(files())), 50)
         self.assertTrue(re.search(r"first mate", "The First Mate says", re.IGNORECASE))
+        self.assertTrue(re.search(r"Firstboat( line|:? look-alike)", "write its Firstboat line", re.IGNORECASE))
 
 
 if __name__ == "__main__":

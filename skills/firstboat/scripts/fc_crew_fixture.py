@@ -1,6 +1,6 @@
 """fc_crew_fixture.py - one crew.md in the full shape of SKILL.md step 1.7, for the tests.
 
-Every section is present and filled: the Firstboat line, the Crew table, the
+Every section is present and filled: the First mate: line, the Crew table, the
 Launch line, the Tasks table, a Backlog row and two History sub-headings. A
 parser that loses a table at the next heading fails on it. Test helper only.
 """

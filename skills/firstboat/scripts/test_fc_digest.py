@@ -197,7 +197,7 @@ def main():
 
         write(os.path.join(fc, "crew.md"), CREW.format(**stamps).replace("First mate: mate-1 [abc123]\n", ""))
         code, out, _ = run(config, home, event(repo))
-        check("no Firstboat line: nothing", code == 0 and out == "", out)
+        check("no First mate: line: nothing", code == 0 and out == "", out)
         write(os.path.join(fc, "crew.md"), "\x00\xff garbage | |\n# Tasks\n| broken")
         code, out, err = run(config, home, event(repo))
         check("damaged crew.md: nothing, exit 0, no traceback", code == 0 and out == "" and "Traceback" not in err, out + err)
@@ -278,7 +278,7 @@ def main():
         head_crew = os.path.join(head, ".firstclaude", "crew.md")
         write(head_crew, full_crew(first_mate="mate-1 [abc123]").replace("First mate: mate-1 [abc123]\n", "") + "\nFirst mate: mate-1\n")
         code, out = run_id(cfg4, head)
-        check("a Firstboat look-alike under History makes no first mate: nothing", code == 0 and out == "", ascii(out[:120]))
+        check("a First mate: look-alike under History makes no first mate: nothing", code == 0 and out == "", ascii(out[:120]))
         cells = cp_repo("cells", "Merge?")
         rows = [("fix-date", "ship", "crew-a", "-", "-", "`landed`", "2026-12-08 10:05", ""), ("env-reads", "scout", "crew-b", "-", "-", "working", "2026-12-08 10:06", "")]
         write(os.path.join(cells, ".firstclaude", "crew.md"), full_crew(first_mate="mate-1 [abc123]", task_rows=rows))

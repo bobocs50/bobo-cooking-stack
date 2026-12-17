@@ -12,7 +12,7 @@ It makes, in <root>/.firstclaude/, whatever is not there yet:
   - crew.md in the shape of SKILL.md step 1.7: "# Crew" with the line
     "First mate: <name> [<ref>]", then empty Tasks and Backlog tables and
     "# History". With --crew local (a firstboat session of this repo alone) the Crew
-    table and "Launch up to <N>" (default 0) stand under the Firstboat line;
+    table and "Launch up to <N>" (default 0) stand under the First mate: line;
     with --crew global they do not, because the one crew across all projects
     lives in <config dir>/firstclaude/crew.md (fc_crew.py). Without --crew:
     global when the repo is in the project registry (fc_projects.py) or that
@@ -45,7 +45,7 @@ Exit codes:
      refuses, no --mode for a repo with a remote, no --base on a detached HEAD,
      no --first-mate for a repo without crew.md
   4  a file could not be written
-  6  another writer held crew.md.lock for more than 2 s, so the Firstboat line was
+  6  another writer held crew.md.lock for more than 2 s, so the First mate: line was
      not rewritten; run the call again
 
 Python 3, standard library only. It runs git only to read (rev-parse, remote,
@@ -139,7 +139,7 @@ def write_new(path, lines):
 
 @fc_text.one_writer(lambda path: path, lambda busy, text: InitError(EXIT_LOCKED if busy else EXIT_FAILED, text))
 def replace_first_mate(path, line):
-    """Rewrite only the Firstboat line of an existing crew.md. Returns True when it changed."""
+    """Rewrite only the First mate: line of an existing crew.md. Returns True when it changed."""
     try:
         doc = fc_text.read(path)
     except fc_text.NotUtf8 as error:

@@ -27,7 +27,7 @@ All state lives in `.firstclaude/` in the repo root; with several projects, in e
 
 | File | What it holds | Written by |
 |---|---|---|
-| `crew.md` | Crew, tasks, backlog, task history | `fc_init.py` (the file and its Firstboat line); `fc_crew.py` (Crew rows, Launch line); `fc_task.py` (Tasks, Backlog, History) |
+| `crew.md` | Crew, tasks, backlog, task history | `fc_init.py` (the file and its First mate: line); `fc_crew.py` (Crew rows, Launch line); `fc_task.py` (Tasks, Backlog, History) |
 | `config.md` | Landing mode, yolo, branch prefix, base, merge method, `launch-mode`, `fresh-at`, `fresh-hard`, `wait-cap`, `validate`, `ship-command` | `fc_init.py`, then `fc_config.py` ([laptop-landing.md](laptop-landing.md)) |
 | `decisions.md` | Decisions put to the user, open to closed | `fc_decisions.py` ([ahoy.md](ahoy.md)) |
 | `away.md` | Time and words of the user's "I am away"; exists only while away | `fc_decisions.py away` ([ahoy.md](ahoy.md)) |

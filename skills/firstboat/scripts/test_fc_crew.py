@@ -182,7 +182,7 @@ def main():
         got = solo_text()
         print(got.replace(CR, "\n"))
         top = CR.join(["# Crew", "", "First mate: mate [aa11]", "", "| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |", "|---|---|---|---|---|---|", "| a | r1 |  | user | "])
-        check("add --repo: the row goes into the repo's Crew table, under the Firstboat line", code == 0 and data.get("added") is True and got.startswith(top), out)
+        check("add --repo: the row goes into the repo's Crew table, under the First mate: line", code == 0 and data.get("added") is True and got.startswith(top), out)
         check("Tasks, Backlog and History stay byte for byte, CRLF kept", got.endswith("Launch up to 0" + CR + CR + rest) and "\n" not in got.replace(CR, ""), got[-200:])
         check("and the global file is not created", not os.path.exists(crew_file))
         code, data, out, _ = run(CREW, "set-cap", "2", "--repo", solo)
