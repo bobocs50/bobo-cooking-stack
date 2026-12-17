@@ -580,6 +580,8 @@ class Help(Case):
         page = self.page()
         self.assertIn("Boats running: 1: boat-1 (one)", page)
         self.assertIn("of the $7.00 limit", page)
+        self.assertIn("The limit: at most $7.00 of rented boat time in any 24 hours. It is a safety stop, not a bill, and has nothing to do with "
+                      "your Claude plan. For another limit, name it in the order", page)
         self.assertTrue(self.next_step(page).startswith("Nothing to do: the crew works"))
         self.put("two", "checked")
         page = self.page()

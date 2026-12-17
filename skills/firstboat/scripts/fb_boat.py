@@ -453,6 +453,12 @@ def spend(state, now=None):
             "limit": state["settings"]["limit"], "window_hours": 24}
 
 
+def limit_line(state):
+    """The limit in plain words, with the number that is set."""
+    return ("The limit: at most $%.2f of rented boat time in any 24 hours. It is a safety stop, not a bill, and has nothing to do with "
+            "your Claude plan. For another limit, name it in the order: /firstboat max 3, limit 10 dollars: <order>." % state["settings"]["limit"])
+
+
 def _check_money(state, now):
     """Refuse when the state, with the new time already in it, can pass the limit."""
     if _worst(state, now) > state["settings"]["limit"] + 1e-9:

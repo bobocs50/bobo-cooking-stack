@@ -416,6 +416,7 @@ def right_now(state, now):
         import fb_boat
         spend = fb_boat.spend(state, now)
         lines.append("  Money: $%.2f used of the $%.2f limit in the last 24 hours" % (spend["spent"], spend["limit"]))
+        lines.append("  " + fb_boat.limit_line(state))
     except (ImportError, FirstboatError):
         lines.append("  Money: not known (a boat of a size without a known price)")
     questions = [row for row in state["decisions"] if row["state"] == "open"]
