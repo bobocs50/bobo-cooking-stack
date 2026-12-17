@@ -951,11 +951,14 @@ def process_report(client, state, task, boat):
 def process_question(client, task, boat):
     slug = task["slug"]
     text = fb_crew.question(slug, client)
+    if answer_from_notes(client, task, text):
+        return "answered"
     move_task(slug, "question", "asked at night")
     phase(slug, phase="asked", question=text)
     fb_common.log_event({"event": "night question", "task": slug})
     with contextlib.suppress(FirstboatError):
         fb_boat.stop_boat(boat["name"], client)
+    return "asked"
 
 
 # ---------------------------------------------------------------- the night boat's Claude: it reads and says, the script acts
@@ -1102,6 +1105,55 @@ def judge(client, task, boat, repo, tip, commit, tail):
     return send_fix(client, task, boat, text, "-", tail, why="sent back by the night boat's Claude: " + said["mistake"][:200])
 
 
+def squeezed(text):
+    return " ".join(str(text).split()).lower()
+
+
+def from_the_notes(state, task, text):
+    """Does the brief or a note of the project (NOTES, at the night branch's tip) answer the question? {"place", "quote", "text"}
+    when the Claude says so AND its quote stands in that place, word for word; else {"why"}: the question waits for the owner."""
+    repo = state["projects"][task["project"]]["path"]
+    places = {"brief": task_text(fb_task.brief_path(task["slug"]))}
+    for name in NOTES:
+        shown = git(repo, "show", "refs/heads/night/%s:%s" % (state["night"]["date"], name), check=False)
+        if shown.returncode == 0 and shown.stdout.strip():
+            places[name] = shown.stdout[:NOTE_MAX]
+    said = ask_claude(QUESTION_ASK, [("QUESTION", text)] + [(name.upper(), body) for name, body in places.items()], task["slug"])
+    if not said:
+        return {"why": "the night boat's Claude gave no valid answer"}
+    place, quote, words = (str(said.get(key) or "").strip() for key in ("place", "quote", "text"))
+    if said.get("answer") != "found":
+        return {"why": "neither the brief nor the project's notes answer it"}
+    place = next((name for name in places if name.lower() == place.lower()), None)
+    if not place or len(squeezed(quote)) < 12 or not words or squeezed(quote) not in squeezed(places[place]):
+        return {"why": "its answer named no place whose words it quoted exactly"}
+    return {"place": place, "quote": fb_common.scrub(quote)[:400], "text": fb_common.scrub(words)[:600]}
+
+
+def answer_from_notes(client, task, text):
+    """A boat's question: answered here only from the brief or the project's own notes, at most ANSWERS_MAX times a task; True when
+    the crewmate got the answer. Else the reason is noted (night.kept) and the question waits for the owner, as without Claude."""
+    slug, info = task["slug"], task.get("night") or {}
+    answers = list(info.get("answers") or [])
+    if len(answers) >= ANSWERS_MAX:
+        phase(slug, kept="%d questions of this task were answered from the notes tonight already" % len(answers))
+        return False
+    found = from_the_notes(fb_common.load(), task, text)
+    if "why" in found:
+        phase(slug, kept=found["why"])
+        return False
+    words = ("Answered at night from %s, which says: \"%s\"\n%s\nIf this does not answer your question, write question.md again; "
+             "then it waits for the owner." % (found["place"], found["quote"], found["text"]))
+    try:
+        fb_crew.answer(slug, words, client)
+    except FirstboatError as error:
+        phase(slug, kept="the answer could not be given: " + clean_error(error)[:200])
+        return False
+    phase(slug, answers=answers + [dict(found, question=fb_common.scrub(text)[:500], at=fb_common.stamp())], kept="")
+    fb_common.log_event({"event": "night answered", "task": slug, "place": found["place"]})
+    return True
+
+
 def can_still_run(rows, task, seen=()):
     """A waiting task that can still start: everything it waits on is merged, or is itself such a task."""
     if task["state"] != "waiting":
@@ -1174,8 +1226,7 @@ def step(client=None, now=None):
             slug = task["slug"]
             fetched = (boat.get("work") or {}).get("fetched_report")
             if look.get("question") and info.get("phase") != "asked":
-                process_question(client, task, boat)
-                result["actions"][slug] = "asked"
+                result["actions"][slug] = process_question(client, task, boat)
             elif look["session"] in ("alive", "dead", "none") and (
                     (look.get("report") and look["report"] != fetched)
                     or slug in PROOFS    # a proof is running or has its verdict: fetched already, the proof is not done

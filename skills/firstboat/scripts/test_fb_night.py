@@ -852,6 +852,82 @@ class Reading(StubClaude):
         self.assertEqual("merged", self.look())
 
 
+class Questions(StubClaude):
+    """A boat's question is answered at night only from the brief or the project's notes, quoted; else it waits for the owner."""
+    DATE = "2026-12-17"
+    RULE = "Buttons are blue in this project, never red."
+
+    def setUp(self):
+        super().setUp()
+        self.commit("AGENTS.md", "# Rules\n\n%s\n" % self.RULE)
+        self.git("branch", "night/" + self.DATE)
+        fb_common.write_text(fb_task.brief_path("fix"), "# fix\n\nMake the login button. Use the colour of the design page.\n")
+        with fb_common.change() as state:
+            state["tasks"][0]["state"] = "working"
+        self.given, self.stopped = [], []
+
+    def ask(self, question="Which colour should the button have?"):
+        task = fb_common.load()["tasks"][0]
+        boat = {"name": "boat-1", "id": "bx_1", "task": "fix"}
+        with mock.patch.object(fb_crew, "question", lambda slug, client=None: question), \
+                mock.patch.object(fb_crew, "answer", lambda slug, text, client=None: self.given.append(text)), \
+                mock.patch.object(fb_boat, "stop_boat", lambda name, client=None: self.stopped.append(name)):
+            return fb_night.process_question(None, task, boat)
+
+    def marks(self):
+        return fb_common.load()["tasks"][0].get("night") or {}
+
+    def kept(self):
+        task = fb_common.load()["tasks"][0]
+        self.assertEqual(("question", "asked", [], ["boat-1"]), (task["state"], task["night"]["phase"], self.given, self.stopped))
+        return task["night"]["kept"]
+
+    def test_answered_from_the_projects_notes_and_the_place_is_named(self):
+        self.answers({"answer": "found", "place": "agents.md", "quote": "Buttons are blue in this project", "text": "Make it blue."})
+        self.assertEqual("answered", self.ask())
+        (text,) = self.given
+        self.assertIn('from AGENTS.md, which says: "Buttons are blue in this project"', text)
+        self.assertIn("Make it blue.", text)
+        self.assertEqual([], self.stopped)
+        (row,) = self.marks()["answers"]
+        self.assertEqual(("AGENTS.md", "Which colour should the button have?"), (row["place"], row["question"]))
+        prompt = self.seen()[0]["prompt"]
+        self.assertIn(self.RULE, prompt)
+        self.assertIn("Make the login button", prompt)
+        self.assertIn("Never decide a value, a design, money, a merge", prompt)
+
+    def test_answered_from_the_brief(self):
+        self.answers({"answer": "found", "place": "brief", "quote": "Use the colour of the design page", "text": "Take the design page's."})
+        self.assertEqual("answered", self.ask())
+        self.assertIn("from brief", self.given[0])
+
+    def test_kept_for_the_owner_when_nothing_answers_it(self):
+        self.answers({"answer": "owner"})
+        self.assertEqual("asked", self.ask("Should we spend $40 on a bigger boat?"))
+        self.assertIn("neither the brief nor", self.kept())
+
+    def test_kept_when_the_quote_is_not_in_the_place_it_names(self):
+        self.answers({"answer": "found", "place": "brief", "quote": "Buttons are red, always red.", "text": "Red."})
+        self.assertEqual("asked", self.ask())
+        self.assertIn("quoted exactly", self.kept())
+
+    def test_kept_when_the_claude_fails(self):
+        self.answers({"exit": 1, "out": ""})
+        self.assertEqual("asked", self.ask())
+        self.assertIn("no valid answer", self.kept())
+
+    def test_a_task_that_asks_again_and_again_waits_for_the_owner(self):
+        self.answers({"answer": "found", "place": "brief", "quote": "Use the colour of the design page", "text": "That one."})
+        for _ in range(fb_night.ANSWERS_MAX):
+            self.assertEqual("answered", self.ask())
+            with fb_common.change() as state:
+                state["tasks"][0]["state"] = "working"
+        self.assertEqual("asked", self.ask())
+        self.assertEqual(fb_night.ANSWERS_MAX, len(self.seen()), "not asked a third time")
+        self.given = self.given[fb_night.ANSWERS_MAX:]
+        self.assertIn("answered from the notes tonight already", self.kept())
+
+
 class Narrow(test_fb_crew.Case):
     """The night boat's look at the screens measured from 46 to 140 columns (screens_fixture.py): a turn whose clock runs on is
     silence, never a restart or a used-up model; a screen with new words is a change."""
