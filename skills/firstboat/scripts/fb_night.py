@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fb_night.py - the night boat: a plain script, no Claude, on one small boat, that keeps the crew working while the laptop is off.
+"""fb_night.py - the night boat: a script on one small boat that keeps the crew working while the laptop is off; one Claude reads and answers.
 
 Laptop (the user's /night-boat and /ahoy):
   python fb_night.py give --hours H [--wait S]   start the crew boats for the tasks that can start, start the night boat's boat, hand over
@@ -18,7 +18,10 @@ On the night boat's boat (started by give, never typed by hand): serve | init | 
 
 The key has five rights: look, run, read, write, stop; on named boats; it ends with the night. It cannot create, wake, extend or
 delete a boat. The night boat merges only into night/<date> and only a commit whose proof just passed, on the crew boat, in a clean copy
-of exactly that commit. It holds no Claude login and no GitHub login, and never pushes. Python 3, standard library only.
+of exactly that commit. It holds no GitHub login and never pushes. Its boat is a copy of the template, for the template's Claude login:
+the night boat's Claude (claude -p, no tools, no key in its environment) reads each proven commit's brief, report and diff (fine, or
+send back with the mistake on send_fix's route) and answers a boat's question only from the brief or the project's notes. The script
+acts; when that Claude fails, the night goes on as without it. Python 3, standard library only.
 """
 
 import argparse

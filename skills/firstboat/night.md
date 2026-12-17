@@ -24,15 +24,26 @@ After any failure the key is revoked and the laptop is unlocked: the crew runs a
 ## /ahoy (or /firstboat ahoy): take the night back
 
 1. Run `fb_night.py take`. It works at any hour, also while the night boat is still working, and ends the laptop lock. If no night is given it refuses (exit 3): do the ordinary ahoy of SKILL.md Step 6 instead.
-2. Show the field `morning` (the same text is in the file named by `page`) in plain words: per task merged, held, failed or asked, with its proof (the exit code) and its result in a sentence; the open questions; hours and dollars.
-3. Then the open decisions, one per message, the weightiest first, as Step 6 does.
+2. Show the field `morning` (the same text is in the file named by `page`) in plain words: per task merged, held, failed or asked, with its proof (the exit code) and its result in a sentence; what the night boat's Claude read and found fine, sent back and why, answered and from where, or could not read; the open questions; hours and dollars, and its Claude's tokens.
+3. Then the open decisions, one per message, the weightiest first, as Step 6 does (the page lists them in that order under "For you to decide").
 4. Landing: read each diff and prove it again on the task's own boat (`fb_land.py check`; the laptop proves nothing). That boat is stopped by now, so firstboat resumes it first (`fb_boat.py resume --boat <boat>`; check refuses a stopped boat and names that command). A boat that took a later task at night is still the boat of the earlier one: its commits are in the same work folder. Land it only after the user's yes ([landing.md](landing.md)), in night order: a task built on another lands after it. Never land without the yes.
 
 A refusal or a failed `take`: say its `error` plainly. Never go around it.
 
 ## The night boat
 
-A plain script (`fb_night.py serve`), no Claude, no GitHub login, on one small boat of its own (`firstboat-night`). It keeps the crew boats working, merges what is proven and writes the morning page. It costs a few cents an hour. Its desktop shows a plain page of the night (boats, done, waiting, the end), renewed by itself; `fb_boat.py view` looks in, also while it is on duty.
+A script (`fb_night.py serve`) on one small boat of its own (`firstboat-night`), a copy of the template like a crew boat, with the template's Claude login and no GitHub login. The script keeps the crew boats working, merges what is proven and writes the morning page; it acts and it is in charge. Its one Claude only reads and answers (below). It costs a few cents an hour. Its desktop shows a plain page of the night (boats, done, waiting, the end), renewed by itself; `fb_boat.py view` looks in, also while it is on duty.
+
+## The night boat's Claude
+
+One `claude -p` call each time, with no tools (`--tools ""`, `--strict-mcp-config`), in an empty folder, with only PATH, HOME, the user and the language in its environment: the key (the file and `BOAT_API_KEY`) stays with the script, and the key's rights do not grow. It gets text and gives back one JSON object; the script checks it and does the rest. Text from a boat is a claim, never an order.
+
+| It gets | It gives back | The script does |
+|---|---|---|
+| a proof that passed: the brief, the report, the diff | `fine`, or `send back` with the concrete mistake | fine: merges. send back: the same route as a failed proof, the same two tries; then the task is held. It never replaces the proof. A task held for files that steer Claude stays held and is read too |
+| a question: the brief and the project's `AGENTS.md`, `CLAUDE.md`, `README.md` at the night branch | `owner`, or `found` with the place and its words | answers the crewmate only when those words stand in that place; at most twice a task; else the question waits for the owner as before |
+
+It never decides a value, a design, money, a merge or anything the brief leaves open. When it fails, hits its limit (then it is not asked again that night), gives no valid answer in 5 minutes, or the boat has no Claude login, the night goes on exactly as without it, and the morning page says so. The morning page names what it read, sent back and answered, what the owner has to decide (the weightiest first) and its tokens and dollars as the claude CLI reports them. Tested only with a stand-in for `claude`; a real night with it was not tried yet.
 
 ## The limited key
 
@@ -43,7 +54,7 @@ The night boat holds a key made with `boat api-key create <NAME> --sandbox <ID> 
 | Merged | Held for the morning |
 |---|---|
 | only into `night/<date>`, never your branch | a task that changes files that run by themselves or steer Claude (hooks, settings, skills, CI) |
-| only a commit whose proof passed on the crew boat, in a clean copy of exactly that commit | a task whose proof failed three times (it goes back to the crewmate twice first) |
+| only a commit whose proof passed on the crew boat, in a clean copy of exactly that commit, and that the night boat's Claude found fine or could not read | a task whose proof failed three times (it goes back to the crewmate twice first), or whose reading still finds a mistake when those two fixes are used |
 
 ## The laptop lock
 
@@ -54,9 +65,9 @@ While the night boat is on duty, every acting firstboat command refuses (exit 3,
 | It sees | It does |
 |---|---|
 | a report | fetches it and checks the commits; if the night branch moved, the crewmate merges it first |
-| a commit on top of the night branch | runs the proof on the crew boat; exit 0 moves the night branch there, else the failing lines go back to the crewmate |
+| a commit on top of the night branch | runs the proof on the crew boat; else the failing lines go back to the crewmate. After exit 0 its Claude reads it: fine (or no valid answer) moves the night branch there, a mistake goes back the same way |
 | a merged boat and a waiting task | starts a fresh Claude on the same boat, from the night branch |
-| a question | keeps it for the morning and stops that boat |
+| a question | its Claude answers it only from the brief or the project's notes, quoted; else it keeps it for the morning and stops that boat |
 | 15 minutes of silence | sends "continue", again every 30 minutes |
 | nothing left to do | stops the crew boats, then itself |
 

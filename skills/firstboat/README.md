@@ -65,7 +65,7 @@ One Claude Code session, firstboat, leads a crew. The crew works in your other C
 | Boat's desktop | Each boat's desktop (its livestream at Boat) shows Claude live in a terminal that only looks, its font following the window; the night boat's shows a page of the night |
 | Writing to a boat | In the live window, Enter in a boat's pane opens a line: what you type there goes to that boat's Claude (A on the board: to all working boats, after one question). Firstboat sees each message and checks the work against it too |
 | Landing | Boat: tests on its own boat, then merges exactly the version that passed, after your yes; your laptop runs no tests. Laptop: a local merge or a pull request, your way, `yolo` too ([laptop-landing.md](laptop-landing.md)) |
-| Night boat | A plain script on one small boat, no Claude: it watches the crew, tests each result on its boat and merges it into `night/<date>`, never `main`; your laptop is locked until `/ahoy` |
+| Night boat | A script on one small boat, with one Claude that only reads and answers: the script watches the crew, tests each result on its boat, has its Claude read what passed, and merges it into `night/<date>`, never `main`; your laptop is locked until `/ahoy` |
 | Cleaner | Deletes finished boats, never unsaved work; removes a laptop task's worktree and branch |
 | Limits | A maximum of boats, a spending limit, and an automatic stop for every boat |
 | Models | Opus or Fable plan and check, Sonnet builds |
