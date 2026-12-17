@@ -14,8 +14,10 @@
   python fb_task.py next                                    the waiting tasks that may start now
   python fb_task.py ask --question T [--task S] [--recommendation T]
   python fb_task.py answer --id D1 --text T                 store the owner's words (fb_crew.py answer tells the boat)
-  python fb_task.py list                                    every task and decision
-  python fb_task.py board                                   plain text for the first mate
+  python fb_task.py list                                    every task and decision; "laptop": the .firstclaude tasks (laptop_rows)
+  python fb_task.py board                                   plain text for the first mate: the boat tasks and, where a project
+                                                            holds a .firstclaude/, the laptop's tasks and open decisions, each
+                                                            line with its place (boat-2, laptop: <crewmate>)
   python fb_task.py told                                    what the owner typed to a boat in the live view and the first mate
                                                             has not read yet; afterwards it counts as read (the board shows it until then)
   python fb_task.py help   (or no command at all)          the short page of /firstboat help: the commands, right now, the next step
@@ -79,6 +81,109 @@ def is_over(task):
 def satisfied(task):
     """A task that others may build on: over, or (at night) merged into the night branch with its proof passed."""
     return is_over(task) or bool(task.get("night_merged"))
+
+
+# ---------------------------------------------------------------- the laptop's tasks (firstclaude's .firstclaude/crew.md)
+
+LAPTOP = "laptop:"    # --waits-on laptop:<slug>: a row of the Tasks table in <project>/.firstclaude/crew.md
+LAPTOP_LIVE = ("sent", "working")    # a crewmate on the laptop works: it stops when the laptop goes off
+
+
+def laptop_slug(dep):
+    """The laptop slug of a dependency, or None for a boat task."""
+    return dep[len(LAPTOP):] if dep.startswith(LAPTOP) else None
+
+
+def laptop_done(row):
+    """A laptop row others may build on: landed for a ship, reported for a scout (a scout is never landed)."""
+    return row["state"] == ("reported" if row.get("kind") == "scout" else "landed")
+
+
+def read_crew(path):
+    """The Tasks rows of <path>/.firstclaude/crew.md through fc_task's reader. Raises fc_task.TaskError when it cannot be read."""
+    import fc_task
+    return [dict(row, state=row.get("state", "").strip().lower()) for row in fc_task.list_all(path)["tasks"]]
+
+
+def laptop_projects(state):
+    """[{name, path}] of every project that holds a .firstclaude/: the cwd, the allowed projects and firstclaude's registry.
+    Reads only: a missing or unreadable registry is no project, and <cfg>/firstclaude is never created."""
+    # one folder, one name: the allowed name first (boat tasks use it), then the registry's, then the cwd's folder name
+    found = [(name, row.get("path") or "") for name, row in state["projects"].items()]
+    try:
+        import fc_projects
+        found += [(row["name"], row["path"]) for row in fc_projects.read_projects()]
+    except Exception:   # noqa: BLE001 - the registry is the laptop crew's; a damaged one does not stop the board
+        pass
+    found.append((os.path.basename(os.path.abspath(os.getcwd())), os.getcwd()))
+    projects, seen = [], set()
+    for name, path in found:
+        if not path or not os.path.isdir(os.path.join(path, ".firstclaude")):
+            continue
+        real = os.path.normcase(os.path.realpath(path))
+        if real not in seen:
+            seen.add(real)
+            projects.append({"name": name, "path": path})
+    return projects
+
+
+def laptop_rows(state):
+    """The .firstclaude tasks of every project that holds one, each with its project and place ("laptop: <crewmate>").
+    A crew.md that cannot be read is one row {"project", "path", "error": "cannot read <project>: ..."}."""
+    rows = []
+    for project in laptop_projects(state):
+        try:
+            tasks = read_crew(project["path"])
+        except Exception as error:   # noqa: BLE001 - a damaged table names its project; the rest of the board stands
+            rows.append({"project": project["name"], "path": project["path"],
+                         "error": "cannot read %s: %s" % (project["name"], short(getattr(error, "message", str(error)), 120))})
+            continue
+        for row in tasks:
+            rows.append({"project": project["name"], "path": project["path"], "slug": row.get("task", ""), "kind": row.get("kind", ""),
+                         "crewmate": row.get("crewmate", ""), "state": row["state"], "place": "laptop: %s" % (row.get("crewmate") or "-")})
+    return rows
+
+
+def laptop_decisions(state):
+    """The open rows of each laptop project's decisions.md: [{project, id, task, question, recommendation}]."""
+    found = []
+    for project in laptop_projects(state):
+        try:
+            import fc_decisions
+            rows = fc_decisions.load(fc_decisions.path_of(project["path"]))[2]
+        except Exception:   # noqa: BLE001 - no decisions.md yet, or a damaged one: the crew.md line names a damaged project
+            continue
+        found += [{"project": project["name"], "id": row["id"], "task": row.get("task", ""), "question": row.get("question", ""),
+                   "recommendation": row.get("recommendation", "")} for row in rows if row.get("state", "").lower() == "open"]
+    return found
+
+
+def laptop_dep(state, task, slug, cache=None):
+    """The row of `slug` in the crew.md of the task's project, or None when it is not there or cannot be read."""
+    path = (state["projects"].get(task.get("project")) or {}).get("path")
+    if not path:
+        return None
+    cache = {} if cache is None else cache
+    if path not in cache:
+        try:
+            cache[path] = {row.get("task"): row for row in read_crew(path)}
+        except Exception:   # noqa: BLE001 - unreadable: the task waits, it never starts on a guess
+            cache[path] = {}
+    return cache[path].get(slug)
+
+
+def dep_status(state, task, dep, cache=None):
+    """"done", "dropped" or "pending" for one thing a task waits on: a boat task, or laptop:<slug>."""
+    slug = laptop_slug(dep)
+    if slug is not None:
+        row = laptop_dep(state, task, slug, cache)
+        if row is None:
+            return "pending"
+        return "done" if laptop_done(row) else "dropped" if row["state"] == "dropped" else "pending"
+    other = next((row for row in state["tasks"] if row["slug"] == dep), None)
+    if other is None:
+        return "pending"
+    return "dropped" if other["state"] == "dropped" else "done" if satisfied(other) else "pending"
 
 
 def free_places(state):
@@ -216,6 +321,16 @@ def cmd_add(args):
             raise FirstboatError(REFUSED, "there is already a task named %s; a name is used once, also after its task is over" % slug)
         # a new task can wait only on older ones, so a circle cannot arise
         for other in task["waits_on"]:
+            laptop = laptop_slug(other)
+            if laptop is not None:
+                path = state["projects"][args.project].get("path") or ""
+                try:
+                    there = any(row.get("task") == laptop for row in read_crew(path))
+                except Exception as error:   # noqa: BLE001 - fc_task.TaskError: no crew.md, or a damaged one
+                    raise FirstboatError(BAD_INPUT, "--waits-on %s: %s" % (other, getattr(error, "message", error)))
+                if not there:
+                    raise FirstboatError(BAD_INPUT, "--waits-on %s: no task %s in %s" % (other, laptop, os.path.join(path, ".firstclaude", "crew.md")))
+                continue
             if other == slug:
                 raise FirstboatError(BAD_INPUT, "%s cannot wait on itself" % slug)
             if other not in known:
@@ -294,17 +409,18 @@ def to_wake(state, task):
 def plan(state):
     """Which waiting tasks may start now. "continue": the start of these broke off, they hold a running boat already.
     "wake": begun tasks on a stopped boat that wait for nobody but a free place; they get theirs before a new task."""
-    by_slug = {task["slug"]: task for task in state["tasks"]}
     places = free_places(state)
     ready, going_on, blocked, waiting, undecided = [], [], [], [], []
+    cache = {}    # one read of each crew.md per plan
     for task in state["tasks"]:
         if task["state"] != "waiting":
             continue
         if any(row["task"] == task["slug"] and row["state"] == "open" for row in state["decisions"]):
             undecided.append(task["slug"])   # the owner has not answered: no paid boat for it yet
             continue
-        dropped = [slug for slug in task["waits_on"] if by_slug[slug]["state"] == "dropped"]
-        pending = [slug for slug in task["waits_on"] if not satisfied(by_slug[slug])]
+        found = {dep: dep_status(state, task, dep, cache) for dep in task["waits_on"]}
+        dropped = [dep for dep in task["waits_on"] if found[dep] == "dropped"]
+        pending = [dep for dep in task["waits_on"] if found[dep] == "pending"]
         boat = fb_common.task_boat(state, task["slug"])
         if dropped:
             blocked.append({"task": task["slug"], "dropped": dropped})
@@ -328,7 +444,7 @@ def cmd_next(args):
 def cmd_list(args):
     state = fb_common.load()
     tasks = [dict(task, over=is_over(task), brief=brief_path(task["slug"])) for task in state["tasks"]]
-    fb_common.emit({"ok": True, "tasks": tasks, "decisions": state["decisions"]})
+    fb_common.emit({"ok": True, "tasks": tasks, "laptop": laptop_rows(state), "decisions": state["decisions"]})
     return 0
 
 
@@ -432,25 +548,55 @@ def waiting_reasons(state):
     return reasons
 
 
+def recommended(text):
+    return " (recommended: %s)" % short(text, 50) if text else ""
+
+
 def board_lines(state, now):
     boats = [boat for boat in state["boats"] if boat["state"] not in ("deleted", "gone")]
     questions = [row for row in state["decisions"] if row["state"] == "open"]
-    if not (boats or state["tasks"] or questions or unread(state)):
+    laptop = laptop_projects(state) and laptop_rows(state)
+    asks = laptop_decisions(state) if laptop else []
+    if not (boats or state["tasks"] or questions or laptop or unread(state)):
         return ["No boat, no task and no open question."]
+
+    def place(row, where, at=1):
+        """With laptop tasks on the board, every line says where its task is: boat-2, boat (no boat yet) or laptop: <crewmate>.
+        A task line has it after the task, a line of Needs the owner after the task its question is about (at=2)."""
+        return row[:at] + [where] + row[at:] if laptop else row
+
+    def boat_place(slug):
+        found = fb_common.task_boat(state, slug) if slug else None
+        return found["name"] if found else "boat"
+
     reasons = waiting_reasons(state)
-    owner = [[row["id"], row["task"] or "-", short(row["question"])
-              + (" (recommended: %s)" % short(row["recommendation"], 50) if row["recommendation"] else "")] for row in questions]
+    owner = [place([row["id"], row["task"] or "-", short(row["question"]) + recommended(row["recommendation"])], boat_place(row["task"]), 2)
+             for row in questions]
     running, waiting, done = [], [], []
     for task in state["tasks"]:
         slug, ask = task["slug"], short(task["ask"])
+        where = boat_place(slug)
         if is_over(task):
-            done.append([slug, task["state"], ask])
+            done.append(place([slug, task["state"], ask], where))
         elif task["state"] == "waiting":
-            waiting.append([slug, reasons.get(slug, "waits for a free place"), ask])
+            waiting.append(place([slug, reasons.get(slug, "waits for a free place"), ask], where))
         elif task["state"] == "checked":
-            owner.append(["land?", slug, "checked, waits for a yes to land: " + ask])
+            owner.append(place(["land?", slug, "checked, waits for a yes to land: " + ask], where, 2))
         else:
-            running.append([slug, task["state"] + (", stopped: wake it" if to_wake(state, task) else ""), ask])
+            running.append(place([slug, task["state"] + (", stopped: wake it" if to_wake(state, task) else ""), ask], where))
+    for row in asks:
+        owner.append(place([row["id"], row["task"] or "-", short(row["question"]) + recommended(row["recommendation"])], "laptop: " + row["project"], 2))
+    for row in laptop or []:
+        if row.get("error"):
+            owner.append(["!", "-", "laptop", short(row["error"])])
+            continue
+        what = "in " + row["project"]
+        if row["state"] in ("landed", "dropped") or (row["kind"] == "scout" and laptop_done(row)):
+            done.append([row["slug"], row["place"], row["state"], what])
+        elif row["state"] == "reported":
+            owner.append(["land?", row["slug"], row["place"], "reported, waits for the first mate's proof and a yes to land: " + what])
+        else:
+            running.append([row["slug"], row["place"], row["state"], what])
     hidden = len(done) - 5
     done_lines = table(done[-5:]) + (["  and %d older" % hidden] if hidden > 0 else [])
     templates = [boat for boat in boats if boat.get("kind") == "template"]
