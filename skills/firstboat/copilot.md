@@ -14,7 +14,8 @@ Each command below is run as `python "<skill>/scripts/fb_copilot.py" ...` and pr
 
 1. Start it. Give it a name, its folder and the task (or `--task-file`). Name the folders it may read and write; every other path is refused.
    `fb_copilot.py start specs "C:/work/specs" "Summarise the open points of the three specs into notes.md" --read "C:/docs/internal" --write "C:/work/specs"`
-   Optional: `--allow-shell "npm test"` (repeat it) for a shell command it may run, `--credits 50` as a limit of AI credits (at least 30), `--model`, `--copilot` for the program when it is not on PATH.
+   Optional: `--allow-shell "npm test"` (repeat it) for a shell command it may run, `--credits 50` as a limit of AI credits (at least 30), `--copilot` for the program when it is not on PATH.
+   **Models:** a Copilot runs only on `claude-sonnet-5.5` or `claude-opus-5.5` (`--model sonnet` or `opus`, as for Claude crewmates: sonnet unless named); any other, `auto` included, is refused before the start, and a woken session is put back on its model.
 2. Wait in the background (Bash with `run_in_background: true`). With no name it watches every Copilot and says which one woke it.
    `fb_copilot.py wait --minutes 60`
    Exit codes, close to `fb_watch.py`: `10` done, `11` question, `12` died (its process ended), `17` timeout, `18` nothing to wait for, `19` login (not signed in), `22` a request was refused (the line lists it), `23` blocked: the turn kept ending on a refusal and the task is not done.

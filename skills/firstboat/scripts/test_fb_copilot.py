@@ -481,5 +481,56 @@ class Lifetime(Case):
         self.assertEqual(self.wait("nologin")[0], 19)
 
 
+class Models(Case):
+    def test_only_sonnet_or_opus_and_always_named(self):
+        self.start("plain", "say hi")
+        self.assertEqual(self.wait("plain")[0], 10)
+        argv = [one for one in self.fake_log() if one["event"] == "start"][0]["argv"]
+        self.assertIn("--model=claude-sonnet-5.5", argv, "never left to Copilot's default")
+        self.assertEqual(self.cli("look", "plain")[1]["model"], "sonnet")
+        self.start("deep", "say hi", "--model", "opus")
+        self.assertEqual(self.wait("deep")[0], 10)
+        self.assertEqual(self.cli("look", "deep")[1]["model"], "opus")
+        prompts = [one for one in self.fake_log() if one["event"] == "prompt"]
+        self.assertEqual(sorted(one["model"] for one in prompts), ["claude-opus-5.5", "claude-sonnet-5.5"])
+        for other in ("auto", "fable", "gpt-5.2", "claude-sonnet-4.5"):
+            starts = len([one for one in self.fake_log() if one["event"] == "start"])
+            code, record, out = self.cli("start", "other", self.work, "say hi", "--model", other)
+            self.assertEqual(code, 3, out)
+            self.assertIn("claude-sonnet-5.5 or claude-opus-5.5", record["error"])
+            self.assertEqual(len([one for one in self.fake_log() if one["event"] == "start"]), starts, "refused before the start")
+            self.assertFalse(os.path.exists(os.path.join(self.home, "copilot", "other")))
+
+    def test_a_woken_session_is_put_on_the_task_model_again(self):
+        self.start("woke", "say hi", "--model", "opus")
+        self.assertEqual(self.wait("woke")[0], 10)
+        self.cli("stop", "woke")
+        session = [one for one in self.fake_log() if one["event"] == "new"][0]["session"]
+        path = os.path.join(self.fake, "sessions", session + ".json")
+        with open(path, encoding="utf-8") as handle:
+            data = json.load(handle)
+        data["model"] = "auto"        # Copilot came back on another model
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+        code, record, out = self.cli("tell", "woke", "say again")
+        self.assertEqual((code, record["woken"]), (0, True), out)
+        self.assertEqual(self.wait("woke")[0], 10)
+        log = self.fake_log()
+        self.assertEqual([one["model"] for one in log if one["event"] == "set_model"], ["claude-opus-5.5"])
+        self.assertEqual([one["model"] for one in log if one["event"] == "prompt"][-1], "claude-opus-5.5")
+        self.assertIn("--model=claude-opus-5.5", [one for one in log if one["event"] == "start"][-1]["argv"])
+
+    def test_an_old_setup_with_another_model_is_not_woken(self):
+        self.start("old", "say hi")
+        self.assertEqual(self.wait("old")[0], 10)
+        self.cli("stop", "old")
+        fb_copilot.write_private(os.path.join(self.home, "copilot", "old", "setup.json"), json.dumps(dict(
+            fb_copilot.read_json(os.path.join(self.home, "copilot", "old", "setup.json")), model="gpt-5.2")))
+        starts = len([one for one in self.fake_log() if one["event"] == "start"])
+        code, record, out = self.cli("tell", "old", "say again")
+        self.assertEqual(code, 3, out)
+        self.assertEqual(len([one for one in self.fake_log() if one["event"] == "start"]), starts)
+
+
 if __name__ == "__main__":
     unittest.main()

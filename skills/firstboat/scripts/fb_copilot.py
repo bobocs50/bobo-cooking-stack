@@ -5,7 +5,7 @@ Copilot reads what Claude may not read (internal company documents), so it works
 gives the task, is woken when Copilot is done or asks, answers, adds a message, and reads a short status at the end.
 
   python fb_copilot.py start NAME FOLDER [TASK] [--task-file F] [--read DIR]... [--write DIR]... [--allow-shell CMD]...
-                               [--credits N] [--model M] [--copilot PROGRAM]
+                               [--credits N] [--model sonnet|opus] [--copilot PROGRAM]
   python fb_copilot.py tell NAME TEXT | --file F      a message: steers the running turn, or starts a new one when idle;
                                                       wakes a stopped or ended Copilot with its old conversation
   python fb_copilot.py answer NAME [TEXT] [--field KEY=VALUE]... | --decline     the reply to its open question
@@ -34,6 +34,10 @@ Temp: under --acp, Copilot ignores --disallow-temp-dir and reads its temp folder
 set to an empty private folder (<name>/tmp, emptied at every launch, removed at stop), and a folder that is or holds the
 system temp folder is refused at start. Copilot's "Info:" lines are not its answer: read leaves them out, look shows the
 AI credits used from "Info: Session limits: 21.85/30 AI credits used."
+
+Models: a Copilot runs only on claude-sonnet-5.5 or claude-opus-5.5 (--model sonnet or opus; sonnet when none is named). Any
+other model, auto included, is refused before the start. The model is always named to Copilot (--model at every launch), kept in
+setup.json, and a woken session is put on it again (session/set_model when Copilot says it runs another one).
 
 Exit codes: 0 ok, 2 bad input, 3 refused (wrong key, a name in use, a forbidden path), 4 a damaged file, 5 the background
 process cannot be reached. wait, as in fb_watch.py: 10 done, 11 question, 12 died (Copilot's process ended), 17 timeout,
@@ -69,6 +73,9 @@ WINDOWS = os.name == "nt"
 # (21 is fb_watch's told), so a watcher can take these over unchanged.
 EXIT = {"done": 10, "question": 11, "died": 12, "timeout": 17, "nothing": 18, "login": 19, "refused": 22, "blocked": 23}
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
+# The only models a Copilot may run on: the owner's rule, as for Claude crewmates. The ids are the ones Copilot CLI 1.0.127 lists.
+MODELS = {"sonnet": "claude-sonnet-5.5", "opus": "claude-opus-5.5"}
+DEFAULT_MODEL = "sonnet"
 MIN_CREDITS = 30                       # copilot refuses --max-ai-credits below 30 ("Use at least 30 AI credits")
 READY_WAIT = float(os.environ.get("FB_COPILOT_READY", "90"))
 LINGER = 3.0                           # seconds the background process stays after Copilot died, for a waiter to hear it
@@ -103,6 +110,20 @@ def check_name(name):
     if not isinstance(name, str) or not NAME.fullmatch(name):
         raise FirstboatError(BAD_INPUT, "a Copilot name is 1 to 40 of a-z, 0-9 and -, starting with a letter or digit: %r" % (name,))
     return name
+
+
+def model_id(model):
+    """The Copilot id of an allowed model (sonnet, opus or their ids); any other, auto included, is refused."""
+    given = str(model or "").strip().lower()
+    for alias, ident in MODELS.items():
+        if given in (alias, ident):
+            return ident
+    raise FirstboatError(REFUSED, "a Copilot runs only on %s (--model sonnet or opus); %r is refused"
+                         % (" or ".join(MODELS.values()), model))
+
+
+def model_alias(ident):
+    return next((alias for alias, one in MODELS.items() if one == ident), ident)
 
 
 def place(name=None):
@@ -374,8 +395,7 @@ def copilot_command(setup):
     command += ["--deny-tool=" + rule for rule in DENY_RULES]
     if setup.get("credits"):
         command.append("--max-ai-credits=%d" % setup["credits"])
-    if setup.get("model"):
-        command.append("--model=" + setup["model"])
+    command.append("--model=" + model_id(setup.get("model") or DEFAULT_MODEL))    # always named, never Copilot's default
     if any(word.split("=")[0] in FORBIDDEN for word in command):
         raise FirstboatError(REFUSED, "a forbidden option reached Copilot's command line")
     return command
@@ -621,17 +641,37 @@ class Line:
                 raise FirstboatError(REFUSED, "this Copilot does not offer session/load, so the old conversation cannot be woken")
             self.loading = True
             try:
-                self.acp.request("session/load", dict(params, sessionId=self.session), timeout=120)
+                opened = self.acp.request("session/load", dict(params, sessionId=self.session), timeout=120) or {}
             finally:
                 self.loading = False
         else:
-            self.session = (self.acp.request("session/new", params, timeout=120) or {}).get("sessionId")
+            opened = self.acp.request("session/new", params, timeout=120) or {}
+            self.session = opened.get("sessionId")
             if not self.session:
                 raise FirstboatError(REFUSED, "Copilot gave no session id")
             change_setup(self.name, session=self.session)
+        self.put_on_model(opened)
         self.stderr = []
         log(self.name, "ready", woken=self.wake)
         self.set_state("idle")
+
+    def put_on_model(self, opened):
+        """The session runs on the task's model: Copilot names its model in the answer to session/new and session/load (ACP
+        "models"); another one, a woken session's old one for example, is changed with session/set_model. A Copilot that does not
+        offer the model is refused: it never runs on another."""
+        want = model_id(self.setup.get("model") or DEFAULT_MODEL)
+        models = opened.get("models") if isinstance(opened, dict) else None
+        if not isinstance(models, dict):
+            log(self.name, "model", model=want, how="command line")
+            return
+        offered = [one.get("modelId") for one in models.get("availableModels") or [] if isinstance(one, dict)]
+        if models.get("currentModelId") == want:
+            log(self.name, "model", model=want, how="already")
+            return
+        if offered and want not in offered:
+            raise FirstboatError(REFUSED, "this Copilot does not offer %s, and runs on no other model" % want)
+        self.acp.request("session/set_model", {"sessionId": self.session, "modelId": want}, timeout=60)
+        log(self.name, "model", model=want, how="set", was=models.get("currentModelId"))
 
     def on_end(self):
         """Copilot's output closed: it ended (or was stopped)."""
@@ -948,7 +988,8 @@ class Line:
                     "question": bool(self.question), "quiet": self.quiet, "queued": len(self.queue), "counts": dict(self.counts),
                     "allowed": dict(self.allowed), "refused": len(self.refusals), "refusals": list(self.refusals[-20:]),
                     "unseen": unseen, "credits": self.setup.get("credits"), "credits_used": self.credits_used,
-                    "followups": self.followups, "ended": self.ended, "reason": self.reason or None}
+                    "followups": self.followups, "ended": self.ended, "reason": self.reason or None,
+                    "model": model_alias(model_id(self.setup.get("model") or DEFAULT_MODEL))}
 
     def question_record(self):
         return {"question": self.question["message"], "fields": self.question["fields"]}
@@ -1225,6 +1266,7 @@ def cmd_start(args):
     if not os.path.isdir(folder):
         raise FirstboatError(BAD_INPUT, "not a folder: %s" % args.folder)
     refuse_temp(folder, args.folder)
+    model_id(args.model or DEFAULT_MODEL)       # refused before anything starts
     task = own_text(args.task, args.task_file, "the task")
     if args.credits is not None and args.credits < MIN_CREDITS:
         raise FirstboatError(BAD_INPUT, "Copilot takes at least %d AI credits as a limit" % MIN_CREDITS)
@@ -1238,7 +1280,8 @@ def cmd_start(args):
         raise FirstboatError(REFUSED, "%s exists (stopped or ended): tell wakes it with its old conversation; for a new one choose "
                                       "another name" % name)
     setup = {"name": name, "folder": folder, "reads": folder_list(args.read, os.getcwd()), "writes": folder_list(args.write, os.getcwd()),
-             "shells": [" ".join(rule.split()) for rule in args.allow_shell or []], "credits": args.credits, "model": args.model,
+             "shells": [" ".join(rule.split()) for rule in args.allow_shell or []], "credits": args.credits,
+             "model": model_id(args.model or DEFAULT_MODEL),
              "program": find_copilot(args.copilot), "session": None, "created": fb_common.stamp()}
     copilot_command(setup)
     os.makedirs(place(name), exist_ok=True)
@@ -1246,7 +1289,8 @@ def cmd_start(args):
     log(name, "start", reads=len(setup["reads"]), writes=len(setup["writes"]), shells=len(setup["shells"]))
     spawn(name, wake=False)
     told = call(name, "tell", timeout=90, text=task)
-    fb_common.emit({"ok": True, "name": name, "state": "working", "how": told.get("how"), "folder": folder, "reads": setup["reads"],
+    fb_common.emit({"ok": True, "name": name, "state": "working", "how": told.get("how"), "model": model_alias(setup["model"]),
+                    "folder": folder, "reads": setup["reads"],
                     "writes": setup["writes"], "shells": setup["shells"], "credits": setup["credits"]})
     return OK
 
@@ -1255,6 +1299,7 @@ def wake(name):
     setup = load_setup(name)
     if not setup.get("session"):
         raise FirstboatError(REFUSED, "%s never had a conversation to wake; start it anew under another name" % name)
+    change_setup(name, model=model_id(setup.get("model") or DEFAULT_MODEL))    # refused here when an old setup names another model
     log(name, "wake")
     spawn(name, wake=True)
 
@@ -1372,7 +1417,7 @@ def cmd_look(args):
     name = check_name(args.name)
     setup = load_setup(name)
     base = {"folder": setup["folder"], "reads": setup["reads"], "writes": setup["writes"], "shells": setup["shells"],
-            "credits": setup.get("credits")}
+            "credits": setup.get("credits"), "model": model_alias(setup.get("model") or MODELS[DEFAULT_MODEL])}
     try:
         record = call(name, "look")
     except FirstboatError as error:
@@ -1438,6 +1483,7 @@ def cmd_list(args):
         except FirstboatError:
             row = {"name": name, "state": "stopped" if setup.get("stopped") else "died", "wakes": bool(setup.get("session"))}
         row["folder"] = setup.get("folder")
+        row["model"] = model_alias(setup.get("model") or MODELS[DEFAULT_MODEL])
         rows.append(row)
     fb_common.emit({"ok": True, "copilots": rows})
     return OK

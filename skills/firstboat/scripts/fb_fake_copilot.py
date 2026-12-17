@@ -11,7 +11,11 @@ Its memory is $FAKE_COPILOT_DIR (default ~/.fake_copilot): sessions/<id>.json an
 {"event": "start", "argv", "pid", "cwd"}, "init", "new", "load", "prompt" (with its text), "steer" (with its text),
 "permission" (kind, paths, the option chosen), "elicitation" (the reply), "child" (pid), "done" (stop reason).
 Files in that folder change it: no-login (session/new and session/load answer "Authentication required"),
-no-steering (initialize does not offer steering), no-load (no loadSession).
+no-steering (initialize does not offer steering), no-load (no loadSession), no-models (no "models" in the answers).
+
+Models, as ACP has them: session/new answers with models {currentModelId, availableModels}; the current one is the --model of the
+command line (else "auto"). A session keeps its model: session/load answers with the model it had, whatever --model says now;
+session/set_model changes it (logged as "set_model"). Each "prompt" line in the log names the session's model.
 
 Every line of a prompt may be a command; any other line is only logged:
   say TEXT              a chunk of agent text           ask QUESTION | a, b   a form question with these choices
@@ -103,6 +107,35 @@ def ask_client(method, params, timeout=600):
     send({"jsonrpc": "2.0", "id": ident, "method": method, "params": params})
     box["event"].wait(timeout)
     return box.get("result"), box.get("error")
+
+
+AVAILABLE = ("claude-sonnet-5.5", "claude-opus-5.5", "gpt-5.2", "auto")
+
+
+def flag_model():
+    found = [arg.split("=", 1)[1] for arg in sys.argv[1:] if arg.startswith("--model=")]
+    return found[-1] if found else "auto"
+
+
+def session_data(session):
+    try:
+        with open(os.path.join(HOME, "sessions", session + ".json"), encoding="utf-8") as handle:
+            return json.load(handle)
+    except (OSError, ValueError):
+        return {"history": []}
+
+
+def set_session(session, **fields):
+    with STATE["lock"]:
+        data = session_data(session)
+        data.update(fields)
+        with open(os.path.join(HOME, "sessions", session + ".json"), "w", encoding="utf-8") as handle:
+            json.dump(data, handle)
+
+
+def models_of(session):
+    return {"currentModelId": session_data(session).get("model") or flag_model(),
+            "availableModels": [{"modelId": one, "name": one} for one in AVAILABLE]}
 
 
 OPTIONS = [{"optionId": "allow-once", "name": "Yes", "kind": "allow_once"},
@@ -258,9 +291,12 @@ def handle(message):
         if method == "session/new":
             session = "sess-" + uuid.uuid4().hex[:12]
             with open(os.path.join(HOME, "sessions", session + ".json"), "w", encoding="utf-8") as handle:
-                json.dump({"cwd": params.get("cwd"), "history": []}, handle)
-            log(event="new", session=session, cwd=params.get("cwd"))
-            send({"jsonrpc": "2.0", "id": ident, "result": {"sessionId": session}})
+                json.dump({"cwd": params.get("cwd"), "history": [], "model": flag_model()}, handle)
+            log(event="new", session=session, cwd=params.get("cwd"), model=flag_model())
+            result = {"sessionId": session}
+            if not flag("no-models"):
+                result["models"] = models_of(session)
+            send({"jsonrpc": "2.0", "id": ident, "result": result})
         else:
             session = params.get("sessionId")
             path = os.path.join(HOME, "sessions", "%s.json" % session)
@@ -272,11 +308,19 @@ def handle(message):
             for text in history:       # the replay, as ACP asks for it
                 notify("session/update", {"sessionId": session, "update": {"sessionUpdate": "agent_message_chunk",
                                                                              "content": {"type": "text", "text": text}}})
-            log(event="load", session=session, cwd=params.get("cwd"), replayed=len(history))
-            send({"jsonrpc": "2.0", "id": ident, "result": {}})
+            log(event="load", session=session, cwd=params.get("cwd"), replayed=len(history), model=models_of(session)["currentModelId"])
+            send({"jsonrpc": "2.0", "id": ident, "result": {} if flag("no-models") else {"models": models_of(session)}})
+    elif method == "session/set_model":
+        session, model = params.get("sessionId"), params.get("modelId")
+        if model not in AVAILABLE:
+            send({"jsonrpc": "2.0", "id": ident, "error": {"code": -32602, "message": "Model not available"}})
+            return
+        set_session(session, model=model)
+        log(event="set_model", session=session, model=model)
+        send({"jsonrpc": "2.0", "id": ident, "result": {}})
     elif method == "session/prompt":
         text = "\n".join(block.get("text", "") for block in params.get("prompt") or [] if block.get("type") == "text")
-        log(event="prompt", text=text, busy=STATE["running"] is not None)
+        log(event="prompt", text=text, busy=STATE["running"] is not None, model=session_data(params.get("sessionId") or "").get("model"))
         threading.Thread(target=run_turn, args=(params.get("sessionId"), text, ident), daemon=True).start()
     elif method == "_session/steering":
         text = "\n".join(block.get("text", "") for block in params.get("prompt") or [])
