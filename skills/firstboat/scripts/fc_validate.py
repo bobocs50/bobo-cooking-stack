@@ -67,11 +67,16 @@ Verdicts and exit codes:
   0  "passed"          every validate command exited 0
   1  "failed"          a command exited non-zero or ran past --timeout
   2  bad input: bad slug, no such folder, a scout row, not a git repository
-  3  "dirty" or "no commits": refused before anything ran
+  3  "dirty", "no commits" or "refused" (the harness): refused before anything ran
   4  config.md or crew.md is missing or unreadable, or has no row for the slug
   5  "nothing to run"  config.md has no validate row; this is never "passed"
   6  "error"           a command could not be started: not found, needs a shell,
                        or a line that cannot be split
+
+With the glendonize harness (fb_harness.py, read in git at the base) the project's own proof for the change between the base
+and the tip runs first (its targeted drills, else its full free gate), then the validate rows; a row or proof that names a
+paid script, or a paid list that cannot be read, is "refused" (exit 3) before anything runs, and the marker that lets a paid run
+through is taken out of the environment of every command. "harness" says why, "look_at" names a changed harness file.
 
 It never pushes, merges, commits or deletes anything outside its own temp folder.
 """
@@ -90,6 +95,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import fb_harness  # noqa: E402
 import fc_land  # noqa: E402  (the shared readers of config.md and crew.md, and the git helpers)
 
 EXIT_PASSED = 0
@@ -274,7 +280,7 @@ def tail(text):
     return "\n".join(lines)[-TAIL_CHARS:]
 
 
-def run_command(argv, cwd, timeout):
+def run_command(argv, cwd, timeout, env=None):
     """One result record for one command."""
     record = {"argv": argv, "exit": None, "timed_out": False, "seconds": 0.0, "output_tail": ""}
     name = argv[0]
@@ -294,7 +300,7 @@ def run_command(argv, cwd, timeout):
         flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "CREATE_NO_WINDOW", 0)
     started = time.time()
     try:
-        process = subprocess.Popen([program] + argv[1:], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        process = subprocess.Popen([program] + argv[1:], cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                    creationflags=flags, start_new_session=os.name != "nt")
     except (OSError, ValueError) as error:
         record["error"] = "could not start: %s" % error
@@ -371,6 +377,21 @@ def validate(repo, slug, timeout=DEFAULT_TIMEOUT_S, keep=False):
         record["why"] = "%s has no commit that is not on %s" % (branch, base_ref)
         return record, EXIT_REFUSED
 
+    env, harness = None, None
+    try:   # the glendonize harness (fb_harness.py): the proof is worked out from the change, before the validate rows
+        harness = fb_harness.proofs_for_task(repo, fc_land.rev(repo, base_ref), tip, [])
+        if harness:
+            fb_harness.refuse_paid(lines, harness["paid"], harness["markers"])
+    except fb_harness.FirstboatError as error:
+        record["verdict"] = "refused"
+        record["why"] = str(error)
+        return record, EXIT_REFUSED
+    if harness:
+        record["harness"] = harness["why"]
+        record["look_at"] = harness["look_at"]
+        lines = [line for line in harness["proofs"] if line not in lines] + lines
+        drop = {name.upper() for name in harness["markers"]}
+        env = {name: value for name, value in os.environ.items() if name.upper() not in drop and not name.upper().endswith("_PAID_OK")}
     if not lines:
         record["verdict"] = "nothing to run"
         record["why"] = "config.md has no validate row; nothing was checked"
@@ -379,6 +400,8 @@ def validate(repo, slug, timeout=DEFAULT_TIMEOUT_S, keep=False):
     commands = []
     for line in lines:
         argv, problem = split_command(line)
+        if harness and argv and argv[0] == "python3":
+            argv[0] = sys.executable   # the harness names python3; the laptop's own Python runs it
         if argv is None:
             record["verdict"] = "error"
             record["why"] = "%r %s" % (line, problem)
@@ -392,7 +415,7 @@ def validate(repo, slug, timeout=DEFAULT_TIMEOUT_S, keep=False):
     try:
         clean_copy(repo, tip, copy)
         for index, argv in enumerate(commands):
-            result = run_command(argv, copy, timeout)
+            result = run_command(argv, copy, timeout, env)
             record["commands"].append(result)
             if "error" in result:
                 record["verdict"] = "error"

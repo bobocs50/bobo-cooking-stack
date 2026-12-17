@@ -924,10 +924,13 @@ PROOF_NO_PID = 60.0    # seconds a proof may take to write its first note before
 PROOF_TAIL = 20        # lines of output that come back
 
 
-def proof_runner(commit, commands, timeout):
+def proof_runner(commit, commands, timeout, unset=()):
     """The shell script that runs on the boat, in the background (its argument is the work folder): a clean clone of exactly commit, the commands one after
     another (the first failure stops), then what they changed. It writes `result` last, in one move."""
     rows = " ".join(quote(line) for line in commands)
+    # the markers that let a paid run through (fb_harness.py) never reach the proof
+    clear = "".join("unset %s; " % name for name in unset if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name))
+    clear += "for v in $(compgen -e | grep -i '_PAID_OK$'); do unset \"$v\"; done; " if unset else ""
     return """#!/bin/bash
 cd "$(dirname "$0")" || exit 1
 echo $$ > pid.tmp && mv pid.tmp pid
@@ -938,7 +941,7 @@ finish() {{ printf '%s\\n' "$@" > result.tmp && mv result.tmp result; exit 0; }}
 rows=()
 for line in {rows}; do
   echo "\\$ $line" >> out.log
-  ( cd copy && exec timeout --kill-after=10 {timeout} bash -c "$line" ) >> out.log 2>&1 < /dev/null
+  ( cd copy && {clear}exec timeout --kill-after=10 {timeout} bash -c "$line" ) >> out.log 2>&1 < /dev/null
   code=$?
   rows+=("exit $code")
   [ "$code" -eq 0 ] || break
@@ -947,7 +950,7 @@ head=$(git -C copy rev-parse HEAD)
 git -C copy status --porcelain --untracked-files=no > changed.txt 2>&1
 git -C copy ls-files --others --exclude-standard > left.txt 2>&1
 finish "setup 0" "${{rows[@]}}" "head $head"
-""".format(commit=quote(commit), rows=rows, timeout=int(timeout))
+""".format(commit=quote(commit), rows=rows, timeout=int(timeout), clear=clear)
 
 
 def proof_look(folder_here, lines):
@@ -964,7 +967,7 @@ def proof_look(folder_here, lines):
             "tail -n {lines} out.log").format(dir=quote(folder_here), lines=lines)
 
 
-def prove_in_clean_copy(client, boat, folder, commit, commands, timeout=900.0, poll=None):
+def prove_in_clean_copy(client, boat, folder, commit, commands, timeout=900.0, poll=None, unset=()):
     """Run the commands on the boat, in a clean clone of exactly commit made from the work folder, in the background, and look
     until they are done: a proof may take longer than the 600 s that one exec call allows. Nothing is written in the work folder.
     Returns {"commit", "command", "proof": [{"command", "exit"}], "exit", "passed", "why", "last_lines", "changed", "left_behind",
@@ -975,7 +978,7 @@ def prove_in_clean_copy(client, boat, folder, commit, commands, timeout=900.0, p
         raise FirstboatError(BAD_INPUT, "not a full commit: %r" % commit)
     poll = PROOF_POLL if poll is None else poll
     folder_here = "%s/proofs/%s" % (REMOTE, hashlib.sha256(("%s %s %s" % (commit, time.time(), os.getpid())).encode()).hexdigest()[:16])
-    script = proof_runner(commit, commands, timeout)
+    script = proof_runner(commit, commands, timeout, unset)
     start = ("set -e; mkdir -p {dir}; echo {blob} | base64 -d > {dir}/run.sh; cd {dir}; "
              "setsid nohup bash run.sh {folder} > /dev/null 2>&1 < /dev/null & echo started").format(
                  dir=quote(folder_here), folder=quote(folder), blob=base64.b64encode(script.encode()).decode())
