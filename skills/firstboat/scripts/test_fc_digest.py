@@ -3,7 +3,7 @@
 
 Run: python test_fc_digest.py
 Offline, no model call, no Claude session, no terminal. Builds a repo with the full
-crew.md of SKILL.md step 1.7, decisions, config, away mode, a watcher lock and fill
+crew.md of laptop.md step 1.7, decisions, config, away mode, a watcher lock and fill
 records, feeds the hook's JSON on stdin, prints what it checked, exits non-zero on failure.
 """
 

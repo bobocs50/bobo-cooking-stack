@@ -58,7 +58,7 @@ class Pages(unittest.TestCase):
 
     def test_a_command_for_the_laptop_says_python_not_python3(self):
         """Windows has no python3. Every SKILL.md and the pages it links: a command for the laptop (in backticks, ending in a script or flag of
-        the skills) is `python`. A proof command for a boat may say python3; so may the firstclaude pages that tell how to switch, and tests."""
+        the skills) is `python`. A proof command for a boat may say python3, and so may tests."""
         skills = os.path.dirname(SKILL)
         seen, todo = set(), sorted(glob.glob(os.path.join(skills, "*", "SKILL.md")))
         while todo:
