@@ -527,7 +527,7 @@ class Damaged(Case):
 
 class CommandLine(Case):
     def test_bad_use_is_one_json_line(self):
-        for args in ([], ["nonsense"], ["next", "--what"], ["state", "--task", "one"]):
+        for args in (["nonsense"], ["next", "--what"], ["state", "--task", "one"]):
             self.run_task(*args, code=2)
 
     def test_list(self):
@@ -536,6 +536,94 @@ class CommandLine(Case):
         answer = self.run_task("list")
         self.assertEqual((answer["tasks"][0]["ask"], answer["tasks"][0]["over"]), ("Größe", False))
         self.assertEqual(answer["decisions"][0]["id"], "D1")
+
+
+class EndOfOrder(Case):
+    def test_the_drop_that_ends_the_order_says_its_cost(self):
+        with fb_common.change() as state:
+            state["order"] = {"started": int(time.time()) - 60}
+        self.add("one")
+        self.add("two")
+        self.assertNotIn("order_cost", self.run_task("state", "--task", "one", "--to", "dropped"))
+        record = self.run_task("state", "--task", "two", "--to", "dropped")
+        self.assertEqual("This order cost $0.00 of rented boat time: 2 tasks, 0.0 boat hours.", record["order_cost"])
+
+    def test_an_order_with_no_start_noted(self):
+        self.add("one")
+        record = self.run_task("state", "--task", "one", "--to", "dropped")
+        self.assertIn("is not known", record["order_cost"])
+
+
+class Help(Case):
+    """/firstboat help: one short page, the same for /firstboat alone; it reads and never writes, never asks Boat."""
+
+    def page(self, *args, **env):
+        done = self.raw(*(args or ("help",)), **env)
+        self.assertEqual((done.returncode, done.stderr), (0, b""), done.stdout)
+        return done.stdout.decode("ascii")
+
+    def test_the_same_page_with_no_words_and_every_command_named(self):
+        page = self.page()
+        self.assertEqual(page, self.page("help"))
+        self.assertEqual(page, self.raw().stdout.decode("ascii"))
+        for name in ("/firstboat max 5: <order>", "/ahoy", "/bearings", "/night-boat 8", "/firstboat-view", "/firstboat cost",
+                     "/firstboat make the template", "/firstboat help"):
+            self.assertIn("  " + name + " ", page)
+        self.assertLess(len(page.splitlines()), 30, "one short page")
+        self.assertNotIn("state", page.lower())
+        self.assertNotIn("exit code", page.lower())
+
+    def test_no_folder_at_all_and_nothing_is_made(self):
+        gone = os.path.join(self.home, "never")
+        page = self.page(FIRSTBOAT_HOME=gone)
+        self.assertFalse(os.path.exists(gone))
+        self.assertIn("Boats running: none", page)
+        self.assertIn("Money: $0.00 used of the $5.00 limit", page)
+        self.assertIn("There is no template yet: type /firstboat make the template", page)
+
+    def next_step(self, page):
+        return page.split("Next step\n", 1)[1].strip()
+
+    def test_the_next_step_fits_what_is_there(self):
+        with fb_common.change() as state:
+            state["template"] = {"way": "boat", "saved": "x"}
+        self.assertTrue(self.next_step(self.page()).startswith("Ready for work: type /firstboat max 3:"))
+        self.add("one")
+        self.add("two")
+        self.assertTrue(self.next_step(self.page()).startswith("Tasks are open but no boat runs"))
+        self.put("one", "working")
+        self.put_boats(boat(1, task="one"), limit=7.0)
+        page = self.page()
+        self.assertIn("Boats running: 1: boat-1 (one)", page)
+        self.assertIn("of the $7.00 limit", page)
+        self.assertIn("The limit: at most $7.00 of rented boat time in any 24 hours. It is a safety stop, not a bill, and has nothing to do with "
+                      "your Claude plan. For another limit, name it in the order", page)
+        self.assertTrue(self.next_step(page).startswith("Nothing to do: the crew works"))
+        self.put("two", "checked")
+        page = self.page()
+        self.assertIn("Waits for you: two waits for your yes to land", page)
+        self.assertTrue(self.next_step(page).startswith("two is checked and waits for your yes"))
+        self.run_task("ask", "--task", "one", "--question", "Which colour?")
+        page = self.page()
+        self.assertIn("D1: Which colour?", page)
+        self.assertTrue(self.next_step(page).startswith("Answer the open question D1"))
+        with fb_common.change() as state:
+            state["night"] = {"status": "on", "number": 1, "since": "2026-12-16 22:00:00", "date": "2026-12-16"}
+        with open(fb_common.state_path(), "rb") as handle:
+            before = handle.read()
+        page = self.page()
+        self.assertIn("The night boat has the crew since 2026-12-16 22:00:00", page)
+        self.assertTrue(self.next_step(page).startswith("The night boat has the crew. Type /ahoy"))
+        with open(fb_common.state_path(), "rb") as handle:
+            self.assertEqual(handle.read(), before, "help changes nothing")
+        self.assertFalse(os.path.exists(os.path.join(self.home, "calls.jsonl")), "help asks Boat nothing")
+
+    def test_a_damaged_file_still_gives_the_commands(self):
+        with open(fb_common.state_path(), "w", encoding="utf-8") as handle:
+            handle.write("{")
+        page = self.page()
+        self.assertIn("/firstboat cost", page)
+        self.assertIn("cannot be read", page)
 
 
 if __name__ == "__main__":

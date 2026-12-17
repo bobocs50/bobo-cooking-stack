@@ -1130,6 +1130,7 @@ def reuse(boat_name, slug, client=None):
         with boat_row(boat) as (state, row):
             ghost = dict(row, token=row["token"] + "-" + row["task"], state="gone", runs=[], call=None, kind="crew")
             state["boats"].insert(state["boats"].index(row), ghost)
+            row.setdefault("held", []).append({"task": row["task"], "until": fb_boat.now_epoch()})   # its cost is split by time
             row.update(task=slug, claude=None, work={"dir": folder, "base": old["base"], "base_commit": tip, "branch": branch,
                                                       "fetched_head": None, "fetched_report": None, "fetched_at": None})
             row.pop("sending", None)

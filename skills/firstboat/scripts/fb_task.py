@@ -6,7 +6,7 @@
       a new task in state waiting, and its brief, <home>/briefs/<slug>.md, from fb_brief_template.md
       --model is the crewmate's own Claude model, kept with the task: sonnet for a ship, opus for a scout
   python fb_task.py append --task S --heading H --text T    a dated section at the end of the brief (fb_crew.py send delivers it)
-  python fb_task.py state --task S --to X [--note T]        move a task, only along NEXT
+  python fb_task.py state --task S --to X [--note T]        move a task, only along NEXT; "order_cost" when a drop ends the order
   python fb_task.py model --task S --to sonnet|opus|fable   the model of the next start of its Claude
   python fb_task.py note --task S --text T                  one line in the task's history
   python fb_task.py next                                    the waiting tasks that may start now
@@ -14,8 +14,10 @@
   python fb_task.py answer --id D1 --text T                 store the owner's words (fb_crew.py answer tells the boat)
   python fb_task.py list                                    every task and decision
   python fb_task.py board                                   plain text for the first mate
+  python fb_task.py help   (or no command at all)          the short page of /firstboat help: the commands, right now, the next step
 
-Every command but board prints one JSON line. Exit codes are in fb_common.py: 2 bad input, 3 refused by a rule,
+Every command but board and help prints one JSON line. help reads only: it works with no firstboat folder at all and while
+the night boat is on duty, starts and changes nothing and never asks Boat. Exit codes are in fb_common.py: 2 bad input, 3 refused by a rule,
 4 a file or the state is damaged, 6 the lock is busy.
 
 For the other scripts: brief_path, set_state (inside their own change() block), NEXT, is_over, free_places.
@@ -194,7 +196,16 @@ def cmd_append(args):
 def cmd_state(args):
     with fb_common.change() as state:
         changed = set_state(state, args.task, args.to, args.note)
-    fb_common.emit({"ok": True, "task": args.task, "state": args.to, "changed": changed})
+    record = {"ok": True, "task": args.task, "state": args.to, "changed": changed}
+    if changed and args.to in ("dropped", "landed"):
+        try:
+            import fb_money
+            ended = fb_money.end_of_order(fb_common.load(), args.task)
+        except Exception:   # noqa: BLE001 - the move is written; the cost line is extra
+            ended = None
+        if ended:
+            record["order_cost"] = ended   # the last task of the order: the first mate says it in one line
+    fb_common.emit(record)
     return 0
 
 
@@ -386,6 +397,100 @@ def cmd_board(args):
     return 0
 
 
+# ---------------------------------------------------------------- help
+
+COMMANDS = (
+    ("/firstboat max 5: <order>", "starts the crew on rented boats for the order, at most 5 at once (3 with no number)"),
+    ("/ahoy", "catches you up: where each task stands, then the open questions one by one; it also takes a night back"),
+    ("/bearings", "the board, fresh: boats, open questions, running and waiting tasks, money"),
+    ("/night-boat 8", "the crew works on for 8 hours while the laptop is off"),
+    ("/firstboat-view", "one live window with a pane per running boat"),
+    ("/firstboat cost", "what the boats cost: the last 24 hours, this order per task, the last 30 days"),
+    ("/firstboat make the template", "once, before the first order: the boat every other boat is copied from"),
+    ("/firstboat help", "this page (/firstboat with nothing after it shows it too)"),
+)
+
+
+def plural(count, word):
+    return "%d %s%s" % (count, word, "" if count == 1 else "s")
+
+
+def right_now(state, now):
+    """(the lines of Right now, what the next step is about)."""
+    boats = [boat for boat in state["boats"] if boat["state"] in COUNTS_AS_RUNNING]
+    crew = [boat for boat in boats if boat.get("kind") not in ("captain", "template")]
+    named = ", ".join("%s (%s)" % (boat["name"], boat["task"] or boat.get("kind") or "-") for boat in boats)
+    lines = ["  Boats running: %s" % ("%d: %s" % (len(boats), named) if boats else "none")]
+    try:
+        import fb_boat
+        spend = fb_boat.spend(state, now)
+        lines.append("  Money: $%.2f used of the $%.2f limit in the last 24 hours" % (spend["spent"], spend["limit"]))
+        lines.append("  " + fb_boat.limit_line(state))
+    except (ImportError, FirstboatError):
+        lines.append("  Money: not known (a boat of a size without a known price)")
+    questions = [row for row in state["decisions"] if row["state"] == "open"]
+    yes = [task["slug"] for task in state["tasks"] if task["kind"] == "ship" and task["state"] == "checked"]
+    blocked = [item["task"] for item in plan(state)["blocked"]]
+    wants = (["%s: %s" % (row["id"], short(row["question"], 60)) for row in questions]
+             + ["%s waits for your yes to land" % slug for slug in yes]
+             + ["%s waited on a task that was dropped: drop it or add it again" % slug for slug in blocked])
+    lines.append("  Waits for you: %s" % ("nothing" if not wants else wants[0]))
+    lines += ["                 " + item for item in wants[1:]]
+    night = fb_common.night_row(state)
+    open_tasks = [task for task in state["tasks"] if not is_over(task)]
+    if night:
+        lines.append("  The night boat has the crew since %s (night %s); the laptop is locked until /ahoy" % (night.get("since", "?"), night.get("number", "?")))
+        about = "night"
+    elif questions:
+        about = "question"
+    elif yes:
+        about = "yes"
+    elif blocked:
+        about = "blocked"
+    elif crew:
+        about = "working"
+    elif not state.get("template"):
+        about = "template"
+    elif open_tasks:
+        about = "open"
+    else:
+        about = "order"
+    return lines, about, {"question": questions[0]["id"] if questions else "", "yes": yes[0] if yes else ""}
+
+
+NEXT_STEP = {
+    "night": "The night boat has the crew. Type /ahoy when you want the work back; until then the laptop starts nothing.",
+    "question": "Answer the open question %(question)s: type /ahoy and it is asked again, with a recommendation.",
+    "yes": "%(yes)s is checked and waits for your yes: type /ahoy to hear what it does, then say yes to land it.",
+    "blocked": "A task waited on one that was dropped: type /ahoy and say whether to drop it or add it again.",
+    "working": "Nothing to do: the crew works. /firstboat-view shows them live, /ahoy tells you where they stand.",
+    "template": "There is no template yet: type /firstboat make the template, once, before the first order.",
+    "open": "Tasks are open but no boat runs: type /ahoy and the first mate goes on with them.",
+    "order": "Ready for work: type /firstboat max 3: <what should be done>.",
+}
+
+
+def help_lines(now=None):
+    """The page of /firstboat help. Reads the state only; a missing folder is an empty start, a damaged file is named."""
+    now = time.time() if now is None else now
+    width = max(len(name) for name, _ in COMMANDS)
+    lines = ["firstboat: a crew of Claude Code sessions on rented boats, run from this laptop.", "", "Commands"]
+    lines += ["  %s  %s" % (name.ljust(width), what) for name, what in COMMANDS]
+    lines += ["", "Right now"]
+    try:
+        state = fb_common.load()
+    except FirstboatError as error:
+        return lines + ["  firstboat's file of boats and tasks cannot be read: %s" % error, "", "Next step",
+                        "  Copy the last good copy back (the file named above, .bak), then type /firstboat help again."]
+    found, about, values = right_now(state, now)
+    return lines + found + ["", "Next step", "  " + NEXT_STEP[about] % values]
+
+
+def cmd_help(args):
+    print("\n".join(help_lines()), flush=True)
+    return 0
+
+
 # ---------------------------------------------------------------- command line
 
 class Parser(argparse.ArgumentParser):
@@ -396,7 +501,6 @@ class Parser(argparse.ArgumentParser):
 def build_parser():
     parser = Parser(prog="fb_task.py", description="Tasks, briefs, decisions and the board of firstboat.", allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", metavar="command")
-    commands.required = True
 
     def command(name, function, **options):
         sub = commands.add_parser(name, allow_abbrev=False)
@@ -419,6 +523,7 @@ def build_parser():
     command("next", cmd_next)
     command("list", cmd_list)
     command("board", cmd_board)
+    command("help", cmd_help)
     command("ask", cmd_ask, question=must, task={}, recommendation={"default": ""})
     command("answer", cmd_answer, id=must, text=must)
     return parser
@@ -426,7 +531,9 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    if args.command not in ("next", "list", "board"):
+    if args.command is None:   # /firstboat with nothing after it
+        return cmd_help(args)
+    if args.command not in ("next", "list", "board", "help"):
         fb_common.refuse_at_night("fb_task.py " + args.command)
     return args.function(args)
 

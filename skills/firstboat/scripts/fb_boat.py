@@ -13,6 +13,8 @@
   keep --boat B [--off]              name a boat (also one of the owner's) as kept: it is never offered or deleted | end that
   view --boat B                      open the boat's desktop in the browser, with its terminal in front
   spend                              dollars spent, and the worst case
+  cost                               plain text for /firstboat cost: the last 24 hours, what runs, this order per task, 30 days,
+                                     the night (fb_money.py); reads only
   template-make | template-save      make the template every boat is copied from: a saved snapshot ($100 plan), or the stopped
                                      template boat itself (boat fork, any plan); template-make also renews it
 
@@ -63,6 +65,8 @@ TEMPLATE_DAYS = 10          # a stopped template boat is switched on and off aga
 WAYS = ("auto", "snapshot", "boat")
 
 NEW_TIMEOUT, LIST_TIMEOUT, SNAPSHOT_TIMEOUT, CALL_TIMEOUT = 300, 30, 1800, 120
+ASK_TIMEOUT = 15             # Boat's own numbers for /firstboat cost: a short wait, ours are shown anyway
+SECONDS_PER_DOLLAR = 100000  # weighted seconds of Boat's billing per dollar, as `boat usage` said on 2026-12-17
 SETTLE_AGE = 600             # seconds before a reservation without an answer may be closed
 DEFAULT_WAIT = 180           # seconds to wait in total when the start limit is full
 RETRY_DEFAULT, RETRY_CAP = 15, 60
@@ -355,6 +359,26 @@ class Client:
     def revoke_key(self, key_id):
         self._call(["api-key", "revoke", str(key_id), "--json"])
 
+    @staticmethod
+    def _number(record, key):
+        value = record.get(key) if isinstance(record, dict) else None
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            raise Unreachable("Boat answered without %s" % key)
+        return float(value)
+
+    def usage(self, ident, since=None):
+        """{dollars, seconds, per_dollar} that Boat counts for one boat, also a deleted one; since: an ISO time."""
+        last = self._call(["usage", check_id(ident), "--json"] + (["--since", since] if since else []), ASK_TIMEOUT)[-1]
+        return {"dollars": self._number(last, "dollars"), "seconds": self._number(last, "seconds"),
+                "per_dollar": self._number(last, "secondsPerDollar")}
+
+    def account(self):
+        """Only two numbers of `boat billing status`: the weighted seconds of ALL boats of the account in 24 hours, and the hours
+        left in the plan. The rest of the answer is account data: it is never read, kept or printed."""
+        last = self._call(["billing", "status", "--json"], ASK_TIMEOUT, secret=True)[-1]
+        limits = last.get("limits") if isinstance(last.get("limits"), dict) else {}
+        return {"last24h_seconds": self._number(limits, "last24hUsageSeconds"), "credit_hours": self._number(limits, "creditBalanceHours")}
+
     def desktop(self, ident):
         """The desktop's address. It is a login: never print, log or store it."""
         url = self._call(["desktop", check_id(ident), "--json"], secret=True)[-1].get("viewerUrl")
@@ -451,6 +475,12 @@ def spend(state, now=None):
     now = time.time() if now is None else now
     return {"spent": round(_cost(state, now - WINDOW, lambda run: max(now, run["from"])), 4), "committed": round(_worst(state, now), 4),
             "limit": state["settings"]["limit"], "window_hours": 24}
+
+
+def limit_line(state):
+    """The limit in plain words, with the number that is set."""
+    return ("The limit: at most $%.2f of rented boat time in any 24 hours. It is a safety stop, not a bill, and has nothing to do with "
+            "your Claude plan. For another limit, name it in the order: /firstboat max 3, limit 10 dollars: <order>." % state["settings"]["limit"])
 
 
 def _check_money(state, now):
@@ -1667,7 +1697,7 @@ def build_parser():
     sub = add("set")
     sub.add_argument("key")
     sub.add_argument("value")
-    for name in ("settings", "projects", "sync", "spend", "template-make", "template-save"):
+    for name in ("settings", "projects", "sync", "spend", "cost", "template-make", "template-save"):
         add(name)
     add("allow", "--repo", "--words", optional=("--name",))
     add("disallow", "--name")
@@ -1682,7 +1712,7 @@ def build_parser():
     return parser
 
 
-READ_ONLY = ("settings", "projects", "list", "spend")   # the commands that still work while the night boat is on duty
+READ_ONLY = ("settings", "projects", "list", "spend", "cost")   # the commands that still work while the night boat is on duty
 
 
 def run(args):
@@ -1697,6 +1727,8 @@ def run(args):
         was = {key: before["settings"][key] for key in ("max", "limit", "ttl")}
         running_before = sum(boat["state"] in COUNTED for boat in before["boats"])
         save_settings(values)
+        with fb_common.change() as state:
+            state["order"] = {"started": now_epoch()}   # what /firstboat cost counts as this order; an older state has none
         cleaned = housekeep(always=True)
         state = fb_common.load()
         running = sum(boat["state"] in COUNTED for boat in state["boats"])
@@ -1754,6 +1786,11 @@ def run(args):
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    if args.command == "cost":
+        import fb_money
+        state = fb_common.load()
+        print("\n".join(fb_money.page(state, boat=fb_money.boat_numbers(state))), flush=True)
+        return 0
     fb_common.emit(dict({"ok": True}, **run(args)))
     return 0
 

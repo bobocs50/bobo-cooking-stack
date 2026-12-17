@@ -33,6 +33,8 @@ One Claude Code session on your laptop hands tasks to Claude Code agents on rent
 | `/night-boat [hours]` | Hands the crew to the night boat (default 10 hours); `/ahoy` takes the night back in the morning |
 | `/bearings` | Shows the board fresh: boats, open questions, running and waiting tasks, the money |
 | `/firstboat-view` | Opens the live window with one pane per running boat |
+| `/firstboat cost` | What the boats cost: the last 24 hours against the limit, what runs, this order per task, 30 days, the night; beside Boat's own count |
+| `/firstboat help` | One short page: the commands, what runs and what waits for you right now, and the next step (`/firstboat` alone shows it too) |
 
 ## Start in three steps
 
@@ -72,7 +74,7 @@ Claude: Landed, the boats are deleted. Push with the line below (you run it).
 
 - The `boat` program signed in, a Boat plan of $20 or more, Python 3.8 or newer and git. Boats commit with your git name and address.
 - A boat of the size `default` costs $0.036 an hour, a stopped one nothing ([boats.md](boats.md)).
-- The default spending limit is $5 in any 24 hours; boats stop by themselves after one hour without the laptop.
+- The spending limit ($5 in any 24 hours unless you name one) is a safety stop, not a bill.
 - A whole night was not tried yet.
 - Boats run Linux: ask for laptop tests when a project needs Windows.
 - **Never share the saved template.** It holds your Claude login.

@@ -496,14 +496,53 @@ def morning_page(state, data, found, how):
     return "\n".join(lines) + "\n"
 
 
+TAKES_BACK = " /ahoy takes the work back."
+
+
+def night_boat_word(state, night, client):
+    """What the night boat is while the night is on: (word, since, sentence, says). word is "running" while it answers, else
+    "done" (it stopped before its end time: it stops itself when its work is finished), "stopped" (at or after its end time, or its
+    boat is not there) or "no answer" (it runs and its report cannot be read, or Boat does not answer). Reads only: Boat's live list,
+    never a sync, so the ledger is not changed. since is the time of the stop when the ledger knows it, else None."""
+    row = next((boat for boat in state["boats"] if boat["name"] == night.get("captain") and boat.get("kind") == "captain"), None)
+    if row is None or not row.get("id"):
+        return "stopped", None, "The night boat's boat is not in the ledger.", None
+    try:
+        live = next((one for one in client.list() if one["id"] == row["id"]), None)
+    except FirstboatError:
+        return "no answer", None, "Boat does not answer, so it is not known how the night boat is.", None
+    if live is not None and live["state"] == "running":
+        says = read_status(client, row)
+        if says is None:
+            return "no answer", None, "The night boat runs but does not answer.", None
+        if says.get("finished"):
+            return "done", None, "The night boat is done: it has finished its work.", says
+        return "running", None, None, says
+    run = row["runs"][-1] if row.get("runs") else {}
+    until = run.get("until")
+    since = fb_common.stamp(until) if until else None
+    at = " since %s" % since if since else ""
+    if live is None:
+        return "stopped", since, "The night boat's boat is not there any more%s." % at, None
+    if run.get("deadline") and (until or time.time()) < run["deadline"]:
+        return "done", since, "The night boat is done: it stopped itself before its end time%s, as it does when its work is finished." % at, None
+    return "stopped", since, "The night boat is stopped%s: its time ran out, or it was stopped." % at, None
+
+
 def status(client=None):
     state = fb_common.load()
     night = state.get("night") or {}
     result = {"night": {key: night.get(key) for key in ("status", "number", "date", "since", "hours", "captain", "tasks")}}
-    row = next((boat for boat in state["boats"] if boat["name"] == night.get("captain") and boat["state"] == "running"), None)
     result["night"]["night_boat"] = result["night"].pop("captain")
-    if row and fb_common.night_row(state):
-        result["night_boat_says"] = read_status(client or fb_boat.Client(), row)
+    if fb_common.night_row(state):
+        word, since, sentence, says = night_boat_word(state, night, client or fb_boat.Client())
+        if says is not None:
+            result["night_boat_says"] = says
+        if word != "running":
+            result["night_boat_is"] = word
+            result["night_boat_note"] = sentence + TAKES_BACK
+            if since:
+                result["night_boat_since"] = since
     return result
 
 

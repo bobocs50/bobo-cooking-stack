@@ -293,6 +293,23 @@ class Tidy(Case):
         self.assertEqual((code, [row["boat"] for row in record["cleaned"]["deleted"]]), (0, ["boat-1"]), record)
         self.assertEqual(self.fakes(), ["deleted-bx_1"])
 
+    def test_the_last_landing_of_an_order_says_what_it_cost(self):
+        with fb_common.change() as data:
+            data["order"] = {"started": 1}
+        self.task("one", {"b.txt": "b"})
+        self.task("two", {"c.txt": "c"})
+        with fb_common.change() as data:
+            for task in data["tasks"]:
+                task["created"] = fb_common.stamp()
+        self.boat()
+        self.assertEqual(0, self.check("one")[0])
+        code, record = self.land("one")
+        self.assertEqual((code, "order_cost" in record), (0, False), "two is still open")
+        self.assertEqual(0, self.check("two")[0])
+        code, record = self.land("two")
+        self.assertEqual(0, code, record)
+        self.assertEqual("This order cost $0.00 of rented boat time: 2 tasks, 0.0 boat hours.", record["order_cost"])
+
     def test_a_boat_without_proof_stays(self):
         self.task("one", {"b.txt": "b"})
         self.boat(clean_at_stop=False)
@@ -602,6 +619,52 @@ class Returns(Case):
         self.assertEqual(self.refused_after_check()[0], [newer, older])
         self.assertEqual(self.refused(self.check, "--returns", older)[0], [newer])
         self.assertEqual(self.check("one", "--returns", newer)[0], 0)   # with everything below it
+
+    def built_on(self, *names):
+        """Task b is cut from the tip of task a (not landed); b waits on a."""
+        a = self.task("a", {"a.txt": "a\n"})
+        self.git("checkout", "-q", "-b", "fb/b", a)
+        self.write("b.txt", "b\n")
+        tip = self.commit("work of b")
+        self.git("checkout", "-q", "main")
+        with fb_common.change() as data:
+            row = fb_common.find_task(data, "a")
+            boat = next(boat for boat in data["boats"] if boat["task"] == "a")
+            data["boats"].append(dict(boat, name="boat-9", number=9, task="b", work={"base": "main", "base_commit": a, "branch": "fb/b"}))
+            data["tasks"].append(dict(row, slug="b", boat="boat-9", commit=tip, waits_on=["a"], history=[]))
+        return a, tip
+
+    def test_a_task_built_on_one_that_is_not_landed_says_to_land_that_one_first(self):
+        a, _ = self.built_on()
+        for run in (self.check, self.land):
+            with self.unchanged("b"):
+                exit_code, out = run("b")
+            self.assertEqual(exit_code, 3, out)
+            self.assertIn("land a first", out["error"])
+            self.assertNotIn("taken off", out["error"])
+            self.assertIn("land a", out["hint"])
+        self.assertEqual(self.land("a")[0], 0)      # and after that, b goes on its own
+        self.assertEqual(self.check("b")[0], 0)
+
+    def test_a_task_that_waits_on_another_still_gets_the_real_refusal_for_removed_commits(self):
+        self.write("password.txt", "hunter\n")
+        gone = self.commit("add the passwrod")
+        self.built_on()
+        with fb_common.change() as data:
+            fb_common.find_task(data, "b")["history"] = []
+        self.git("branch", "-f", "fb/b", "main")       # b: cut from the owner's commit, then on top of a
+        self.git("checkout", "-q", "fb/b")
+        self.git("merge", "-q", "--no-edit", "fb/a")
+        tip = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "main")
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        with fb_common.change() as data:
+            fb_common.find_task(data, "b")["commit"] = tip
+        with self.unchanged("b"):
+            exit_code, out = self.check("b")
+        self.assertEqual(exit_code, 3, out)
+        self.assertIn("taken off", out["error"])
+        self.assertIn(gone, [row["commit"] for row in out["would_return"]])
 
     def test_a_removed_commit_that_the_task_never_had(self):
         self.task("one", {"b.txt": "b\n"})
