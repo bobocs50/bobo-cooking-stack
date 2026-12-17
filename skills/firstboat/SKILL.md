@@ -46,8 +46,10 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
 
    ```
    fb_task.py add --task <name> --project <project> --kind ship|scout --ask "<the user's own words>"
-     --step "<concrete, with paths>" ... --out-of-scope "<what not to touch>" ... --done-when "<condition>" --proof "<command>" [--waits-on <name> ...] [--model sonnet|opus|fable]
+     --step "<concrete, with paths>" ... --out-of-scope "<what not to touch>" ... --done-when "<condition>" --proof "<command>" [--waits-on <name> ...] [--model sonnet|opus|fable] [--pull-request on|off]
    ```
+
+   An order "as pull requests" (or "not as pull requests") gives each of its tasks `--pull-request on` (or `off`); "pull requests on for <project>" is `fb_boat.py pull-requests` ([landing.md](landing.md) "As a pull request").
 
    In Git Bash a text that starts with `/` is changed into a path on the way: put `MSYS_NO_PATHCONV=1` in front of the command and write every path as `C:/...`. The scripts refuse a text that was changed like this.
 

@@ -1,0 +1,50 @@
+
+           [1mClaude Code[0m [38;5;248mv2.1.351[39m
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [38;5;248mHaiku 5.5 with medium effort[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mClaude API[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/…/demo-boats/demo[39m
+
+  Fable 5.2 is here for your longest and toughest
+  coding tasks. It draws down usage faster than
+  Opus 5.5. Switch with [38;5;153m/model[39m.
+
+[38;5;248m[48;5;236m❯ [38;5;231mRun the shell command [38;5;153msleep 75[38;5;231m in the [39m
+  [38;5;231mforeground with the Bash tool (not in the [39m
+  [38;5;231mbackground). Then say done.[39m
+
+[49m  [38;5;248mRan [1m1[0m[38;5;248m shell command [39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mChurned for 1m 17s · done 9:47 AM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mStart [38;5;153msleep 900[38;5;231m with the Bash tool with [39m
+  [38;5;231mrun_in_background true. Do not wait for it. [39m
+  [38;5;231mThen run [38;5;153msleep 40[38;5;231m in the foreground and say ok.[39m
+
+[38;5;248m[49m [39m Sleeping 40 seconds in the foreground[38;5;248m · 21s[39m
+[38;5;248m  ⎿  $ sleep 40 (22s)[39m
+     [38;5;248m(ctrl+b twice to run in background)[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[38;5;174m✻[39m [38;5;216mCooking…[38;5;174m [38;5;248m(24s · ↓[39m [38;5;248m192 tokens)[39m
+[38;5;248m  ⎿  Tip: ← to see all your sessions, on an empty
+[39m     [38;5;248mprompt[39m
+
+[38;5;244m──────────────────────────────────────────────────
+[38;5;248m❯ [39m
+[38;5;244m──────────────────────────────────────────────────
+[39m  [38;5;220m⏵⏵ auto mode on[38;5;248m · [38;5;44m1 shell[38;5;248m · esc to interrupt …[39m

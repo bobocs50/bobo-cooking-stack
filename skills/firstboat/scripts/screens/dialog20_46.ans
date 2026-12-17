@@ -1,0 +1,20 @@
+ [1m[38;5;153mBash command[0m
+ [38;5;248mCreate made_by_claude.txt in the working [39m
+ [38;5;248mdirectory and list it[39m
+
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m touch made_by_claude.txt && ls -l
+  made_by_claude.txt
+[38;5;239m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+[39m Do you want to proceed?
+ [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes[39m
+   [38;5;248m2. [39mYes, and always allow access to
+      [1m/home/user/work/demo-boat/nested/folder[0m
+      [1ms/to/keep/the/same/length/as/the/real/o[0m
+      [1mne/x/y/z/w/v/u/t/s/r/[0m from this project
+   [38;5;248m3. [39mYes, and switch to auto mode[38;5;248m · auto [39m
+      [38;5;248mmode handles these prompts for you[39m
+   [38;5;248m4. [39mNo
+[38;5;220m ↑ 1 more line [39m
+ [38;5;248mtab to amend · esc to cancel[39m
