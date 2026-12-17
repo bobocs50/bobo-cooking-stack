@@ -58,10 +58,8 @@ local function write(path, what)
   local file = path and io.open(path, "w")
   if file then file:write(what); file:close() end
 end
--- With more than four boats only the picked one has a large pane: the board reads which one it is.
 local function go_to(name)
   return wezterm.action_callback(report(function(window)
-    if name ~= "board" then write(given("FIRSTBOAT_PICK"), name .. "\n") end
     local tab, wanted = window:mux_window():active_tab(), pane_of(name)
     for _, pane in ipairs(tab:panes()) do
       if pane:pane_id() == wanted then

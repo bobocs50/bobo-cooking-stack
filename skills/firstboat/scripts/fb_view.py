@@ -195,8 +195,7 @@ def environment(wezterm, folder):
     env.update(PYTHONUTF8="1", FIRSTBOAT_HOME=fb_common.home(), FIRSTBOAT_PYTHON=sys.executable, FIRSTBOAT_WEZTERM=os.path.join(wezterm, "wezterm" + EXE),
                FIRSTBOAT_BOARD=os.path.join(VIEW, "board.py"), FIRSTBOAT_FONT=FONT if font else "", FIRSTBOAT_FONT_DIR=font_folder,
                FIRSTBOAT_GLASS=background(os.path.join(folder, "glass.png")), FIRSTBOAT_FRONT=os.path.join(folder, "front"),
-               FIRSTBOAT_PANES=os.path.join(folder, "panes.txt"), FIRSTBOAT_PICK=os.path.join(folder, "pick.txt"),
-               FIRSTBOAT_FOCUS=os.path.join(folder, "focus.txt"))
+               FIRSTBOAT_PANES=os.path.join(folder, "panes.txt"), FIRSTBOAT_FOCUS=os.path.join(folder, "focus.txt"))
     return env
 
 

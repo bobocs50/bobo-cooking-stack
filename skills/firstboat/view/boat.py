@@ -12,6 +12,7 @@ import os
 import re
 import shlex
 import sys
+import threading
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
@@ -22,10 +23,11 @@ import text
 
 EVERY = 3        # seconds between two rounds of the board
 FAST, SLOW, AWAY = 1.0, 5.0, 10.0   # seconds between two looks: in front and changing, in front and still, window behind
-# The size of Claude's window: never narrower or lower than the scripts that read its screen need (measured 2026-12-17 with
-# Claude Code 2.1.351: at 50 columns and 20 rows the trust question, the input box and "esc to interrupt" were still read
-# right), and never 144 columns or wider, where Claude opens its diff panel by itself.
-LEAST, MOST = (60, 20), (143, 200)
+# Claude's window: never narrower or lower than the scripts that read its screen need, and never 144 columns or wider, where
+# Claude opens its diff panel by itself. Measured 2026-12-17 with Claude Code 2.1.351 at 46 columns (six panes in a window
+# of 140): the input box, a permission dialog and "esc to interrupt" were read right at 16 rows, the trust question only from
+# 20 rows on (at 16 and 18 its first line had scrolled away).
+LEAST, MOST = (46, 20), (143, 200)
 STALE = 8        # seconds after which the last picture counts as old and the strip says so
 
 
@@ -90,7 +92,7 @@ RULE, TURN = re.compile("─{20,}"), re.compile(r"(?i)\besc to interrupt\b")
 def busy(lines):
     """Is Claude working on a turn? Its footer, below the input box, says "esc to interrupt" then (as the watcher reads it)."""
     plain = [fb_common.plain(line) for line in lines if line.strip()]
-    rules = [at for at, line in enumerate(plain) if RULE.search(line)]
+    rules = [at for at, line in enumerate(plain) if RULE.match(line)]   # Claude's own rules start at column 0
     return bool(TURN.search("\n".join(plain[rules[-1] + 1:] if rules else plain[-2:])))
 
 
@@ -154,24 +156,68 @@ class Watch:
         return True
 
 
+FINISHED, ASKS, ENDED = "finished, the first mate checks it", "asks a question", "Claude has ended"
+TONE = {FINISHED: text.IRIS, ASKS: text.GOLD, ENDED: text.ROSE, "Claude does not run": text.ROSE}
+
+
 def says(boat, seen, task=None, live=None, night=False):
-    """What the boat is doing in a few words, when it is not simply working; '' while it works."""
+    """What the boat is doing in a few words, when it is not simply working; '' while it works. Only a boat that says
+    "switched off" loses its pane."""
     task = task or {}
     if live in ("stopped", "stopping", "deleted", "error") or (boat or {}).get("state") in ("stopped", "deleted"):
         if night:
             return "done, switched off by the night boat" if task.get("night_merged") or (seen or {}).get("report") else "switched off by the night boat"
         return "switched off"
+    if seen and seen["session"] == "dead":
+        return ENDED
+    if seen and seen["session"] == "none":
+        return "Claude does not run"
     if (seen or {}).get("busy"):   # sent back to work: an old report.md or question.md says nothing now
         return ""
     if task.get("state") in ("reported", "checked", "landed") or (seen or {}).get("report"):
-        return "finished, waits for your check"
+        return FINISHED
     if task.get("state") == "question" or (seen or {}).get("question"):
-        return "asks you a question"
-    if seen and seen["session"] == "dead":
-        return "Claude has ended"
-    if seen and seen["session"] == "none":
-        return "Claude does not run"
+        return ASKS
     return ""
+
+
+DOING = re.compile(r"^\s*([●⏺])\s+(\S.*?)\s*(?:│.*)?$")
+
+
+def doing(lines):
+    """What Claude does now, in one line: its last line of talk or work (marked ●) above the input box."""
+    plain = [fb_common.plain(line).rstrip() for line in lines]
+    rules = [at for at, line in enumerate(plain) if RULE.match(line)]   # Claude's own rules start at column 0
+    above = plain[:rules[-2]] if len(rules) >= 2 else plain
+    found = [match.group(2) for match in map(DOING.match, above) if match]
+    return found[-1][:100] if found else ""
+
+
+class Rows:
+    """Boats without a pane: one look every AWAY seconds each, in its own thread, for their row on the board. Never a size."""
+
+    def __init__(self):
+        self.watches, self.boats, self.threads = {}, {}, {}
+
+    def follow(self, state, names):
+        byname = {boat["name"]: boat for boat in crew(state)}
+        self.boats = {name: byname[name] for name in names if name in byname}
+        for name in self.boats:
+            if name not in self.threads or not self.threads[name].is_alive():
+                self.watches.setdefault(name, Watch(name))
+                self.threads[name] = threading.Thread(target=self.run, args=(name,), daemon=True)
+                self.threads[name].start()
+
+    def run(self, name):
+        while name in self.boats:
+            watch = self.watches[name]
+            if watch.due(False, time.time()) <= 0:
+                watch.look(self.boats[name])
+            time.sleep(0.5)
+        self.watches.pop(name, None)
+
+    def doing(self):
+        return {name: doing(watch.seen["lines"]) for name, watch in list(self.watches.items()) if watch.seen}
 
 
 def strip(name, boat, width, watch=None, key="Alt+%s", state="", now=None):
@@ -184,11 +230,17 @@ def strip(name, boat, width, watch=None, key="Alt+%s", state="", now=None):
     mark = (text.GOLD + "no answer for %d s  " % old) if old else ""
     number = name.split("-")[1]
     label = (key % number + "  " if len(number) == 1 else "") + ((boat or {}).get("task") or "").replace("-", " ")
-    if state:
-        label += " · " + state
+    said = " · " + state if state else ""
+    if len(name) + len(said) + len(info) + len(label) + len(text.bare(mark)) + 5 > width:
+        info = ""   # a narrow pane: what the boat does goes before how long it works, and before its key and task
+        if state and len(name) + len(state) + len(label) + len(text.bare(mark)) + 8 > width:
+            label, said = "", state
     room = max(0, width - len(name) - len(info) - len(text.bare(mark)) - 5)
-    row = "%s%s%s %s\x1b[22m%s  %s %s%s%s " % (text.STRIP, text.BOLD, text.colour(name), name, text.DIM, label[:room].ljust(room), mark,
-                                              text.DIM, info)
+    said = said[:room]
+    label = label[:room - len(said)]
+    gap = " " * (room - len(label) - len(said))
+    row = (text.STRIP + text.BOLD + text.colour(name) + " " + name + "\x1b[22m" + text.DIM + "  " + label + text.BOLD + TONE.get(state, text.GOLD)
+           + said + "\x1b[22m" + text.DIM + gap + " " + mark + text.DIM + info + " ")
     return text.wrap(row, width, 1)[0]
 
 

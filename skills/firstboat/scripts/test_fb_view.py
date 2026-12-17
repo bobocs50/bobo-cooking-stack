@@ -252,14 +252,18 @@ class Panes(unittest.TestCase):
         if not names:
             return
         self.assertLess(abs(panes[0]["size"]["rows"] - 0.14 * self.window.size[1]), 2)
-        for column in board.columns(names):
-            mine = [panes[self.layout.panes[name]] for name in column]
-            self.assertEqual(len({pane["left_col"] for pane in mine}), 1)
-            heights = [pane["size"]["rows"] for pane in mine]
-            self.assertLessEqual(max(heights) - min(heights), 2, names)
-            self.assertEqual([pane["top_row"] for pane in mine], sorted(pane["top_row"] for pane in mine))
-        widths = [panes[self.layout.panes[column[0]]]["size"]["cols"] for column in board.columns(names)]
-        self.assertLessEqual(max(widths) - min(widths), 4, names)
+        rows = board.grid(names, self.window.size[0])
+        self.assertEqual([len(row) for row in rows], board.shape(len(names), self.window.size[0]))
+        for row in rows:   # a row of panes side by side, in order, evenly
+            mine = [panes[self.layout.panes[name]] for name in row]
+            self.assertEqual(len({pane["top_row"] for pane in mine}), 1, names)
+            self.assertEqual([pane["left_col"] for pane in mine], sorted(pane["left_col"] for pane in mine))
+            widths = [pane["size"]["cols"] for pane in mine]
+            self.assertLessEqual(max(widths) - min(widths), 2, names)
+        heights = [panes[self.layout.panes[row[0]]]["size"]["rows"] for row in rows]
+        self.assertLessEqual(max(heights) - min(heights), 2, names)
+        tops = [panes[self.layout.panes[row[0]]]["top_row"] for row in rows]
+        self.assertEqual(tops, sorted(tops))
 
     def test_any_change_from_one_to_six(self):
         every = ["boat-%d" % number for number in range(1, 8)]
@@ -355,8 +359,9 @@ class Boats(unittest.TestCase):
         for part in ("2 boats running", "limit $5", "next: later", "1 question for you", "Alt+M", "Alt+Q"):
             self.assertIn(part, seen)
         self.assertNotIn("task boat 2", seen)   # a boat with a large pane has its own strip
-        small = text.bare("\n".join(board.rows(state, 100, board.KEYS, ["boat-3"], {"boat-3": "finished, waits for your check"})))
-        self.assertIn("boat-3 task boat 3 · finished, waits for your check", small)
+        small = text.bare("\n".join(board.rows(state, 100, board.KEYS, ["boat-3", "boat-4"], {"boat-3": "switched off"}, {"boat-4": "Update(calc.py)"})))
+        self.assertIn("boat-3 task boat 3 · switched off", small)
+        self.assertIn("boat-4  · Update(calc.py)", small, "a boat past six: what it does now")
         self.assertIn("0 boats running", text.bare(board.rows(state_of(), 100)[0]))
         state["night"] = {"status": "on"}
         self.assertIn("the night boat is on duty", text.bare(board.rows(state, 100)[0]))
@@ -487,9 +492,9 @@ class Boats(unittest.TestCase):
         one = state_of("boat-2")["boats"][0]
         alive = {"session": "alive", "report": False, "question": False}
         self.assertEqual(boat.says(one, alive, {"state": "working"}, "running"), "")
-        self.assertEqual(boat.says(one, dict(alive, report=True), {"state": "working"}, "running"), "finished, waits for your check")
-        self.assertEqual(boat.says(one, alive, {"state": "reported"}, "running"), "finished, waits for your check")
-        self.assertEqual(boat.says(one, dict(alive, question=True), {}, "running"), "asks you a question")
+        self.assertEqual(boat.says(one, dict(alive, report=True), {"state": "working"}, "running"), "finished, the first mate checks it")
+        self.assertEqual(boat.says(one, alive, {"state": "reported"}, "running"), "finished, the first mate checks it")
+        self.assertEqual(boat.says(one, dict(alive, question=True), {}, "running"), "asks a question")
         self.assertEqual(boat.says(one, None, {"state": "working", "night_merged": True}, "stopped", night=True), "done, switched off by the night boat")
         self.assertEqual(boat.says(one, None, {"state": "working"}, "stopped", night=True), "switched off by the night boat")
         self.assertEqual(boat.says(one, None, {}, "stopped"), "switched off")
@@ -504,18 +509,28 @@ class Boats(unittest.TestCase):
         self.assertEqual((working["busy"], resting["busy"]), (True, False))
         self.assertEqual(boat.says(one, working, {"state": "working"}, "running"), "", "an old report.md: it works again")
         self.assertEqual(boat.says(one, dict(working, report=False), {"state": "question"}, "running"), "")
-        self.assertEqual(boat.says(one, resting, {"state": "working"}, "running"), "finished, waits for your check")
+        self.assertEqual(boat.says(one, resting, {"state": "working"}, "running"), "finished, the first mate checks it")
         said = boat.parse("look 0 1x1\n\u25cf the words esc to interrupt in the talk above\n" + "\n".join(footer) + "\n  \u23f5\u23f5 auto mode on\n")
         self.assertFalse(said["busy"], "only the footer below the input box counts")
 
-    def test_more_than_four_boats_one_large_and_the_others_one_row(self):
-        names = ["boat-%d" % number for number in range(2, 8)]
-        self.assertEqual(board.arrange(names[:4], {}), (names[:4], []))
-        self.assertEqual(board.arrange(names, {}), (["boat-2"], names[1:]))
-        self.assertEqual(board.arrange(names, {}, "boat-5"), (["boat-5"], ["boat-2", "boat-3", "boat-4", "boat-6", "boat-7"]))
-        said = {"boat-3": "finished, waits for your check"}
-        self.assertEqual(board.arrange(names[:3], said), (["boat-2", "boat-4"], ["boat-3"]))
-        self.assertEqual(board.arrange(names[:3], said, "boat-3"), (["boat-2", "boat-4", "boat-3"], []), "picked, it is large again")
+    def test_up_to_six_panes_working_boats_first(self):
+        names = ["boat-%d" % number for number in range(2, 10)]
+        self.assertEqual(board.arrange(names[:6], {}), (names[:6], []))
+        self.assertEqual(board.arrange(names, {}), (names[:6], names[6:]))
+        said = {"boat-3": boat.FINISHED, "boat-4": "switched off", "boat-5": boat.ASKS}
+        self.assertEqual(board.arrange(names[:4], said), (["boat-2", "boat-3", "boat-5"], ["boat-4"]))
+        panes, rows = board.arrange(names, said)
+        self.assertEqual(panes, ["boat-2", "boat-3", "boat-6", "boat-7", "boat-8", "boat-9"])
+        self.assertEqual(rows, ["boat-4", "boat-5"], "places are short: working boats go before finished ones; switched off is a row")
+        said["boat-7"] = "switched off"   # a place gets free: the next boat moves up by itself
+        self.assertEqual(board.arrange(names, said)[0], ["boat-2", "boat-3", "boat-5", "boat-6", "boat-8", "boat-9"])
+        self.assertEqual(board.arrange(names[:3], {"boat-3": boat.FINISHED}), (names[:3], []), "a finished boat keeps its pane")
+
+    def test_the_grid(self):
+        self.assertEqual([board.shape(count, 200) for count in range(7)], [[], [1], [2], [3], [2, 2], [3, 2], [3, 3]])
+        self.assertEqual(board.shape(3, 120), [2, 1], "three side by side only on a wide window")
+        self.assertEqual(board.shape(9, 200), [3, 3])
+        self.assertEqual(board.grid(["a", "b", "c", "d", "e"], 200), [["a", "b", "c"], ["d", "e"]])
 
     def test_live_states_come_from_boat(self):
         state = state_of("boat-2", "boat-3")
@@ -532,15 +547,18 @@ class Boats(unittest.TestCase):
         self.addCleanup(holder.cleanup)
         fb_common.write_text(os.path.join(holder.name, "said-boat-3.json"), json.dumps({"session": "alive", "report": True, "question": False, "busy": False}))
         self.assertEqual(board.said_of(dict(state, night={"status": "on"}), ["boat-2", "boat-3"], {"boat-2": "stopped", "boat-3": "running"}, holder.name),
-                         {"boat-2": "switched off by the night boat", "boat-3": "finished, waits for your check"})
+                         {"boat-2": "switched off by the night boat", "boat-3": "finished, the first mate checks it"})
 
     def test_strip_names_the_key(self):
         one = state_of("boat-2")["boats"][0]
         self.assertIn("boat-2  Alt+2  task boat 2", text.bare(boat.rows("boat-2", one, None, 80, 5)[0]))
         self.assertNotIn("Alt+", text.bare(boat.rows("boat-12", one, None, 80, 5)[0]))   # no key has two digits
         self.assertIn("works 1 min", text.bare(boat.rows("boat-2", one, None, 80, 5)[0]))
-        self.assertIn("task boat 2 · finished, waits for your check",
-                      text.bare(boat.rows("boat-2", one, None, 120, 5, state="finished, waits for your check")[0]))
+        strip = boat.rows("boat-2", one, None, 120, 5, state=boat.FINISHED)[0]
+        self.assertIn("task boat 2 · " + boat.FINISHED, text.bare(strip))
+        self.assertIn(text.IRIS + " · " + boat.FINISHED, strip, "in another colour")
+        for width in (20, 46, 80):
+            self.assertEqual(sum(map(text.cells, text.bare(boat.rows("boat-2", one, None, width, 5, state=boat.FINISHED)[0]))), width)
 
     def test_agents_and_escapes(self):
         lines = ["● done", "────────", "❯", "  auto mode on (shift+tab to cycle)", "◯ general-purpose  One", "↓ 3 more", ""]
@@ -791,9 +809,9 @@ class Plain(Folder):
         lines = {name: seen_watch(name, ["screen of " + name]) for name in names}
         wide = text.bare("\n".join(plain.frame(state_of(*names), names, lines, 160, 45)))
         self.assertTrue(all("screen of " + name in wide for name in names))
-        narrow = text.bare("\n".join(plain.frame(state_of(*names), names, lines, 80, 24)))
+        narrow = text.bare("\n".join(plain.frame(state_of(*names), names, lines, 50, 24)))
         self.assertEqual([name for name in names if "screen of " + name in narrow], ["boat-2"])
-        self.assertIn("boat-4", narrow)   # the board names them all
+        self.assertIn("boat-4", narrow)   # a terminal too small for the grid: the others one row each
         self.assertIn("q leave", narrow)
 
     def test_keys(self):
@@ -847,22 +865,22 @@ class Plain(Folder):
         self.assertFalse(thread.is_alive())
         self.assertTrue(thread.daemon)
 
-    def test_more_than_four_boats(self):
-        names = ["boat-%d" % number for number in range(2, 8)]
+    def test_six_panes_and_a_finished_boat_keeps_its_own(self):
+        names = ["boat-%d" % number for number in range(2, 10)]
         watches = {name: seen_watch(name, ["screen of " + name]) for name in names}
-        state = state_of(*names)
-        for large in (None, "boat-5"):
-            picture = text.bare("\n".join(plain.frame(state, names, watches, 160, 45, large)))
-            shown = [name for name in names if "screen of " + name in picture]
-            self.assertEqual(shown, [large or "boat-2"])
-            for name in names:
-                if name not in shown:
-                    self.assertIn("\u25cf %s task %s" % (name, name.replace("-", " ")), picture)   # one row each
         watches["boat-3"].seen["report"] = True
-        picture = text.bare("\n".join(plain.frame(state_of(*names[:3]), names[:3], watches, 160, 45)))
-        self.assertNotIn("screen of boat-3", picture)
-        self.assertIn("boat-3 task boat 3 · finished, waits for your check", picture)
-        self.assertEqual(watches["boat-2"].wanted[0], 79, "the boat's window gets the size of its pane")
+        six = text.bare("\n".join(plain.frame(state_of(*names[:6]), names[:6], watches, 140, 50)))
+        self.assertEqual([name for name in names if "screen of " + name in six], names[:6])
+        self.assertIn("boat-3  " + boat.FINISHED, six, "the finished boat keeps its pane and its last screen; at 46 columns its state goes first")
+        picture = text.bare("\n".join(plain.frame(state_of(*names), names, watches, 140, 50)))
+        shown = [name for name in names if "screen of " + name in picture]
+        self.assertEqual(shown, ["boat-2", "boat-4", "boat-5", "boat-6", "boat-7", "boat-8"], "eight boats: working boats first")
+        self.assertIn("\u25cf boat-3 task boat 3 · " + boat.FINISHED, picture)
+        self.assertIn("\u25cf boat-9 task boat 9 · works", picture)   # one row each, below
+        self.assertTrue(boat.doing(screens.real("narrow_143")).startswith("I added # note as the last line of calc.py"))
+        self.assertEqual(boat.doing(screens.real("panel_dialog_200")), "Importing calc.py from this directory and calling sub and mul")
+        self.assertEqual(watches["boat-2"].wanted, (46, 20), "six panes in a window of 140x50: 46 columns each, Claude's least width")
+        self.assertNotIn("waits for your check", picture)
 
     def test_terminal_is_restored_however_it_ends(self):
         for fault in (None, KeyboardInterrupt, SystemExit, ValueError):

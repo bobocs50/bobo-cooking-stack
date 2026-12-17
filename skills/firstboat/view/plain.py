@@ -18,21 +18,16 @@ import fb_common
 import text
 
 KEYS = " 2 boat-2 and so on   0 all boats   q leave"
-NARROW, LOW = 50, 8   # a pane smaller than this is not readable: then one boat at a time
+NARROW, LOW = 30, 6   # a pane smaller than this is not readable: then fewer panes, the others one row each
 WINDOWS = os.name == "nt"
 
 
 # ---------------------------------------------------------------- the picture
 
-def grid(count, width, height):
-    """How many columns give each of `count` boats a readable pane; 0 when none does. The layout of the WezTerm window comes first."""
-    if count < 2:
-        return count
-    usual = len(board.columns(list(range(count))))
-    for columns in [usual] + [other for other in range(2, count + 1) if other != usual]:
-        if (width - columns + 1) // columns >= NARROW and height // -(-count // columns) >= LOW:
-            return columns
-    return 0
+def fits(rows, width, height):
+    """Is every pane of this grid large enough to read: at least NARROW columns (the least size of Claude's window, cut a
+    little) and LOW rows?"""
+    return all((width - len(row) + 1) // len(row) >= NARROW for row in rows) and (not rows or (height - len(rows) + 1) // len(rows) >= LOW)
 
 
 def cell(name, boat, watch, width, height, state=""):
@@ -52,47 +47,51 @@ def said(state, names, watches, live):
 
 
 def frame(state, names, watches, width, height, large=None, live=None):
-    """The whole picture, exactly `height` rows of `width` cells. watches: boat -> its Watch. large: the boat picked with its key.
-    Up to four working boats side by side; with more, the picked one large and the others one row each on the board."""
+    """The whole picture, exactly `height` rows of `width` cells. watches: boat -> its Watch. large: the boat shown alone with its key.
+    Up to six boats in an even grid (board.grid); a switched-off boat and every boat past six is one row on the board."""
     if width < 20 or height < 6:
         return [text.wrap("too small", max(width, 3), 1)[0]] + [""] * (height - 1)
     running = {boat["name"]: boat for boat in boats.crew(state)}
     words = said(state, names, watches, live or {})
-    big, small = board.arrange(names, words, large)
+    panes, small = board.arrange(names, words)
+    doing = {name: boats.doing(watches[name].seen["lines"]) for name in small if getattr(watches.get(name), "seen", None)}
 
     def board_rows(small):
-        foot = [text.wrap(row, width, 1)[0] for row in board.rows(state, width, KEYS, small, words)]
+        foot = [text.wrap(row, width, 1)[0] for row in board.rows(state, width, KEYS, small, words, doing)]
         most = max(1, height // 2)
         return foot[:most - 1] + foot[-1:] if len(foot) > most else foot   # the keys stay, whatever has to go
 
     foot = board_rows(small)
-    if len(big) > 1 and grid(len(big), width, height - len(foot) - 1) < 2:   # no room for each: one large, the others one row each
-        big = [large if large in big else big[0]]
-        small = [name for name in names if name not in big]
+    while len(panes) > 1 and not fits(board.grid(panes, width), width, height - len(foot) - 1):   # a small terminal: fewer panes
+        panes = panes[:-1]
+        small = [name for name in names if name not in panes]
+        doing = {name: boats.doing(watches[name].seen["lines"]) for name in small if getattr(watches.get(name), "seen", None)}
         foot = board_rows(small)
     room = height - len(foot) - 1
 
     def pane(name, wide, high):
         return cell(name, running.get(name), watches.get(name), wide, high, words.get(name, ""))
 
-    count = grid(len(big), width, room)
     if not names:
         body = text.wrap(text.DIM + " No boat runs. A new one shows up here by itself.", width, 2)[:room]
         body += [" " * width] * (room - len(body))
-    elif not big:
+    elif not panes:
         body = [" " * width] * room
-    elif large in big or count < 2:
-        body = pane(large if large in big else big[0], width, room)
+    elif large in panes or len(panes) == 1:
+        body = pane(large if large in panes else panes[0], width, room)
     else:
-        parts = []
-        for at, column in enumerate(board.columns(big, count)):
-            wide = (width - count + 1) // count
-            wide = width - (wide + 1) * (count - 1) if at == count - 1 else wide
-            highs = [room // len(column)] * len(column)
-            highs[-1] += room - sum(highs)
-            parts.append([row for name, high in zip(column, highs) for row in pane(name, wide, high)])
-        line = text.RESET + text.DIM + "│" + text.RESET
-        body = [line.join(row) for row in zip(*parts)]
+        rows = board.grid(panes, width)
+        highs = [(room - len(rows) + 1) // len(rows)] * len(rows)
+        highs[-1] = room - (len(rows) - 1) - sum(highs[:-1])
+        body = []
+        for at, (row, high) in enumerate(zip(rows, highs)):
+            wides = [(width - len(row) + 1) // len(row)] * len(row)
+            wides[-1] = width - (len(row) - 1) - sum(wides[:-1])
+            parts = [pane(name, wide, high) for name, wide in zip(row, wides)]
+            line = text.RESET + text.DIM + "│" + text.RESET
+            body += [line.join(cells) for cells in zip(*parts)]
+            if at < len(rows) - 1:
+                body.append(text.DIM + "─" * width)
     return body + [text.DIM + "─" * width] + foot
 
 
