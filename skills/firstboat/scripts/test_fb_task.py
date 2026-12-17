@@ -17,6 +17,7 @@ sys.path.insert(0, HERE)
 
 import fb_common  # noqa: E402
 import fb_task  # noqa: E402
+import fc_crew_fixture  # noqa: E402
 
 SCRIPT = os.path.join(HERE, "fb_task.py")
 ALL_STATES = ("waiting", "sent", "working", "question", "reported", "checked", "landed", "dropped")
@@ -44,16 +45,20 @@ class Case(unittest.TestCase):
     def setUp(self):
         self.home = tempfile.mkdtemp(prefix="fb-task-")
         self.addCleanup(shutil.rmtree, self.home, ignore_errors=True)
-        self.env = dict(os.environ, FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.home)
-        patch = mock.patch.dict(os.environ, FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.home)
+        # firstclaude's registry and the cwd are this test's own: a laptop's real .firstclaude never reaches the board
+        self.config = os.path.join(self.home, "config")
+        self.env = dict(os.environ, FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.home, CLAUDE_CONFIG_DIR=self.config)
+        patch = mock.patch.dict(os.environ, FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.home, CLAUDE_CONFIG_DIR=self.config)
         patch.start()
         self.addCleanup(patch.stop)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.home)
         with fb_common.change() as state:
             state["projects"]["demo"] = {"path": self.home, "allowed": "x", "words": "yes"}
 
     def raw(self, *args, **env):
         return subprocess.run([sys.executable, SCRIPT] + list(args), stdin=subprocess.DEVNULL, capture_output=True,
-                              timeout=30, env=dict(self.env, **env))
+                              timeout=30, env=dict(self.env, **env), cwd=self.home)
 
     def run_task(self, *args, code=0):
         done = self.raw(*args)
@@ -84,6 +89,14 @@ class Case(unittest.TestCase):
 
     def task(self, slug):
         return fb_common.find_task(fb_common.load(), slug)
+
+    def crew(self, rows, repo=None, mate="mate-1 [abc123]"):
+        """A laptop crew: <repo>/.firstclaude/crew.md with these Tasks rows (slug, kind, crewmate, state); repo is demo's folder."""
+        repo = repo or self.home
+        os.makedirs(os.path.join(repo, ".firstclaude"), exist_ok=True)
+        cells = [(slug, kind, mate_of, "-", "-", state, "2026-12-17 09:00", "") for slug, kind, mate_of, state in rows]
+        with open(os.path.join(repo, ".firstclaude", "crew.md"), "w", encoding="utf-8") as handle:
+            handle.write(fc_crew_fixture.full_crew(mate, task_rows=cells))
 
     def brief(self, slug):
         with open(fb_task.brief_path(slug), encoding="utf-8", newline="") as handle:
@@ -207,6 +220,13 @@ class Add(Case):
         self.add("three", "--waits-on", "nobody", code=2)
         self.assertIn("itself", self.add("three", "--waits-on", "three", code=2)["error"])
         self.assertEqual(len(fb_common.load()["tasks"]), 2)
+
+    def test_waits_on_a_laptop_task_that_is_in_crew_md(self):
+        self.assertIn("crew.md", self.add("boat", "--waits-on", "laptop:login-fix", code=2)["error"])   # no .firstclaude at all
+        self.crew([("login-fix", "ship", "edat-72", "working")])
+        self.assertIn("no task api", self.add("boat", "--waits-on", "laptop:api", code=2)["error"])
+        self.add("boat", "--waits-on", "laptop:login-fix")
+        self.assertEqual(self.task("boat")["waits_on"], ["laptop:login-fix"])
 
     def test_brief_that_cannot_be_written_leaves_no_row(self):
         with open(os.path.join(self.home, "briefs"), "w", encoding="utf-8") as handle:
@@ -386,6 +406,51 @@ class Next(Case):
         self.put("one", "dropped")
         answer = self.run_task("next")
         self.assertEqual((answer["next"], answer["blocked"]), ([], [{"task": "two", "dropped": ["one"]}]))
+
+    def test_a_laptop_ship_must_be_landed_and_a_laptop_scout_reported(self):
+        self.crew([("login-fix", "ship", "edat-72", "working"), ("env-look", "scout", "edat-73", "working")])
+        self.add("api", "--waits-on", "laptop:login-fix", "laptop:env-look")
+        for ship, scout, on in (("working", "working", ["laptop:login-fix", "laptop:env-look"]),
+                                ("reported", "reported", ["laptop:login-fix"])):
+            self.crew([("login-fix", "ship", "edat-72", ship), ("env-look", "scout", "edat-73", scout)])
+            answer = self.run_task("next")
+            self.assertEqual((answer["next"], answer["waiting"]), ([], [{"task": "api", "on": on}]))
+        self.crew([("login-fix", "ship", "edat-72", "landed"), ("env-look", "scout", "edat-73", "reported")])
+        self.assertEqual(self.run_task("next")["next"], ["api"])
+
+    def test_a_dropped_laptop_task_blocks(self):
+        self.crew([("login-fix", "ship", "edat-72", "working")])
+        self.add("api", "--waits-on", "laptop:login-fix")
+        self.crew([("login-fix", "ship", "edat-72", "dropped")])
+        answer = self.run_task("next")
+        self.assertEqual((answer["next"], answer["blocked"]), ([], [{"task": "api", "dropped": ["laptop:login-fix"]}]))
+
+    def test_a_laptop_task_that_cannot_be_read_any_more_keeps_it_waiting(self):
+        self.crew([("login-fix", "ship", "edat-72", "landed")])
+        self.add("api", "--waits-on", "laptop:login-fix")
+        with open(os.path.join(self.home, ".firstclaude", "crew.md"), "w", encoding="utf-8") as handle:
+            handle.write("# Crew\n\n# Tasks\n\n| Task | Kind |\n|---|---|\n| a | b | c |\n")
+        self.assertEqual(self.run_task("next")["waiting"], [{"task": "api", "on": ["laptop:login-fix"]}])
+
+    def test_laptop_rows_of_the_cwd_the_allowed_projects_and_the_registry(self):
+        cwd, listed = (os.path.join(self.home, name) for name in ("cwd", "listed"))
+        self.crew([("in-demo", "ship", "edat-1", "sent")])
+        self.crew([("in-cwd", "scout", "edat-2", "working")], repo=cwd)
+        self.crew([("in-listed", "ship", "edat-3", "landed")], repo=listed)
+        os.makedirs(os.path.join(self.config, "firstclaude"))
+        with open(os.path.join(self.config, "firstclaude", "projects.md"), "w", encoding="utf-8") as handle:
+            handle.write("# Projects\n\n- listed `%s`\n- demo-again `%s`\n" % (listed, self.home))
+        os.chdir(cwd)
+        rows = fb_task.laptop_rows(fb_common.load())
+        self.assertEqual(sorted((row["project"], row["slug"], row["state"], row["place"]) for row in rows),
+                         [("cwd", "in-cwd", "working", "laptop: edat-2"), ("demo", "in-demo", "sent", "laptop: edat-1"),
+                          ("listed", "in-listed", "landed", "laptop: edat-3")])
+
+    def test_no_firstclaude_anywhere_and_none_is_made(self):
+        self.add("one")
+        self.assertEqual(fb_task.laptop_rows(fb_common.load()), [])
+        self.assertEqual(self.run_task("next")["next"], ["one"])
+        self.assertFalse(os.path.exists(os.path.join(self.config, "firstclaude")))
 
     def test_a_begun_task_on_a_stopped_boat_goes_first(self):
         for slug in ("one", "two", "new"):
