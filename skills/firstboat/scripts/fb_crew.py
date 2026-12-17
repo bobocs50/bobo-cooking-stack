@@ -1128,7 +1128,8 @@ def base(slug, client=None):
     if identity:
         set_identity(client, boat, job["dir"], identity)    # a boat that runs already gets it with the base
     merge = "git merge " + quote("laptop/" + job["base"])
-    told = tell_or_restart(client, boat, ("The project's base moved on. In the work folder run `%s`, solve the conflicts, run the proof again, commit. "
+    told = tell_or_restart(client, boat, ("The base moved on. In the work folder run `%s`. No conflict: commit, run no test. Conflicts: solve them, "
+                            "run only the tests of the files the merge touched, commit; the first mate runs the full proof. "
                             "Then read the brief again from its end: %s Write a new full report as the last step.") % (merge, BRIEF_END))
     back_to_working(slug, "got the newest base " + newest[:12])
     return {"task": slug, "boat": boat["name"], "sent": True, "base": newest, "restarted": bool(told.get("restarted"))}

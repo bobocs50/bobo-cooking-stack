@@ -1398,6 +1398,11 @@ class Base(Case):
         self.assertIn("new sections there are part of the work", said)
         self.assertLess(said.index("read the brief again from its end"), said.index("Write a new full report as the last step"))
         self.assertIn("Write the report only when they are done", said)
+        # the first mate proves the commit in full with fb_land.py check; a second full proof on the boat is only waiting
+        self.assertIn("No conflict: commit, run no test.", said)
+        self.assertIn("Conflicts: solve them, run only the tests of the files the merge touched, commit", said)
+        self.assertIn("the first mate runs the full proof", said)
+        self.assertNotIn("run the proof again", said)
         self.assertEqual((self.task()["state"], self.boat()["work"]["base_commit"]), ("working", old))
         self.say("sh git merge -q laptop/main && echo merged", "write-report Outcome: merged")
         head = fb_crew.fetch("fix")["commit"]
