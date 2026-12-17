@@ -6,7 +6,7 @@
   python fb_crew.py work --task S              start Claude in tmux and pass the folder-trust question
   python fb_crew.py restart --boat B [--note T]  start Claude again after a resume or a crash, in the same conversation
   python fb_crew.py tell --boat B --text T     clear the input line, type one line, send it, see that it arrived
-  (the live view calls from_owner: what the owner types into a boat's pane goes the same way, and is kept for the first mate)
+  (the live view calls from_owner: what the owner types into a boat's pane goes the same way, and is kept for firstboat)
   python fb_crew.py question --task S          the question it wrote, plain text, logins hidden
   python fb_crew.py answer --task S --text T   answer the crewmate's question (resumes the boat when it is stopped)
   python fb_crew.py read --boat B              the last lines of its screen, plain text, logins hidden
@@ -755,7 +755,7 @@ def as_file(client, boat, text):
     with transit(boat["name"] + ".message") as path:
         fb_common.write_text(path, text.rstrip() + "\n")
         client.put(boat["id"], path, "%s/%s" % (REMOTE, name))
-    return "A message from the first mate is in ~/firstboat/%s. Read it and follow it." % name
+    return "A message from firstboat is in ~/firstboat/%s. Read it and follow it." % name
 
 
 def refuse_open_question(client, boat):
@@ -771,7 +771,7 @@ TELL_WAIT = 90.0    # seconds a tell waits for another one to the same boat to e
 
 def tell(name, text, client=None):
     """Clear the input line, type, look that exactly this text stands there, press Enter, look that it arrived.
-    One text at a time per boat, from the first mate and from the live view alike (fb_common.boat_lock)."""
+    One text at a time per boat, from firstboat and from the live view alike (fb_common.boat_lock)."""
     text = fb_common.own_words("--text", text)
     line = message_line(text)
     with fb_common.boat_lock(name, TELL_WAIT):
@@ -844,12 +844,12 @@ def owner_refusal(name, text, state):
     if boat.get("kind") != "crew":
         return "%s is no boat of the crew" % name
     if boat["state"] != "running" or not boat.get("id"):
-        return "%s is %s, so nothing was sent; the first mate can wake it" % (name, "switched off" if boat["state"] in ("stopped", "deleted") else boat["state"])
+        return "%s is %s, so nothing was sent; firstboat can wake it" % (name, "switched off" if boat["state"] in ("stopped", "deleted") else boat["state"])
     return ""
 
 
 def from_owner(name, text, client=None):
-    """What the owner typed into a boat's pane of the live view: sent with tell, and then kept for the first mate (the state,
+    """What the owner typed into a boat's pane of the live view: sent with tell, and then kept for firstboat (the state,
     the board, the watcher's event told, and the task's brief under fb_task.TOLD_HEADING). A refusal or a failure is a
     FirstboatError with a plain sentence; told=False means it did not arrive."""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -862,12 +862,12 @@ def from_owner(name, text, client=None):
         extra = error.extra
         if extra.get("dialog"):
             message = ("Claude on %s shows a question on its screen; Enter would answer it, so nothing was sent. Answer it on the boat "
-                       "itself (the first mate opens it)" % name)
+                       "itself (firstboat opens it)" % name)
         elif extra.get("question"):
-            message = "%s has asked the first mate a question; the first mate answers it first, so nothing was sent" % name
+            message = "%s has asked firstboat a question; firstboat answers it first, so nothing was sent" % name
         elif "session" in extra:
-            message = "Claude does not run on %s now, so nothing was sent; the first mate can start it again" % name
-        else:   # the words for the first mate's command line, said for the pane
+            message = "Claude does not run on %s now, so nothing was sent; firstboat can start it again" % name
+        else:   # the words for firstboat's command line, said for the pane
             raise FirstboatError(error.code, str(error).replace("look with read before you tell it again", "look at the pane before you send it again"),
                                  **extra)
         raise FirstboatError(error.code, message, told=False)
@@ -1254,7 +1254,7 @@ def base(slug, client=None):
         set_identity(client, boat, job["dir"], identity)    # a boat that runs already gets it with the base
     merge = "git merge " + quote("laptop/" + job["base"])
     told = tell_or_restart(client, boat, ("The base moved on. In the work folder run `%s`. No conflict: commit, run no test. Conflicts: solve them, "
-                            "run only the tests of the files the merge touched, commit; the first mate runs the full proof. "
+                            "run only the tests of the files the merge touched, commit; firstboat runs the full proof. "
                             "Then read the brief again from its end: %s Write a new full report as the last step.") % (merge, BRIEF_END))
     back_to_working(slug, "got the newest base " + newest[:12])
     return {"task": slug, "boat": boat["name"], "sent": True, "base": newest, "restarted": bool(told.get("restarted"))}

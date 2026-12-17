@@ -82,7 +82,7 @@ A crewmate that starts something long and will change nothing in its worktree me
 
 What a crewmate does:
 
-1. Before it starts the long step, one command, with the first mate's repo root (the checkout that holds `.firstclaude/`, not the task's worktree):
+1. Before it starts the long step, one command, with firstboat's repo root (the checkout that holds `.firstclaude/`, not the task's worktree):
 
    ```
    python "<firstboat folder>/scripts/fc_wait.py" declare --repo "<repo root>" --slug <slug> --minutes <n> --reason "<what you wait on>"
@@ -91,7 +91,7 @@ What a crewmate does:
    It writes `.firstclaude/waits/<slug>.json` and prints one JSON line with the end time. Nobody writes that file by hand. A second `declare` replaces the first, so a wait that takes longer is declared again.
 2. `--minutes` is the crewmate's honest estimate. More than the cap is cut to the cap, and the answer says `"capped": true`. The cap is 60 minutes, or the `wait-cap` row (minutes) in `.firstclaude/config.md`.
 3. When the long step is over it goes on working. It may end the wait at once with `fc_wait.py clear --repo "<repo root>" --slug <slug>`, and need not: the wait ends by itself.
-4. A wait is for a step that runs by itself. A crewmate that needs an answer asks the first mate with `SendMessage`; a question is never declared as a wait.
+4. A wait is for a step that runs by itself. A crewmate that needs an answer asks firstboat with `SendMessage`; a question is never declared as a wait.
 
 How a wait ends, whichever comes first:
 
@@ -99,7 +99,7 @@ How a wait ends, whichever comes first:
 - The task reports: a commit on the task branch or the report file, made after the declaration. The watcher removes the wait file and the `report` evidence carries `wait_cleared`. A commit or report file from before the declaration does not end it, so "commit, then declare, then run the tests" works.
 - `fc_wait.py clear`. The stall clock starts at the clearing.
 
-What you, the first mate, see:
+What you, firstboat, see:
 
 - `--once`: the task's sample has `wait` with `reason`, `declared`, `until`, `capped`, `running` and `minutes_left`, or `null`. `wait_broken: true` marks a wait file the watcher could not read.
 - `python ".../fc_wait.py" status --repo "<repo root>"`: every wait on file, running or ended, the cap, and the slugs with a broken file under `broken`.
@@ -132,7 +132,7 @@ The watcher reads the Tasks table of `crew.md` (the table under the heading `# T
 
 The watcher is a child of your session's background shell. Whether it dies with the session is not verified (it would take ending a real session); treat both cases as possible. Either way nothing is lost: what it saw is in `events.log`, and what it had already reported is in `watch-state.json`.
 
-A restarted first mate does this, in this order:
+A restarted firstboat does this, in this order:
 
 1. Start the watcher with `--takeover` added to the command in step 1, in the background. If an old watcher survived, it exits with code `5` and fires nothing; nobody was listening to it. If none survived, the flag changes nothing.
 2. Read `.firstclaude/events.log` as [laptop.md](laptop.md) step 8.2 says: take the newest History time as `YYYY-MM-DD HH:MM:00` and read every log line at or after it. Every such event may have been missed: handle it by the table above.
@@ -144,7 +144,7 @@ Start the watcher first and read the log second. In the other order an old watch
 
 A crewmate stopped at a permission dialog or a question only the user can answer is invisible to you: `ListAgents` shows it as busy, the same as a crewmate at work. Two things tell you.
 
-1. **The crewmate's line.** Every brief says: a dialog only the user can answer, the crewmate's own or one its subagent raised, goes to the first mate at once as one line with what it asks and the choice it recommends (`fc_brief.py check` refuses a brief without that rule). Relay it to the user at once, in its own message: the terminal's name, the question and the recommendation. Never answer a permission dialog yourself. A question for the user is never a dialog in the crewmate's terminal: the brief forbids AskUserQuestion there, so the crewmate sends you the question, you ask the user, and your relay names the user's choice word for word. What remains in a crewmate's terminal is the tool permission prompt Claude Code itself raises.
+1. **The crewmate's line.** Every brief says: a dialog only the user can answer, the crewmate's own or one its subagent raised, goes to firstboat at once as one line with what it asks and the choice it recommends (`fc_brief.py check` refuses a brief without that rule). Relay it to the user at once, in its own message: the terminal's name, the question and the recommendation. Never answer a permission dialog yourself. A question for the user is never a dialog in the crewmate's terminal: the brief forbids AskUserQuestion there, so the crewmate sends you the question, you ask the user, and your relay names the user's choice word for word. What remains in a crewmate's terminal is the tool permission prompt Claude Code itself raises.
 2. **The dialog hook.** A crewmate held at a dialog cannot send that line until it is answered. Claude Code's `Notification` hook fires anyway (https://code.claude.com/docs/en/hooks, read 2026-12-09: `notification_type` `permission_prompt` once the user has not typed for about six seconds, `elicitation_dialog`, `agent_needs_input`; the input carries `session_id`, `transcript_path`, `message`). `scripts/fc_dialog.py` finds the session's open task as the after-compaction hook does (its pointer, a `sent` or `working` row naming it) and writes `.firstclaude/dialogs/<slug>.json`. The watcher fires `dialog` once per marker; `fc_board.py --health` shows the task as `waiting on the owner?` with what it asks. A dialog counts as answered once the session's transcript was written more than 2 seconds after the marker: an answered dialog lets the session go on. That is observed, not documented; Claude Code documents no event for an answered dialog. Without the hook only the crewmate's line remains, after the fact.
 
 Install it with the other hooks (laptop.md step 1.8), at user level in `~/.claude/settings.json`, beside any existing `Notification` entries; never replace one:

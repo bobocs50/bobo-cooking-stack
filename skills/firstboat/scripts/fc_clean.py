@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fc_clean.py - the first mate's housekeeping: what uses the memory, and stopping leftover crew programs.
+"""fc_clean.py - firstboat's housekeeping: what uses the memory, and stopping leftover crew programs.
 
   python fc_clean.py [list]    [--repo <root>]
       changes nothing: free memory, processor load, the biggest users by kind, and
@@ -27,7 +27,7 @@ A program qualifies only when all of this holds:
 Never stopped, whatever else holds: VS Code and what it started (a Claude session in
 its terminal and that session's programs are judged on their own), the user's own
 browser, a Claude session and its ancestors, this script's own ancestors, a program
-on the keep list, a worktree of a repo with another first mate, a program no task
+on the keep list, a worktree of a repo with another firstboat session, a program no task
 can be named for. A tree that holds one of these, or hangs under a kept program,
 stays whole.
 
@@ -382,7 +382,7 @@ def first_mate_of(lines):
 
 
 def read_crew(repo):
-    """(first mate, task rows) of a repo's crew.md. CleanError when it cannot be read."""
+    """(firstboat, task rows) of a repo's crew.md. CleanError when it cannot be read."""
     path = os.path.join(repo, ".firstclaude", "crew.md")
     try:
         return first_mate_of(fc_watch.read_crew_lines(path)), fc_watch.parse_tasks(path) or []
@@ -506,7 +506,7 @@ def read_state(repo, procs):
         else:
             found = mate_of(root)
             if found is not None and (found[0] is None or found[0] != mate):
-                path["blocked"] = "a worktree of %s, whose first mate is %s" % (root, found[0] or "not readable")
+                path["blocked"] = "a worktree of %s, whose firstboat is %s" % (root, found[0] or "not readable")
     for root in others:
         found = mate_of(root)
         if found is None:
@@ -827,7 +827,7 @@ def old_worktrees(repo):
     for root in roots.values():
         own = fc_projects.same_path(root, repo)
         if not own and os.path.exists(os.path.join(root, ".firstclaude", "crew.md")) and read_crew(root)[0] != mate:
-            left.append({"worktree": root, "reason": "its repo has another first mate"})
+            left.append({"worktree": root, "reason": "its repo has another firstboat session"})
             continue
         try:
             config_base = fc_config.values(fc_config.load(fc_config.config_path(root))[2]).get("base")

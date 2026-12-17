@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""fc_digest.py - the start-up digest a first mate session begins from.
+"""fc_digest.py - the start-up digest a firstboat session begins from.
 
 Run by Claude Code's SessionStart hook (startup, resume, clear, compact, fork). Reads the
 hook's JSON on stdin and looks for .firstclaude/crew.md in the session's cwd or a
-folder above it. When none is there (a first mate that lives in its own folder), it
+folder above it. When none is there (a firstboat session that lives in its own folder), it
 reads the project registry instead and prints one part per registered project whose
-first mate this session is (fc_projects.py); a registered folder that is gone is
-named as missing. If this session is the first mate named on crew.md's "First mate:"
+firstboat this session is (fc_projects.py); a registered folder that is gone is
+named as missing. If this session is the firstboat named on crew.md's "First mate:"
 line, it prints a short digest; Claude Code adds a SessionStart hook's plain stdout
 to the session's context. The digest holds: the line to read SKILL.md again after a
 compaction (Claude Code keeps only the start of a long skill), open tasks with state and age, the
@@ -17,9 +17,9 @@ crewmates whose recorded fill is at or above fresh-at or fresh-hard.
 The crew is the repo's own Crew table, or, when its crew.md holds none, the one crew
 across all projects in <config dir>/firstclaude/crew.md (fc_fill.py).
 
-A session that is not the first mate and not a crewmate either (its name is not in
-the Crew table) gets one line instead: the crew's first mate and how to take over.
-A forked session (source "fork") that carries the first mate's name gets the
+A session that is not firstboat and not a crewmate either (its name is not in
+the Crew table) gets one line instead: the crew's firstboat and how to take over.
+A forked session (source "fork") that carries firstboat's name gets the
 digest like a resumed one, plus one line saying it is a fork; any other forked
 session gets nothing, not even the take-over line, because a fork of a crewmate
 or of a bystander did not come to take the crew over.
@@ -56,7 +56,7 @@ import fc_text  # type: ignore[import-not-found]  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCES = (None, "startup", "resume", "clear", "compact", "fork")
-FORK_LINE = "This session is a fork of another one: if that one is still open, only one of the two can be the first mate."
+FORK_LINE = "This session is a fork of another one: if that one is still open, only one of the two can be firstboat."
 CLOSED = ("landed", "dropped")
 # ASCII digits only: Python's strptime, int and float also take Arabic-Indic and other
 # Unicode digits (fixes-review #9).
@@ -318,7 +318,7 @@ def fill_lines(names, values):
 def digest(repo, me, lines, now, with_fills=True):
     fc_dir = os.path.join(repo, ".firstclaude")
     values = config_values(fc_dir)
-    out = ["firstclaude digest: you are the first mate %s of the crew in %s (laptop.md step 8 reads the rest).%s" % (me, repo, version_note() if with_fills else "")]
+    out = ["firstclaude digest: you are firstboat %s of the crew in %s (laptop.md step 8 reads the rest).%s" % (me, repo, version_note() if with_fills else "")]
     if with_fills:
         out.append(reread_line())
 
@@ -371,9 +371,9 @@ def first_mate_of(lines):
 
 
 def registry_message(event, now=None):
-    """The digest of a first mate that sits outside every repo: one part per project of
-    the registry (fc_projects.py) whose crew.md names this session as its first mate.
-    A session that is no project's first mate gets nothing."""
+    """The digest of a firstboat session that sits outside every repo: one part per project of
+    the registry (fc_projects.py) whose crew.md names this session as its firstboat.
+    A session that is no project's firstboat gets nothing."""
     me = session_name(event)
     if not me:
         return None
@@ -412,7 +412,7 @@ def registry_message(event, now=None):
         values = {key: min(values[key], theirs[key]) for key in values}
     if not parts:
         return None
-    out = ["firstclaude: you are the first mate %s for %d registered project(s): %s. Name the project in every message to the user and pass --repo on every script call.%s"
+    out = ["firstclaude: you are firstboat %s for %d registered project(s): %s. Name the project in every message to the user and pass --repo on every script call.%s"
            % (me, len(parts), ", ".join(name for name, _ in parts), version_note()), reread_line()]
     for name, text in parts:
         out.append("")
@@ -465,7 +465,7 @@ def message(event, now=None):
         return None
     if me and fc_text.is_name(me) and os.path.isfile(os.path.join(config_dir(), "firstclaude", "crew", fc_text.name_stem(me) + ".json")):
         return None
-    return ("firstclaude: this repo has a crew whose first mate is %s. If you are taking over as its first mate, "
+    return ("firstclaude: this repo has a crew whose firstboat is %s. If you are taking over as its firstboat, "
             "type /firstboat ahoy; laptop.md step 8 then re-announces you to the crew." % first_mate)
 
 

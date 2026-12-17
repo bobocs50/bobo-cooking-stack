@@ -184,7 +184,7 @@ def main():
         code, data = run(srepo, "state", "--slug", "sc", "--to", "reported")
         check("sheet: a scout reports without either flag", code == 0 and "sheets" not in data, data)
 
-        # --- a task's whole life in six calls, on a crew.md that has only its First mate line
+        # --- a task's whole life in six calls, on a crew.md that has only its Firstboat line
         repo = repo_with(tmp, "life", "# Crew\n\nFirst mate: mate [r1]\n")
         wt = os.path.join(tmp, "life-fc-flag")
         code, data = run(repo, "add", "--slug", "flag", "--kind", "ship", "--crewmate", "api", "--worktree", wt, "--branch", "fc/flag")
@@ -310,7 +310,7 @@ def main():
         added = [line for line in new_lines if line not in old_lines]
         check("two calls in a row both land", any("| k1 |" in a for a in added) and any("| k2 |" in a for a in added), added)
         check("every old line is still there, in order", in_order(old_lines, new_lines), new_lines)
-        check("the Crew table and First mate line are untouched",
+        check("the Crew table and Firstboat line are untouched",
               new_lines[:8] == old_lines[:8], new_lines[:8])
         hist = "\n".join(new_lines[new_lines.index("# History"):])
         check("each new task gets its own History heading after ## old",

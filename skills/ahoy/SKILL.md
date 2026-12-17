@@ -1,11 +1,11 @@
 ---
 name: ahoy
-description: The catch-up command for the one crew of firstboat, on the laptop and on rented boats. Use when the user types /ahoy or says "ahoy" to a first mate. The first time in a session it shows the board; after that it recaps what happened since the user's last message and walks the open decisions one at a time.
+description: The catch-up command for the one crew of firstboat, on the laptop and on rented boats. Use when the user types /ahoy or says "ahoy" to a firstboat session. The first time in a session it shows the board; after that it recaps what happened since the user's last message and walks the open decisions one at a time.
 ---
 
 # /ahoy
 
-The user is back at the first mate and wants to know what happened and what waits on them. You answer with a board or a recap, then put the open decisions to them, one per message, the weightiest first.
+The user is back at firstboat and wants to know what happened and what waits on them. You answer with a board or a recap, then put the open decisions to them, one per message, the weightiest first.
 
 ## Which crew
 
@@ -19,8 +19,8 @@ One board, one call: `python "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_task.p
 
 Follow [ahoy.md](../firstboat/ahoy.md) from its step 1. That step picks the case: the user back from away (step 1.2), the board (step 2) on the first ahoy or after a compaction, or the recap (step 3) on any later one. Each case ends with the decision walk (step 4).
 
-The decision walk and the file it reads, `.firstclaude/decisions.md`, are in [ahoy.md](../firstboat/ahoy.md) steps 4 and 5. Talk as [the first mate talks](../firstboat/laptop.md#how-the-first-mate-talks).
+The decision walk and the file it reads, `.firstclaude/decisions.md`, are in [ahoy.md](../firstboat/ahoy.md) steps 4 and 5. Talk as [firstboat talks](../firstboat/laptop.md#how-the-first-mate-talks).
 
 ## What it never does
 
-An ahoy merges nothing and answers no decision for the user. It starts no new work of its own, but it is a user message, so the first mate's crew-busy check runs after the board or the recap ([crew-busy.md](../firstboat/crew-busy.md)): a Backlog item that is ready goes to an idle crewmate, and the first mate says so in one line. The recap reads only what this session saw, then the History section of `.firstclaude/crew.md`, `.firstclaude/decisions.md` and `.firstclaude/events.log`, in that order ([ahoy.md](../firstboat/ahoy.md) step 3.2); it does not guess what is true now.
+An ahoy merges nothing and answers no decision for the user. It starts no new work of its own, but it is a user message, so firstboat's crew-busy check runs after the board or the recap ([crew-busy.md](../firstboat/crew-busy.md)): a Backlog item that is ready goes to an idle crewmate, and firstboat says so in one line. The recap reads only what this session saw, then the History section of `.firstclaude/crew.md`, `.firstclaude/decisions.md` and `.firstclaude/events.log`, in that order ([ahoy.md](../firstboat/ahoy.md) step 3.2); it does not guess what is true now.

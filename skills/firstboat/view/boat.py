@@ -168,7 +168,7 @@ class Watch:
         return True
 
 
-FINISHED, ASKS, ENDED = "finished, the first mate checks it", "asks a question", "Claude has ended"
+FINISHED, ASKS, ENDED = "finished, firstboat checks it", "asks a question", "Claude has ended"
 TONE = {FINISHED: text.IRIS, ASKS: text.GOLD, ENDED: text.ROSE, "Claude does not run": text.ROSE}
 
 

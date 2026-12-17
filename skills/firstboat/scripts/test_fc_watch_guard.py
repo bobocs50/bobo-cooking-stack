@@ -150,11 +150,11 @@ def main():
         silent("crew.md that is not text: silent", run(config, event_for(broken)))
         nomate = os.path.join(tmp, "nomate")
         write(os.path.join(nomate, ".firstclaude", "crew.md"), crew_text([("alpha", "working", "")]).replace("First mate: mate [aa11]", ""))
-        silent("crew.md without a First mate line: silent", run(config, event_for(nomate)))
+        silent("crew.md without a Firstboat line: silent", run(config, event_for(nomate)))
         lookalike = os.path.join(tmp, "lookalike")
         write(os.path.join(lookalike, ".firstclaude", "crew.md"),
               crew_text([("alpha", "working", "")]).replace("First mate: mate [aa11]", "") + "\nFirst mate: mate\n")
-        silent("a First mate look-alike under History blocks nobody", run(config, event_for(lookalike)))
+        silent("a Firstboat look-alike under History blocks nobody", run(config, event_for(lookalike)))
         refused = os.path.join(tmp, "refused")
         write(os.path.join(refused, ".firstclaude", "crew.md"), crew_text([("fix date", "working", "")]))
         code, out, err, _ = run(config, event_for(refused))

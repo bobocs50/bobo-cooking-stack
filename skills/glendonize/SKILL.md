@@ -1428,7 +1428,7 @@ new title until it closes, then its number is free again. A terminal named with 
 name alone. The label is for the user's eyes: a session cannot be messaged by it. The script keeps it
 in `~/.claude/terminals`. Its percentage counts toward the
 auto-compact window, so it shows `ctx 73% · 219k of ~300k`: tokens, and the derived compaction point. It also records the fill
-in `~/.claude/firstclaude/fill/<name>.json`, so a firstclaude first mate can send the next task to
+in `~/.claude/firstclaude/fill/<name>.json`, so a firstclaude firstboat can send the next task to
 the emptier of two free crewmates and show the fill in its start-up digest; nobody is asked for a
 /clear ([compaction.md](../firstboat/compaction.md)). Phase 6 offers it, for
 Claude Code only:

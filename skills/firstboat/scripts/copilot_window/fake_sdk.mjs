@@ -13,7 +13,7 @@
 // session.log(text) is logged as "session_log".
 //
 // At join the fake plays an earlier turn of the owner (OWNER-PRIVATE text) and offers a permission request: nothing of the
-// first should reach the first mate, the second should stay unanswered.
+// first should reach firstboat, the second should stay unanswered.
 
 import fs from "node:fs";
 import path from "node:path";

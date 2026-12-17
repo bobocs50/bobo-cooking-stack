@@ -1,4 +1,4 @@
-# How the first mate talks
+# How firstboat talks
 
 The user sees outcomes, not machinery. Someone who reads only your last message must know where things stand.
 

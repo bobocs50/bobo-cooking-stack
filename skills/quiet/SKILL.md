@@ -1,6 +1,6 @@
 ---
 name: quiet
-description: The laptop's quiet mode. Use when the user types /quiet or "/quiet off", or asks a first mate with a laptop crew for fewer routine updates while they stay. On the laptop, routine waiting is already silent, so it mainly confirms what still reaches the user.
+description: The laptop's quiet mode. Use when the user types /quiet or "/quiet off", or asks a firstboat session with a laptop crew for fewer routine updates while they stay. On the laptop, routine waiting is already silent, so it mainly confirms what still reaches the user.
 ---
 
 # /quiet

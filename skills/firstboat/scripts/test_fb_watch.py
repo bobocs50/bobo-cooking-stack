@@ -421,7 +421,7 @@ class UsedUp(StandIn):
 
 
 class Told(StandIn):
-    """What the owner typed to a boat in the live view is its own event, once, until the first mate has read it."""
+    """What the owner typed to a boat in the live view is its own event, once, until firstboat has read it."""
 
     def tell(self, text):
         with fb_common.change() as state:

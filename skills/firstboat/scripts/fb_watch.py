@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fb_watch.py - sleeps on the crew's boats without a model call and ends when the first mate is needed.
+"""fb_watch.py - sleeps on the crew's boats without a model call and ends when firstboat is needed.
 
 Usage, as a background command whose end wakes the first mate:
   python fb_watch.py [--interval 30] [--stall 15] [--max-minutes 120] [--takeover]
@@ -11,7 +11,7 @@ it to events.log. Several events in one sample: the most urgent is "event", the 
 Exit codes: 10 report, 11 question, 12 gone (the boat vanished or is broken, or Claude ended without a report),
 13 stopped (by itself: the files are safe, resume it), 14 stalled, 15 unreachable (5 samples in a row),
 16 limit (a renewal was refused for money), 17 timeout, 18 nothing to watch, 19 login (Claude's account was refused),
-20 usedup (the boat's own Claude prints "You've hit your Fable limit, resets ...": the first mate restarts it on the next model,
+20 usedup (the boat's own Claude prints "You've hit your Fable limit, resets ...": firstboat restarts it on the next model,
 Fable by Opus, Opus by Sonnet), 21 told (the owner typed a message to a boat in the live view and it arrived there: the evidence
 holds each message; fb_task.py told reads them). Others: 0 --once, 2 bad input,
 3 another watcher runs, 4 the state cannot be read, 5 another watcher took over.
@@ -315,7 +315,7 @@ class Watcher:
         self.swept = {}   # {token: when the cleaner last looked at this boat}
 
     def tell_again(self):
-        """After a takeover the first mate may have lost what the last watcher told: every report that was not fetched,
+        """After a takeover firstboat may have lost what the last watcher told: every report that was not fetched,
         every open question and every end is told once more."""
         fetched = {boat.get("id"): (boat.get("work") or {}).get("fetched_report") for boat in steady(fb_common.load)["boats"]}
         for ident, entry in self.boats.items():
@@ -390,7 +390,7 @@ class Watcher:
         return working
 
     def owner_told(self, state):
-        """Each message the owner typed to a boat in the live view, once, until the first mate has read it (fb_task.py told)."""
+        """Each message the owner typed to a boat in the live view, once, until firstboat has read it (fb_task.py told)."""
         unread = fb_task.unread(state)
         for row in unread:
             if row["id"] not in self.told:
@@ -493,7 +493,7 @@ class Watcher:
         if digest == "unreadable" or entry["reported"].get(name) == digest:
             return False
         if name == "report" and digest == (boat.get("work") or {}).get("fetched_report"):
-            entry["reported"][name] = digest    # the first mate has it already
+            entry["reported"][name] = digest    # firstboat has it already
             return False
         if alive and entry["seen"].get(name) != digest:
             entry["seen"][name] = digest        # perhaps half written: the second look decides
@@ -631,7 +631,7 @@ def positive(text):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="Watch the crew's boats; end when the first mate is needed.")
+    parser = argparse.ArgumentParser(description="Watch the crew's boats; end when firstboat is needed.")
     parser.add_argument("--interval", type=positive, default=30, help="seconds between two samples")
     parser.add_argument("--stall", type=positive, default=15, help="quiet minutes until a task counts as stalled")
     parser.add_argument("--max-minutes", type=positive, default=120)

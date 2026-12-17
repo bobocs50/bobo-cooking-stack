@@ -72,7 +72,7 @@ def overlapped(path, argv, env, change):
 
 
 def spaced_names():
-    """A first mate named as ListAgents shows it, spaces and a leading slash, is written as is; | and a line break are not."""
+    """A firstboat session named as ListAgents shows it, spaces and a leading slash, is written as is; | and a line break are not."""
     name = "/firstclaude crew orchestration"
     with tempfile.TemporaryDirectory() as tmp:
         env = dict(os.environ, CLAUDE_CONFIG_DIR=os.path.join(tmp, "config"))
@@ -89,7 +89,7 @@ def spaced_names():
         check("--first-mate '%s': exit 0 and the line 'First mate: %s [ab12]'" % (name, name), code == 0 and ("First mate: %s [ab12]\n" % name) in text, out)
         code, out = init(repo, "--first-mate", "two words")
         text = open(crew, encoding="utf-8").read() if os.path.isfile(crew) else ""
-        check("--first-mate 'two words' on that repo rewrites only the First mate line", code == 0 and "First mate: two words\n" in text and name not in text, out)
+        check("--first-mate 'two words' on that repo rewrites only the Firstboat line", code == 0 and "First mate: two words\n" in text and name not in text, out)
         row = "| other | scout | api | - | - | sent | 2026-12-08 09:59 | |"
         code, out, text = overlapped(crew, [INIT, "--repo", repo, "--first-mate", "third mate"], env, lambda seen: seen.replace("\n# Backlog", row + "\n\n# Backlog"))
         check("--first-mate beside another writer: the new line and the other's row are both there", code == 0 and "First mate: third mate\n" in text and row in text, out + text)
@@ -122,7 +122,7 @@ def main():
                 data = {}
             return proc.returncode, data, out, proc.stderr.decode("utf-8", "replace").strip()
 
-        print("-- a fresh repo without a remote, a first mate of this repo alone")
+        print("-- a fresh repo without a remote, a firstboat session of this repo alone")
         repo = new_repo(os.path.join(tmp, "tally"))
         code, data, out, err = run("fc_init.py", "--repo", repo, "--first-mate", "mate", "--first-mate-ref", "aa11", "--validate", "python -m pytest -q", "--validate", "python lint.py")
         print(out)
@@ -132,7 +132,7 @@ def main():
         with open(os.path.join(state, "crew.md"), encoding="utf-8") as fh:
             crew = fh.read()
         print(crew)
-        check("crew.md is the step 1.7 shape: First mate line, Crew table, Launch up to 0, Tasks, Backlog, History", crew == "\n".join([
+        check("crew.md is the step 1.7 shape: Firstboat line, Crew table, Launch up to 0, Tasks, Backlog, History", crew == "\n".join([
             "# Crew", "", "First mate: mate [aa11]", "", "| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |", "|---|---|---|---|---|---|", "", "Launch up to 0", "",
             "# Tasks", "", "| Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |", "|---|---|---|---|---|---|---|---|", "",
             "# Backlog", "", "| Item | Kind | From | Waits on |", "|---|---|---|---|", "", "# History"]) + "\n", crew)
@@ -164,7 +164,7 @@ def main():
         with open(os.path.join(config, "sessions", "1.json"), "w") as fh:
             json.dump({"sessionId": "s-mate", "name": "mate"}, fh)
         code, _, out, _ = run("fc_digest.py", stdin=json.dumps({"session_id": "s-mate", "hook_event_name": "SessionStart", "source": "startup", "cwd": repo}), cwd=repo)
-        check("fc_digest.py gives the first mate its digest", code == 0 and out.startswith("firstclaude digest: you are the first mate mate") and "- flag (ship, one): sent" in out, out[:300])
+        check("fc_digest.py gives firstboat its digest", code == 0 and out.startswith("firstclaude digest: you are firstboat mate") and "- flag (ship, one): sent" in out, out[:300])
 
         print("-- run again: nothing changes")
         before = tree(state)
@@ -174,7 +174,7 @@ def main():
         check("the config option is not applied and the reply names it and fc_config.py", data.get("not_applied") == ["mode"] and "fc_config.py" in data.get("note_config", ""), out)
         check("no file changed, info/exclude not added to twice", tree(state) == before and open(os.path.join(repo, ".git", "info", "exclude"), "rb").read() == exclude_before)
 
-        print("-- a new first mate session (SKILL.md step 8)")
+        print("-- a new firstboat session (SKILL.md step 8)")
         crew_path = os.path.join(state, "crew.md")
         with open(crew_path, "rb") as fh:
             raw = fh.read()
@@ -193,7 +193,7 @@ def main():
             fh.write("# Crew\n\n| Crewmate | Ref | Session ID | Opened | Chosen | Tasks done |\n|---|---|---|---|---|---|\n\nLaunch up to 0\n\n" + history)
         code, data, out, _ = run("fc_init.py", "--repo", repo, "--first-mate", "newfm")
         got = open(crew_path, encoding="utf-8").read()
-        check("a First mate look-alike under History is left alone; the line goes under # Crew", code == 0 and got.endswith(history) and got.startswith("# Crew\n\nFirst mate: newfm\n\n| Crewmate |"), got)
+        check("a Firstboat look-alike under History is left alone; the line goes under # Crew", code == 0 and got.endswith(history) and got.startswith("# Crew\n\nFirst mate: newfm\n\n| Crewmate |"), got)
         with open(crew_path, "wb") as fh:
             fh.write(saved)
 
@@ -238,7 +238,7 @@ def main():
                  (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--yolo", "yes"), "a value fc_config.py refuses", fresh),
                  (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--fresh-at", "90"), "fresh-at above fresh-hard", fresh),
                  (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--validate", "pytest | tee x"), "a validate line that needs a shell", fresh),
-                 (("--repo", fresh, "--first-mate", "a|x", "--base", "main"), "a bad first mate name", fresh),
+                 (("--repo", fresh, "--first-mate", "a|x", "--base", "main"), "a bad firstboat name", fresh),
                  (("--repo", fresh, "--base", "main"), "no --first-mate on a repo without crew.md", fresh),
                  (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--crew", "global", "--launch-up-to", "3"), "--launch-up-to with --crew global", fresh),
                  (("--repo", fresh, "--first-mate", "mate", "--base", "main", "--crew", "global", "--launch-up-to", "0"), "--launch-up-to 0 with --crew global", fresh))

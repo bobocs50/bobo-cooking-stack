@@ -31,7 +31,7 @@ files is unreadable: it may be the owner's). It is for the user's
 eyes: ListAgents does not know it. A terminal the user named with /rename shows that
 name alone and holds no label, and a label never repeats the name of a live session.
 
-After printing, it records the fill for firstclaude's first mate in
+After printing, it records the fill for firstclaude's firstboat in
 <config dir>/firstclaude/fill/<name>.json (name, session_id, used_percentage, time,
 total_input_tokens and context_window_size when the input carries them, and
 compact_at when the compaction point was derived),
@@ -237,7 +237,7 @@ def used_percentage(data):
 
 
 def record_fill(data, name):
-    """Write <config dir>/firstclaude/fill/<name>.json for the first mate; silent on any failure."""
+    """Write <config dir>/firstclaude/fill/<name>.json for firstboat; silent on any failure."""
     used = used_percentage(data)
     if used is None or not SAFE_NAME.fullmatch(name or ""):
         return

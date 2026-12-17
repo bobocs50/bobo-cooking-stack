@@ -20,7 +20,7 @@ SCRIPT = os.path.join(HERE, "fb_copilot_window.py")
 EXTENSION = os.path.join(HERE, "copilot_window", "extension.mjs")
 FAKE_SDK = os.path.join(HERE, "copilot_window", "fake_sdk.mjs")
 NODE = shutil.which("node")
-MARK = "[from the first mate] "
+MARK = "[from firstboat] "
 
 
 @unittest.skipUnless(NODE, "node is not installed")
@@ -321,7 +321,7 @@ class RealNames(Case):
         while not [one for one in self.fake_log() if one["event"] == "session_log"] and time.time() < deadline:
             time.sleep(0.05)
         self.assertEqual([one["text"] for one in self.fake_log() if one["event"] == "session_log"],
-                         ["The first mate can write to this window."])
+                         ["Firstboat can write to this window."])
         done = subprocess.run([NODE, EXTENSION], env=dict(self.env, FAKE_SDK_FAIL="1"), capture_output=True, encoding="utf-8",
                               timeout=30, stdin=subprocess.DEVNULL)
         self.assertEqual(done.stdout, "", "nothing on stdout: it is the line to the CLI")

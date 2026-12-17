@@ -282,7 +282,7 @@ def put_session(cfg, name, session_id, entries):
 
 
 def case_long_running():
-    print("\n[long-running] a working task busy for N minutes with no commit wakes the first mate (fake clock)")
+    print("\n[long-running] a working task busy for N minutes with no commit wakes firstboat (fake clock)")
     repo = make_repo([("alpha", "ship", "working", True)])
     cfg, env = life_env("long")
     put_session(cfg, "one", "sid-1", [
@@ -351,7 +351,7 @@ def case_slow_task():
     skill, watch, talk = (open(os.path.join(here, name), encoding="utf-8").read() for name in ("laptop.md", "laptop-watch.md", "laptop-talk.md"))
     step6 = skill.split("## Step 6", 1)[-1].split("## Step 7", 1)[0]
     rule = watch.split("## A slow task", 1)[-1].split("\n## ", 1)[0] if "## A slow task" in watch else ""
-    check("SKILL.md step 6: a slow task is the first mate's to make faster, unasked, and a restart is not an answer",
+    check("SKILL.md step 6: a slow task is firstboat's to make faster, unasked, and a restart is not an answer",
           "is yours to make faster, unasked; restarting the watcher is not an answer" in step6, step6[:200])
     check("SKILL.md step 6: the History line and the one line to the user",
           "`slow: <cause>; changed: <what>`" in step6 and "tell the user in one line what was slow and what changed" in step6)
@@ -361,7 +361,7 @@ def case_slow_task():
     for cause in ("a queue for one browser or server", "a limit you set that no longer holds: measure it", "a rebuild per look",
                   "a loop on one detail", "more rounds than the ask needs", "a wait on you or the user"):
         check("watch.md A slow task names the bottleneck: %s" % cause, cause in rule, rule[:200])
-    check("watch.md A slow task: what the first mate removes itself",
+    check("watch.md A slow task: what firstboat removes itself",
           "lift the limit after measuring, settle the detail, ask for an interim result, hand an independent piece to an idle crewmate" in rule)
     check("watch.md: the stalled, long-running and timeout rows all point to A slow task",
           all('"A slow task" below' in row for row in watch.splitlines() if row.startswith(("| `stalled`", "| `long-running`", "| `timeout`")))
@@ -814,7 +814,7 @@ def case_wait_report():
 
 def case_wait_seen():
     print("")
-    print("[wait] the first mate sees a declared wait: --once, and one line in events.log")
+    print("[wait] firstboat sees a declared wait: --once, and one line in events.log")
     stamp = lambda t: time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
     t0 = time.time()
     repo = make_repo([("alpha", "ship", "working", True), ("beta", "ship", "working", True)])
@@ -1151,7 +1151,7 @@ def case_dialog():
 
 
 def case_dialog_before_working():
-    print("\n[dialog] raised just before the first mate books the row as working")
+    print("\n[dialog] raised just before firstboat books the row as working")
     repo = make_repo([])
     base = time.time() - 7200
     base = base - base % 60

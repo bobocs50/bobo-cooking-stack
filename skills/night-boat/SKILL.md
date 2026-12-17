@@ -1,6 +1,6 @@
 ---
 name: night-boat
-description: firstboat's night command. Use when the user types /night-boat [hours], says "night boat", or says the laptop will be off ("for the night", "I am leaving for 8 hours") to a first mate with a firstboat crew. Gives the crew to the night boat, a plain script on one small boat, and says "you can close the laptop" only when it is really in place. Not the laptop's /afk.
+description: firstboat's night command. Use when the user types /night-boat [hours], says "night boat", or says the laptop will be off ("for the night", "I am leaving for 8 hours") to a firstboat session with a firstboat crew. Gives the crew to the night boat, a plain script on one small boat, and says "you can close the laptop" only when it is really in place. Not the laptop's /afk.
 argument-hint: "[hours]"
 ---
 

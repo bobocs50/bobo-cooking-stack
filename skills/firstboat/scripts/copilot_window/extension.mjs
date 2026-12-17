@@ -1,4 +1,4 @@
-// extension.mjs - the firstboat extension of GitHub Copilot CLI: the first mate says something in a Copilot window the
+// extension.mjs - the firstboat extension of GitHub Copilot CLI: firstboat says something in a Copilot window the
 // owner has open, and gets the answer to that message only.
 //
 // It runs inside the open session (joinSession). On load it listens on 127.0.0.1 (a free port) with a secret key of 64 hex
@@ -7,8 +7,8 @@
 // <CLAUDE_CONFIG_DIR or ~/.claude>/firstboat, as fb_common.home() has it.
 //
 // One JSON line in, one JSON line out: {key, op, ...} -> {ok: true, ...} or {ok: false, error, code}, as fb_copilot.py.
-//   hello              the session id, idle or busy, whether a message of the first mate waits. Nothing of the conversation.
-//   say {text, wait_seconds}   puts text in as a user message, marked "[from the first mate] " so the owner sees who wrote
+//   hello              the session id, idle or busy, whether a message of firstboat waits. Nothing of the conversation.
+//   say {text, wait_seconds}   puts text in as a user message, marked "[from firstboat] " so the owner sees who wrote
 //                      it; the reply is the text of the assistant messages that follow it, up to session.idle. Nothing else.
 //                      A user message of the owner in between ends it: {state: "ended", ended: "the owner typed in the window"}.
 //                      Not done in time: {state: "working"}, and "answer" gives it later.
@@ -19,7 +19,7 @@
 // Exit codes in "code": 2 bad input, 3 refused, 5 unreachable (as fb_common.py).
 //
 // UNTESTED with a real signed-in Copilot: it is tested with fake_sdk.mjs only. Every name of the SDK is in the adapter below.
-// The names are those of Copilot CLI 1.0.128's own package (copilot-sdk/docs and its *.d.ts, read by the first mate): the import
+// The names are those of Copilot CLI 1.0.128's own package (copilot-sdk/docs and its *.d.ts, read by firstboat): the import
 // @microsoft/copilot-sdk/extension, which the CLI resolves itself; session.sessionId; session.send({prompt}); session.log; the
 // events user.message (data.content, data.source, data.isAutopilotContinuation), assistant.message (data.content,
 // data.parentToolCallId) and session.idle (data.aborted), with agentId on the event of a sub-agent. An extension runs in its
@@ -37,7 +37,7 @@ import { pathToFileURL } from "node:url";
 
 const SDK_SPECIFIER = "@microsoft/copilot-sdk/extension";
 const JOIN_OPTIONS = {};                 // no permission handler, no tools, no hooks: the window's own stay the owner's
-const MARK = "[from the first mate] ";
+const MARK = "[from firstboat] ";
 const ECHOES_OWN_MESSAGE = true;         // send() gives a user.message event for our own message too
 
 async function loadSdk() {
@@ -96,7 +96,7 @@ function contentOf(event) {
 // ---------------------------------------------------------------- the rest knows no SDK name
 
 const BAD_INPUT = 2, REFUSED = 3, UNREACHABLE = 5;
-const TEXT_MAX = 100000;                 // characters of the first mate's message
+const TEXT_MAX = 100000;                 // characters of firstboat's message
 const ANSWER_MAX = 400000;               // characters of the answer kept in memory
 const OWNER_TYPED = "the owner typed in the window";
 
@@ -121,7 +121,7 @@ class Window {
     this.key = crypto.randomBytes(32).toString("hex");
     this.state = "idle";                 // busy from a user message to session.idle
     this.wrongKeys = 0;
-    this.pending = null;                 // {seenOwn, texts, done, ended, waiters}: the first mate's last message
+    this.pending = null;                 // {seenOwn, texts, done, ended, waiters}: firstboat's last message
     onEvent(session, "user.message", (event) => this.userMessage(event));
     onEvent(session, "assistant.message", (event) => this.assistantMessage(event));
     onEvent(session, "session.idle", (event) => this.idle(event));
@@ -194,7 +194,7 @@ class Window {
       if (typeof text !== "string" || !text.trim()) throw refusal(BAD_INPUT, "say needs a text");
       if (text.length > TEXT_MAX) throw refusal(BAD_INPUT, "the text is longer than " + TEXT_MAX + " characters");
       if (this.pending && !this.pending.done) {
-        throw refusal(REFUSED, "a message of the first mate still waits for its answer (answer " + this.id + ")");
+        throw refusal(REFUSED, "a message of firstboat still waits for its answer (answer " + this.id + ")");
       }
       if (this.state === "busy") {
         throw refusal(REFUSED, "the window is busy with a turn of the owner; try again when it is idle");
@@ -212,7 +212,7 @@ class Window {
     }
     if (op === "answer") {
       const pending = this.pending;
-      if (!pending) throw refusal(REFUSED, "no message of the first mate waits for an answer in " + this.id);
+      if (!pending) throw refusal(REFUSED, "no message of firstboat waits for an answer in " + this.id);
       await this.waitFor(pending, seconds);
       return Object.assign({ session: this.id }, this.result(pending));
     }
@@ -316,7 +316,7 @@ async function main() {
   }
   const window = new Window(session);
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(window.id)) {   // no address file for a name that is no plain id
-    sayInWindow(session, "The first mate cannot write to this window: its session id is not a plain id.");
+    sayInWindow(session, "Firstboat cannot write to this window: its session id is not a plain id.");
     return;
   }
   const server = net.createServer((socket) => window.handle(socket));
@@ -333,7 +333,7 @@ async function main() {
   });
   if (process.listenerCount("SIGTERM") === 0) process.on("SIGTERM", () => process.exit(143));
   server.unref();        // the extension never keeps the window's process alive by itself
-  sayInWindow(session, "The first mate can write to this window.");
+  sayInWindow(session, "Firstboat can write to this window.");
 }
 
 main().catch((error) => {   // one line on stderr, which Copilot keeps in the extension's log; nothing on stdout

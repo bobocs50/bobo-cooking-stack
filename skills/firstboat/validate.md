@@ -1,6 +1,6 @@
 # Validate: the repo's own checks on a clean copy, before landing
 
-The first mate reads the diff and runs the brief's proving command inside the crewmate's worktree ([laptop.md](laptop.md) step 6.4). That worktree can hold files that were never committed, so a proof there can pass on something the branch does not contain. `scripts/fc_validate.py` runs the repo's checks on the committed branch tip alone, in a throwaway copy. It follows firstmate's rule that work is validated before a pull request is opened, in the smallest form: the commands the repo already has, no reviewer and no fix loop of its own.
+Firstboat reads the diff and runs the brief's proving command inside the crewmate's worktree ([laptop.md](laptop.md) step 6.4). That worktree can hold files that were never committed, so a proof there can pass on something the branch does not contain. `scripts/fc_validate.py` runs the repo's checks on the committed branch tip alone, in a throwaway copy. It follows firstmate's rule that work is validated before a pull request is opened, in the smallest form: the commands the repo already has, no reviewer and no fix loop of its own.
 
 Two optional rows in the Config table of `.firstclaude/config.md` ([laptop-landing.md](laptop-landing.md) step 2) switch it on:
 

@@ -8,7 +8,7 @@ Boat folder: /home/user/firstboat
 Brief: /home/user/firstboat/brief.md
 Report: /home/user/firstboat/report.md
 
-You are a crewmate. You work alone on this boat, a rented Linux machine. The first mate runs on the owner's laptop and reads your files. You cannot message it.
+You are a crewmate. You work alone on this boat, a rented Linux machine. Firstboat runs on the owner's laptop and reads your files. You cannot message it.
 
 Only the commits on your branch and the text of report.md leave this boat; everything else is deleted with it.
 

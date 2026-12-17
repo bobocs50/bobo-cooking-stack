@@ -1,6 +1,6 @@
 ---
 name: bearings
-description: The status board on demand for the one crew of firstboat, on the laptop and on rented boats. Use when the user types /bearings (optionally "file" and/or "include PRs") or asks a first mate for a status report, "where are we" or "what is in the works". Builds a fresh board from disk and git, not from the chat.
+description: The status board on demand for the one crew of firstboat, on the laptop and on rented boats. Use when the user types /bearings (optionally "file" and/or "include PRs") or asks a firstboat session for a status report, "where are we" or "what is in the works". Builds a fresh board from disk and git, not from the chat.
 ---
 
 # /bearings
@@ -17,7 +17,7 @@ One board, one call: `python "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_task.p
 
 ## Plain `/bearings`
 
-Build and show the board exactly as [ahoy.md](../firstboat/ahoy.md) step 2 says: the four sections Needs you, Recently landed, Running, Waiting, every one present. Pull request state is read only for tasks whose PR cell is filled (step 2.4). A first mate that works for several projects shows one board over all of them, with the Project column of step 2.7 ([projects.md](../firstboat/projects.md) step 4). Do not recap and do not start the decision walk; if a decision is open, say that `/ahoy` walks it.
+Build and show the board exactly as [ahoy.md](../firstboat/ahoy.md) step 2 says: the four sections Needs you, Recently landed, Running, Waiting, every one present. Pull request state is read only for tasks whose PR cell is filled (step 2.4). A firstboat session that works for several projects shows one board over all of them, with the Project column of step 2.7 ([projects.md](../firstboat/projects.md) step 4). Do not recap and do not start the decision walk; if a decision is open, say that `/ahoy` walks it.
 
 ## `/bearings include PRs`
 
@@ -25,7 +25,7 @@ Also list open pull requests of this repo that belong to the crew: `gh pr list -
 
 ## `/bearings file`
 
-Show the same board in chat, and also write it to `.firstclaude/reports/status-<YYYY-MM-DD-HHMM>.md`, with one more part per open task: its brief path, its last five commits and the evidence behind each line on the board. Give the path in the chat. A first mate working for several projects writes it to `~/.claude/firstclaude/reports/status-<YYYY-MM-DD-HHMM>.md`, since its own folder holds no `.firstclaude/`. Combines with `include PRs`.
+Show the same board in chat, and also write it to `.firstclaude/reports/status-<YYYY-MM-DD-HHMM>.md`, with one more part per open task: its brief path, its last five commits and the evidence behind each line on the board. Give the path in the chat. A firstboat session working for several projects writes it to `~/.claude/firstclaude/reports/status-<YYYY-MM-DD-HHMM>.md`, since its own folder holds no `.firstclaude/`. Combines with `include PRs`.
 
 ## What it never does
 

@@ -242,18 +242,18 @@ def case_never_keep(world):
 
 
 def case_never_foreign(world):
-    print("\n[never] another first mate's worktree")
+    print("\n[never] another firstboat session's worktree")
     other = os.path.join(os.path.dirname(world.repo), "other")
     os.makedirs(os.path.join(other, ".git"), exist_ok=True)
     theirs = linked(other, "other-fc-a")
     set_crew(other, [], mate="someone else")
     set_crew(world.repo, [("a", "landed", theirs)])
     world.add(world.server(wt=theirs))
-    stays(world, "a worktree of a repo with another first mate", "whose first mate is someone else")
+    stays(world, "a worktree of a repo with another firstboat session", "whose firstboat is someone else")
     set_crew(other, [], mate="mate")
     check("the same repo under this first mate: it qualifies", world.stops() == [31], world.programs())
     write(os.path.join(other, ".firstclaude", "crew.md"), "# Crew\n")
-    stays(world, "a worktree of a repo whose first mate cannot be read", "not readable")
+    stays(world, "a worktree of a repo whose firstboat cannot be read", "not readable")
     world.reset()
     set_crew(other, [("z", "working", world.wt)], mate="mate")
     world.clean.fc_projects.add(other, "other")

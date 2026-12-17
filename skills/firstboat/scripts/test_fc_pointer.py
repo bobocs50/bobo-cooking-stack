@@ -52,7 +52,7 @@ def same(a, b):
 
 
 def spaced_names():
-    """A crewmate and a first mate named as ListAgents shows them: the pointer round trip through
+    """A crewmate and a firstboat session named as ListAgents shows them: the pointer round trip through
     fc_pointer.py, the after-compaction hook and fc_fill.py; a pointer under an old plain name still found."""
     mate = "/firstclaude crew orchestration"
     name = "dev terminal 2"
@@ -87,10 +87,10 @@ def spaced_names():
         if os.path.isfile(path):
             with open(path, encoding="utf-8") as fh:
                 on = json.load(fh)
-        check("set --name '%s': exit 0, one file inside crew/, the full name and the first mate '%s' inside it" % (name, mate),
+        check("set --name '%s': exit 0, one file inside crew/, the full name and firstboat '%s' inside it" % (name, mate),
               code == 0 and same(os.path.dirname(path), crew_dir) and on.get("name") == name and on.get("first_mate") == mate, out)
         out = hook(name)
-        check("the after-compaction hook finds it by the session name and names the first mate", ("You are crewmate %s of %s, working on task cart" % (name, mate)) in out, out)
+        check("the after-compaction hook finds it by the session name and names firstboat", ("You are crewmate %s of %s, working on task cart" % (name, mate)) in out, out)
         code, data, out = run(POINTER, "show", "--name", name)
         check("show --name '%s': exit 0, the pointer" % name, code == 0 and (data.get("pointer") or {}).get("slug") == "cart", out)
         code, _, out = run(FILL, "--free", name)

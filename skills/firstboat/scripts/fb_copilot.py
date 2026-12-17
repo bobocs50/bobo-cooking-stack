@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fb_copilot.py - the first mate hands tasks to GitHub Copilot CLI on the laptop, over ACP (the Agent Client Protocol).
+"""fb_copilot.py - firstboat hands tasks to GitHub Copilot CLI on the laptop, over ACP (the Agent Client Protocol).
 
 Copilot reads what Claude may not read (internal company documents), so it works beside Claude, not under it: Claude
 gives the task, is woken when Copilot is done or asks, answers, adds a message, and reads a short status at the end.
@@ -140,7 +140,7 @@ BRIEF = """# Task: {slug}
 
 Kind: {kind} ({kind_words})
 Project: {project}
-For: {who} ({model}), from the first mate
+For: {who} ({model}), from firstboat
 Your folder: {folder}
 {branch_line}
 ## The ask (the owner's words)
@@ -1999,7 +1999,7 @@ Promised files missing:
 
 def cmd_report(args):
     """The end of a crew task, from the script: state, counts and file names, no document content. A scout's report file goes to
-    <repo>/.firstclaude/reports/<slug>.md; a ship's lines are printed only (its diff and proof are the first mate's check)."""
+    <repo>/.firstclaude/reports/<slug>.md; a ship's lines are printed only (its diff and proof are firstboat's check)."""
     name = check_name(args.name)
     setup = load_setup(name)
     task = setup.get("task")
@@ -2079,7 +2079,7 @@ def night_part(save=False):
 def morning():
     """For /ahoy, after a night, a sleep, a crash or a restart of the laptop: each open Copilot task goes on. One that runs is left
     as it is (what it told meanwhile waits in its process for the watch); one whose process is gone is woken with its old
-    conversation, on its model, and told to go on; one that cannot be woken names what is left to do. A Copilot the first mate
+    conversation, on its model, and told to go on; one that cannot be woken names what is left to do. A Copilot firstboat
     stopped stays stopped."""
     found = []
     for row in crew_tasks():
@@ -2091,7 +2091,7 @@ def morning():
         if running(name):
             item.update(how="works", now=crew_word(name))
         elif setup.get("stopped") and not setup.get("night"):
-            item.update(how="stopped", now="stopped by the first mate; tell wakes it")
+            item.update(how="stopped", now="stopped by firstboat; tell wakes it")
         else:
             try:
                 wake(name)

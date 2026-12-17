@@ -85,22 +85,22 @@ def skill_says_swarm():
     skill = read(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "laptop.md"))
     step4 = skill.split("## Step 4", 1)[-1].split("## Step 5", 1)[0]
     step6 = skill.split("## Step 6", 1)[-1].split("## Step 7", 1)[0]
-    check("SKILL.md: a swarm only for a better or faster result inside a crew terminal, never one of the first mate's own",
+    check("SKILL.md: a swarm only for a better or faster result inside a crew terminal, never one of firstboat's own",
           "uses subagents only when the result gets better or faster, and only as few as that takes" in skill and "swarm by default" not in skill and "no hidden subagents of your own" in skill)
     check("SKILL.md step 4: a brief names pieces for parallel work only where that helps", "name pieces for parallel work only where that makes the result better or faster" in step4)
-    check("SKILL.md step 6.4: the first mate reads the report's Swarm line", "Read its `Swarm:` line" in step6)
+    check("SKILL.md step 6.4: firstboat reads the report's Swarm line", "Read its `Swarm:` line" in step6)
 
 
 def spaced_names(base):
-    """--report-to takes the first mate's name as ListAgents shows it; | , a line break and Git Bash's path form are refused."""
+    """--report-to takes firstboat's name as ListAgents shows it; | , a line break and Git Bash's path form are refused."""
     name = "/firstclaude crew orchestration"
     repo = make_repo(base, "spaced")
     code, data = run("new", "--read-back", READ_BACK, "--repo", repo, "--slug", "sp", "--kind", "scout", "--report-to", name,
                      "--ask", "a", "--step", "s", "--done-when", "d", "--proof", "p")
     text = read(brief_file(repo, "sp")) if os.path.isfile(brief_file(repo, "sp")) else ""
     check("new --report-to '%s': exit 0, the line 'Report to: %s'" % (name, name), code == 0 and ("Report to: %s\n" % name) in text, data)
-    code, data = run("retarget", "--repo", repo, "--slug", "sp", "--report-to", "first mate two")
-    check("retarget --report-to 'first mate two': exit 0, the line changed", code == 0 and "Report to: first mate two\n" in read(brief_file(repo, "sp")), data)
+    code, data = run("retarget", "--repo", repo, "--slug", "sp", "--report-to", "firstboat two")
+    check("retarget --report-to 'firstboat two': exit 0, the line changed", code == 0 and "Report to: firstboat two\n" in read(brief_file(repo, "sp")), data)
     for bad, label in (("a|b", "a |"), ("C:/Program Files/Git" + name, "the path Git Bash makes of a leading /")):
         before = read(brief_file(repo, "sp"))
         code, data = run("retarget", "--repo", repo, "--slug", "sp", "--report-to", bad)
@@ -157,12 +157,12 @@ def main():
         check("ship-command: push only through it", "Push only by running `python ship.py`" in text and "Do not push" not in text)
         check("ship-command: added as the last step", "3. When the work is committed and the proving command passes, run `python ship.py`" in text)
         check("validate rows: the commit-everything rule names them", "(`python -m pytest`; `ruff check .`)" in text)
-        check("dialog rule: a dialog only the user can answer goes to the first mate at once, with the recommended choice",
-              "only the user can answer" in text and "send the first mate one line at once: what it asks and the choice you recommend" in text, text)
-        check("ask rule: a crewmate never opens a question dialog for the user; the first mate asks",
-              "Never ask the user with a question dialog (AskUserQuestion)" in text and "the first mate asks the user" in text, text)
-        check("hand-back rule: an irreversible act (a delete, a user-setting edit) goes back to the first mate, not done or asked",
-              "hand it back to the first mate" in text and "a delete outside your worktree, an edit to a user setting" in text, text)
+        check("dialog rule: a dialog only the user can answer goes to firstboat at once, with the recommended choice",
+              "only the user can answer" in text and "send firstboat one line at once: what it asks and the choice you recommend" in text, text)
+        check("ask rule: a crewmate never opens a question dialog for the user; firstboat asks",
+              "Never ask the user with a question dialog (AskUserQuestion)" in text and "firstboat asks the user" in text, text)
+        check("hand-back rule: an irreversible act (a delete, a user-setting edit) goes back to firstboat, not done or asked",
+              "hand it back to firstboat" in text and "a delete outside your worktree, an edit to a user setting" in text, text)
         check("dialog rule: the dialog line is one of the messages a crewmate sends",
               'Send four kinds of message only: "started", a question, a dialog line, the final report.' in text, text)
         check("a subagent of the crewmate is told the brief's limits word for word in its own prompt", "word for word into its own prompt" in text, text)
@@ -172,7 +172,7 @@ def main():
         check("ambition rule: the bold version, proven by a free check; no check, no claim; beyond scope is a proposal",
               "aim for its bold version (10x to 100x faster, safer or simpler, every past failure caught by a check)" in text
               and "a bold goal with no check is not claimed" in text
-              and "goes to the first mate as a proposal with its check, not built unasked" in text, text)
+              and "goes to firstboat as a proposal with its check, not built unasked" in text, text)
         check("model: the agents line", "Your agents use sonnet." in text)
         check("model: the header names it, for the launcher", "\nModel: sonnet\n" in text, text[:300])
         check("model: the rule for the agents' models, at every start, with the limit line",
@@ -194,9 +194,9 @@ def main():
         check("proof rule: says what it does not test, tolerance paired with a content check, browsers muted",
               "A proof says what it does not test (an emulator or headless browser is not the device; list the gap under Skipped); pair any visual tolerance with a content check (element counts, text present) in each engine; every browser you launch runs muted." in text, text)
         check("cleanup rule: a missing worktree after landing is expected",
-              "After your report the first mate may remove your worktree when it lands the task; a missing worktree after landing is expected, your commits are on the branch." in text, text)
+              "After your report firstboat may remove your worktree when it lands the task; a missing worktree after landing is expected, your commits are on the branch." in text, text)
         check("SHEET rule: a change the user will see names its sheet on a SHEET: line, in the Report block",
-              "A change the user will see (a page, a screen, a layout) names its before/after sheet on a line of its own, `SHEET: <absolute path to the image>`, so the first mate opens it before any push question; the sheet shows that change, never the unchanged screen. Any other change (data, tests, docs, a script) writes `SHEET: none (no visible change)` on a line of its own and lists no screenshot as a sheet: a sheet opens on the user's screen." in text.split("## Report", 1)[-1], text.split("## Report", 1)[-1])
+              "A change the user will see (a page, a screen, a layout) names its before/after sheet on a line of its own, `SHEET: <absolute path to the image>`, so firstboat opens it before any push question; the sheet shows that change, never the unchanged screen. Any other change (data, tests, docs, a script) writes `SHEET: none (no visible change)` on a line of its own and lists no screenshot as a sheet: a sheet opens on the user's screen." in text.split("## Report", 1)[-1], text.split("## Report", 1)[-1])
         check("SHEET rule: a change the user does not see writes SHEET: none and lists no sheet (2026-12-14)",
               "writes `SHEET: none (no visible change)` on a line of its own and lists no screenshot as a sheet" in text.split("## Report", 1)[-1], text.split("## Report", 1)[-1])
 

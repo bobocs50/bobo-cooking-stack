@@ -20,7 +20,7 @@
   python fb_task.py board                                   plain text for the first mate: the boat tasks and, where a project
                                                             holds a .firstclaude/, the laptop's tasks and open decisions, each
                                                             line with its place (boat-2, laptop: <crewmate>)
-  python fb_task.py told                                    what the owner typed to a boat in the live view and the first mate
+  python fb_task.py told                                    what the owner typed to a boat in the live view and firstboat
                                                             has not read yet; afterwards it counts as read (the board shows it until then)
   python fb_task.py help   (or no command at all)          the short page of /firstboat help: the commands, right now, the next step
 
@@ -273,7 +273,7 @@ def unread(state):
 
 
 def cmd_told(args):
-    """The owner's messages the first mate has not read yet; they count as read once printed."""
+    """The owner's messages firstboat has not read yet; they count as read once printed."""
     with fb_common.change() as state:
         rows = unread(state)
         for row in rows:
@@ -369,7 +369,7 @@ def cmd_add(args):
 
 
 def login_warning(text):
-    """The brief is the owner's text and stays as it is, so the first mate is told in time."""
+    """The brief is the owner's text and stays as it is, so firstboat is told in time."""
     if fb_common.scrub(text) == text:
         return {}
     return {"warning": "the brief holds something that looks like a login, and it goes to a boat as it is: take it out before you dispatch"}
@@ -398,7 +398,7 @@ def cmd_state(args):
         except Exception:   # noqa: BLE001 - the move is written; the cost line is extra
             ended = None
         if ended:
-            record["order_cost"] = ended   # the last task of the order: the first mate says it in one line
+            record["order_cost"] = ended   # the last task of the order: firstboat says it in one line
     fb_common.emit(record)
     return 0
 
@@ -634,7 +634,7 @@ def board_lines(state, now):
         if row["state"] in ("landed", "dropped") or (row["kind"] == "scout" and laptop_done(row)):
             done.append([row["slug"], row["place"], row["state"], what])
         elif row["state"] == "reported":
-            owner.append(["land?", row["slug"], row["place"], "reported, waits for the first mate's proof and a yes to land: " + what])
+            owner.append(["land?", row["slug"], row["place"], "reported, waits for firstboat's proof and a yes to land: " + what])
         else:
             running.append([row["slug"], row["place"], row["state"], what])
     hidden = len(done) - 5
@@ -663,7 +663,7 @@ def cmd_board(args):
 # ---------------------------------------------------------------- help
 
 COMMANDS = (
-    ("/firstboat <order>", "the first mate picks laptop or boat per task"),
+    ("/firstboat <order>", "firstboat picks laptop or boat per task"),
     ("/firstboat <order> on the laptop", "every task in your other terminals, no boat"),
     ("/firstboat <order> on boats", "every task on a rented boat"),
     ("/firstboat max 5 boats: <order>", "at most 5 boats at once (3 with no number)"),
@@ -755,7 +755,7 @@ NEXT_STEP = {
     "blocked": "A task waited on one that was dropped: type /ahoy and say whether to drop it or add it again.",
     "working": "Nothing to do: the crew works. /firstboat-view shows them live, /ahoy tells you where they stand.",
     "template": "There is no template yet: type /firstboat make the template, once, before the first order.",
-    "open": "Tasks are open but no boat runs: type /ahoy and the first mate goes on with them.",
+    "open": "Tasks are open but no boat runs: type /ahoy and firstboat goes on with them.",
     "order": "Ready for work: type /firstboat max 3: <what should be done>.",
 }
 

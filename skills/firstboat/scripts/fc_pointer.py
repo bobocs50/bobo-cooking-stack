@@ -2,7 +2,7 @@
 """fc_pointer.py - write, show and clear a crewmate's pointer file.
 
 The pointer tells a crewmate, after a compaction, which task it holds and which
-brief to read (fc_after_compact.py), and tells the first mate which project a
+brief to read (fc_after_compact.py), and tells firstboat which project a
 crewmate works in (fc_fill.py). It is <config dir>/firstclaude/crew/<name>.json
 (config dir: CLAUDE_CONFIG_DIR, else ~/.claude):
 
@@ -10,7 +10,7 @@ crewmate works in (fc_fill.py). It is <config dir>/firstclaude/crew/<name>.json
    "first_mate": ..., "time": "YYYY-MM-DD HH:MM"}
 
 Nobody writes that JSON by hand. fc_launch.py spawn writes it for a crewmate it
-launches; for a crewmate in a terminal the user opened, the first mate runs:
+launches; for a crewmate in a terminal the user opened, firstboat runs:
 
   python fc_pointer.py set   --name <crewmate> --repo <repo root> --slug <slug>
                              [--brief <path>] [--worktree <path>] [--force]

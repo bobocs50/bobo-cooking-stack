@@ -10,7 +10,7 @@
 
 --repo defaults to the current folder. The file is the Config table of
 landing.md step 2; fc_init.py writes it, this script changes one row at a time,
-so the first mate never edits it by hand ("the user names another value").
+so firstboat never edits it by hand ("the user names another value").
 
 The keys, what a value must be, and the default a missing row stands for:
 

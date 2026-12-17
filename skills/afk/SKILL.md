@@ -1,11 +1,11 @@
 ---
 name: afk
-description: The laptop's away mode. Use when the user types /afk, optionally with words for while they are gone, or tells a first mate with a laptop crew they are away ("afk", "back in two hours"). The crew keeps working, decisions are held, and the next real message from the user brings the catch-up.
+description: The laptop's away mode. Use when the user types /afk, optionally with words for while they are gone, or tells a firstboat session with a laptop crew they are away ("afk", "back in two hours"). The crew keeps working, decisions are held, and the next real message from the user brings the catch-up.
 ---
 
 # /afk
 
-The user leaves the first mate alone for a while. Work that needs no one goes on; anything that needs the user is written down and held, and nothing is asked until they are back.
+The user leaves firstboat alone for a while. Work that needs no one goes on; anything that needs the user is written down and held, and nothing is asked until they are back.
 
 ## Needs a crew
 
@@ -24,4 +24,4 @@ The user's next real message ends away mode, whatever it says: run [ahoy.md](../
 
 ## What it never does
 
-Away mode gives no extra permission. Without `yolo: on` in `.firstclaude/config.md` nothing is merged, and a permission prompt in a crewmate's terminal still waits for the user. Nothing wakes the first mate except a crewmate's message or a background command that ends.
+Away mode gives no extra permission. Without `yolo: on` in `.firstclaude/config.md` nothing is merged, and a permission prompt in a crewmate's terminal still waits for the user. Nothing wakes firstboat except a crewmate's message or a background command that ends.

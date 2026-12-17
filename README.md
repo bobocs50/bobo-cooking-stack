@@ -39,7 +39,7 @@ Four Claude Code skills for building real software with AI agents.
 <td width="50%" align="center" valign="top">
 <a href="skills/firstboat/README.md"><img src="assets/firstboat.svg" width="64" alt="firstboat"></a><br>
 <h3><a href="skills/firstboat/README.md">firstboat</a></h3>
-<b>One session, a whole crew, on your laptop and on rented machines.</b> The first mate puts each task where it fits, checks what comes back and lands it.<br><br>
+<b>One session, a whole crew, on your laptop and on rented machines.</b> Firstboat puts each task where it fits, checks what comes back and lands it.<br><br>
 <code>/firstboat</code> <code>/firstboat-view</code>
 </td>
 </tr>
@@ -50,7 +50,7 @@ Four Claude Code skills for building real software with AI agents.
 - `/glendonize`: gives a repo its rules, checks and decision log
 - `/grilling`: grills you on a plan, decision by decision
 - `/whiteboard`: opens a hand-drawn board that Claude reads back
-- `/firstboat <order>`: the first mate splits the order and picks laptop or boats for each task; add `on the laptop` or `on boats` to decide for all, or name the split in your words (`/firstclaude <order>` still works in 2.x: it means `on the laptop`)
+- `/firstboat <order>`: firstboat splits the order and picks laptop or boats for each task; add `on the laptop` or `on boats` to decide for all, or name the split in your words (`/firstclaude <order>` still works in 2.x: it means `on the laptop`)
 - `/ahoy` and `/bearings`: where the crew stands, as a catch-up or a fresh board; one board over the laptop and boats
 - `/afk` and `/quiet`: away mode, and fewer routine updates
 - `/stow`: saves what is only in the chat before a reset

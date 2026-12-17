@@ -6,10 +6,10 @@ Two places hold a Crew table, and every command works on either:
     (config dir: CLAUDE_CONFIG_DIR, else ~/.claude), beside the project registry,
     holding only "# Crew", the table and the Launch line. The default.
   - with --repo <root>: the Crew table in <root>/.firstclaude/crew.md, for a
-    first mate of that repo alone. That crew.md must exist and hold a Crew table
+    firstboat of that repo alone. That crew.md must exist and hold a Crew table
     (fc_init.py --crew local writes one); a crew.md without one belongs to the
     one crew, and --repo refuses rather than split the crew in two. Only the Crew
-    table and the Launch line are rewritten; the First mate line, Tasks, Backlog
+    table and the Launch line are rewritten; the Firstboat line, Tasks, Backlog
     and History stay byte for byte, line endings included.
 
 The table is
@@ -26,7 +26,7 @@ and the line is "Launch up to <N>". fc_fill.py, fc_digest.py and fc_launch.py re
       takes the row out. Refused while the crewmate holds an open task in any
       project, or while that cannot be told (fc_fill.py's free check).
   python fc_crew.py set-cap <N>
-      writes "Launch up to <N>": how many terminals the first mate may have
+      writes "Launch up to <N>": how many terminals firstboat may have
       open at once that it launched itself; 0 means none.
   python fc_crew.py list
   (each with [--repo <root>])
@@ -34,7 +34,7 @@ and the line is "Launch up to <N>". fc_fill.py, fc_digest.py and fc_launch.py re
 Every subcommand prints one JSON line with the crew and the cap as they now
 stand. A missing global file is created by add or set-cap; a repo's crew.md never is. Lines of the file that are
 not the Crew table or the Launch line are kept as they are. The file is
-replaced in one step. The global file is shared by every first mate and a repo's
+replaced in one step. The global file is shared by every firstboat session and a repo's
 is also written by fc_task.py, so add, remove and set-cap hold <file>.lock from
 the read to the rename (fc_text.py locked: 2 s of waiting, a lock older than
 30 s taken over with a "lock_note").
@@ -233,7 +233,7 @@ def cell(label, value):
 
 @contextlib.contextmanager
 def guard(path):
-    """crew.md is locked from its read to its rename: every first mate shares the global one, and fc_task.py writes a repo's."""
+    """crew.md is locked from its read to its rename: every firstboat session shares the global one, and fc_task.py writes a repo's."""
     if not fc_fill.same_path(path, fc_fill.global_crew_path()) and not os.path.isfile(path):
         # a repo without one is refused by the read; no folder is made for its lock
         yield None

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fc_projects.py - the list of projects one first mate works for.
+"""fc_projects.py - the list of projects one firstboat session works for.
 
 Standard library only; Windows, macOS, Linux.
 
@@ -29,7 +29,7 @@ only one (review 2, #26).
      request (C:/work/tally/src), "how": "path". Exactly one project named: the
      match, exit 0. Two or more: ask, those offered.
   2. A name of letters only ("tally", "app", "notes") may be an everyday word, so
-     a match by it is marked "guess": true, and the first mate confirms it with
+     a match by it is marked "guess": true, and firstboat confirms it with
      the user, unless the request also names the project plainly: the request is
      the name alone, a path holds it, or it reads "in <name>" or "the <name>
      repo" (or project, repository). A name with a digit, a dash, a dot or an
@@ -89,7 +89,7 @@ CLOSED_STATES = ("landed", "dropped")
 EVERYDAY_NAME_RE = re.compile(r"[a-z]+")
 # Words of a request that say nothing about which project is meant.
 COMMON_WORDS = frozenset("the and for add fix new with from that this into make please can you our use get set put run all not out now how why what where when its".split())
-HEADER = "# Projects\n\nOne line per project the first mate works for. Written by fc_projects.py; the paths are the user's own checkouts.\n\n"
+HEADER = "# Projects\n\nOne line per project firstboat works for. Written by fc_projects.py; the paths are the user's own checkouts.\n\n"
 
 
 class ProjectsError(Exception):
@@ -279,7 +279,7 @@ def add(path, name=None, desc="", today=None):
     if "`" in path or "`" in desc:
         raise ProjectsError(EXIT_BAD_INPUT, "a backtick cannot be stored in the registry")
     registry = registry_path()
-    # Several first mates share the registry: hold its lock from the read to the rename.
+    # Several firstboat sessions share the registry: hold its lock from the read to the rename.
     with registry_lock(registry) as note:
         for project in read_projects(registry):
             if project["name"].lower() == name.lower():
@@ -420,7 +420,7 @@ def emit(record):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="firstclaude: the list of projects one first mate works for.",
+    parser = argparse.ArgumentParser(description="firstclaude: the list of projects one firstboat session works for.",
                                      epilog="File shape, the matching rule and exit codes: see the top of this file.")
     sub = parser.add_subparsers(dest="command", required=True)
     part = sub.add_parser("add")

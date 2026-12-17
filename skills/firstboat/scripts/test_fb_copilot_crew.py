@@ -297,7 +297,7 @@ class End(Case):
         self.assertEqual((code, report["commits"], "report" in report), (0, 1, False), out)
         done = subprocess.run(["git", "-C", self.repo, "log", "--oneline", "main..fc/fixer"], capture_output=True, encoding="utf-8")
         self.assertEqual(len(done.stdout.splitlines()), 1, "the commit is on its branch, main is not moved")
-        self.assertEqual(self.crew()["fixer"]["state"], "working", "reported only after the first mate's proof, as every laptop ship")
+        self.assertEqual(self.crew()["fixer"]["state"], "working", "reported only after firstboat's proof, as every laptop ship")
         self.assertIn("never push", [one["text"] for one in self.fake_log() if one["event"] == "prompt"][0])
 
 

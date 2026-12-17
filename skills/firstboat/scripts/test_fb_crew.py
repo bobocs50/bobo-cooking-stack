@@ -187,7 +187,7 @@ class Screen(unittest.TestCase):
     def test_the_measured_screens(self):
         """tell reads the screens measured from 46 to 140 columns (screens_fixture.py): the question, the input box, the message above it."""
         import screens_fixture
-        typed = "A message from the first mate is in ~/firstboat/message-0123456789.md. Read it and follow it."
+        typed = "A message from firstboat is in ~/firstboat/message-0123456789.md. Read it and follow it."
         sent = "Start `sleep 900` with the Bash tool with run_in_background true. Do not wait for it. Then run `sleep 40` in the foreground and say ok."
         for name, does, width, rows in screens_fixture.measured():
             styled = "\n".join(rows)
@@ -646,7 +646,7 @@ class Terminal(Case):
             child, master = self.open(*argv)
             self.shows(master, "auto mode on")
             self.assertEqual(self.clients(), 1)
-            self.assertTrue(fb_crew.tell("boat-1", "say hello")["told"], "the first mate is not disturbed")
+            self.assertTrue(fb_crew.tell("boat-1", "say hello")["told"], "firstboat is not disturbed")
             os.write(master, b"\x02d")
             self.shows(master, "Back to Claude", "prompt> ")
             self.assertEqual((self.clients(), child.poll()), (0, None))
@@ -711,10 +711,10 @@ class Tell(Case):
         done = []
         other = threading.Thread(target=lambda: done.append(fb_crew.tell("boat-1", "say one from the view")["told"]))
         other.start()
-        self.assertTrue(fb_crew.tell("boat-1", "say two from the first mate")["told"])
+        self.assertTrue(fb_crew.tell("boat-1", "say two from firstboat")["told"])
         other.join(60)
         self.assertEqual(done, [True])
-        self.assertEqual(sorted(self.lines()), ["say one from the view", "say two from the first mate"], "each whole, none glued")
+        self.assertEqual(sorted(self.lines()), ["say one from the view", "say two from firstboat"], "each whole, none glued")
         holder = subprocess.Popen([sys.executable, "-c", "import sys, time; sys.path.insert(0, %r); import fb_common\n"
                                    "with fb_common.boat_lock('boat-1'):\n print('held', flush=True); time.sleep(30)" % HERE],
                                   stdout=subprocess.PIPE, encoding="utf-8")
@@ -876,7 +876,7 @@ class InputLine(unittest.TestCase):
 
 
 class Owner(Case):
-    """What the owner types into a boat's pane of the live view: it arrives through tell and is kept for the first mate, or it is
+    """What the owner types into a boat's pane of the live view: it arrives through tell and is kept for firstboat, or it is
     refused with a plain sentence and nothing reaches the boat."""
 
     def setUp(self):
@@ -962,7 +962,7 @@ class Owner(Case):
         before = len(self.log("line"))
         with self.assertRaises(fb_common.FirstboatError) as caught:
             fb_crew.from_owner("boat-1", "say blue")
-        self.assertIn("has asked the first mate a question", str(caught.exception))
+        self.assertIn("has asked firstboat a question", str(caught.exception))
         self.assertEqual((len(self.log("line")), fb_common.load().get("told", [])), (before, []))
 
     def test_a_message_that_did_not_arrive_says_so_in_the_words_of_the_pane(self):
@@ -976,7 +976,7 @@ class Owner(Case):
 
 
 class FromThePane(Case):
-    """Done when: with the fake boat a message typed into a boat's pane of the live view reaches Claude's input, and the first mate
+    """Done when: with the fake boat a message typed into a boat's pane of the live view reaches Claude's input, and firstboat
     sees it in the state, on the board, from the watcher and in the brief."""
 
     def test_typed_in_the_wezterm_pane_and_in_the_python_view(self):
@@ -1398,10 +1398,10 @@ class Base(Case):
         self.assertIn("new sections there are part of the work", said)
         self.assertLess(said.index("read the brief again from its end"), said.index("Write a new full report as the last step"))
         self.assertIn("Write the report only when they are done", said)
-        # the first mate proves the commit in full with fb_land.py check; a second full proof on the boat is only waiting
+        # firstboat proves the commit in full with fb_land.py check; a second full proof on the boat is only waiting
         self.assertIn("No conflict: commit, run no test.", said)
         self.assertIn("Conflicts: solve them, run only the tests of the files the merge touched, commit", said)
-        self.assertIn("the first mate runs the full proof", said)
+        self.assertIn("firstboat runs the full proof", said)
         self.assertNotIn("run the proof again", said)
         self.assertEqual((self.task()["state"], self.boat()["work"]["base_commit"]), ("working", old))
         self.say("sh git merge -q laptop/main && echo merged", "write-report Outcome: merged")

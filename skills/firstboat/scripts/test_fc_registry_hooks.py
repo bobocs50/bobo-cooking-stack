@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""test_fc_registry_hooks.py - the watcher guard and the start-up digest for a first mate
+"""test_fc_registry_hooks.py - the watcher guard and the start-up digest for a firstboat session
 that sits outside every repo. Run: python test_fc_registry_hooks.py
 
 Two made-up project folders, a registry and a sessions folder under a temp
@@ -112,11 +112,11 @@ def main():
         with open(os.path.join(config, "firstclaude", "projects.md"), "a", encoding="utf-8", newline="\n") as fh:
             fh.write("- gone `%s` - a folder that was deleted\n" % gone.replace("\\", "/"))
 
-        print("-- the watcher guard, first mate outside every repo")
+        print("-- the watcher guard, firstboat outside every repo")
         text = reason(run(GUARD, config, stop_event(home), home))
         check("open tasks in two registered projects and no watcher: one block naming both", text is not None and "flag" in text and "cart" in text and "pay" in text and "3 task(s)" in text, str(text)[:160])
         check("it gives one watcher command per repo, each with its --repo", text is not None and text.count("fc_watch.py") == 2 and '--repo "%s"' % os.path.normpath(tally) in text and '--repo "%s"' % os.path.normpath(shop) in text, str(text)[-260:])
-        check("a project of another first mate, one without a crew, one with nothing open and a deleted folder are left out", text is not None and "theirs" not in text and "other" not in text.replace("another", "") and "bare" not in text and "closed" not in text and "gone" not in text)
+        check("a project of another firstboat session, one without a crew, one with nothing open and a deleted folder are left out", text is not None and "theirs" not in text and "other" not in text.replace("another", "") and "bare" not in text and "closed" not in text and "gone" not in text)
         lock(tally, os.getpid())
         text = reason(run(GUARD, config, stop_event(home), home))
         check("a live watcher in one project: only the other one is named", text is not None and "flag" not in text and "cart" in text and text.count("fc_watch.py") == 1, str(text)[:160])
@@ -128,26 +128,26 @@ def main():
         silent("a crewmate's session outside every repo: silent", run(GUARD, config, stop_event(home, session="s-one"), home))
         silent("a session nobody recorded: silent", run(GUARD, config, stop_event(home, session="s-x"), home))
         text = reason(run(GUARD, config, stop_event(tally), tally))
-        check("a first mate sitting inside one repo is asked about that repo only", text is not None and "flag" in text and "cart" not in text and text.count("fc_watch.py") == 1, str(text)[:160])
+        check("a firstboat session sitting inside one repo is asked about that repo only", text is not None and "flag" in text and "cart" not in text and text.count("fc_watch.py") == 1, str(text)[:160])
         empty = os.path.join(tmp, "empty config")
         write(os.path.join(empty, "sessions", "1.json"), json.dumps({"sessionId": "s-mate", "name": "mate"}))
         silent("no registry file: silent", run(GUARD, empty, stop_event(home), home))
         write(os.path.join(empty, "firstclaude", "projects.md"), "\xff not a registry \x00 at all\n- broken\n")
         silent("a registry with no usable line: silent", run(GUARD, empty, stop_event(home), home))
 
-        print("-- the start-up digest, first mate outside every repo")
+        print("-- the start-up digest, firstboat outside every repo")
         code, out, err = run(DIGEST, config, start_event(home), home)
-        check("one digest with a part per project this session is first mate of", code == 0 and err == "" and "Project tally" in out and "Project shop" in out and "Project closed" in out, out[:200])
-        check("its first line names the first mate and the projects, and tells it to name the project and pass --repo", out.splitlines()[0].startswith("firstclaude: you are the first mate mate for 3 registered project(s): tally, shop, closed") and "--repo" in out.splitlines()[0], out.splitlines()[0] if out else "")
+        check("one digest with a part per project this session is firstboat of", code == 0 and err == "" and "Project tally" in out and "Project shop" in out and "Project closed" in out, out[:200])
+        check("its first line names firstboat and the projects, and tells it to name the project and pass --repo", out.splitlines()[0].startswith("firstclaude: you are firstboat mate for 3 registered project(s): tally, shop, closed") and "--repo" in out.splitlines()[0], out.splitlines()[0] if out else "")
         check("each part lists that project's open tasks", "- flag (ship, one): working" in out and "- cart (ship, one): sent" in out and "- pay (ship, one): working" in out and "- old" not in out, out[:400])
-        check("a project of another first mate is not in it; one without a crew is listed as such, a deleted folder as missing", "theirs" not in out and "Project other" not in out and "Registered without a crew yet: bare." in out and "Registered but missing (the folder is gone): gone." in out, out[-200:])
-        silent("a session that is no project's first mate gets nothing", run(DIGEST, config, start_event(home, session="s-one"), home))
+        check("a project of another firstboat session is not in it; one without a crew is listed as such, a deleted folder as missing", "theirs" not in out and "Project other" not in out and "Registered without a crew yet: bare." in out and "Registered but missing (the folder is gone): gone." in out, out[-200:])
+        silent("a session that is no project's firstboat gets nothing", run(DIGEST, config, start_event(home, session="s-one"), home))
         code, out, err = run(DIGEST, config, dict(start_event(home), source="fork"), home)
-        check("a forked session with the first mate's name, outside every repo: the digest, with the fork line second", code == 0 and "Project tally" in out and out.splitlines()[1].startswith("This session is a fork of another one"), out[:260])
+        check("a forked session with firstboat's name, outside every repo: the digest, with the fork line second", code == 0 and "Project tally" in out and out.splitlines()[1].startswith("This session is a fork of another one"), out[:260])
         silent("a forked session that is no first mate: nothing", run(DIGEST, config, dict(start_event(home, session="s-one"), source="fork"), home))
         silent("no registry: nothing", run(DIGEST, empty, start_event(home), home))
         code, out, err = run(DIGEST, config, start_event(tally), tally)
-        check("inside a repo the digest is that repo's own, as before", code == 0 and out.startswith("firstclaude digest: you are the first mate mate of the crew in") and "flag" in out and "cart" not in out and "Project " not in out, out[:120])
+        check("inside a repo the digest is that repo's own, as before", code == 0 and out.startswith("firstclaude digest: you are firstboat mate of the crew in") and "flag" in out and "cart" not in out and "Project " not in out, out[:120])
 
         print("-- the other scripts, run from outside the repo with --repo")
         write(os.path.join(tally, ".firstclaude", "pids", "flag.json"), json.dumps({"ended": "2026-01-01 10:00:00", "worktree": "W-tally"}))
@@ -159,7 +159,7 @@ def main():
         code, out = call(os.path.join(HERE, "fc_launch.py"), "status", "--slug", "flag", "--repo", tally)
         check("fc_launch.py status --repo reads that repo's record", code == 0 and json.loads(out).get("worktree") == "W-tally" and json.loads(out).get("state") == "gone", out[:120])
         code, out = call(os.path.join(HERE, "fc_launch.py"), "status", "--slug", "flag")
-        check("without --repo, from the first mate's own folder, there is no record (exit 5)", code == 5, out[:120])
+        check("without --repo, from firstboat's own folder, there is no record (exit 5)", code == 5, out[:120])
         code, out = call(os.path.join(HERE, "fc_launch.py"), "status", "--slug", "flag", "--repo", shop)
         check("and --repo of another project does not see it (exit 5)", code == 5, out[:120])
         code, out = call(PROJECTS, "path", "tally")

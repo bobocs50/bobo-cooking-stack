@@ -328,7 +328,7 @@ class Refusals(Case):
         self.assertIsNone(self.cli("read", "stuck")[1]["status"])
         code, record, out = self.cli("tell", "stuck", "say fine now")
         self.assertEqual(code, 0, out)
-        self.assertEqual(self.wait("stuck")[0], 10, "a message of the first mate starts the count again")
+        self.assertEqual(self.wait("stuck")[0], 10, "a message of firstboat starts the count again")
 
     def test_info_lines_are_not_the_answer_and_the_credits_show_in_look(self):
         self.start("info", "say the answer", "--credits", "30")

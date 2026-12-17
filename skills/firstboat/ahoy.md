@@ -1,10 +1,10 @@
 # ahoy
 
-What the first mate does when the user says "ahoy", `/ahoy` or `/firstboat ahoy`. It follows firstmate's `/ahoy` and its status board: a board on the first ahoy, a recap on every later one, then the open decisions one at a time.
+What firstboat does when the user says "ahoy", `/ahoy` or `/firstboat ahoy`. It follows firstmate's `/ahoy` and its status board: a board on the first ahoy, a recap on every later one, then the open decisions one at a time.
 
 Files this page adds to `.firstclaude/`: `decisions.md` (open and closed decisions) and `away.md` (exists only while the user is away). It reads `crew.md` (with its History section), `config.md` and `events.log` and does not change their shape. Column names and task states are the ones in [laptop.md](laptop.md) step 1.
 
-A first mate that works for several projects ([projects.md](projects.md)) runs every step below over all of them: `fc_projects.py list`, then each file read and each command for every project with `has_state`, with `--repo "<project root>"` or `git -C "<project root>"`. Every `.firstclaude/` file named here is then that project's own. The result is one board, one recap and one decision walk, never one per project.
+A firstboat session that works for several projects ([projects.md](projects.md)) runs every step below over all of them: `fc_projects.py list`, then each file read and each command for every project with `has_state`, with `--repo "<project root>"` or `git -C "<project root>"`. Every `.firstclaude/` file named here is then that project's own. The result is one board, one recap and one decision walk, never one per project.
 
 **Boats and laptop on one board.** `fb_task.py board` ([SKILL.md](SKILL.md) Step 6) is the one board: the boat tasks and, for every project with a `.firstclaude/`, the laptop's tasks and open decisions, each line with its place (`boat-2` or `laptop: <crewmate>`). It needs no boat program. The steps below add what only the laptop side can see: who is still there (`ListAgents`), each worktree's git state, the pull requests and the recap. The decision walk takes the `D<n>` of `fb_task.py` and the rows of `decisions.md` together, the one that blocks most first; a boat decision is answered with `fb_task.py answer`, a laptop one with `fc_decisions.py`.
 
@@ -14,7 +14,7 @@ A real user message is one the user typed. A crewmate's message, a background co
 
 ## Step 1: Which ahoy is this
 
-A fresh first mate session (a start, a resume, a /clear or a compaction) starts from the start-up digest when its hook is installed ([compaction.md](compaction.md) "Install"): `scripts/fc_digest.py` puts the open tasks with state and age, the Backlog count, the open decisions, away mode, the watcher and the crewmates at or over `fresh-at` into the session's context; for a first mate outside every repo it ends with the crewmates at or over `fresh-at`, once for the whole crew, then the projects registered without a crew, then the registered folders that are missing. A registered project whose `crew.md` cannot be read is named as such, never as one without a crew. It is a summary for orientation; the board and the recap below still read the files. Its first line names the installed commit (`fc_install.py version`). A session forked from the first mate's gets the digest with a line saying it is a fork; only one of the two may go on as the first mate. Any other forked session gets nothing.
+A fresh firstboat session (a start, a resume, a /clear or a compaction) starts from the start-up digest when its hook is installed ([compaction.md](compaction.md) "Install"): `scripts/fc_digest.py` puts the open tasks with state and age, the Backlog count, the open decisions, away mode, the watcher and the crewmates at or over `fresh-at` into the session's context; for a firstboat session outside every repo it ends with the crewmates at or over `fresh-at`, once for the whole crew, then the projects registered without a crew, then the registered folders that are missing. A registered project whose `crew.md` cannot be read is named as such, never as one without a crew. It is a summary for orientation; the board and the recap below still read the files. Its first line names the installed commit (`fc_install.py version`). A session forked from firstboat's gets the digest with a line saying it is a fork; only one of the two may go on as firstboat. Any other forked session gets nothing.
 
 1. Check that `ListAgents` and `SendMessage` are available, as laptop.md says before its step 1. If not, say once that the laptop side is not available, and show the boat side alone.
 2. If `.firstclaude/away.md` exists, the user is back. `python <skill>/scripts/fc_decisions.py away off --repo "<repo root>"` prints the time away began and deletes `away.md` first, so that step 4 may ask again. Then do step 3 (recap) with that time as the starting point, then step 4.
@@ -62,14 +62,14 @@ Crew: <name> (busy), <name> (idle: <why it has no task>), <name> (not reachable)
 1. Find the user's last real message before this ahoy. The recap covers what came after it. The ahoy itself is not part of it.
 2. Sources, in this order. An earlier source wins where two disagree.
    1. What is visible in this session after that message.
-   2. The History section of `crew.md`: what was sent, proven, landed, merged, failed, stopped, relaunched, and what the first mate decided itself.
+   2. The History section of `crew.md`: what was sent, proven, landed, merged, failed, stopped, relaunched, and what firstboat decided itself.
    3. `decisions.md`: what was put to the user, answered, held or closed.
    4. `events.log`, for watcher events only (`report`, `stalled`, `gone`, `never-started`, `pr`). Its times carry seconds (`YYYY-MM-DD HH:MM:SS`). A `pr` line says that GitHub showed a pull request merged or closed, or open and turned bad (`health`); it never says that a task landed or that anything was decided.
 3. Do not call `ListAgents`, `git` or `gh` for the recap. It reports what happened, up to the last thing recorded, and does not guess beyond it. The crew-busy check after it (step 2, first paragraph) calls `ListAgents` on its own account.
 4. The starting point in the files. You cannot see the clock time of a user message, so do not compare times with it. Use instead:
    - after away mode: the time `away off` printed (step 1.2);
    - otherwise: every History line, decision row and log line that you did not already report to the user in a visible earlier turn of this session. What you can see yourself having reported is before the boundary; the rest is after it.
-5. Say, in this order and only where something happened: what was finished, what landed, what failed, which decisions the first mate made itself, which new decisions wait for the user, what is still running.
+5. Say, in this order and only where something happened: what was finished, what landed, what failed, which decisions firstboat made itself, which new decisions wait for the user, what is still running.
 6. Use outcome language: "the export now writes one file per month, the tests pass", not "the crewmate sent its report". Keep every pull request URL in full.
 7. If the session was compacted and the last real message is no longer visible: say that the exact starting point is gone. Start from the newest `Asked` or `Closed` time in `decisions.md`, or with no decisions from the last 20 History lines, and say that the recap may repeat things already told. Report only what the four sources hold; do not reconstruct what may have happened in the part you cannot see.
 8. If nothing happened and no decision is open, say so in one sentence. If nothing happened but a decision is open, go to step 4 instead of saying nothing happened.
@@ -80,7 +80,7 @@ Crew: <name> (busy), <name> (idle: <why it has no task>), <name> (not reachable)
 2. Count each decision once. Two wordings of the same question are one decision.
 3. Before showing a decision, check that its subject still exists. Close it as `moot` (step 5), and say so in one line, only when one of these holds: its task is a ship task that is now `landed`; its task was `dropped`; the question itself no longer arises. A scout that reached `reported` never makes its questions moot: they are what the scout was for.
 4. None left: say that no decision is open, and stop.
-5. Pick the one with the largest effect: first what blocks the most tasks, then what cannot be undone, then what costs money, then the oldest. Say that this order is the first mate's pick and that the user may take another one first.
+5. Pick the one with the largest effect: first what blocks the most tasks, then what cannot be undone, then what costs money, then the oldest. Say that this order is firstboat's pick and that the user may take another one first.
 6. Show that one decision only, in one message that stands alone: what was asked and for which task, the choice, what each answer leads to, your recommendation and its reason. Use `AskUserQuestion` when there are 2 to 4 clear answers; plain text otherwise.
 7. When the user answers, close the decision (step 5), act on the answer, then show the next one in the same form. Continue until none is left.
 8. If the user writes about something else, answer that. The decision stays open and comes back at the next ahoy.
@@ -90,7 +90,7 @@ A decision is closed only when the user, in a later message, does one of these:
 - grants or denies the approval that was asked for;
 - declines to decide and says how to go on without it ("drop it", "your call");
 
-or when it is `moot` (point 3). It is not closed by a message about another topic, by a "yes" that could belong to another question (ask which), by "later" (the row stays `open`, note the date in the Answer cell), by time passing, or by the first mate deciding it for itself after it was put to the user.
+or when it is `moot` (point 3). It is not closed by a message about another topic, by a "yes" that could belong to another question (ask which), by "later" (the row stays `open`, note the date in the Answer cell), by time passing, or by firstboat deciding it for itself after it was put to the user.
 
 ## Step 5: decisions.md
 
@@ -111,13 +111,13 @@ Evidence: <path to the report or brief, or the pull request URL>
 
 State is one of `open` (the user was asked), `held` (noted while the user is away, not asked yet), `answered`, `declined`, `moot`. Ids count up and are never reused. Rows are changed in place and never deleted, and only by `python <skill>/scripts/fc_decisions.py` with `--repo "<repo root>"`, never by hand: `add --question "<one sentence>" [--task <slug>] [--state held] [--options <text>] [--recommendation <text>] [--evidence <text>]` (the next id, and the `## D<n>` block when one of the last three is given; the same question still open or held is refused, exit 3); `state --id D<n> --to answered|declined|moot --answer "<the user's words, or the reason for moot>"` (Closed gets the time); `state --id D<n> --to open` when a held one is shown, or with `--answer` for a "later"; `list`. Times are local, `YYYY-MM-DD HH:MM` (`date "+%Y-%m-%d %H:%M"`).
 
-The first mate writes to it at the moment the thing happens, because the recap after a compaction has nothing else to go by:
+Firstboat writes to it at the moment the thing happens, because the recap after a compaction has nothing else to go by:
 1. in the same turn in which it puts a decision to the user, before the question is sent;
 2. when a crewmate's question or a report turns out to need the user (see Escalation in laptop.md), even if it cannot ask right now;
 3. in the turn the user answers, before acting on the answer: state, the answer in the user's own words, the time;
 4. when a decision becomes `moot`, with the reason in the Answer cell.
 
-A decision the first mate may settle itself gets no row here. It gets a line in the History section of `crew.md` under its task, in the same turn (laptop.md step 1), and appears in the recap as a decision made.
+A decision firstboat may settle itself gets no row here. It gets a line in the History section of `crew.md` under its task, in the same turn (laptop.md step 1), and appears in the recap as a decision made.
 
 ## Step 6: Away
 
@@ -130,10 +130,10 @@ Firstmate's away mode changes two things only, and both carry over: how the user
 5. Landing rules do not loosen, and point 4 never overrides this one. While `away.md` exists, nothing is merged without `yolo: on` in `config.md`, neither a local merge nor a pull request, even when the away words say "merge it". With `yolo: on`, [laptop-landing.md](laptop-landing.md) steps 4 and 6 apply as always. A permission prompt in a crewmate's terminal still waits for the user.
 6. The user's next real message ends away mode: run step 1, point 2, whose `away off` deletes `away.md` before the decision walk. Held decisions become `open` as they are shown.
 
-Firstmate's quiet mode needs nothing here: the first mate already stays silent while it waits (step 6.1 of laptop.md).
+Firstmate's quiet mode needs nothing here: firstboat already stays silent while it waits (step 6.1 of laptop.md).
 
 ## Limits
 
-- The first mate wakes only when a crewmate's message arrives or a background command ends. If neither happens while the user is away, nothing moves.
-- `events.log` is written by the watch script and holds watcher events only; this page only reads it. What landed, failed or was decided is in the History section of `crew.md` and in `decisions.md`, and only if the first mate wrote the line when it happened.
-- The first mate cannot see when a user message was sent. After a compaction the recap can repeat or miss what was said in the lost part of the session; it says so instead of filling the gap.
+- Firstboat wakes only when a crewmate's message arrives or a background command ends. If neither happens while the user is away, nothing moves.
+- `events.log` is written by the watch script and holds watcher events only; this page only reads it. What landed, failed or was decided is in the History section of `crew.md` and in `decisions.md`, and only if firstboat wrote the line when it happened.
+- Firstboat cannot see when a user message was sent. After a compaction the recap can repeat or miss what was said in the lost part of the session; it says so instead of filling the gap.

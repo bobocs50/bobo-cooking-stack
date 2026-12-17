@@ -40,7 +40,7 @@ def stamp(minutes_ago):
 
 
 def crew_md(tasks, backlog):
-    """A repo's crew.md in the one-crew shape: First mate line, Tasks, Backlog, History; no Crew table."""
+    """A repo's crew.md in the one-crew shape: Firstboat line, Tasks, Backlog, History; no Crew table."""
     lines = ["First mate: mate [aa11]", "", "# Tasks", "", "| Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |", "|---|---|---|---|---|---|---|---|"]
     lines += ["| %s | %s | %s | - | - | %s | %s | %s |" % row for row in tasks]
     lines += ["", "# Backlog", "", "| Item | Kind | From | Waits on |", "|---|---|---|---|"]
@@ -298,18 +298,18 @@ def main():
         check("the first line counts what could not be read", "6 project(s)" in out.splitlines()[0] and "Not readable: 1 missing, 2 broken." in out.splitlines()[0], out.splitlines()[0])
         check("the project rows come last", [r[1] for r in rows][-4:] == ["project"] * 4)
 
-        print("-- --first-mate: only that first mate's projects")
+        print("-- --first-mate: only that firstboat session's projects")
         write(os.path.join(shop, ".firstclaude", "crew.md"), crew_md(
             [("cart", "ship", "two", "reported", stamp(30), "")], [("checkout", "scout", "cart report", "nothing")]).replace("First mate: mate [aa11]", "First mate: other-mate [zz99]"))
         code, out, err = run("--first-mate", "mate")
         print(out)
         rows = [[c.strip() for c in line.strip().strip("|").split("|")] for line in out.splitlines() if line.startswith("|")][2:]
-        check("the project of another first mate is left out, with its tasks, backlog and decisions", code == 0 and err == "" and "shop" not in [r[0] for r in rows] and ["tally", "task", "flag", "ship", "working", "one", "5 min", ""] in rows, rows)
-        check("the first line says whose projects and how many are registered", "Only the projects of first mate mate (6 registered)." in out.splitlines()[0] and out.splitlines()[0].startswith("firstclaude board: 5 project(s), 1 open task(s), 2 backlog item(s), 1 open decision(s)."), out.splitlines()[0])
+        check("the project of another firstboat session is left out, with its tasks, backlog and decisions", code == 0 and err == "" and "shop" not in [r[0] for r in rows] and ["tally", "task", "flag", "ship", "working", "one", "5 min", ""] in rows, rows)
+        check("the first line says whose projects and how many are registered", "Only the projects of firstboat mate (6 registered)." in out.splitlines()[0] and out.splitlines()[0].startswith("firstclaude board: 5 project(s), 1 open task(s), 2 backlog item(s), 1 open decision(s)."), out.splitlines()[0])
         check("a missing, a broken and a crewless project stay on it", sorted(r[0] for r in rows if r[1] == "project") == ["bare", "blob", "gone", "torn"], rows)
         code, out, err = run("--first-mate", "other-mate", "--json")
         data = json.loads(out)
-        check("the other first mate gets its own project only", code == 0 and [p["name"] for p in data["projects"] if p["status"] == "ok"] == ["shop"] and data["first_mate"] == "other-mate" and all(r["project"] != "tally" for r in data["rows"]), out[:200])
+        check("the other firstboat session gets its own project only", code == 0 and [p["name"] for p in data["projects"] if p["status"] == "ok"] == ["shop"] and data["first_mate"] == "other-mate" and all(r["project"] != "tally" for r in data["rows"]), out[:200])
         code, out, err = run("--first-mate", "nobody")
         check("a name that is nobody's first mate: exit 0, no task rows", code == 0 and "0 open task(s)" in out.splitlines()[0], out.splitlines()[0])
         code, out, err = run()
@@ -334,7 +334,7 @@ def main():
         subprocess.run([sys.executable, PROJECTS, "add", "--path", look, "--name", "look"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=home)
         code, out, err = run("--first-mate", "mate-9", "--json")
         data = json.loads(out)
-        check("a First mate look-alike under History does not make mate-9 the project's first mate",
+        check("a Firstboat look-alike under History does not make mate-9 the project's firstboat",
               code == 0 and "look" not in [p["name"] for p in data["projects"] if p["status"] == "ok"], out[:300])
         code, out, err = run()
         table_lines = [line for line in out.split("\n") if line.startswith("|")]

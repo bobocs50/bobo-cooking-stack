@@ -9,7 +9,7 @@ Standard library only; Windows, macOS, Linux. Described in ../landing.md step 8.
 
 Every subcommand prints one JSON line. It reads base, mode and branch-prefix from
 <root>/.firstclaude/config.md and the task's row from <root>/.firstclaude/crew.md.
-It never writes those files: the first mate sets the row and the History line.
+It never writes those files: firstboat sets the row and the History line.
 
 check: is the task's branch on the base branch? Three rules, in this order, and
 the "rule" field names the one that decided:

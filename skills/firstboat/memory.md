@@ -1,6 +1,6 @@
 # Preferences and learned facts
 
-Two files keep what the user and the crew taught the first mate, so a wish said once holds in every later session. Both live in `.firstclaude/` and are read at every start ([laptop.md](laptop.md) step 8).
+Two files keep what the user and the crew taught firstboat, so a wish said once holds in every later session. Both live in `.firstclaude/` and are read at every start ([laptop.md](laptop.md) step 8).
 
 ## `.firstclaude/preferences.md`: how the user wants to work
 

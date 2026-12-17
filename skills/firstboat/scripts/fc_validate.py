@@ -5,7 +5,7 @@ Standard library only; Windows, macOS, Linux. Described in ../validate.md.
 
   python fc_validate.py --repo <root> --slug <slug> [--timeout <seconds>] [--keep]
 
-The first mate runs it on a ship task before landing. It reads
+Firstboat runs it on a ship task before landing. It reads
 <root>/.firstclaude/config.md and the task's row in <root>/.firstclaude/crew.md,
 and prints one JSON line: what ran, each exit code, and a verdict.
 
@@ -44,7 +44,7 @@ quotes) and started directly, without a shell. So nothing in it is interpreted:
 no pipe, redirect, &&, ;, variable or wildcard. A line that holds one of those
 as its own word is refused ("needs a shell") instead of being run with a meaning
 it does not have. The lines come from config.md in the main checkout, which only
-the first mate and the user write; a branch cannot change what is run, only what
+firstboat and the user write; a branch cannot change what is run, only what
 the commands look at.
 
 A program named by a relative path (tools/check.bat) is the branch's file in the
@@ -60,7 +60,7 @@ space (Python quotes it then). Anything else is "error", "needs a shell", and th
 program is not started.
 
 `ship-command` (one row) names the repo's own push pipeline. This script never
-runs it, because it pushes; it prints it under "ship_command" so the first mate
+runs it, because it pushes; it prints it under "ship_command" so firstboat
 sees that landing goes through it (../validate.md).
 
 Verdicts and exit codes:

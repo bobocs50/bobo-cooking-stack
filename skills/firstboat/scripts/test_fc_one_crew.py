@@ -4,7 +4,7 @@
 Two made-up project folders (tally, shop) whose crew.md holds Tasks, Backlog and
 History but no Crew table, the one Crew table in <config dir>/firstclaude/crew.md,
 a registry, pointer files, fill records and a sessions folder, all under a temp
-CLAUDE_CONFIG_DIR, and a "home" folder that is no repo, where the first mate sits.
+CLAUDE_CONFIG_DIR, and a "home" folder that is no repo, where firstboat sits.
 Checks fc_fill.py (the global table, the free check), fc_after_compact.py (a
 crewmate working in another project gets that project's brief) and fc_digest.py
 (the global crew). Each script runs as its own process. The real ~/.claude is
@@ -51,7 +51,7 @@ def write(path, text):
 
 
 def repo_crew(first_mate, tasks, crew_table=False):
-    """A repo's crew.md: First mate line, Tasks, Backlog, History; a Crew table only on request."""
+    """A repo's crew.md: Firstboat line, Tasks, Backlog, History; a Crew table only on request."""
     stamp = time.strftime("%Y-%m-%d %H:%M")
     lines = ["# Crew", "", "First mate: %s [aa11]" % first_mate, ""]
     if crew_table:
@@ -208,14 +208,14 @@ def main():
         code, out, err = run(HOOK, stdin=json.dumps(event), cwd=tally)
         print(out)
         check("crewmate two, whose terminal sits in tally, gets the brief of its task in shop", code == 0 and err == "" and ("Read this brief again from the top: " + brief_cart) in out, "exit %d %s %s" % (code, out, err))
-        check("it names the task, the first mate from shop's crew.md and the worktree of shop", "task cart" in out and "of mate," in out and "mate-old" not in out and ('git -C "%s-fc-cart" status' % shop) in out, out)
+        check("it names the task, firstboat from shop's crew.md and the worktree of shop", "task cart" in out and "of mate," in out and "mate-old" not in out and ('git -C "%s-fc-cart" status' % shop) in out, out)
         check("nothing of tally is in it", "flag" not in out and os.path.join(tally, ".firstclaude") not in out, out)
         code, out, _ = run(HOOK, stdin=json.dumps(dict(event, session_id="s-one")), cwd=shop)
         check("crewmate one, sitting in shop, gets tally's brief", os.path.join(tally, ".firstclaude", "briefs", "flag.md") in out and "cart" not in out, out)
         code, out, _ = run(HOOK, stdin=json.dumps(dict(event, session_id="s-three")), cwd=home)
         check("a crewmate without a task: nothing", code == 0 and out == "", out)
         code, out, _ = run(HOOK, stdin=json.dumps(dict(event, session_id="s-mate")), cwd=home)
-        check("the first mate itself: nothing", code == 0 and out == "", out)
+        check("firstboat itself: nothing", code == 0 and out == "", out)
         code, out, _ = run(HOOK, stdin=json.dumps(event), cwd=tally, config_dir=empty)
         check("the pointers are read from CLAUDE_CONFIG_DIR: another config dir gives nothing", code == 0 and out == "", out)
 
@@ -225,11 +225,11 @@ def main():
         check("a crewmate of the global table, idle, starting inside a project: no take-over line", code == 0 and out == "" and err == "", out)
         write(os.path.join(config, "sessions", "9.json"), json.dumps({"sessionId": "s-guest", "name": "guest"}))
         code, out, _ = run(DIGEST, stdin=json.dumps(dict(start, session_id="s-guest", cwd=tally)), cwd=tally)
-        check("a session that is in no Crew table still gets the take-over line", "first mate is mate" in out, out)
+        check("a session that is in no Crew table still gets the take-over line", "firstboat is mate" in out, out)
         code, out, _ = run(DIGEST, stdin=json.dumps(dict(start, session_id="s-mate", cwd=home)), cwd=home)
-        check("the first mate outside: a part per project, and the full crewmate named once", "Project tally" in out and "Project shop" in out and out.count("one is 72% full (at or above fresh-at).") == 1, out)
+        check("firstboat outside: a part per project, and the full crewmate named once", "Project tally" in out and "Project shop" in out and out.count("one is 72% full (at or above fresh-at).") == 1, out)
         code, out, _ = run(DIGEST, stdin=json.dumps(dict(start, session_id="s-mate", cwd=tally)), cwd=tally)
-        check("the first mate inside a project without a Crew table: its digest names the full crewmate from the global table", out.startswith("firstclaude digest:") and "one is 72% full" in out, out)
+        check("firstboat inside a project without a Crew table: its digest names the full crewmate from the global table", out.startswith("firstclaude digest:") and "one is 72% full" in out, out)
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 

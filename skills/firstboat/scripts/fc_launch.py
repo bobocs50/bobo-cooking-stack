@@ -15,7 +15,7 @@ state dir = --state, default ./.firstclaude (run it from the repo root), or
 
 spawn also writes the crewmate's pointer file, <config dir>/firstclaude/crew/<name>.json
 (fc_pointer.py), once the launch is confirmed: name, repo, slug, brief, worktree,
-the first mate from the repo's crew.md, the time. Nobody writes it by hand.
+firstboat from the repo's crew.md, the time. Nobody writes it by hand.
 relaunch keeps it. stop leaves it, because a stop may be followed by a relaunch;
 stop --clear-pointer, passed at the task's end, removes it, also when the
 record holds no pid (a launch that never checked in: nothing to stop, exit 0).
@@ -37,7 +37,7 @@ the 20 s check-in); an older one without a pid no longer blocks. N of them
 already is a refusal, exit 9, and the line names them. A pid record that cannot be
 read is counted as alive, since whether it runs cannot be told, and is named under
 "unreadable"; it never blocks a launch on its own. Without the line, or with N = 0, it refuses too, unless
---allow-once, which the first mate passes only on the user's word for this one
+--allow-once, which firstboat passes only on the user's word for this one
 launch; --allow-once never passes a cap that is set.
 
 relaunch replaces a session that was launched with permission: while the slug's
@@ -521,7 +521,7 @@ def build_prompt(brief, worktree, relaunch=False):
         "You are a crewmate in a firstclaude crew. Read the brief at %s and follow it. "
         "Work only in this worktree: %s, except the one report file your brief names. "
         "When you have read the brief, send the word "
-        "started to the first mate named in it." % (brief, worktree)
+        "started to the firstboat named in it." % (brief, worktree)
     )
     if relaunch:
         text += (

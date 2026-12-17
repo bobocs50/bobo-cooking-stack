@@ -2,11 +2,11 @@
 """fc_after_compact.py - tells a compacted crewmate which task it holds and which brief to read.
 
 Run by Claude Code's SessionStart hook with the matcher "compact". Reads the
-hook's JSON on stdin. Finds this session's name, looks for the first mate's
+hook's JSON on stdin. Finds this session's name, looks for firstboat's
 pointer file ~/.claude/firstclaude/crew/<name>.json, checks that the brief
 still exists and that the task's row in <repo>/.firstclaude/crew.md is still
 sent or working and still names this session in its Crewmate cell, and prints a
-short reminder. The first mate's name comes from the "First mate:" line in the
+short reminder. Firstboat's name comes from the "First mate:" line in the
 Crew part of crew.md at that moment, never from the pointer, so a restarted first
 mate under a new name is the one named. Claude Code adds a SessionStart hook's
 plain stdout to the session's context.
@@ -21,7 +21,7 @@ No pointer, no match, a closed task, any error: prints nothing, exits 0. It
 never blocks a session. "~/.claude" above is CLAUDE_CONFIG_DIR when that is
 set, as in the other scripts. The pointer names the repo, so a crewmate whose
 terminal sits in one project gets the brief of the project its task is in, also
-when the first mate sits outside every repo. Python 3, standard library only.
+when firstboat sits outside every repo. Python 3, standard library only.
 """
 
 import json
@@ -62,8 +62,8 @@ def pointer_path(name):
 
 
 def read_crew(repo, slug):
-    """(row, first mate) from <repo>/.firstclaude/crew.md: the slug's row in the Tasks table
-    and the name on the "First mate:" line, read now, because a restarted first mate has a new name."""
+    """(row, firstboat) from <repo>/.firstclaude/crew.md: the slug's row in the Tasks table
+    and the name on the "First mate:" line, read now, because a restarted firstboat has a new name."""
     text = fc_digest.read_text(os.path.join(repo, ".firstclaude", "crew.md"))
     if text is None:
         return None, None
@@ -119,7 +119,7 @@ def reminder(event):
     worktree = fc_digest.flat(worktree) if isinstance(worktree, str) else worktree
     brief = fc_digest.flat(brief)
     where = worktree if isinstance(worktree, str) and worktree else repo
-    boss = first_mate if isinstance(first_mate, str) and first_mate else "the first mate"
+    boss = first_mate if isinstance(first_mate, str) and first_mate else "firstboat"
     return "\n".join(
         [
             "firstclaude: this session was just compacted. You are crewmate %s of %s, working on task %s (state %s)."

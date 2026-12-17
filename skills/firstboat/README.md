@@ -12,7 +12,7 @@
 
 ## What it is
 
-One Claude Code session, the first mate, leads a crew. The crew works in your other Claude Code terminals on the laptop, on boats (rented cloud computers at [Boat](https://boat.dev)), or both. You watch them live.
+One Claude Code session, firstboat, leads a crew. The crew works in your other Claude Code terminals on the laptop, on boats (rented cloud computers at [Boat](https://boat.dev)), or both. You watch them live.
 
 ## What it does for you
 
@@ -25,8 +25,8 @@ One Claude Code session, the first mate, leads a crew. The crew works in your ot
 
 | Command | What it does |
 |---|---|
-| `/firstboat make the template` | Once, before the first order: the first mate makes the template, the boat that every other boat is copied from ([boats.md](boats.md)) |
-| `/firstboat <order>` | Starts the crew; the first mate picks the place of each task (see below). `/firstclaude` is the old name and still works in 2.x |
+| `/firstboat make the template` | Once, before the first order: firstboat makes the template, the boat that every other boat is copied from ([boats.md](boats.md)) |
+| `/firstboat <order>` | Starts the crew; firstboat picks the place of each task (see below). `/firstclaude` is the old name and still works in 2.x |
 | `/firstboat max 5 boats: <order>` | At most 5 boats at once (without a number 3; the old `max 5:` still works). Add a time ("for the night, 10 hours") or a spending limit in dollars if you want one |
 | `/ahoy` (`/firstboat ahoy` works too) | For laptop and boats: where every task stands, then the open questions one by one |
 | `/night-boat [hours]` | Hands the crew to the night boat (default 10 hours); `/ahoy` takes the night back in the morning |
@@ -43,7 +43,7 @@ One Claude Code session, the first mate, leads a crew. The crew works in your ot
 
 | You type | What happens |
 |---|---|
-| `/firstboat <order>` | The first mate picks. Laptop: Windows or macOS, your own logins or browser, files not in git, a quick task with an idle terminal. Boat: long or heavy work, many tasks at once, work that goes on while the laptop is off. Else the laptop if a terminal is idle, else a boat. No boat program: all on the laptop. No other terminals: all on boats |
+| `/firstboat <order>` | Firstboat picks. Laptop: Windows or macOS, your own logins or browser, files not in git, a quick task with an idle terminal. Boat: long or heavy work, many tasks at once, work that goes on while the laptop is off. Else the laptop if a terminal is idle, else a boat. No boat program: all on the laptop. No other terminals: all on boats |
 | `/firstboat <order> on the laptop` | Every task in your other terminals, no boat |
 | `/firstboat <order> on boats` | Every task on a boat |
 | `/firstboat login on the laptop, the rest on boats: <order>` | Your split wins |
@@ -58,18 +58,18 @@ One Claude Code session, the first mate, leads a crew. The crew works in your ot
 
 | Part | What it does |
 |---|---|
-| First mate | Your session: splits the order, checks, merges; never builds |
+| Firstboat | Your session: splits the order, checks, merges; never builds |
 | Crew | Laptop terminals you have open, and boats; one task each, only as many as useful |
-| Watcher | Runs in the background, costs no tokens; wakes the first mate on a report, a question, a stall, a used-up limit or a stopped boat, and keeps working boats alive |
+| Watcher | Runs in the background, costs no tokens; wakes firstboat on a report, a question, a stall, a used-up limit or a stopped boat, and keeps working boats alive |
 | Live window | One pane per working boat, showing Claude's screen exactly as Claude draws it: a plain Python window, or WezTerm (a terminal app) when switched on |
 | Boat's desktop | Each boat's desktop (its livestream at Boat) shows Claude live in a terminal that only looks, its font following the window; the night boat's shows a page of the night |
-| Writing to a boat | In the live window, Enter in a boat's pane opens a line: what you type there goes to that boat's Claude (A on the board: to all working boats, after one question). The first mate sees each message and checks the work against it too |
+| Writing to a boat | In the live window, Enter in a boat's pane opens a line: what you type there goes to that boat's Claude (A on the board: to all working boats, after one question). Firstboat sees each message and checks the work against it too |
 | Landing | Boat: tests on its own boat, then merges exactly the version that passed, after your yes; your laptop runs no tests. Laptop: a local merge or a pull request, your way, `yolo` too ([laptop-landing.md](laptop-landing.md)) |
 | Night boat | A plain script on one small boat, no Claude: it watches the crew, tests each result on its boat and merges it into `night/<date>`, never `main`; your laptop is locked until `/ahoy` |
 | Cleaner | Deletes finished boats, never unsaved work; removes a laptop task's worktree and branch |
 | Limits | A maximum of boats, a spending limit, and an automatic stop for every boat |
 | Models | Opus or Fable plan and check, Sonnet builds |
-| Copilot | For content only your GitHub Copilot may read, such as internal PDFs: the first mate hands the task to Copilot CLI on your laptop, is woken when it is done or asks, answers, adds messages, and reads only a short status, never the documents. Copilot reads and writes only the folders you name; `git push`, `gh` and everything that sends out is refused. You sign in to Copilot yourself. A Copilot task is a crewmate like the others: on the board, asked and answered, checked, paused for the night and woken by /ahoy ([copilot.md](copilot.md)) |
+| Copilot | For content only your GitHub Copilot may read, such as internal PDFs: firstboat hands the task to Copilot CLI on your laptop, is woken when it is done or asks, answers, adds messages, and reads only a short status, never the documents. Copilot reads and writes only the folders you name; `git push`, `gh` and everything that sends out is refused. You sign in to Copilot yourself. A Copilot task is a crewmate like the others: on the board, asked and answered, checked, paused for the night and woken by /ahoy ([copilot.md](copilot.md)) |
 
 ## Example
 

@@ -31,7 +31,7 @@ and for a session or crewmate name (any name ListAgents shows, no | and no line 
   fc_text.name_stem(name)             # its file stem: a plain name is its own stem, any other is made safe and hashed
   fc_text.first_mate_name(line)       # the name on a "First mate: <name> [<ref>]" line, or None
 
-and one for a file that several first mates share (the global crew.md and
+and one for a file that several firstboat sessions share (the global crew.md and
 projects.md; a repo's own files take none):
 
   with fc_text.locked(path) as note:  # LockBusy (an OSError) when held; note says when a stale one was taken over
@@ -288,7 +288,7 @@ class LockBusy(OSError):
 
 @contextlib.contextmanager
 def locked(path, wait=LOCK_WAIT, stale=LOCK_STALE):
-    """Hold <path>.lock from the read to the rename of a file several first mates share.
+    """Hold <path>.lock from the read to the rename of a file several firstboat sessions share.
 
     Taken by an exclusive create; while another writer holds it, tried again for
     `wait` seconds, then LockBusy. A lock older than `stale` seconds belongs to a

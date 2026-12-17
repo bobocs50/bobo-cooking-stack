@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fc_watch.py - sleep on the crew, exit when something needs the first mate.
+"""fc_watch.py - sleep on the crew, exit when something needs firstboat.
 
 Start it as a background command. It samples cheap signals for every task in
 state `sent` or `working` in `.firstclaude/crew.md`, makes no model call, and
@@ -48,7 +48,7 @@ request is OPEN its health is `ok`, `red` (a check failed, was cancelled, timed 
 or needs action), `conflict` (mergeable CONFLICTING or merge state DIRTY) or
 `changes-requested`; pending checks count as ok. A bad health fires when the last
 reading was ok, another bad kind, or none; the same kind staying bad fires once (the
-first mate's ruling: a rebase is not a test fix, so a new kind is a new wake-up), and
+firstboat's ruling: a rebase is not a test fix, so a new kind is a new wake-up), and
 once more after the row's time changed (a fix was sent back and reported again); the
 evidence then carries `state: OPEN`, `health` and `failed_checks` (at most 10 names).
 Without gh, without a login or on any error it skips that row for the sample, never
@@ -590,13 +590,13 @@ def dirty_newest(worktree, since):
 
 
 def signs_of_life(repo, fc_dir, row):
-    """What the first mate's machine knows of a crewmate's life, never its screen.
+    """What firstboat's machine knows of a crewmate's life, never its screen.
 
     signs: epoch seconds or None for "fill" (its fill record's time), "commit" (the
     newest commit by anyone on the row's branch after the row's Since), "files" (the
     newest uncommitted file in the row's worktree after Since), "report" (its
     report file after Since) and "session" (its session transcript written after Since:
-    a busy session, or one that messaged the first mate, writes it; a scout without a
+    a busy session, or one that messaged firstboat, writes it; a scout without a
     worktree has nothing else). A scout has no branch or worktree to read. newest is the
     youngest sign or None; fill is the fill record (context, tokens).
     """
@@ -665,7 +665,7 @@ SECTION_TIME = re.compile(r"#+ .*\((\d{4}-\d{2}-\d{2} \d{2}:\d{2})\)\s*")
 
 
 def brief_changed_at(fc_dir, slug):
-    """When the first mate last appended a dated section to the task's brief ("Fix sent back"),
+    """When firstboat last appended a dated section to the task's brief ("Fix sent back"),
     or None. The heading has the minute only: the file's own time is taken when it lies in
     that minute, else the minute's end, so a report of that same minute is not read as newer."""
     if not fc_text.whole(SAFE_SLUG, slug or ""):
@@ -846,7 +846,7 @@ def fork_point(where, tip, candidates):
 def base_commit(repo, sample, fc_dir=None):
     """The commit a task seen for the first time started from, read in its own worktree:
     the merge base of its tip with the nearest of config.md's `base`, the branch's
-    upstream, origin's HEAD, main, master and the first mate's HEAD, moved up to the
+    upstream, origin's HEAD, main, master and firstboat's HEAD, moved up to the
     newest commit older than the row's Since. Else the tip itself (case_late_task_base).
     """
     tip = sample["branch_tip"] or sample["head"]
@@ -945,7 +945,7 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S, 
             progress(st, now)
         fresh_report = sample["report_mtime"] != st.get("report_mtime")
     # A sheet the brief or report names fires on its own once it settled, and rides on
-    # every report, so the first mate can show it in the same turn (2026-12-10).
+    # every report, so firstboat can show it in the same turn (2026-12-10).
     sheets = [sheet for sheet in sample.get("sheets") or [] if now - sheet[1] >= settle_s]
     fresh_sheet = any((st.get("sheets") or {}).get(path) != mtime for path, mtime in sheets)
     if sheets and (evidence or fresh_sheet):
@@ -1010,7 +1010,7 @@ def evaluate(repo, sample, st, now, stall_s, grace_s, settle_s=REPORT_SETTLE_S, 
     return events + quiet_events
 
 
-# What a slow task's wake-up tells the first mate to do (watch.md "A slow task").
+# What a slow task's wake-up tells firstboat to do (watch.md "A slow task").
 SLOW_EVENTS = ("stalled", "long-running")
 SLOW_CHECK = (
     "slow task: read the worktree and the log, name the bottleneck and remove it if it is yours, "
@@ -1065,7 +1065,7 @@ def dispatched_at(fc_dir, slug):
 def dialog_floor(fc_dir, row):
     """A dialog older than this is old news: the time the task last went to its crewmate, or
     the row's Since when that is earlier or History does not say. The Since alone is too late:
-    a dialog raised just before the first mate books the row as working is still open."""
+    a dialog raised just before firstboat books the row as working is still open."""
     since = row_since(row)
     handed = [history_time(line) for line in history_of(fc_dir, row.get("task", "")) if HANDED.match(line)]
     return since if since is None or not handed or handed[-1] is None else min(since, handed[-1])
@@ -1085,7 +1085,7 @@ def expected_minutes(fc_dir, slug):
 
 
 def slow_facts(fc_dir, slug, now):
-    """What the first mate needs to judge slowness without another call: the fixed
+    """What firstboat needs to judge slowness without another call: the fixed
     check hint, the minutes since the dispatch, and the time said at dispatch."""
     facts = {"check": SLOW_CHECK}
     if not fc_dir:
@@ -1118,7 +1118,7 @@ def quiet_checks(sample, st, now, stall_s, grace_s, quiet, wait):
             return events
         if life["signs"]["report"] is not None and not sample["worktree"] and life["signs"]["report"] > (sample.get("brief_changed") or 0):
             # A scout that reported after its Since and after the brief's last dated section:
-            # the next move is the first mate's.
+            # the next move is firstboat's.
             # A ship's announced report does not hide a stall (case_old_report).
             return events
         newest = max(life["newest"], st.get("seen_change") or 0)
@@ -1936,7 +1936,7 @@ def run_watch(args, repo, fc_dir, lock_path):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Watch the firstclaude crew without a model call. Exits with one JSON "
-        "line and a distinct exit code when a task needs the first mate.",
+        "line and a distinct exit code when a task needs firstboat.",
         epilog="Exit codes: 0 once, 3 locked, 4 no crew.md, 5 superseded, 10 report, "
         "11 stalled, 12 gone, 13 never-started, 14 no-tasks, 15 timeout, 16 pr (merged, closed, or open and red/conflict/changes-requested), "
         "17 dialog, 18 long-running, 19 low-memory.",

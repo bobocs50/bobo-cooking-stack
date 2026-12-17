@@ -139,7 +139,7 @@ def main():
         os.makedirs(home)
         write(os.path.join(config, "firstclaude", "projects.md"), "- project `%s` - made up\n" % repo.replace("\\", "/"))
         code, _, out, _ = run(script=os.path.join(installed, "fc_digest.py"), stdin=json.dumps(dict(json.loads(event), cwd=home)), cwd=home)
-        check("outside every repo the version stands once, in the first line", code == 0 and out.splitlines()[0].startswith("firstclaude: you are the first mate mate for 1 registered project(s)") and out.splitlines()[0].endswith("Skill version %s of %s." % (first[:12], date[:10])) and out.count("Skill version") == 1, out[:400])
+        check("outside every repo the version stands once, in the first line", code == 0 and out.splitlines()[0].startswith("firstclaude: you are firstboat mate for 1 registered project(s)") and out.splitlines()[0].endswith("Skill version %s of %s." % (first[:12], date[:10])) and out.count("Skill version") == 1, out[:400])
 
         print("-- a later commit: copied over, never deleted")
         write(os.path.join(src, "skills", "firstboat", "SKILL.md"), "# firstboat, second version\n")

@@ -1,6 +1,6 @@
 ---
 name: firstboat-view
-description: firstboat's live window on demand. Use when the user types /firstboat-view or asks a firstboat first mate to "show me the boats", "open the live view" or "where is the window". Opens one window with a pane per running boat, by default in a normal terminal with Python alone, in WezTerm when the user's setting says so, or brings the open one to the front.
+description: firstboat's live window on demand. Use when the user types /firstboat-view or asks the firstboat session to "show me the boats", "open the live view" or "where is the window". Opens one window with a pane per running boat, by default in a normal terminal with Python alone, in WezTerm when the user's setting says so, or brings the open one to the front.
 ---
 
 # /firstboat-view

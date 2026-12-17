@@ -1,11 +1,11 @@
 ---
 name: stow
-description: The laptop's save-before-reset command. Use when the user types /stow, says "stow what you know", or before a /clear, a compaction or the end of a first mate session in a repo with a laptop crew. Writes what exists only in the chat into the .firstclaude/ files a restart reads.
+description: The laptop's save-before-reset command. Use when the user types /stow, says "stow what you know", or before a /clear, a compaction or the end of a firstboat session in a repo with a laptop crew. Writes what exists only in the chat into the .firstclaude/ files a restart reads.
 ---
 
 # /stow
 
-A restarted first mate knows only what is on disk ([SKILL.md](../firstboat/laptop.md) step 8). This command moves everything that still lives only in the conversation into those files, so a reset loses nothing.
+A restarted firstboat knows only what is on disk ([SKILL.md](../firstboat/laptop.md) step 8). This command moves everything that still lives only in the conversation into those files, so a reset loses nothing.
 
 ## Needs a crew
 
@@ -13,7 +13,7 @@ Read `.firstclaude/crew.md` (outside a repo: the `crew.md` of every project `fc_
 
 ## What to do
 
-Go through the visible session once and compare it with the files. Write only what is missing or wrong; change no project file. A first mate that works for several projects ([projects.md](../firstboat/projects.md)) goes through every registered project with a `crew.md` and writes each line into the files of the project it belongs to; a remark that fits no project is said in the report, not filed.
+Go through the visible session once and compare it with the files. Write only what is missing or wrong; change no project file. A firstboat session that works for several projects ([projects.md](../firstboat/projects.md)) goes through every registered project with a `crew.md` and writes each line into the files of the project it belongs to; a remark that fits no project is said in the report, not filed.
 
 | In the chat | Goes to |
 |---|---|

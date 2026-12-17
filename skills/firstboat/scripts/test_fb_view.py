@@ -496,8 +496,8 @@ class Boats(unittest.TestCase):
         one = state_of("boat-2")["boats"][0]
         alive = {"session": "alive", "report": False, "question": False}
         self.assertEqual(boat.says(one, alive, {"state": "working"}, "running"), "")
-        self.assertEqual(boat.says(one, dict(alive, report=True), {"state": "working"}, "running"), "finished, the first mate checks it")
-        self.assertEqual(boat.says(one, alive, {"state": "reported"}, "running"), "finished, the first mate checks it")
+        self.assertEqual(boat.says(one, dict(alive, report=True), {"state": "working"}, "running"), "finished, firstboat checks it")
+        self.assertEqual(boat.says(one, alive, {"state": "reported"}, "running"), "finished, firstboat checks it")
         self.assertEqual(boat.says(one, dict(alive, question=True), {}, "running"), "asks a question")
         self.assertEqual(boat.says(one, None, {"state": "working", "night_merged": True}, "stopped", night=True), "done, switched off by the night boat")
         self.assertEqual(boat.says(one, None, {"state": "working"}, "stopped", night=True), "switched off by the night boat")
@@ -513,7 +513,7 @@ class Boats(unittest.TestCase):
         self.assertEqual((working["busy"], resting["busy"]), (True, False))
         self.assertEqual(boat.says(one, working, {"state": "working"}, "running"), "", "an old report.md: it works again")
         self.assertEqual(boat.says(one, dict(working, report=False), {"state": "question"}, "running"), "")
-        self.assertEqual(boat.says(one, resting, {"state": "working"}, "running"), "finished, the first mate checks it")
+        self.assertEqual(boat.says(one, resting, {"state": "working"}, "running"), "finished, firstboat checks it")
         said = boat.parse("look 0 1x1\n\u25cf the words esc to interrupt in the talk above\n" + "\n".join(footer) + "\n  \u23f5\u23f5 auto mode on\n")
         self.assertFalse(said["busy"], "only the footer below the input box counts")
 
@@ -560,7 +560,7 @@ class Boats(unittest.TestCase):
         fb_common.write_text(os.path.join(holder.name, "said-boat-3.json"), json.dumps({"session": "alive", "report": True, "question": False, "busy": False,
                                                                                          "id": "bx_boat-3", "task": "task-boat-3", "at": time.time()}))
         self.assertEqual(board.said_of(dict(state, night={"status": "on"}), ["boat-2", "boat-3"], {"boat-2": "stopped", "boat-3": "running"}, holder.name),
-                         {"boat-2": "switched off by the night boat", "boat-3": "finished, the first mate checks it"})
+                         {"boat-2": "switched off by the night boat", "boat-3": "finished, firstboat checks it"})
 
     def test_a_new_boat_under_an_old_name_is_not_finished(self):
         """boat-6 was deleted, a new boat-6 started a minute later for another task: the old said-boat-6.json (alive, report) and the

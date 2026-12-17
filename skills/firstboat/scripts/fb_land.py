@@ -1362,7 +1362,7 @@ def main(argv=None):
         record["cleaned"] = tidy_up(whole)
         ended = order_cost(args.task)
         if ended:
-            record["order_cost"] = ended   # the last task of the order: the first mate says it in one line
+            record["order_cost"] = ended   # the last task of the order: firstboat says it in one line
     fb_common.emit(dict({"ok": True}, **record))
     return 0
 

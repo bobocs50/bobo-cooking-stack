@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fc_board.py - one board over every registered project, for a first mate of several.
+"""fc_board.py - one board over every registered project, for a firstboat session of several.
 
   python fc_board.py [--repo <root>] [--first-mate <name>] [--json]
   python fc_board.py --health [--repo <root>] [--first-mate <name>] [--stall 15] [--json]
@@ -29,7 +29,7 @@ Type is task, backlog, decision or project. --json prints one JSON line instead:
 {"projects": [...], "rows": [...], "counts": {...}}.
 
 --health is a second board: is each task's crewmate alive? One line per task in state
-sent, working or orphaned (a reported row waits on the first mate, not on its
+sent, working or orphaned (a reported row waits on firstboat, not on its
 crewmate, and is left out) of --repo, or of every registered project, judged from what this machine already has, never from the crewmate's
 screen (fc_watch.signs_of_life):
 
@@ -118,7 +118,7 @@ def entry(project, kind_of_row, item="-", kind="-", state="-", crewmate="-", age
 
 
 def read_project(project, now):
-    """(status, tasks, backlog, decisions, project row or None, first mate) for one registered project."""
+    """(status, tasks, backlog, decisions, project row or None, firstboat) for one registered project."""
     name = project["name"]
     path = project["path"]
     if not os.path.isdir(path):
@@ -161,7 +161,7 @@ def read_project(project, now):
 def board(now=None, first_mate=None, repo=None):
     """The whole board as a dict; raises fc_projects.ProjectsError when the registry cannot be read.
 
-    first_mate: leave out the projects whose crew.md names another first mate.
+    first_mate: leave out the projects whose crew.md names another firstboat session.
     repo: a repo the registry may not list; it is added to the projects.
     """
     now = now or datetime.datetime.now()
@@ -188,7 +188,7 @@ def board(now=None, first_mate=None, repo=None):
     return {"projects": listed, "rows": tasks + backlog + decisions + trouble, "counts": counts, "registered": len(projects), "first_mate": first_mate}
 
 
-# The states where a crewmate is meant to be at work; a reported row waits on the first mate.
+# The states where a crewmate is meant to be at work; a reported row waits on firstboat.
 LIVE_STATES = ("sent", "working", "orphaned")
 DIALOG_HEALTH = "waiting on the owner?"
 HEALTH_COLUMNS = ("project", "task", "crewmate", "state", "fill", "commit", "files", "report", "context", "health", "note")
@@ -321,7 +321,7 @@ def render(data):
     head = "firstclaude board: %d project(s), %d open task(s), %d backlog item(s), %d open decision(s)." % (
         counts["projects"], counts["tasks"], counts["backlog"], counts["decisions"])
     if data.get("first_mate"):
-        head += " Only the projects of first mate %s (%d registered)." % (data["first_mate"], data.get("registered", counts["projects"]))
+        head += " Only the projects of firstboat %s (%d registered)." % (data["first_mate"], data.get("registered", counts["projects"]))
     if counts["missing"] or counts["broken"]:
         head += " Not readable: %d missing, %d broken." % (counts["missing"], counts["broken"])
     out = [head, "", "| Project | Type | Item | Kind | State | Crewmate | Age | Note |", "|---|---|---|---|---|---|---|---|"]
@@ -334,7 +334,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="firstclaude: one board over every registered project.",
                                      epilog="Row order, the columns and exit codes: see the top of this file.")
     parser.add_argument("--json", action="store_true", help="one JSON line instead of the table")
-    parser.add_argument("--first-mate", metavar="NAME", help="only the projects whose crew.md names this first mate")
+    parser.add_argument("--first-mate", metavar="NAME", help="only the projects whose crew.md names this firstboat session")
     parser.add_argument("--health", action="store_true", help="is each open task's crewmate alive: signs of life per task")
     parser.add_argument("--repo", metavar="ROOT", help="board this repo too, registered or not (default: the repo holding the current folder); --health: only this repo")
     parser.add_argument("--stall", type=fc_text.arg_number, default=15.0, metavar="MIN",

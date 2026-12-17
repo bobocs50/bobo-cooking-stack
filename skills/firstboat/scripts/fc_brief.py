@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """fc_brief.py - write, check and extend a task's brief, .firstclaude/briefs/<slug>.md.
 
-The first mate used to write every brief by hand, each repeating the same Rules
+Firstboat used to write every brief by hand, each repeating the same Rules
 and Report blocks, and a required line was sometimes missing. The blocks now come
 from one template beside this script, fc_brief_template.md, so SKILL.md step 4
 and the briefs cannot drift apart.
 
   python fc_brief.py new --repo <root> --slug <slug> --kind ship|scout
-                         --report-to <first mate> --ask <text> | --ask-file <path>
+                         --report-to <firstboat> --ask <text> | --ask-file <path>
                          --read-back <one line> --step <text> [--step ...]
                          [--out-of-scope <text> ...]
                          --done-when <condition> --proof <command>
@@ -27,7 +27,7 @@ and the briefs cannot drift apart.
       them: a ship-command turns the push rule into "push only through it" and
       adds it as the last step (validate.md step 3.2); validate rows add the
       rule to commit everything before the report. Every path is absolute.
-      --read-back is the first mate's one-line reading of the user's order; it
+      --read-back is firstboat's one-line reading of the user's order; it
       is written into The ask as "Read back to the user: <line>" and returned in
       the JSON as read_back, with read_back_note: the line goes word for word
       into the same message to the user as the dispatch.
@@ -38,7 +38,7 @@ and the briefs cannot drift apart.
       the required parts, each found or missing: the header lines Kind, Report to,
       Worktree, Branch, Brief; The ask; Done when with a proving command in
       backticks; the AGENTS.md line; the re-read line; the dialog line (a dialog
-      only the user can answer goes to the first mate at once); the Report section. Exit 1
+      only the user can answer goes to firstboat at once); the Report section. Exit 1
       when one is missing (they are listed); a brief made by `new` passes.
   python fc_brief.py append --repo <root> --slug <slug> --heading <words>
                             (--text <text> ... | --text-file <path>) [--time ...]
@@ -132,7 +132,7 @@ def one_line(label, value):
 
 
 def report_name(value):
-    """--report-to: the first mate's session name (fc_text.check_name), or None when not given."""
+    """--report-to: firstboat's session name (fc_text.check_name), or None when not given."""
     if value is None:
         return None
     try:
@@ -551,7 +551,7 @@ def main(argv=None):
     part.add_argument("--repo", default=".")
     part.add_argument("--slug", required=True)
     part.add_argument("--kind", required=True, help="ship or scout")
-    part.add_argument("--report-to", required=True, help="the first mate's session name")
+    part.add_argument("--report-to", required=True, help="firstboat's session name")
     part.add_argument("--ask", help="the user's own words for this task")
     part.add_argument("--ask-file", help="a file holding the ask")
     part.add_argument("--read-back", help="one line: your reading of the user's order, shown to the user with the dispatch")

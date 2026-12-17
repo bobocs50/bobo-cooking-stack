@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fc_task.py - change the Tasks, Backlog and History of a repo's crew.md in one call.
 
-The first mate used to edit these rows by hand; a chained edit that stopped half
+Firstboat used to edit these rows by hand; a chained edit that stopped half
 way left a row in the wrong state. Every call here reads crew.md, checks the
 change, and writes the whole file in one step (a temp file, then a rename), or
 refuses and changes nothing.
@@ -198,7 +198,7 @@ class CrewFile(object):
             with open(self.path, "rb") as handle:
                 raw = handle.read()
         except FileNotFoundError:
-            raise TaskError(EXIT_FILE, "no %s: write its First mate line first (SKILL.md step 1.7)" % self.path)
+            raise TaskError(EXIT_FILE, "no %s: write its Firstboat line first (SKILL.md step 1.7)" % self.path)
         except OSError as error:
             raise TaskError(EXIT_FILE, "cannot read %s: %s" % (self.path, error))
         # fc_text refuses UTF-16 and non-UTF-8; a UTF-8 BOM is no part of the first line

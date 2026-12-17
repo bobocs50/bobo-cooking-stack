@@ -42,13 +42,13 @@ Files this page adds to `.firstclaude/`: `config.md`. It fills the PR column of 
 
    The `# Config` heading is needed: a `config.md` without it is refused, with that in the message; an old hand-written one gets the heading above its `| Key | Value |` table.
 5. `base`: with a remote, `gh repo view --json defaultBranchRef --jq .defaultBranchRef.name`; without one, `git branch --show-current` in the main checkout. `merge-method` is `squash` unless the user or the repo's rules say otherwise.
-6. `branch-prefix` is `fc/` unless the user names another. Branches are `<branch-prefix><slug>`; read `fc/<slug>` in laptop.md and below that way. Changing the prefix affects new tasks only. `launch-mode` is `default` (the user's own default permission mode) unless the user named a mode for the launched crew ([laptop.md](laptop.md) step 1.5, [launch.md](launch.md) "Permission mode"); it changes only on the user's word. `fresh-at` (`60`) and `fresh-hard` (`85`), unless the user names others, are context fills in percent that the start-up digest shows, counted toward the point where Claude Code compacts the session (the status line's percentage counts toward the auto-compact window, not the model's whole context); for a dispatch the first mate only sends to the emptier of two free crewmates. They never hold a task, never trigger a launch, and nobody is asked to /clear ([laptop.md](laptop.md) step 5.2).
+6. `branch-prefix` is `fc/` unless the user names another. Branches are `<branch-prefix><slug>`; read `fc/<slug>` in laptop.md and below that way. Changing the prefix affects new tasks only. `launch-mode` is `default` (the user's own default permission mode) unless the user named a mode for the launched crew ([laptop.md](laptop.md) step 1.5, [launch.md](launch.md) "Permission mode"); it changes only on the user's word. `fresh-at` (`60`) and `fresh-hard` (`85`), unless the user names others, are context fills in percent that the start-up digest shows, counted toward the point where Claude Code compacts the session (the status line's percentage counts toward the auto-compact window, not the model's whole context); for a dispatch firstboat only sends to the emptier of two free crewmates. They never hold a task, never trigger a launch, and nobody is asked to /clear ([laptop.md](laptop.md) step 5.2).
    `keep` rows name what housekeeping never stops (`fc_clean.py`, [laptop.md](laptop.md) step 6.10): `fc_config.py add keep "port 5180"`, a folder, a text in the command line, or `none`.
    `wait-cap` is the longest wait in minutes a crewmate may declare with `fc_wait.py` (default 60, [laptop-watch.md](laptop-watch.md#a-declared-wait-is-not-a-stall)).
 7. A plain instruction from the user for one task ("open a pull request for this one", "do not push this") wins for that task and does not change the file. `yolo` changes only when the user says so; never switch it on yourself.
 8. Two optional keys are described in [validate.md](validate.md): `validate` (one row per command the repo checks a change with) and `ship-command` (the repo's own push pipeline).
 
-Firstmate's `no-mistakes` mode is not included. It runs a separate tool that reviews, tests and publishes a change before the pull request. In its place the laptop crew has two things: the first mate runs the brief's proving command itself and reads the diff, and the repo's own CI runs on the pull request. If the user wants more than that, the answer is a stricter proving command or more CI, not a hand-made review round.
+Firstmate's `no-mistakes` mode is not included. It runs a separate tool that reviews, tests and publishes a change before the pull request. In its place the laptop crew has two things: firstboat runs the brief's proving command itself and reads the diff, and the repo's own CI runs on the pull request. If the user wants more than that, the answer is a stricter proving command or more CI, not a hand-made review round.
 
 ## Step 3: Before any landing
 
@@ -108,7 +108,7 @@ Title: one sentence saying what changes for the reader, taken from the brief's "
 <from the crewmate's report, in outcomes; checked against the diff>
 
 ## How it was checked
-`<the proving command>`: <its result when the first mate ran it, with the decisive lines>
+`<the proving command>`: <its result when firstboat ran it, with the decisive lines>
 
 ## Not included
 <skipped or still open, or "Nothing.">

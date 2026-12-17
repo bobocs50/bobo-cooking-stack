@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""fc_watch_guard.py - a Stop hook that keeps the first mate from ending a turn unwatched.
+"""fc_watch_guard.py - a Stop hook that keeps firstboat from ending a turn unwatched.
 
-Run by Claude Code's Stop hook in the first mate's session. Reads the hook's JSON
+Run by Claude Code's Stop hook in firstboat's session. Reads the hook's JSON
 on stdin. When all of this holds, it blocks the stop once and tells the first
 mate to start the watcher:
 
   - the session's folder (the input's "cwd"), or a folder above it, holds
-    .firstclaude/crew.md; when none does (a first mate that lives in its own
+    .firstclaude/crew.md; when none does (a firstboat session that lives in its own
     folder and works for several projects), every project of the registry
     <config dir>/firstclaude/projects.md is looked at instead (fc_projects.py)
-  - this session is the first mate named on the "First mate:" line of crew.md
+  - this session is the firstboat named on the "First mate:" line of crew.md
   - the Tasks table has a row in state sent or working, or a reported row with a
     pull request URL (the rows fc_watch.py watches)
   - no live watcher holds .firstclaude/watch.lock
@@ -105,7 +105,7 @@ def split_row(line):
 
 
 def read_crew(crew_path):
-    """(first mate's name, rows of the first Tasks table); the rows are None without a table.
+    """(firstboat's name, rows of the first Tasks table); the rows are None without a table.
 
     A heading after the table ends it and never erases it.
     """
@@ -208,7 +208,7 @@ def refused_slugs(rows):
 
 
 def unwatched_slugs(repo, name):
-    """(open tasks nobody watches, refused slugs) of one repo whose first mate is name; else ([], [])."""
+    """(open tasks nobody watches, refused slugs) of one repo whose firstboat is name; else ([], [])."""
     try:
         fc_dir = os.path.join(repo, ".firstclaude")
         first_mate, rows = read_crew(os.path.join(fc_dir, "crew.md"))

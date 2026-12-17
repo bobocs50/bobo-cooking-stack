@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""fb_copilot_window.py - the first mate says something in a Copilot window the owner has open, live in that window.
+"""fb_copilot_window.py - firstboat says something in a Copilot window the owner has open, live in that window.
 
 Beside the Copilots fb_copilot.py starts itself: this one reaches a Copilot CLI session the owner has open in a terminal, by
 its session id, as laptop.md does it with open Claude terminals. It goes through the firstboat extension of Copilot CLI
@@ -7,14 +7,14 @@ its session id, as laptop.md does it with open Claude terminals. It goes through
 
   python fb_copilot_window.py list                               the open windows that answer: session id, idle or busy
   python fb_copilot_window.py say SESSION_ID TEXT [--wait 120]   puts TEXT in the window as a user message, marked
-                                                                 "[from the first mate]"; prints the answer to it only
+                                                                 "[from firstboat]"; prints the answer to it only
   python fb_copilot_window.py answer SESSION_ID [--wait 0]       the answer to the last message, when say timed out
   python fb_copilot_window.py status                             installed or not, the folder, the windows
   python fb_copilot_window.py install [--yes]                    copies the extension into Copilot's extensions folder
   python fb_copilot_window.py remove                             deletes the files install put there, and nothing else
 
-The answer of say and answer may quote documents Claude may not read: the first mate treats it as read --full of
-fb_copilot.py. Only the answer to the first mate's own message comes back, nothing else of the conversation; when the owner
+The answer of say and answer may quote documents Claude may not read: firstboat treats it as read --full of
+fb_copilot.py. Only the answer to firstboat's own message comes back, nothing else of the conversation; when the owner
 types in the window before the answer, it ends: {"state": "ended", "ended": "the owner typed in the window"}, no text.
 Not done in --wait seconds: {"state": "working"}; answer gives it later. A second say while one waits is refused.
 
@@ -24,7 +24,7 @@ extension answers none and changes none.
 
 Install: extensions of Copilot CLI are experimental. The owner turns them on himself and approves the launch himself.
 firstboat never edits Copilot's settings, never turns extensions on and saves no approval. install without --yes changes
-nothing and prints the command; the first mate passes --yes only after the owner said yes.
+nothing and prints the command; firstboat passes --yes only after the owner said yes.
 
 Exit codes: 0 ok, 2 bad input, 3 refused (wrong key, no --yes, a message waits), 4 a damaged file, 5 no window answers.
 Python 3, standard library only; works on Windows and Linux.
@@ -228,7 +228,7 @@ def do_remove(_args):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="fb_copilot_window.py", description="The first mate in an open Copilot window.")
+    parser = argparse.ArgumentParser(prog="fb_copilot_window.py", description="Firstboat in an open Copilot window.")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("list").set_defaults(run=do_list)
     say = sub.add_parser("say")

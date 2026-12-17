@@ -63,7 +63,7 @@ class Give(Case):
         self.assertEqual((row["crewmate"], row["state"]), ("codex specs", "working"))
         with open(record["brief"], encoding="utf-8") as handle:
             brief = handle.read()
-        self.assertIn("For: Codex (its default model), from the first mate", brief)
+        self.assertIn("For: Codex (its default model), from firstboat", brief)
         self.assertIn("Never push", brief)
         self.assertEqual(self.wait("specs")[0], 10)
         for part in ("laptop: codex specs", "Codex done, codex default"):

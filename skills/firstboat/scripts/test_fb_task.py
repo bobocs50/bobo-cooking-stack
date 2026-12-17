@@ -619,7 +619,7 @@ class LaptopBoard(Case):
         self.assertEqual(line("Waiting", "api")[:5], ["api", "boat", "waits", "on", "laptop:login-fix"])
         self.assertEqual(line("Done", "env-look")[:4], ["env-look", "laptop:", "edat-73", "reported"])
         self.assertEqual(line("Done", "old-fix")[3], "landed")
-        self.assertIn("reported, waits for the first mate's proof", " ".join(line("Needs the owner", "ready-fix")))
+        self.assertIn("reported, waits for firstboat's proof", " ".join(line("Needs the owner", "ready-fix")))
         laptop_ask = " ".join(line("Needs the owner", "L1"))
         self.assertIn("laptop: demo", laptop_ask)
         self.assertIn("login-fix laptop: demo Keep the old route?", laptop_ask)

@@ -133,7 +133,7 @@ def main():
 
         code, out, err = run(config, home, event(repo))
         check("first mate: exit 0, nothing on stderr", code == 0 and err == "", err)
-        check("first mate: names itself and the repo", "you are the first mate mate-1" in out and repo in out, out)
+        check("first mate: names itself and the repo", "you are firstboat mate-1" in out and repo in out, out)
         skill, laptop = os.path.join(os.path.dirname(HERE), "SKILL.md"), os.path.join(os.path.dirname(HERE), "laptop.md")
         check("its second line says to read SKILL.md and laptop.md again after a compaction, by their full paths", "After a compaction" in out.split("\n")[1] and "read %s and %s again" % (skill, laptop) in out.split("\n")[1] and os.path.isfile(skill) and os.path.isfile(laptop), out)
         check("open task working with its age", "- fix-date (ship, crew-a): working for 90 min" in out, out)
@@ -152,12 +152,12 @@ def main():
         check("no away line when away.md is missing", "Away mode" not in out, out)
 
         code, out, _ = run(config, home, event(sub, source="compact"))
-        check("cwd below the repo root finds crew.md (compact)", "you are the first mate mate-1" in out, out)
+        check("cwd below the repo root finds crew.md (compact)", "you are firstboat mate-1" in out, out)
         for source in ("resume", "clear"):
             code, out, _ = run(config, home, event(repo, source=source))
             check("source %s: digest" % source, "Open tasks:" in out, out)
         code, out, _ = run(config, home, event(repo, session_id="x", session_title="mate-1"))
-        check("name from session_title", "you are the first mate mate-1" in out, out)
+        check("name from session_title", "you are firstboat mate-1" in out, out)
 
         write(os.path.join(fc, "away.md"), "2026-12-08 12:00 back in two hours\n")
         code, out, _ = run(config, home, event(repo))
@@ -177,9 +177,9 @@ def main():
         check("a launched crewmate with a pointer, not yet in Crew: nothing", code == 0 and out == "", out)
         code, out, _ = run(config, home, event(repo, session_id="sid-new"))
         check("another session in the repo: one take-over line, no digest",
-              out.count("\n") == 1 and "first mate is mate-1" in out and "/firstboat ahoy" in out and "Open tasks" not in out, out)
+              out.count("\n") == 1 and "firstboat is mate-1" in out and "/firstboat ahoy" in out and "Open tasks" not in out, out)
         code, out, _ = run(config, home, event(repo, source="fork"))
-        check("source fork, a session with the first mate's name: the digest, as on resume", code == 0 and out.startswith("firstclaude digest: you are the first mate mate-1") and "Open tasks:" in out and "- fix-date (ship, crew-a): working" in out, out)
+        check("source fork, a session with firstboat's name: the digest, as on resume", code == 0 and out.startswith("firstclaude digest: you are firstboat mate-1") and "Open tasks:" in out and "- fix-date (ship, crew-a): working" in out, out)
         check("and its second line says it is a fork", out.splitlines()[1].startswith("This session is a fork of another one") and out.count("This session is a fork") == 1, out)
         code, out, _ = run(config, home, event(repo))
         check("no fork line on a normal start", "fork" not in out, out)
@@ -197,7 +197,7 @@ def main():
 
         write(os.path.join(fc, "crew.md"), CREW.format(**stamps).replace("First mate: mate-1 [abc123]\n", ""))
         code, out, _ = run(config, home, event(repo))
-        check("no First mate line: nothing", code == 0 and out == "", out)
+        check("no Firstboat line: nothing", code == 0 and out == "", out)
         write(os.path.join(fc, "crew.md"), "\x00\xff garbage | |\n# Tasks\n| broken")
         code, out, err = run(config, home, event(repo))
         check("damaged crew.md: nothing, exit 0, no traceback", code == 0 and out == "" and "Traceback" not in err, out + err)
@@ -262,7 +262,7 @@ def main():
         check("#27: an unreadable crew.md is named as unreadable, never as a project without a crew",
               code == 0 and "without a crew yet: beta" not in out and "beta" in out and "cannot read" in out.lower(), ascii(out[-300:]))
 
-        # round 3: the session name, the First mate head, cells with a separator, backticks or an escaped pipe
+        # round 3: the session name, the Firstboat head, cells with a separator, backticks or an escaped pipe
         def run_id(cfg, cwd, **extra):
             data = dict({"hook_event_name": "SessionStart", "source": "startup", "cwd": cwd, "session_id": "sid-mate"}, **extra)
             env = dict(plain_env, CLAUDE_CONFIG_DIR=cfg)
@@ -278,7 +278,7 @@ def main():
         head_crew = os.path.join(head, ".firstclaude", "crew.md")
         write(head_crew, full_crew(first_mate="mate-1 [abc123]").replace("First mate: mate-1 [abc123]\n", "") + "\nFirst mate: mate-1\n")
         code, out = run_id(cfg4, head)
-        check("a First mate look-alike under History makes no first mate: nothing", code == 0 and out == "", ascii(out[:120]))
+        check("a Firstboat look-alike under History makes no first mate: nothing", code == 0 and out == "", ascii(out[:120]))
         cells = cp_repo("cells", "Merge?")
         rows = [("fix-date", "ship", "crew-a", "-", "-", "`landed`", "2026-12-08 10:05", ""), ("env-reads", "scout", "crew-b", "-", "-", "working", "2026-12-08 10:06", "")]
         write(os.path.join(cells, ".firstclaude", "crew.md"), full_crew(first_mate="mate-1 [abc123]", task_rows=rows))

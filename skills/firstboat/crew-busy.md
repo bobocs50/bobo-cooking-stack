@@ -1,6 +1,6 @@
 # Crew busy: no crewmate stands idle while work is open
 
-The user gave the order once. Keeping the crew working on it is the first mate's job, not the user's: the user never has to say "use the crew" or "send it". Asking "shall I send this to <crewmate>?" for work the user already asked for is a defect.
+The user gave the order once. Keeping the crew working on it is firstboat's job, not the user's: the user never has to say "use the crew" or "send it". Asking "shall I send this to <crewmate>?" for work the user already asked for is a defect.
 
 ## The backlog
 

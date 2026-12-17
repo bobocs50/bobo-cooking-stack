@@ -28,7 +28,7 @@ What a crewmate holds comes from two places: its pointer file
 <config dir>/firstclaude/crew/<name>.json (written at dispatch, it names the repo)
 and the Tasks table of every registered project (fc_projects.py) plus --repo, so a
 forgotten pointer does not make a busy crewmate look free. A task is held while
-its State is sent, working or orphaned. A reported task waits on the first mate or
+its State is sent, working or orphaned. A reported task waits on firstboat or
 the user, not on its crewmate, which is free for the next one; while a fix for it
 runs the row is working again (landing.md step 5.8).
 

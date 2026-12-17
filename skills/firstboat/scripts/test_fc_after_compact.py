@@ -102,14 +102,14 @@ def main():
         check("open task: exit 0", code == 0, err)
         check("open task: names the brief to read again", ("read this brief again from the top: " + brief).lower() in out.lower(), out)
         check("open task: git commands name the worktree with git -C", ('git -C "%s" status' % worktree) in out and ('git -C "%s" log' % worktree) in out, out)
-        check("open task: names crewmate, first mate and task", "crew-a" in out and "mate-1" in out and "fix-date" in out, out)
-        check("the first mate comes from crew.md now, not from the pointer (a restarted first mate)", "mate-old" not in out, out)
+        check("open task: names crewmate, firstboat and task", "crew-a" in out and "mate-1" in out and "fix-date" in out, out)
+        check("firstboat comes from crew.md now, not from the pointer (a restarted firstboat)", "mate-old" not in out, out)
         write(os.path.join(repo, ".firstclaude", "crew.md"), (CREW % "working").replace("First mate: mate-1 [abc123]", "First mate: mate-2"))
         code, out, _ = run(home, event())
-        check("a renamed first mate in crew.md is the one named", "mate-2" in out and "mate-1" not in out, out)
+        check("a renamed firstboat in crew.md is the one named", "mate-2" in out and "mate-1" not in out, out)
         write(os.path.join(repo, ".firstclaude", "crew.md"), (CREW % "working").replace("First mate: mate-1 [abc123]\n", ""))
         code, out, _ = run(home, event())
-        check("no First mate line: says 'the first mate', still prints the brief", "the first mate" in out and brief in out, out)
+        check("no Firstboat line: says 'firstboat', still prints the brief", "firstboat" in out and brief in out, out)
         write(os.path.join(repo, ".firstclaude", "crew.md"), CREW % "working")
 
         code, out, _ = run(home, event(session_id="unknown", session_title="crew-a"))
@@ -180,7 +180,7 @@ def main():
 
         write(os.path.join(repo, ".firstclaude", "crew.md"), full_crew())
         code, out, _ = run(home, event())
-        check("full step 1.7 shape (Backlog and History after Tasks): reminder printed, first mate named", brief in out and "mate-1" in out, out)
+        check("full step 1.7 shape (Backlog and History after Tasks): reminder printed, firstboat named", brief in out and "mate-1" in out, out)
         later = "# Tasks\n\n| Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |\n|---|---|---|---|---|---|---|---|\n| fix-date | ship | crew-a | - | - | working | 2026-12-08 11:00 | |\n"
         rows = [("other", "ship", "crew-b", "-", "-", "working", "2026-12-08 10:05", "")]
         write(os.path.join(repo, ".firstclaude", "crew.md"), full_crew(task_rows=rows) + later)
@@ -205,10 +205,10 @@ def main():
             fh.write(b"\xef\xbb\xbf" + body)
         proc = subprocess.run([sys.executable, HOOK], input=data.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
         out = proc.stdout.decode("utf-8", "replace")
-        check("BOM: a crew.md opening with a BOM still gives the reminder with its first mate",
+        check("BOM: a crew.md opening with a BOM still gives the reminder with its firstboat",
               proc.returncode == 0 and "mate-1" in out, ascii(out[:160]))
 
-        # round 3: the Crewmate cell, the First mate head, a backtick in a path, the session name
+        # round 3: the Crewmate cell, the Firstboat head, a backtick in a path, the session name
         r3 = os.path.join(root, "r3")
         os.makedirs(r3)
         home3, repo3, worktree3, brief3 = setup(r3)
@@ -221,7 +221,7 @@ def main():
         check("a Crewmate cell in backticks still names this crewmate", code == 0 and "fix-date" in out, out)
         write(crew3, (CREW % "working").replace("First mate: mate-1 [abc123]\n", "") + "\nFirst mate: mate-9\n")
         code, out, _ = run(home3, event())
-        check("a First mate look-alike under History is never named as the first mate", code == 0 and "fix-date" in out and "mate-9" not in out, out)
+        check("a Firstboat look-alike under History is never named as firstboat", code == 0 and "fix-date" in out and "mate-9" not in out, out)
         write(crew3, CREW % "working")
         write(os.path.join(home3, ".claude", "firstclaude", "crew", "crew-b.json"), json.dumps(
             {"repo": repo3, "slug": "fix-date", "brief": brief3, "worktree": worktree3, "first_mate": "mate-1", "time": "2026-12-08 10:05"}))

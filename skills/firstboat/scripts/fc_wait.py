@@ -18,7 +18,7 @@ the slug replaces the first. More minutes than the cap (the `wait-cap` row of
 `clear` removes the file; clearing a wait that does not exist is not an error.
 `status` lists every wait on file: running or ended, its reason and its end.
 
---repo is the checkout that holds .firstclaude/crew.md (the first mate's repo
+--repo is the checkout that holds .firstclaude/crew.md (firstboat's repo
 root), not the task's worktree. Without it the script looks in the current folder
 and above, then in the main checkout of the current worktree.
 
@@ -163,7 +163,7 @@ def main(argv=None):
         ("status", "list the waits on file"),
     ):
         part = sub.add_parser(name, help=text, description=text)
-        part.add_argument("--repo", default=None, help="checkout that holds .firstclaude/ (the first mate's repo root)")
+        part.add_argument("--repo", default=None, help="checkout that holds .firstclaude/ (firstboat's repo root)")
         part.add_argument("--slug", required=name != "status", default=None, help="the task's slug")
         part.add_argument("--now", type=float, default=None, help=argparse.SUPPRESS)
         if name == "declare":
@@ -176,7 +176,7 @@ def main(argv=None):
             raise WaitError(EXIT_USAGE, "--slug must be a plain task name, found %r" % args.slug)
         repo = find_repo(args.repo)
         if repo is None:
-            raise WaitError(EXIT_NO_STATE, ".firstclaude/crew.md not found; name the first mate's repo root with --repo")
+            raise WaitError(EXIT_NO_STATE, ".firstclaude/crew.md not found; name firstboat's repo root with --repo")
         fc_dir = os.path.join(repo, ".firstclaude")
         if args.command == "declare":
             record = declare(fc_dir, args.slug, args.minutes, args.reason, now)

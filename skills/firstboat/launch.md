@@ -1,6 +1,6 @@
-# Launch: the first mate starts, stops and relaunches a crewmate
+# Launch: firstboat starts, stops and relaunches a crewmate
 
-Script: `scripts/fc_launch.py` (Python 3, standard library, one file). Run it from the repo root, so that `.firstclaude/` is the state folder, or from any folder with `--repo "<repo root>"`, which uses `<repo root>/.firstclaude/`; `--state <path to .firstclaude>` names the state folder itself. A first mate that works for several projects always passes `--repo` ([projects.md](projects.md) step 1.4).
+Script: `scripts/fc_launch.py` (Python 3, standard library, one file). Run it from the repo root, so that `.firstclaude/` is the state folder, or from any folder with `--repo "<repo root>"`, which uses `<repo root>/.firstclaude/`; `--state <path to .firstclaude>` names the state folder itself. A firstboat session that works for several projects always passes `--repo` ([projects.md](projects.md) step 1.4).
 
 Every subcommand prints one JSON line. Exit codes:
 
@@ -29,7 +29,7 @@ Ask once, as an option, whether you may launch terminals when every crewmate is 
 
 ## Start a crewmate
 
-Launching is how a task gets done sooner when every crewmate is busy and the user allowed it; the first mate never does the task itself instead ([laptop.md](laptop.md), the rule at the top).
+Launching is how a task gets done sooner when every crewmate is busy and the user allowed it; firstboat never does the task itself instead ([laptop.md](laptop.md), the rule at the top).
 
 1. The worktree exists (step 3) and the brief is written (step 4). `spawn` does not create either. A launched scout needs a worktree too (laptop.md step 3.2): `spawn` opens the terminal in it.
 2. Run:
@@ -53,7 +53,7 @@ The permission mode is the user's choice. `spawn` passes no permission flag by d
 - `auto` is accepted because it is only ever the user's explicit choice for a launch, never the default.
 - `bypassPermissions` and `dontAsk` are refused with exit 2.
 
-What the refusal is for: it stops you, the first mate, from launching through this script a crewmate that approves its own actions, by accident or through a crafted argument. It is not a sandbox against someone who can already run any command on this machine.
+What the refusal is for: it stops you, firstboat, from launching through this script a crewmate that approves its own actions, by accident or through a crafted argument. It is not a sandbox against someone who can already run any command on this machine.
 
 How it holds:
 
@@ -108,7 +108,7 @@ What it does and does not do:
 2. It speaks only to the first mate: the session whose name is the one on the `First mate:` line of `crew.md`. A crewmate, a subagent, a session in a folder without `.firstclaude/crew.md` and a session whose name it cannot find all get silence. At user level it is therefore safe for every terminal of the user.
 3. It starts nothing, calls no git and never fails a session: any error or unreadable file is silence. It adds about 20 ms to the start of Python at each turn end.
 
-Not verified on this machine: the hook was never installed in a real session. The script and its test (`scripts/test_fc_watch_guard.py`) follow Claude Code's hooks reference (https://code.claude.com/docs/en/hooks.md, read 2026-12-08) for the Stop hook's input and for `{"decision": "block", "reason": "..."}`. Two things only a live session shows: that the first mate's name is in `~/.claude/sessions/*.json` under the session id the hook receives (the folder is not documented; without the name the guard stays silent and you start the watcher yourself as before), and that the reason reaches you as the reference says.
+Not verified on this machine: the hook was never installed in a real session. The script and its test (`scripts/test_fc_watch_guard.py`) follow Claude Code's hooks reference (https://code.claude.com/docs/en/hooks.md, read 2026-12-08) for the Stop hook's input and for `{"decision": "block", "reason": "..."}`. Two things only a live session shows: that firstboat's name is in `~/.claude/sessions/*.json` under the session id the hook receives (the folder is not documented; without the name the guard stays silent and you start the watcher yourself as before), and that the reason reaches you as the reference says.
 
 ## State added to `.firstclaude/`
 
