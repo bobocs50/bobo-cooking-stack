@@ -43,6 +43,11 @@ class Case(unittest.TestCase):
         self.home, self.fake = self.path("home"), self.path("fake")
         os.makedirs(self.fake)
         env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        # view and template-make put a terminal on the boat's screen; the fake boat runs that here, where it would open a real
+        # window on this machine's display (shared with every other test and the person at it): a stand-in that only writes it down
+        self.write(self.path("stand-ins", "gnome-terminal"), "#!/bin/sh\necho \"$*\" >> \"$HOME/gnome-terminal.log\"\n")
+        os.chmod(self.path("stand-ins", "gnome-terminal"), 0o755)
+        env["PATH"] = self.path("stand-ins") + os.pathsep + env.get("PATH", "")
         env.update(FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.fake, BOAT_BIN=FAKE, FIRSTBOAT_PAUSE="0.01", HOME=self.path("user"), USERPROFILE=self.path("user"),
                    GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
         patched = mock.patch.dict(os.environ, env, clear=True)
