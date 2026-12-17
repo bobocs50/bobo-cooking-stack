@@ -2,7 +2,7 @@
 
 `fb_watch.py` looks at every running boat twice a minute without a model call, moves the automatic stop of boats that work to one hour from now ([boats.md](boats.md) "Money"), and exits when you are needed. One watcher for all boats, in the background; a second one is refused (exit 3). Start it after each dispatch and after each wake-up while a task is open. After a restart of your own session: `--takeover`, which also tells again what was not handled.
 
-It prints one JSON line: `event`, `boats`, `evidence`, and under `other` what else holds at the same moment. Handle all of them. What it says happened may have changed since: look (`fb_crew.py look --boat <boat>`) before you act.
+It also watches the laptop's Copilots in the same sample ([copilot.md](copilot.md) "A Copilot as a crewmate"): their names stand under `copilots`, never under `boats`. It prints one JSON line: `event`, `boats`, `evidence`, and under `other` what else holds at the same moment. Handle all of them. What it says happened may have changed since: look (`fb_crew.py look --boat <boat>`) before you act.
 
 | Exit | Event | What you do |
 |---|---|---|
@@ -15,6 +15,7 @@ It prints one JSON line: `event`, `boats`, `evidence`, and under `other` what el
 | 16 | `limit`: a renewal was refused for money | Tell the user which boats stop and when, and ask for a new limit. Their files stay |
 | 19 | `login`: Claude's account was refused on this boat | Tell the user what `say` says, then "A refused login" below |
 | 20 | `usedup`: the boat's own Claude printed that a model's limit is used up (`line` in `evidence`) | Restart it on the next model at once, Fable by Opus, Opus by Sonnet, and say so in the report: `fb_task.py` keeps the model with the task, so `fb_task.py model --task <name> --to <next>`, then restart as for exit 12. Tell the user in one line |
+| 22, 23 | `refused`, `blocked`: a Copilot's request was refused, or its turn kept ending on refusals | [copilot.md](copilot.md) "When a request is refused" |
 | 21 | `told`: the owner typed a message to a boat in the live view, and it arrived there (`messages` in `evidence`) | Nothing to send: the boat has it. `fb_task.py told` marks it read (the board shows it until then); it stands in the task's brief under "The owner told the boat directly", so check the report against it too. Tell the user in one line that you saw it |
 | 17 | `timeout` | Start it again. No message |
 | 18 | `nothing` to watch | Go on with landing, or report |

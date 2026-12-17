@@ -8,6 +8,8 @@ A first mate that works for several projects ([projects.md](projects.md)) runs e
 
 **Boats and laptop on one board.** `fb_task.py board` ([SKILL.md](SKILL.md) Step 6) is the one board: the boat tasks and, for every project with a `.firstclaude/`, the laptop's tasks and open decisions, each line with its place (`boat-2` or `laptop: <crewmate>`). It needs no boat program. The steps below add what only the laptop side can see: who is still there (`ListAgents`), each worktree's git state, the pull requests and the recap. The decision walk takes the `D<n>` of `fb_task.py` and the rows of `decisions.md` together, the one that blocks most first; a boat decision is answered with `fb_task.py answer`, a laptop one with `fc_decisions.py`.
 
+**Copilots.** A Copilot task is a `crew.md` row with the crewmate `copilot <name>` ([copilot.md](copilot.md)); the board shows its own state and model beside it. It is not in `ListAgents`: judge it by the board, never set it `orphaned`. When a Copilot shows `paused` (the laptop slept, was off, crashed or restarted), run `python <skill>/scripts/fb_copilot.py ahoy` before the board: each one goes on with its old conversation, or names what is left to do. Its question for the owner is a row of `decisions.md` like any other, answered with `fb_copilot.py answer`.
+
 A real user message is one the user typed. A crewmate's message, a background command that ended, a watcher wake-up and hook output are not user messages, even when they show up in the user's place in the session. An earlier "ahoy" is a real user message.
 
 ## Step 1: Which ahoy is this

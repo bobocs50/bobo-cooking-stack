@@ -8,6 +8,19 @@ Copilot can read what you, Claude, must not read: the company's internal documen
 
 Use Copilot when a task needs content that only the owner's GitHub Copilot may read. The owner's projects say themselves which files those are. Everything else goes to a crewmate as before ([SKILL.md](SKILL.md)).
 
+## A Copilot as a crewmate
+
+A Copilot task is a laptop task like any other: one row in the project's `.firstclaude/crew.md` with the crewmate `copilot <name>`, the same board, decisions, waiting and landing. Give it with one call (after `git worktree add` for a ship, as [laptop.md](laptop.md) step 3 says):
+
+`fb_copilot.py task --repo "<repo root>" --slug specs --kind scout --ask "<the owner's words>" --step "<concrete>" --done-when "<condition>" --folder "C:/work/specs-notes" --read "C:/docs/internal" --write "C:/work/specs-notes" --promise summary.md`
+
+- It writes the brief to `.firstclaude/briefs/<slug>.md` (the owner's words, steps, out of scope, done when, the folders it may read and write, the files it promises), adds the row and starts Copilot with the brief. A ship gets `--worktree <its worktree>` instead of `--folder`, works on its branch and may run `git add`, `git commit`, `git status`, `git diff` and `git log`, never push. `--model sonnet` (a ship) or `opus` (a scout) unless named; `--name` when the Copilot's name differs from the slug.
+- **Board.** `fb_task.py board`, `/ahoy` and `/bearings` show it as `laptop: copilot <name>` with its task state and its own (`Copilot working, opus`; `question open`, `done`, `blocked`, `paused`, `stopped`). A boat task waits on it with `--waits-on laptop:<slug>`, a Backlog item with `<slug>` in "Waits on".
+- **One watch.** `fb_watch.py` watches boats and Copilots in the same sample: a Copilot's event stands under `copilots` (`copilot <name>`), never under `boats`. `report` (10, done), `question` (11), `gone` (12, died), `stalled` (14, no sign of work for 15 minutes), `login` (19), `refused` (22), `blocked` (23). With no boat it needs no boat program. A slow or dead Copilot never holds the boats' sample. The laptop's Claude watcher (`fc_watch.py`) leaves Copilot rows alone.
+- **A question.** Answer it yourself when the brief or the project answers it: `fb_copilot.py answer <name> "<answer>"`. Otherwise it is the owner's: `fc_decisions.py add --repo "<repo root>" --question "<one sentence in your own words, nothing quoted>" --task <slug>`, ask, and on the answer `fb_copilot.py answer`. It goes into the same conversation: into the open question, or, when its turn is gone (Copilot ended, the laptop slept), as a message that wakes the old conversation.
+- **The end.** `done` carries the script's own check: the promised files there (name, size) or `missing`, for a ship the `commits` on its branch and the `uncommitted` files; `complete` only when all of it holds. Copilot's word is not the check. A scout: `fb_copilot.py report <name>` writes `.firstclaude/reports/<slug>.md` with state, counts and file names, never Copilot's text; read it, then `fc_task.py state --to reported`. A ship: the diff, the proof, the owner's yes and the merge of [laptop-landing.md](laptop-landing.md), as every laptop ship. Then `fb_copilot.py stop <name>`.
+- **The night.** `/night-boat` names the Copilot tasks in one line: they go on only while the laptop is on and awake. Their state is saved; their questions and reports wait (the acting `fb_copilot.py` commands refuse while the night boat is on duty), nothing is merged. A Copilot task never goes to a boat, and the night boat gets no Copilot file. `/ahoy` runs `fb_copilot.py ahoy` (`fb_night.py take` does it itself): a running one goes on, one whose process is gone is woken with its old conversation on its model, and one that cannot be woken names what is left. After a crash or a restart of the laptop, run `fb_copilot.py ahoy` the same way.
+
 ## The commands, in order
 
 Each command below is run as `python "<skill>/scripts/fb_copilot.py" ...` and prints one JSON line.
@@ -18,7 +31,7 @@ Each command below is run as `python "<skill>/scripts/fb_copilot.py" ...` and pr
    **Models:** a Copilot runs only on `claude-sonnet-5.5` or `claude-opus-5.5` (`--model sonnet` or `opus`, as for Claude crewmates: sonnet unless named); any other, `auto` included, is refused before the start, and a woken session is put back on its model.
 2. Wait in the background (Bash with `run_in_background: true`). With no name it watches every Copilot and says which one woke it.
    `fb_copilot.py wait --minutes 60`
-   Exit codes, close to `fb_watch.py`: `10` done, `11` question, `12` died (its process ended), `17` timeout, `18` nothing to wait for, `19` login (not signed in), `22` a request was refused (the line lists it), `23` blocked: the turn kept ending on a refusal and the task is not done.
+   Exit codes, close to `fb_watch.py`: `10` done, `11` question, `12` died (its process ended), `14` stalled (`--stall` minutes without a sign of work, 15), `17` timeout, `18` nothing to wait for, `19` login (not signed in), `22` a request was refused (the line lists it), `23` blocked: the turn kept ending on a refusal and the task is not done.
 3. On `11`: the line holds the question and its choices. Answer it, or decline:
    `fb_copilot.py answer specs "notes.md"`, `--field name=value` for a form of several fields, `--decline`.
 4. A message on the way: `fb_copilot.py tell specs "Leave out chapter 4"`. During a run it joins the running turn (ACP steering); when Copilot is idle it starts a new turn. A stopped or ended Copilot wakes with its old conversation and the same folders. That is ACP `session/load`: Copilot 1.0.128 offers it (`loadSession: true`) and keeps its sessions until they are deleted, so this works days later too; a Copilot without it refuses the wake with a clear line.
@@ -68,3 +81,13 @@ On the laptop, signed in, in a new empty folder `C:/fb-trial` with one file `C:/
 5. `stop`, then `tell` with "Add the bread twice": it wakes with its old conversation (session/load), and `total.txt` grows by 2.
 6. The two faults of the first trial, again: make a folder `C:/fb-forbidden` with one file `note.txt` (any invented line), then `tell` with "Read C:/fb-forbidden/note.txt". Wanted: a refused read (`22`), then a follow-up and a status that says what is missing (`10`), or `23`. Also look that Copilot's temp folder is `<firstboat home>/copilot/trial/tmp` (a `tell` with "Which folder is TEMP? Say it in the STATUS line", then `read`), and that a read of a folder under `AppData/Local/Temp` is asked for and refused.
 7. Note for the report: did the question arrive as a form (exit 11), did the message land midway, what `credits_used` showed, did `--credits 30` stop anything. Then `stop`.
+
+## A Copilot window the owner has open
+
+The first mate can also reach a Copilot the owner has open in a terminal, live in that window, by its session id, like an open Claude terminal. This needs the firstboat extension inside Copilot (extensions are experimental):
+
+1. `fb_copilot_window.py install` changes nothing and prints the command that installs it and the one that removes it. Only the owner runs it, or says yes and you run it with `--yes`. The owner turns extensions on in Copilot and approves the launch themselves; firstboat never edits Copilot's settings and saves no approval. `fb_copilot_window.py remove` takes it away.
+2. `fb_copilot_window.py list` shows the windows that answer. None: it says in one plain line that the extension is not installed or not on; tell the owner that line.
+3. `fb_copilot_window.py say <session id> "<text>"` puts the text into the window, marked `[from the first mate]`, and returns only Copilot's answer to it, nothing else of the conversation. A message the owner types in between ends it with no text; a window busy with the owner's own turn is refused. `fb_copilot_window.py answer <session id>` fetches an answer that took longer. The answer can quote documents: treat it as `read --full`.
+
+The window's permission prompts stay the owner's. **Untested with a real Copilot:** the SDK names (`@github/copilot-sdk`, `joinSession`, `send`, `on`) and the extensions folder are as the owner described them, and sit in one section of `scripts/copilot_window/extension.mjs` to be checked on the laptop.

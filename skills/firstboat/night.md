@@ -15,6 +15,8 @@ For `/night-boat [hours]` (its own skill; the user's words: "night boat", "the l
 | exit 5 | the boat did not answer: its `error`, plainly |
 | any other exit | its `error`, plainly |
 
+**Copilot tasks.** `give` and `status` name them in one line of their own (`copilots`, `copilot_note`): they go on only while the laptop is on and awake. Their state is kept; their questions and reports wait for `/ahoy`, nothing of theirs is merged, and a Copilot task never goes to a boat. Say that line to the user as it is. `take` wakes each one whose process is gone with its old conversation (`copilots` in its output): say what each does, and for one that could not be woken what is left ([copilot.md](copilot.md)).
+
 **What stops with the laptop.** `give` names it before anything else: `stops_with_laptop` (the laptop tasks in `sent` or `working`) and `waits_for_laptop` (the boat tasks that wait on one of them; they do not start tonight). Its `say` holds both in plain words, also in a refusal's `error`; `status` shows them too. Nothing on the laptop moves to a boat by itself.
 
 After any failure the key is revoked and the laptop is unlocked: the crew runs as in an ordinary order, and the user may try again. Never say "you can close the laptop" after a failure, and never from your own judgment.
