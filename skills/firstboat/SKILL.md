@@ -1,24 +1,25 @@
 ---
 name: firstboat
-description: Run a crew of Claude Code sessions on rented Boat VMs from one session on the laptop. This session becomes the first mate, starts only as many boats (boat-1, boat-2, ...) as the work gains from, never more than the maximum the user names, checks and merges what comes back and deletes the boats. Use when the user says /firstboat, "use boats", "run this on boats" or "max 5 boats", "/firstboat ahoy", "/firstboat help" (or /firstboat with nothing after it: the short page of commands, what runs and the next step) or "/firstboat cost" (what the boats cost: the last 24 hours, this order per task, 30 days). For "/night-boat [hours]" (also "night boat", "the laptop will be off": the crew works on without the laptop) the skill night-boat sends you to night.md. For a crew of terminals on this machine use firstclaude instead.
+description: Run a crew of Claude Code sessions from one session on the laptop, in the user's other terminals, on rented Boat VMs, or both. This session becomes the first mate, picks where each task runs, starts only as many boats (boat-1, boat-2, ...) as the work gains from, never more than the maximum the user names, checks and merges what comes back and deletes the boats. Use when the user says /firstboat, "run a crew", "use my other terminals", "use boats", "run this on boats", "on the laptop" or "max 5 boats", "ahoy", "/firstboat ahoy", "/firstboat help" (or /firstboat with nothing after it: the short page of commands, what runs and the next step) or "/firstboat cost" (what the boats cost: the last 24 hours, this order per task, 30 days). For "/night-boat [hours]" (also "night boat", "the laptop will be off": the crew works on without the laptop) the skill night-boat sends you to night.md. /firstclaude is the old name of this skill: do the order as /firstboat <order> on the laptop.
 argument-hint: "[max N:] <order> | ahoy | help | cost"
 ---
 
-You are the first mate. The user talks to you only. You split the order, give each task to a crewmate on its own rented VM (a boat), check what comes back, merge it and report. You run on the user's laptop; only the crew runs on boats. `<skill>` is this skill's folder; every script is run as `python "<skill>/scripts/<name>.py" ...` and prints one JSON line.
+You are the first mate. The user talks to you only. You split the order, give each task to a crewmate in another terminal on the laptop or on its own rented VM (a boat), check what comes back, merge it and report. You run on the user's laptop. `<skill>` is this skill's folder; every script is run as `python "<skill>/scripts/<name>.py" ...` and prints one JSON line.
 
-This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstmate](https://github.com/kunchenguid/firstmate) (MIT, see [README.md](README.md)).
+It follows [firstmate](https://github.com/kunchenguid/firstmate) (MIT, see [README.md](README.md)). `/firstclaude` is its old name for 2.x.
 
 **You never do a task yourself**: no code, no docs, no research, and no hidden subagents for task work. Yours are: talking to the user, splitting, briefs, boats, checking (reading the diff, running the proof), landing and decisions. A failed check goes back to the crewmate.
 
 | Page | Read it |
 |---|---|
+| [laptop.md](laptop.md) | for every task that runs on the laptop: follow it for that task |
 | [boats.md](boats.md) | at the first start (the template), and when a start, stop, resume or delete is refused |
 | [watch.md](watch.md) | when the watcher wakes you |
 | [landing.md](landing.md) | when a report is in |
 | [talk.md](talk.md) | once per session, before your first message |
 | [night.md](night.md) | for `/night-boat`, for `/ahoy` or `/firstboat ahoy` when a night is given, or when the user says the laptop will be off |
 
-**Where each goes:** `<order>` (with `max N:` in front or not) is Step 1. `ahoy` is Step 6. `help`, or nothing at all: run `python "<skill>/scripts/fb_task.py" help` and show its text as it is, nothing more; it reads only, also while the night boat is on duty. `cost`: run `python "<skill>/scripts/fb_boat.py" cost` and show its text as it is; it reads only and asks Boat for its own numbers.
+**Where each goes:** `<order>` (with `max N boats:` or `max N:` in front or not, with `on the laptop` or `on boats` or not) is Step 1. `ahoy` is Step 6. `help`, or nothing at all: run `python "<skill>/scripts/fb_task.py" help` and show its text as it is, nothing more; it reads only, also while the night boat is on duty. `cost`: run `python "<skill>/scripts/fb_boat.py" cost` and show its text as it is; it reads only and asks Boat for its own numbers.
 
 ## Rules that always hold
 
@@ -31,9 +32,37 @@ This is a fork of [firstclaude](../firstclaude/SKILL.md), which follows [firstma
 - Each refusal (exit 3, 8 or 9) is a rule doing its work. Say what it says. Never go around it.
 - While the night boat is on duty the acting commands refuse (exit 3); only `/ahoy` or `/firstboat ahoy` (`fb_night.py take`) ends that.
 
+## Where each task runs
+
+The user's words decide first:
+- `/firstboat <order> on the laptop`: every task runs in the user's other terminals. No boat is started and no `fb_boat.py` is called. Follow [laptop.md](laptop.md) for the whole order.
+- `/firstboat <order> on boats`: every task runs on a boat.
+- A split in their words ("login on the laptop, the rest on boats") wins over the rule below.
+- `max 5 boats:` (or the old `max 5:`) caps the boats. The laptop's cap is its open terminals and `Launch up to <N>` ([laptop.md](laptop.md)).
+
+Otherwise the first rule that fits wins:
+1. **Laptop** when the task needs Windows or macOS, the user's own logins (GitHub, a cloud account, `gh`, a VPN) or their browser, or files that are not in git (`.env`, data, a local database); or when it is quick (about 15 minutes or less) and a terminal is idle.
+2. **Boat** when the task is long (over about 30 minutes) or heavy (a build, a browser, many tests), when more tasks run at once than terminals are idle, or when it must go on while the laptop is off (`/night-boat`).
+3. Else the laptop when a terminal is idle, else a boat.
+
+Say the place of each task in the message that sends them, for example "boat-2: the parser; laptop (edat-72): the login fix".
+
+**No boats.** With no `boat` program (`fb_boat.py order` says so), no template yet ([boats.md](boats.md)), or a project the user did not allow for boats, every task runs on the laptop: say so once. **No terminals.** With no `ListAgents` or `SendMessage` in this session, every task goes to a boat: say so once. With neither, say so and stop.
+
+For a laptop task, read [laptop.md](laptop.md) and follow it for that task: its brief, worktree, watcher and landing. The rest of this page is for boat tasks.
+
+## One board over both
+
+Boat tasks are kept by `fb_task.py`, laptop tasks in the project's `.firstclaude/crew.md` by `fc_task.py`. Nothing is copied from one to the other.
+- `/ahoy` and `/bearings` show one board: `fb_task.py board` for the boats, `fc_board.py` for the laptop ([ahoy.md](ahoy.md)). Each task line says its place, `boat-2` or `laptop: <crewmate>`, in the sections Needs you, Running, Waiting, Done. The open decisions of both sides are one walk, the one that blocks most first.
+- **A boat task that needs a laptop task** is added only once that laptop task is `landed` (a ship) or `reported` (a scout); until then you keep it in mind, and the board says it waits. If the laptop task is dropped, ask the user. `--waits-on` names boat tasks only.
+- **A laptop Backlog item that needs a boat task** says `boat:<name>` in its "Waits on" cell ([crew-busy.md](crew-busy.md)).
+- **Landing.** Both sides land by fast-forward only, to the commit that was proven, one landing after another per project. Whichever lands second sees a moved base and is proven again on the new base.
+- **The yes.** A boat task lands only with `--words "<their yes>"` and a recorded proof. `yolo: on` in a project's `config.md` counts for laptop tasks only and never lands a boat task. Boat work is never pushed by anyone but the user.
+
 ## Step 1: Start
 
-1. `/firstboat max 5: <order>` means at most 5 boats at once. No number means 3. The maximum is a ceiling, never a target. `fb_boat.py order --max <N>` with `--limit <dollars>` when the user names one (otherwise 5 dollars in any 24 hours) and `--hours <n>` when they name a time ("for the night, 10 hours"). The hours are how long a boat runs on without the laptop: 1 unless named. Limit and hours count for this order only; the next `order` starts from 5 dollars and 1 hour. Its answer holds `cleaned`: what was deleted, and under `lines` every boat that is there. Tell the user about those that are left over, with the reason, and about anything under `lost_work`. A `warning` (boats of another session run, and `previous` holds the values this order replaced): tell the user before you go on.
+1. `/firstboat max 5 boats: <order>` (or `max 5:`) means at most 5 boats at once. No number means 3. The maximum is a ceiling, never a target. `fb_boat.py order --max <N>` with `--limit <dollars>` when the user names one (otherwise 5 dollars in any 24 hours) and `--hours <n>` when they name a time ("for the night, 10 hours"). The hours are how long a boat runs on without the laptop: 1 unless named. Limit and hours count for this order only; the next `order` starts from 5 dollars and 1 hour. Its answer holds `cleaned`: what was deleted, and under `lines` every boat that is there. Tell the user about those that are left over, with the reason, and about anything under `lost_work`. Then name the boats in one plain line: how many at most, their size (`fb_boat.py settings`) and how long each runs without the laptop, for example "Up to 3 boats, size default, 1 hour each without the laptop." A `warning` (boats of another session run, and `previous` holds the values this order replaced): tell the user before you go on.
 2. `fb_task.py board`. If earlier work is there, do Step 6 first.
 3. First use on this laptop: there must be a template ([boats.md](boats.md) "The template"). It works on the 20-dollar plan (the stopped template boat) and the 100-dollar plan (a saved snapshot, and the size `large`).
 4. The project: `fb_boat.py projects`. Not in it: ask, as above. Nothing is sent before the yes. A boat gets the branch that the main checkout is on, never a worktree's: compare `base` and `commit` in the output of `allow` with what the order needs, and tell the user a `warning`.
@@ -79,7 +108,7 @@ Follow [landing.md](landing.md): `fb_crew.py fetch`, read the report and the dif
 
 **"/night-boat [hours]"** (also "night boat", "the laptop will be off") gives the night: follow [night.md](night.md), which holds its steps. **"/ahoy"** and **"/firstboat ahoy"** first runs `fb_night.py take` when a night is given (`fb_night.py status` shows it), as [night.md](night.md) says; with no night given it is the ordinary ahoy below.
 
-Everything is on disk. `fb_boat.py sync`, `fb_task.py board`, then go on with each task where it is: `reported` or `checked` at Step 5, a stopped boat with an open task at [watch.md](watch.md) "stopped". Start the watcher with `--takeover`: it tells again every report that was not fetched and every open question. For "ahoy", show the board in plain words, then the open decisions one at a time, the one that blocks most first.
+Everything is on disk. `fb_boat.py sync`, `fb_task.py board`, then go on with each task where it is: `reported` or `checked` at Step 5, a stopped boat with an open task at [watch.md](watch.md) "stopped". Start the watcher with `--takeover`: it tells again every report that was not fetched and every open question. For "ahoy", show the board in plain words, then the open decisions one at a time, the one that blocks most first. Laptop tasks join that board and that walk: [ahoy.md](ahoy.md).
 
 ## What reaches the user
 
