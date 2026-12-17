@@ -341,6 +341,22 @@ def until_stop(boat, now):
     return "stops in %d h %02d min" % divmod(minutes, 60)
 
 
+def stays_because(state, boat):
+    """For a stopped boat: in plain words why it is kept and the one thing that ends it (the cleaner's words)."""
+    try:
+        from fb_boat import sort_boat
+    except ImportError:
+        return "-"
+    return sort_boat(state, boat)[1] or "nothing is left on it: the next clean deletes it"
+
+
+def last_column(state, boat, now):
+    days = until_stop(boat, now)
+    if boat["state"] != "stopped":
+        return days
+    return stays_because(state, boat) + ("" if days == "-" else "; " + days)
+
+
 def money_line(state):
     try:
         import fb_boat
@@ -383,12 +399,16 @@ def board_lines(state, now):
             running.append([slug, task["state"] + (", stopped: wake it" if to_wake(state, task) else ""), ask])
     hidden = len(done) - 5
     done_lines = table(done[-5:]) + (["  and %d older" % hidden] if hidden > 0 else [])
-    boat_rows = [[boat["name"], boat["state"], boat["task"] or "-", until_stop(boat, now)] for boat in boats]
+    templates = [boat for boat in boats if boat.get("kind") == "template"]
+    boat_rows = [[boat["name"], boat["state"], boat["task"] or "-", last_column(state, boat, now)] for boat in boats if boat not in templates]
     lines = []
     for title, body in (("Boats (%d of %d places free)" % (free_places(state), state["settings"]["max"]), table(boat_rows)),
                         ("Needs the owner", table(owner)), ("Running", table(running)),
                         ("Waiting", table(waiting)), ("Done", done_lines)):
         lines += [title] + (body or ["  none"])
+        if title.startswith("Boats") and templates:
+            lines += ["Template (needed for new boats)"] + table([[boat["name"], boat["state"], stays_because(state, boat) if boat["state"] == "stopped" else "-"]
+                                                                  for boat in templates])
     return lines + money_line(state)
 
 

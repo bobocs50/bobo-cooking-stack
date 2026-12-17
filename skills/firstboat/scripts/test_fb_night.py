@@ -395,6 +395,45 @@ class Night(test_fb_crew.Case):
         self.assertNotIn("asked", fb_common.load()["night"]["tasks"])
         self.assertEqual(self.task("fix")["state"], "sent")
 
+    def fake_ends(self):
+        with open(os.path.join(self.fake, "boats.json"), encoding="utf-8") as handle:
+            return {box["name"]: box["deadline"] for box in json.load(handle).values() if box["state"] != "deleted"}
+
+    def ledger_ends(self):
+        return {row["name"]: row["runs"][-1]["deadline"] for row in fb_common.load()["boats"] if row["state"] not in ("deleted", "gone")}
+
+    def test_give_renews_the_crew_boats_that_run_already_to_the_end_of_the_night(self):
+        """/night-boat 3 with a boat that had 1 hour left: before the fix it kept its stop, and stopped 2 hours before the night's end."""
+        self.start()
+        self.assertAlmostEqual(3600, self.fake_ends()["boat-1"] - time.time(), delta=60)
+        given = fb_night.give(3, wait=30)
+        end = fb_common.load()["night"]["end"]
+        self.assertEqual(["boat-1"], given["renewed"])
+        self.assertAlmostEqual(end, self.fake_ends()["boat-1"], delta=30)
+        self.assertAlmostEqual(end, self.ledger_ends()["boat-1"], delta=30)
+        names = [call[0] if call[0] != "api-key" else "api-key " + call[1] for call in self.calls()]
+        self.assertLess(names.index("extend"), names.index("api-key create"), "renewed before the key is made")
+        captain = json.loads(open(os.path.join(self.captain_box(), "home", "state.json"), encoding="utf-8").read())
+        self.assertAlmostEqual(end, next(row for row in captain["boats"] if row["name"] == "boat-1")["runs"][-1]["deadline"], delta=30)
+
+    def test_a_boat_started_by_give_is_not_renewed_again(self):
+        self.assertEqual([], fb_night.give(3, wait=30)["renewed"])
+        self.assertEqual([], self.calls("extend"))
+
+    def test_take_brings_back_the_true_end_times(self):
+        self.start()
+        fb_night.give(3, wait=30)
+        with open(os.path.join(self.fake, "boats.json"), encoding="utf-8") as handle:
+            boxes = json.load(handle)
+        for box in boxes.values():
+            if box["name"] == "boat-1":
+                box["deadline"] = int(time.time()) + 5000    # Boat's own count differs from what the ledger and the night boat's copy say
+        with open(os.path.join(self.fake, "boats.json"), "w", encoding="utf-8") as handle:
+            json.dump(boxes, handle)
+        fb_night.take(wait=30)
+        self.assertEqual("running", next(row for row in fb_common.load()["boats"] if row["name"] == "boat-1")["state"])
+        self.assertEqual(self.fake_ends()["boat-1"], self.ledger_ends()["boat-1"])
+
     def test_keytest_leaves_no_live_key_when_a_call_fails(self):
         self.start()
         with mock.patch.object(fb_night, "keytest_rows", side_effect=fb_common.FirstboatError(5, "cut")):
