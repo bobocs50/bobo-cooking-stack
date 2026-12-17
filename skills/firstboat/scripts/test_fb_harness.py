@@ -2,12 +2,14 @@
 """Tests for fb_harness.py with small made-up projects in temp folders: Full, Yolo, none, half, a changed harness, a targeted drill
 there and not there, a paid script in every disguise. Real git; the project's code is never run. Run: python test_fb_harness.py"""
 
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -345,6 +347,72 @@ class OwnCommands(Case):
         tip = make_project(self.repo, "none")
         self.assertEqual(fb_harness.for_add(self.repo, tip, "npm test"), ("npm test", ""))
         self.assertEqual(self.refused(fb_harness.for_add, self.repo, tip, None).code, fb_common.BAD_INPUT)
+
+
+class TaskAdd(Case):
+    """fb_task.py add in a project with the harness, and without."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = os.path.join(self.root, "home")
+        self.env = dict(os.environ, FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.home)
+        patch = mock.patch.dict(os.environ, FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.home)
+        patch.start()
+        self.addCleanup(patch.stop)
+        with fb_common.change() as state:
+            state["projects"]["demo"] = {"path": self.repo, "allowed": "x", "words": "yes"}
+
+    def add(self, slug, *more, code=0):
+        done = subprocess.run([sys.executable, os.path.join(HERE, "fb_task.py"), "add", "--task", slug, "--project", "demo", "--kind", "ship",
+                               "--ask", "Do it.", "--step", "look", "--done-when", "it works"] + list(more),
+                              stdin=subprocess.DEVNULL, capture_output=True, timeout=60, env=self.env, encoding="utf-8")
+        self.assertEqual(done.returncode, code, (done.stdout, done.stderr))
+        return json.loads(done.stdout.splitlines()[-1])
+
+    def brief(self, slug):
+        with open(os.path.join(self.home, "briefs", slug + ".md"), encoding="utf-8") as handle:
+            return handle.read()
+
+    def test_the_proof_may_be_left_out_and_the_brief_names_the_gate_and_the_rule(self):
+        make_project(self.repo, "full")
+        self.add("one")
+        brief = self.brief("one")
+        self.assertIn("Proof: python3 tests/run_drills.py\n", brief)
+        self.assertIn("glendonize harness (Full)", brief)
+        self.assertIn("the drills that name a changed file", brief)
+        self.assertIn("The project's own rules (AGENTS.md, Gates) decide which tests a change needs; no tests are asked for on top", brief)
+        self.assertIn("Never run a paid script", brief)
+        self.assertEqual(fb_common.find_task(fb_common.load(), "one")["proof"], GATE)
+
+    def test_yolo_names_the_full_gate(self):
+        make_project(self.repo, "yolo")
+        self.add("one")
+        self.assertIn("this Yolo harness has no targeted tests: the full gate runs", self.brief("one"))
+
+    def test_another_command_is_refused_and_the_right_one_named(self):
+        make_project(self.repo, "full")
+        out = self.add("one", "--proof", "python -m pytest", code=fb_common.REFUSED)
+        self.assertIn("not one of the project's own test commands", out["error"])
+        self.assertIn(GATE, out["error"])
+        out = self.add("two", "--proof", "python3 main/paid_script.py", code=fb_common.REFUSED)
+        self.assertIn("paid script", out["error"])
+        self.assertEqual(fb_common.load()["tasks"], [])
+        self.add("three", "--proof", "python tests/drill_pricing.py")
+
+    def test_without_the_harness_the_proof_stays_needed(self):
+        make_project(self.repo, "none")
+        out = self.add("one", code=fb_common.BAD_INPUT)
+        self.assertIn("--proof is needed", out["error"])
+        self.add("one", "--proof", "make test")
+        self.assertIn("Proof: make test\n\n## Rules", self.brief("one"))
+        self.assertNotIn("glendonize", self.brief("one"))
+
+    def test_half_a_harness_is_today(self):
+        make_project(self.repo, "full")
+        remove(self.repo, ".claude/hooks/guard_paid_run.py")
+        commit(self.repo)
+        self.add("one", code=fb_common.BAD_INPUT)
+        self.add("one", "--proof", "make test")
 
 
 if __name__ == "__main__":
