@@ -4,7 +4,7 @@
 
 **The only way to use agents.**
 
-Five Claude Code skills for building real software with AI agents.
+Four Claude Code skills for building real software with AI agents.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE) [![Claude Code plugin](https://img.shields.io/badge/Claude%20Code-plugin-orange.svg)](.claude-plugin/plugin.json)
 
@@ -16,32 +16,30 @@ Five Claude Code skills for building real software with AI agents.
 
 <table>
 <tr>
-<td colspan="2" align="center" valign="top">
+<td width="50%" align="center" valign="top">
 <a href="skills/glendonize/README.md"><img src="assets/glendonize.svg" width="64" alt="glendonize"></a><br>
 <h3><a href="skills/glendonize/README.md">glendonize</a></h3>
 <b>The only harness you need.</b> Drills for every function, a push pipeline that verifies, screenshot proof, and every decision remembered. You check proof, not code.<br><br>
 <code>/glendonize</code>
 </td>
-</tr>
-<tr>
 <td width="50%" align="center" valign="top">
 <a href="skills/grilling/README.md"><img src="assets/grilling.svg" width="64" alt="grilling"></a><br>
 <h3><a href="skills/grilling/README.md">grilling</a></h3>
 <b>Nothing gets built by guess.</b> Outcome first, Claude researches and proposes, then grills you on every decision and ends with what good looks like.<br><br>
 <code>/grilling</code>
 </td>
-<td width="50%" align="center" valign="top">
-<a href="skills/whiteboard/README.md"><img src="assets/whiteboard.svg" width="64" alt="whiteboard"></a><br>
-<h3><a href="skills/whiteboard/README.md">whiteboard</a></h3>
-Opens a hand-drawn board in your browser. You draw the structure, Claude reads it back.<br><br>
-<code>/whiteboard</code>
-</td>
 </tr>
 <tr>
 <td width="50%" align="center" valign="top">
+<a href="skills/whiteboard/README.md"><img src="assets/whiteboard.svg" width="64" alt="whiteboard"></a><br>
+<h3><a href="skills/whiteboard/README.md">whiteboard</a></h3>
+<b>Draw it instead of typing it.</b> Opens a hand-drawn board in your browser. You draw the structure, Claude reads it back.<br><br>
+<code>/whiteboard</code>
+</td>
+<td width="50%" align="center" valign="top">
 <a href="skills/firstboat/README.md"><img src="assets/firstboat.svg" width="64" alt="firstboat"></a><br>
 <h3><a href="skills/firstboat/README.md">firstboat</a></h3>
-<b>One session, a whole crew, on your laptop and on rented machines.</b> The first mate puts each task where it fits: the terminals you have open, or Boat VMs (at most as many as you name), checks what comes back and lands it. Say where yourself with <code>on the laptop</code> or <code>on boats</code>. <code>/firstclaude</code> is the old name for the laptop side in 2.x and hands over to <code>/firstboat</code>. Works with Boat's $20 plan and a Claude plan. A running boat costs about 4 cents an hour, a large one ($100 plan) about 7. <code>/firstboat-view</code> shows them all live in one window.<br><br>
+<b>One session, a whole crew, on your laptop and on rented machines.</b> The first mate puts each task where it fits, checks what comes back and lands it.<br><br>
 <code>/firstboat</code> <code>/firstboat-view</code>
 </td>
 </tr>
@@ -79,7 +77,7 @@ As a Claude Code plugin:
 Or as editable files, for any agent:
 
 ```bash
-npx skills@latest add bobocs50/bobo-cooking-stack                   # all five, with their commands
+npx skills@latest add bobocs50/bobo-cooking-stack                   # all four, with their commands
 npx skills@latest add bobocs50/bobo-cooking-stack --skill grilling  # just one
 ```
 
@@ -87,6 +85,6 @@ Pick one way, not both. Each skill's own page has the details.
 
 ## Credits
 
-[glendonC/1321](https://github.com/glendonC/1321), Kun Chen's [no-mistakes](https://github.com/kunchenguid/no-mistakes) and poteto's [pstack](https://github.com/cursor/plugins/tree/main/pstack) for glendonize, Matt Pocock's [skills](https://github.com/mattpocock/skills) for grilling, [nykooi1/vibe-wise](https://github.com/nykooi1/vibe-wise) for grilling's learning mode, [kunchenguid/firstmate](https://github.com/kunchenguid/firstmate) (MIT) for the idea behind firstclaude.
+[glendonC/1321](https://github.com/glendonC/1321), Kun Chen's [no-mistakes](https://github.com/kunchenguid/no-mistakes) and poteto's [pstack](https://github.com/cursor/plugins/tree/main/pstack) for glendonize, Matt Pocock's [skills](https://github.com/mattpocock/skills) for grilling, [nykooi1/vibe-wise](https://github.com/nykooi1/vibe-wise) for grilling's learning mode, [kunchenguid/firstmate](https://github.com/kunchenguid/firstmate) (MIT) for the idea behind firstboat's crew.
 
 MIT licensed. Issues and pull requests welcome.
