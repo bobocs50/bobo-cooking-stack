@@ -743,8 +743,9 @@ def from_owner(name, text, client=None):
             message = "%s has asked the first mate a question; the first mate answers it first, so nothing was sent" % name
         elif "session" in extra:
             message = "Claude does not run on %s now, so nothing was sent; the first mate can start it again" % name
-        else:
-            raise
+        else:   # the words for the first mate's command line, said for the pane
+            raise FirstboatError(error.code, str(error).replace("look with read before you tell it again", "look at the pane before you send it again"),
+                                 **extra)
         raise FirstboatError(error.code, message, told=False)
     with fb_common.change() as state:
         boat = fb_common.find_boat(state, name)

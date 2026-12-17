@@ -945,6 +945,11 @@ class Owner(Case):
         self.assertIn("has asked the first mate a question", str(caught.exception))
         self.assertEqual((len(self.log("line")), fb_common.load().get("told", [])), (before, []))
 
+    def test_a_message_that_did_not_arrive_says_so_in_the_words_of_the_pane(self):
+        self.put(self.home(".fake_claude", "lost-enter"), "")
+        error = self.refusal("say hello", "look at the pane before you send it again", 5)
+        self.assertNotIn("with read", str(error))
+
     def test_claude_that_does_not_run_is_refused(self):
         fb_boat.Client().exec(self.boat()["id"], "tmux kill-server; true")
         self.refusal("say hello", "Claude does not run on boat-1")
