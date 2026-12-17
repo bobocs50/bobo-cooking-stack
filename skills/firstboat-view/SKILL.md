@@ -39,6 +39,6 @@ In a small normal terminal one boat is large and the others are one row each.
 
 ## What it never does
 
-It starts and stops no boat and changes nothing on one but the size of Claude's window; closing the window stops none.
+It shows boats only; the laptop's terminals are not in it. It starts and stops no boat and changes nothing on one but the size of Claude's window; closing the window stops none.
 
 The whole desktop of one boat is something else: `fb_boat.py view --boat <boat>` opens it in the browser ([firstboat](../firstboat/SKILL.md) step 4).

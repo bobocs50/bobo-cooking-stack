@@ -1,6 +1,6 @@
 ---
 name: bearings
-description: The status board on demand for both crews, a firstclaude crew of terminals and a firstboat order on rented boats. Use when the user types /bearings (optionally "file" and/or "include PRs") or asks a first mate for a status report, "where are we" or "what is in the works". Builds a fresh board from disk and git, not from the chat.
+description: The status board on demand for the one crew of firstboat, on the laptop and on rented boats. Use when the user types /bearings (optionally "file" and/or "include PRs") or asks a first mate for a status report, "where are we" or "what is in the works". Builds a fresh board from disk and git, not from the chat.
 ---
 
 # /bearings
@@ -9,17 +9,16 @@ A full picture of the crew right now, read from `.firstclaude/`, the worktrees a
 
 ## Which crew
 
-A first mate can have a firstclaude crew, a firstboat order, or both. Look only at what is installed: `${CLAUDE_SKILL_DIR}/../firstclaude` is firstclaude, `${CLAUDE_SKILL_DIR}/../firstboat` is firstboat.
+One board. A first mate can have tasks on the laptop (terminals on this machine, `.firstclaude/`) and on boats (rented machines), and the board shows both under one heading, "On the laptop" and "On boats". Look only at what is installed: `${CLAUDE_SKILL_DIR}/../firstboat` holds both.
 
-- **firstclaude** is there when `.firstclaude/crew.md` lists a crewmate or has a `Launch up to` line above `0`, or the one crew of several projects does (`python ${CLAUDE_SKILL_DIR}/../firstclaude/scripts/fc_crew.py list`; it reads `~/.claude/firstclaude/crew.md`; a project set up with `--crew global` has no Crew table of its own). Build its board as below.
-- **firstboat** is there when `python "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_task.py" board` shows a boat, a task or an open question. Run `python "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_boat.py" sync`, then `fb_task.py board`, and show it in plain words ([talk.md](../firstboat/talk.md)): boats and when each stops, what needs the captain, what runs, what waits, what is done, the money. It changes nothing: no merge, no answer, no boat started or deleted. `file` and `include PRs` are firstclaude's.
-- **Both:** both boards, each under its own heading, "firstclaude" and "firstboat".
-- **Neither runs:** say in one line that no crew runs yet and that `/firstclaude <what the crew should do>` (only firstclaude installed), `/firstboat <what the crew should do>` (only firstboat installed) or both (both installed) starts one. Stop there.
-- Say nothing about a crew type that is not installed.
+- **On the laptop** has a crew when `.firstclaude/crew.md` lists a crewmate or has a `Launch up to` line above `0`, or the one crew of several projects does (`python ${CLAUDE_SKILL_DIR}/../firstboat/scripts/fc_crew.py list`; it reads `~/.claude/firstclaude/crew.md`; a project set up with `--crew global` has no Crew table of its own). Build its board as below.
+- **firstboat** (on boats) has a crew when `python "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_task.py" board` shows a boat, a task or an open question. Run `python "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_boat.py" sync`, then `fb_task.py board`, and show it in plain words ([talk.md](../firstboat/talk.md)): boats and when each stops, what needs the captain, what runs, what waits, what is done, the money. It changes nothing: no merge, no answer, no boat started or deleted. `file` and `include PRs` are the laptop's.
+- **Both:** one board, "On the laptop" and "On boats" under the one heading.
+- **Neither runs:** say in one line that no crew runs yet and that `/firstboat <what the crew should do>` starts one. Stop there. `/bearings` starts no crew itself.
 
 ## Plain `/bearings`
 
-Build and show the board exactly as [ahoy.md](../firstclaude/ahoy.md) step 2 says: the four sections Needs you, Recently landed, Running, Waiting, every one present. Pull request state is read only for tasks whose PR cell is filled (step 2.4). A first mate that works for several projects shows one board over all of them, with the Project column of step 2.7 ([projects.md](../firstclaude/projects.md) step 4). Do not recap and do not start the decision walk; if a decision is open, say that `/ahoy` walks it.
+Build and show the board exactly as [ahoy.md](../firstboat/ahoy.md) step 2 says: the four sections Needs you, Recently landed, Running, Waiting, every one present. Pull request state is read only for tasks whose PR cell is filled (step 2.4). A first mate that works for several projects shows one board over all of them, with the Project column of step 2.7 ([projects.md](../firstboat/projects.md) step 4). Do not recap and do not start the decision walk; if a decision is open, say that `/ahoy` walks it.
 
 ## `/bearings include PRs`
 
@@ -31,6 +30,6 @@ Show the same board in chat, and also write it to `.firstclaude/reports/status-<
 
 ## What it never does
 
-Building the board changes nothing beyond what [ahoy.md](../firstclaude/ahoy.md) step 2 allows, and in file mode the report file. No merge, no answer to a decision, no cleanup. After the board the crew-busy check runs as after any user message ([crew-busy.md](../firstclaude/crew-busy.md)); a dispatch it makes is said in one line.
+Building the board changes nothing beyond what [ahoy.md](../firstboat/ahoy.md) step 2 allows, and in file mode the report file. No merge, no answer to a decision, no cleanup. After the board the crew-busy check runs as after any user message ([crew-busy.md](../firstboat/crew-busy.md)); a dispatch it makes is said in one line.
 
 Not offered: firstmate's interactive board, where the user clicks answers in a browser page. Nothing in this setup can carry a click from a page back into the session.

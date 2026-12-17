@@ -39,15 +39,9 @@ Opens a hand-drawn board in your browser. You draw the structure, Claude reads i
 </tr>
 <tr>
 <td width="50%" align="center" valign="top">
-<a href="skills/firstclaude/README.md"><img src="assets/firstclaude.svg" width="64" alt="firstclaude"></a><br>
-<h3><a href="skills/firstclaude/README.md">firstclaude</a></h3>
-<b>One session, a whole crew.</b> The terminals you have open take the tasks, a watcher wakes it when something happens, and it checks every report itself. <code>/ahoy</code> catches you up, and finished work lands as a merge or a pull request.<br><br>
-<code>/firstclaude</code>
-</td>
-<td width="50%" align="center" valign="top">
 <a href="skills/firstboat/README.md"><img src="assets/firstboat.svg" width="64" alt="firstboat"></a><br>
 <h3><a href="skills/firstboat/README.md">firstboat</a></h3>
-<b>The crew on rented machines.</b> You name the maximum, and one session on your laptop starts that many Boat VMs at most, gives each one a task, checks what comes back and deletes them. Works with Boat's $20 plan and a Claude plan. A running boat costs about 4 cents an hour, a large one ($100 plan) about 7. <code>/firstboat-view</code> shows them all live in one window.<br><br>
+<b>One session, a whole crew, on your laptop and on rented machines.</b> The first mate puts each task where it fits: the terminals you have open, or Boat VMs (at most as many as you name), checks what comes back and lands it. Say where yourself with <code>on the laptop</code> or <code>on boats</code>. <code>/firstclaude</code> is the old name for the laptop side in 2.x and hands over to <code>/firstboat</code>. Works with Boat's $20 plan and a Claude plan. A running boat costs about 4 cents an hour, a large one ($100 plan) about 7. <code>/firstboat-view</code> shows them all live in one window.<br><br>
 <code>/firstboat</code> <code>/firstboat-view</code>
 </td>
 </tr>
@@ -58,11 +52,11 @@ Opens a hand-drawn board in your browser. You draw the structure, Claude reads i
 - `/glendonize`: gives a repo its rules, checks and decision log
 - `/grilling`: grills you on a plan, decision by decision
 - `/whiteboard`: opens a hand-drawn board that Claude reads back
-- `/firstclaude <order>`: this session hands the tasks to your other terminals
-- `/ahoy` and `/bearings`: where the crew stands, as a catch-up or a fresh board; one command for both crews (boats, terminals, or both)
+- `/firstboat <order>`: the first mate splits the order and picks laptop or boats for each task; add `on the laptop` or `on boats` to decide for all, or name the split in your words (`/firstclaude <order>` still works in 2.x: it means `on the laptop`)
+- `/ahoy` and `/bearings`: where the crew stands, as a catch-up or a fresh board; one board over the laptop and boats
 - `/afk` and `/quiet`: away mode, and fewer routine updates
 - `/stow`: saves what is only in the chat before a reset
-- `/firstboat max 5: <order>`: the same crew on rented machines, at most 5
+- `/firstboat max 5 boats: <order>`: at most 5 boats at once
 - `/firstboat make the template`: the one-time template
 - `/firstboat cost`: what the boats cost, this order and the last 24 hours
 - `/firstboat help`: the commands, what runs now and the next step

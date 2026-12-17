@@ -29,7 +29,7 @@ class Skills(unittest.TestCase):
         self.assertEqual(found, [])
 
     def test_every_script_a_small_skill_names_exists(self):
-        """`<skill>` is defined only in firstclaude: the small skills reach its scripts through ${CLAUDE_SKILL_DIR}/../."""
+        """`<skill>` is defined only in firstboat: the small skills reach its scripts through ${CLAUDE_SKILL_DIR}/../."""
         for name in ("ahoy", "afk", "bearings", "quiet", "stow"):
             with open(os.path.join(SKILLS, name, "SKILL.md"), encoding="utf-8") as handle:
                 text = handle.read()
@@ -39,16 +39,20 @@ class Skills(unittest.TestCase):
             for folder, script in found:
                 self.assertTrue(os.path.exists(os.path.join(SKILLS, name, "..", folder, "scripts", script)), (name, script))
 
-    def test_ahoy_and_bearings_answer_for_both_crews_and_the_others_stay_firstclaudes(self):
+    def test_ahoy_and_bearings_answer_for_both_places_and_the_others_stay_the_laptops(self):
         for name in ("ahoy", "bearings"):
             with open(os.path.join(SKILLS, name, "SKILL.md"), encoding="utf-8") as handle:
                 text = handle.read()
             description = re.search(r"^description: (.*)$", text, re.M).group(1)
-            self.assertTrue("firstclaude" in description and "firstboat" in description, name)
+            self.assertTrue("firstboat" in description and "laptop" in description, name)
             self.assertIn("../firstboat/scripts/fb_task.py", text, name)
+            self.assertNotIn("../firstclaude/", text, name)
         for name in ("afk", "quiet", "stow"):
             with open(os.path.join(SKILLS, name, "SKILL.md"), encoding="utf-8") as handle:
-                self.assertIn("no such mode", handle.read(), name)
+                text = handle.read()
+            self.assertIn("no such mode", text, name)
+            self.assertIn("../firstboat/scripts/fc_", text, name)
+            self.assertNotIn("../firstclaude/", text, name)
 
     def test_no_shipped_file_names_the_two_dropped_commands(self):
         """One command per name for both crews: /ahoy and /bearings. (Written in parts so that this file does not hold them.)"""
