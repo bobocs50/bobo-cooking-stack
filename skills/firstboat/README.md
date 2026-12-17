@@ -12,47 +12,58 @@
 
 ## What it is
 
-One Claude Code session on your laptop hands tasks to Claude Code agents on rented cloud computers ([Boat](https://boat.dev) machines). Each agent works in its own tmux (a terminal that keeps running); you watch them live. A rented machine is called a boat.
+One Claude Code session, the first mate, leads a crew. The crew works in your other Claude Code terminals on the laptop, on boats (rented cloud computers at [Boat](https://boat.dev)), or both. You watch them live.
 
 ## What it does for you
 
-- Several tasks run at once, on machines that are not your laptop.
-- The tests run on the boat; only the exact version that passed is merged.
-- Finished boats are deleted by themselves; a stopped boat costs nothing.
-- Boats keep working if the laptop sleeps, for an hour or the hours you name.
-- `/night-boat` works while the laptop is off.
-- Nothing is pushed for you.
+- Only a version that passed its tests is merged, after your yes.
+- Finished boats are deleted by themselves.
+- Boats work on while the laptop sleeps, an hour or the hours you name; `/night-boat` while it is off.
+- Boat work is never pushed for you.
 
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `/firstboat make the template` | Once, before the first order: the first mate makes the template, the boat that every other boat is copied from ([boats.md](boats.md)) |
-| `/firstboat max 5: <order>` | Starts the crew, at most 5 boats at once; without a number 3. Add a time ("for the night, 10 hours") or a spending limit in dollars if you want one |
-| `/ahoy` (`/firstboat ahoy` works too) | Shows where every task stands, then the open questions one by one |
+| `/firstboat <order>` | Starts the crew; the first mate picks the place of each task (see below). `/firstclaude` is the old name and still works in 2.x |
+| `/firstboat max 5 boats: <order>` | At most 5 boats at once (without a number 3; the old `max 5:` still works). Add a time ("for the night, 10 hours") or a spending limit in dollars if you want one |
+| `/ahoy` (`/firstboat ahoy` works too) | For laptop and boats: where every task stands, then the open questions one by one |
 | `/night-boat [hours]` | Hands the crew to the night boat (default 10 hours); `/ahoy` takes the night back in the morning |
-| `/bearings` | Shows the board fresh: boats, open questions, running and waiting tasks, the money |
+| `/bearings` | The board fresh: boats, open questions, running and waiting tasks, the money; add `file` to save it, `include PRs` to list pull requests |
+| `/afk` | Away mode: the crew keeps working, decisions wait until you are back |
+| `/quiet` | Fewer routine updates; `/quiet off` ends it |
+| `/stow` | Saves what exists only in the chat, before a reset or the end of a session |
 | `/firstboat-view` | Opens the live window with one pane per running boat |
 | `/firstboat cost` | What the boats cost: the last 24 hours against the limit, what runs, this order per task, 30 days, the night; beside Boat's own count |
 | `/firstboat help` | One short page: the commands, what runs and what waits for you right now, and the next step (`/firstboat` alone shows it too) |
 
+## Where a task runs
+
+| You type | What happens |
+|---|---|
+| `/firstboat <order>` | The first mate picks. Laptop: Windows or macOS, your own logins or browser, files not in git, a quick task with an idle terminal. Boat: long or heavy work, many tasks at once, work that goes on while the laptop is off. Else the laptop if a terminal is idle, else a boat. No boat program: all on the laptop. No other terminals: all on boats |
+| `/firstboat <order> on the laptop` | Every task in your other terminals, no boat |
+| `/firstboat <order> on boats` | Every task on a boat |
+| `/firstboat login on the laptop, the rest on boats: <order>` | Your split wins |
+
 ## Start in three steps
 
-1. Once: type `/firstboat make the template`. A boat's desktop opens: log in to Claude there (not to GitHub), install what your projects need, and say when you are done.
-2. In your repo, start `claude` and type `/firstboat max 3: <what should be done>`.
-3. Say yes when it asks to copy your project, with its git history, to the boats.
+1. For boats, once: type `/firstboat make the template`. A boat's desktop opens: log in to Claude there (not to GitHub), install what your projects need, and say you are done.
+2. For the laptop, open the terminals you want as crew and start `claude` in each.
+3. In your repo, start `claude` and type `/firstboat <what should be done>`. Pick your terminals, and say yes to copy your project, with its git history, to the boats.
 
 ## How it works
 
 | Part | What it does |
 |---|---|
 | First mate | Your session: splits the order, checks, merges; never builds |
-| Crew (boats) | One machine per task, only as many as useful |
+| Crew | Laptop terminals you have open, and boats; one task each, only as many as useful |
 | Watcher | Runs in the background, costs no tokens; wakes the first mate on a report, a question, a stall, a used-up limit or a stopped boat, and keeps working boats alive |
 | Live window | One pane per working boat, showing Claude's screen exactly as Claude draws it: a plain Python window, or WezTerm (a terminal app) when switched on |
-| Landing | Runs the tests on the task's own boat, then merges exactly the version that passed, after your yes; your laptop runs no tests |
+| Landing | Boat: tests on its own boat, then merges exactly the version that passed, after your yes. Laptop: a local merge or a pull request, your way, `yolo` too ([laptop-landing.md](laptop-landing.md)) |
 | Night boat | A plain script on one small boat, no Claude: it watches the crew, tests each result on its boat and merges it into `night/<date>`, never `main`; your laptop is locked until `/ahoy` |
-| Cleaner | Deletes finished boats, never unsaved work |
+| Cleaner | Deletes finished boats, never unsaved work; removes a laptop task's worktree and branch |
 | Limits | A maximum of boats, a spending limit, and an automatic stop for every boat |
 | Models | Opus or Fable plan and check, Sonnet builds |
 
@@ -72,11 +83,12 @@ Claude: Landed, the boats are deleted. Push with the line below (you run it).
 
 ## Needs, cost, limits
 
-- The `boat` program signed in, a Boat plan of $20 or more, Python 3.8 or newer and git. Boats commit with your git name and address.
-- A boat of the size `default` costs $0.036 an hour, a stopped one nothing ([boats.md](boats.md)).
+- Laptop side: Claude Code with `ListAgents` and `SendMessage`. Each crewmate is a full Claude Code session, so usage grows.
+- Boat side: the `boat` program signed in, a Boat plan of $20 or more, Python 3.8 or newer and git.
+- A boat costs $0.036 an hour, a stopped one nothing ([boats.md](boats.md)).
 - The spending limit ($5 in any 24 hours unless you name one) is a safety stop, not a bill.
 - A whole night was not tried yet.
-- Boats run Linux: ask for laptop tests when a project needs Windows.
+- Boats run Linux: a Windows project goes to the laptop.
 - **Never share the saved template.** It holds your Claude login.
 
 ## Install
@@ -89,6 +101,6 @@ npx skills@latest add bobocs50/bobo-cooking-stack --skill firstboat
 |---|---|
 | ![Six boats, one finished](pictures/view_boats6.png) | ![Eight boats: two are rows](pictures/view_boats8.png) |
 
-Plugin install: see the [root README](../../README.md#install). More in [details.md](details.md) (the live window's keys, looking at one boat, the guards, tests), [boats.md](boats.md) (boats and money) and [SKILL.md](SKILL.md) (the rules).
+Plugin install: see the [root README](../../README.md#install). More in [details.md](details.md) (the live window's keys, the guards, tests), [laptop-details.md](laptop-details.md) (the laptop crew), [boats.md](boats.md) (boats and money), [PARITY.md](PARITY.md) (against firstmate) and [SKILL.md](SKILL.md) (the rules).
 
-firstboat is a fork of [firstclaude](../firstclaude/README.md), which follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen (MIT). Both are under the MIT License ([LICENSE](../../LICENSE)).
+Follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen (MIT); the idea is theirs, no firstmate code or text is included. MIT License ([LICENSE](../../LICENSE)).

@@ -1,6 +1,6 @@
 # firstboat in detail
 
-The short page is the [README](README.md). Here is what it leaves out: the live window's keys, how to look at one boat, what the guards do, how the model rule was chosen, the tests, and what was taken from firstclaude. The rules the first mate follows are in [SKILL.md](SKILL.md), the boats and the money in [boats.md](boats.md).
+The short page is the [README](README.md). Here is what it leaves out: the live window's keys, how to look at one boat, what the guards do, how the model rule was chosen, the tests. The rules the first mate follows are in [SKILL.md](SKILL.md), the boats and the money in [boats.md](boats.md).
 
 ## The live view
 
@@ -70,23 +70,4 @@ python scripts/run_tests.py
 
 They use a fake `boat` program, start nothing real and cost nothing. The tests that type into a boat need `bash` and `tmux`; on Windows, which has no `tmux`, they are skipped and the run says so.
 
-## What was taken from firstclaude, and what was not
-
-firstboat is a fork of [firstclaude](../firstclaude/README.md), which follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen (MIT). Both, and this skill, are under the MIT License ([LICENSE](../../LICENSE)).
-
-| firstclaude | Here | Why |
-|---|---|---|
-| `SKILL.md`, `talk.md`, `watch.md`, `landing.md` | rewritten, shorter | the same roles and rules; boats in place of terminals |
-| `crew-busy.md` | one rule in `SKILL.md` step 4, `fb_task.py next` | a waiting task is the backlog |
-| `ahoy.md`, `fc_board.py`, `fc_digest.py`, `fc_decisions.py` | `fb_task.py board`, `ask`, `answer` | one state file, one board |
-| `launch.md`, `fc_launch.py` | `boats.md`, `fb_boat.py`, `fb_crew.py` | a crewmate is a VM, not a terminal |
-| `fc_brief.py` and its template, `fc_task.py` | `fb_task.py`, `fb_brief_template.md` | the rules for a machine without a first mate in reach |
-| `fc_watch.py` | `fb_watch.py` | looks through `boat exec`; also renews the automatic stop |
-| `fc_land.py`, `fc_validate.py`, `validate.md` | `fb_land.py` | the fetched commit is proven on its own boat, and the base moves only to that commit |
-| `fc_text.py` | the lock and the atomic write in `fb_common.py` | the state is JSON, not tables |
-| `projects.md`, `fc_projects.py` | `fb_boat.py allow`, `projects` | the list is also the permission |
-| `fc_crew.py`, `fc_pointer.py`, `fc_fill.py`, `fc_init.py`, `fc_config.py`, `memory.md` | left out | one boat holds one task, and all state is one file |
-| `compaction.md`, `fc_after_compact.py`, `fc_dialog.py`, `fc_watch_guard.py`, `fc_wait.py`, `fc_install.py` | left out | hooks and messages for sessions on the same machine; the brief has the re-read rule, the watcher reads the screen |
-| `fc_clean.py` | `fb_boat.py clean` | it cleans boats, not folders |
-| pull requests (`direct-PR`), `yolo` | left out | the owner pushes; there is no GitHub login on a boat |
-| `PARITY.md`, `LESSONS.md` | left out | firstclaude's own history |
+Follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen (MIT); no firstmate code or text is included. MIT License ([LICENSE](../../LICENSE)).
