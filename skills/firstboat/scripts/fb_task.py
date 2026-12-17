@@ -6,7 +6,7 @@
       a new task in state waiting, and its brief, <home>/briefs/<slug>.md, from fb_brief_template.md
       --model is the crewmate's own Claude model, kept with the task: sonnet for a ship, opus for a scout
   python fb_task.py append --task S --heading H --text T    a dated section at the end of the brief (fb_crew.py send delivers it)
-  python fb_task.py state --task S --to X [--note T]        move a task, only along NEXT
+  python fb_task.py state --task S --to X [--note T]        move a task, only along NEXT; "order_cost" when a drop ends the order
   python fb_task.py model --task S --to sonnet|opus|fable   the model of the next start of its Claude
   python fb_task.py note --task S --text T                  one line in the task's history
   python fb_task.py next                                    the waiting tasks that may start now
@@ -196,7 +196,16 @@ def cmd_append(args):
 def cmd_state(args):
     with fb_common.change() as state:
         changed = set_state(state, args.task, args.to, args.note)
-    fb_common.emit({"ok": True, "task": args.task, "state": args.to, "changed": changed})
+    record = {"ok": True, "task": args.task, "state": args.to, "changed": changed}
+    if changed and args.to in ("dropped", "landed"):
+        try:
+            import fb_money
+            ended = fb_money.end_of_order(fb_common.load(), args.task)
+        except Exception:   # noqa: BLE001 - the move is written; the cost line is extra
+            ended = None
+        if ended:
+            record["order_cost"] = ended   # the last task of the order: the first mate says it in one line
+    fb_common.emit(record)
     return 0
 
 

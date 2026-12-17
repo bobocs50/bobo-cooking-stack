@@ -44,6 +44,7 @@ A folder with links back to the project's own files (npm workspaces) is refused:
 An editable install of Python does the same and is not noticed: --proof "env PYTHONPATH=src python -m pytest".
 
 After a landing the boats are cleaned up (fb_boat.housekeep); "cleaned" says what went, or null when nothing could go.
+When it was the last open task of the order, "order_cost" holds what the order cost, in one line (fb_money.py).
 
 "look_at" names changed files that can run something by themselves, and links: read them before the owner says yes. It also
 names files that git calls binary (one zero byte is enough, and the diff shows nothing of them), except media files, and files
@@ -1251,6 +1252,13 @@ def main(argv=None):
         refuse("stopped before the end; run %s again" % args.command, **getattr(stop, "extra", {}))
     if args.command == "land":
         record["cleaned"] = tidy_up(whole)
+        try:   # the landing is done: nothing here may make it look failed
+            import fb_money
+            ended = fb_money.end_of_order(fb_common.load(), args.task)
+        except Exception:   # noqa: BLE001
+            ended = None
+        if ended:
+            record["order_cost"] = ended   # the last task of the order: the first mate says it in one line
     fb_common.emit(dict({"ok": True}, **record))
     return 0
 

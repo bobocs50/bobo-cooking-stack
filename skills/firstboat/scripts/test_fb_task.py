@@ -538,6 +538,22 @@ class CommandLine(Case):
         self.assertEqual(answer["decisions"][0]["id"], "D1")
 
 
+class EndOfOrder(Case):
+    def test_the_drop_that_ends_the_order_says_its_cost(self):
+        with fb_common.change() as state:
+            state["order"] = {"started": int(time.time()) - 60}
+        self.add("one")
+        self.add("two")
+        self.assertNotIn("order_cost", self.run_task("state", "--task", "one", "--to", "dropped"))
+        record = self.run_task("state", "--task", "two", "--to", "dropped")
+        self.assertEqual("This order cost $0.00 of rented boat time: 2 tasks, 0.0 boat hours.", record["order_cost"])
+
+    def test_an_order_with_no_start_noted(self):
+        self.add("one")
+        record = self.run_task("state", "--task", "one", "--to", "dropped")
+        self.assertIn("is not known", record["order_cost"])
+
+
 class Help(Case):
     """/firstboat help: one short page, the same for /firstboat alone; it reads and never writes, never asks Boat."""
 

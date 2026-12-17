@@ -11,6 +11,7 @@ for a size whose price is not known.
   page(state, now, boat)    the lines of /firstboat cost; boat: what Boat itself says (fb_boat.boat_numbers), or None
   boat_numbers(state, now)  the lines with what Boat itself counts (fb_boat.Client.usage and .account), beside our own sum
   order_cost(state, now)    {"dollars", "hours", "tasks", "text"} of the newest order; "text" alone when it is not known
+  end_of_order(state, slug) the "text" of order_cost when slug was the last open task of its order, else None
 
 Python 3, standard library only.
 """
@@ -46,7 +47,7 @@ def unsplit(state):
     for row in state["boats"]:
         if row.get("id"):
             held.setdefault(row["id"], set()).update(item["task"] for item in row.get("held") or [])
-    return {row["id"] for row in state["boats"] if row.get("id") and row["state"] == "gone" and not row["runs"] and row.get("task")
+    return {row["id"] for row in state["boats"] if row.get("id") and row["state"] == "gone" and not row.get("runs") and row.get("task")
             and row["task"] not in held.get(row["id"], ())}
 
 
@@ -56,7 +57,7 @@ def pieces(state, now):
     found, unknown = [], unsplit(state)
     for row in state["boats"]:
         held = sorted(row.get("held") or [], key=lambda item: item["until"])
-        for run in row["runs"]:
+        for run in row.get("runs") or []:
             start, end = run["from"], run["until"] if run["until"] is not None else max(now, run["from"])
             for item in held + [{"task": row.get("task"), "until": None}]:
                 stop = end if item["until"] is None else min(end, item["until"])
@@ -126,6 +127,16 @@ def order_cost(state, now=None):
             "text": "This order cost $%.2f of rented boat time: %s, %.1f boat hours." % (dollars, fb_task.plural(len(rows), "task"), hours)}
 
 
+def end_of_order(state, slug, now=None):
+    """After a landing or a drop: the cost of the order in one line, when nothing of it is open any more. An order with no start noted
+    is taken as all tasks there are."""
+    tasks, _started = order_tasks(state)
+    pool = state["tasks"] if tasks is None else tasks
+    if slug not in [task["slug"] for task in pool] or not all(fb_task.is_over(task) for task in pool):
+        return None
+    return order_cost(state, now)["text"]
+
+
 def clock(seconds):
     return time.strftime("%H:%M", time.localtime(seconds))
 
@@ -138,7 +149,7 @@ def page(state, now=None, boat=None):
     day, _hours, missing = total(parts, now - DAY, now)
     lines = ["What the rented boats cost (Boat's bill for boat time; your Claude plan is apart)", "",
              "Last 24 hours: %s of the $%.2f limit" % (money(day, missing), limit), "  " + fb_boat.limit_line(state), "", "Running now"]
-    running = [row for row in state["boats"] if row["state"] in fb_boat.COUNTED and row["runs"]]
+    running = [row for row in state["boats"] if row["state"] in fb_boat.COUNTED and row.get("runs")]
     for row in running:
         run, cost = row["runs"][-1], price(row)
         name = "%s (%s)" % (row["name"], row.get("task") or row.get("kind") or "-")
@@ -167,7 +178,7 @@ def page(state, now=None, boat=None):
         if not rows:
             lines.append("  no task yet")
     month, _hours, missing = total(parts, now - MONTH, now)
-    first = min([run["from"] for row in state["boats"] for run in row["runs"]] or [now])
+    first = min([run["from"] for row in state["boats"] for run in row.get("runs") or []] or [now])
     since = " (firstboat's record starts %s)" % fb_common.stamp(first)[:10] if first > now - MONTH and state["boats"] else ""
     lines += ["", "Last 30 days: %s%s" % (money(month, missing), since)]
     lines += night_lines(state, parts, now)
@@ -188,7 +199,7 @@ def boat_numbers(state, now=None, client=None):
     ours, _hours, missing = total(pieces(state, now), now - DAY, now)
     since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - DAY))
     ids = list(dict.fromkeys(row["id"] for row in state["boats"] if row.get("id") and any(
-        run["until"] is None or run["until"] > now - DAY for run in row["runs"])))
+        run["until"] is None or run["until"] > now - DAY for run in row.get("runs") or [])))
     lines = ["Boat's own numbers"]
     try:
         client = client or fb_boat.Client()

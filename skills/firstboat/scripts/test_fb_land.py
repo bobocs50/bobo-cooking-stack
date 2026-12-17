@@ -293,6 +293,23 @@ class Tidy(Case):
         self.assertEqual((code, [row["boat"] for row in record["cleaned"]["deleted"]]), (0, ["boat-1"]), record)
         self.assertEqual(self.fakes(), ["deleted-bx_1"])
 
+    def test_the_last_landing_of_an_order_says_what_it_cost(self):
+        with fb_common.change() as data:
+            data["order"] = {"started": 1}
+        self.task("one", {"b.txt": "b"})
+        self.task("two", {"c.txt": "c"})
+        with fb_common.change() as data:
+            for task in data["tasks"]:
+                task["created"] = fb_common.stamp()
+        self.boat()
+        self.assertEqual(0, self.check("one")[0])
+        code, record = self.land("one")
+        self.assertEqual((code, "order_cost" in record), (0, False), "two is still open")
+        self.assertEqual(0, self.check("two")[0])
+        code, record = self.land("two")
+        self.assertEqual(0, code, record)
+        self.assertEqual("This order cost $0.00 of rented boat time: 2 tasks, 0.0 boat hours.", record["order_cost"])
+
     def test_a_boat_without_proof_stays(self):
         self.task("one", {"b.txt": "b"})
         self.boat(clean_at_stop=False)
