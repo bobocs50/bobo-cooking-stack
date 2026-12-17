@@ -788,8 +788,29 @@ def would_return(job, base_tip, allowed):
     return git(project, "rev-list", "--topo-order", *sorted(heads), "^" + base_tip, *("^" + commit for commit in allowed)).split()
 
 
+def waited_for(job, base_tip, gone):
+    """The tasks this one waits on and that are not landed, whose commits are all of `gone`: names, when every commit of gone is one of theirs."""
+    project, mine = job["project"], next((task for task in fb_common.load()["tasks"] if task["slug"] == job["task"]), None)
+    owners, left = [], set(gone)
+    for slug in (mine or {}).get("waits_on") or []:
+        other = next((task for task in fb_common.load()["tasks"] if task["slug"] == slug), None)
+        tip = git(project, "rev-parse", "--verify", "--quiet", "refs/heads/fb/%s^{commit}" % slug, check=False).stdout.strip()
+        if not other or other["state"] == "landed" or not tip:
+            continue
+        theirs = set(git(project, "rev-list", tip, "^" + base_tip).split())
+        if left & theirs:
+            owners.append(slug)
+            left -= theirs
+    return owners if owners and not left else []
+
+
 def check_returns(job, base_tip, allowed):
     gone = would_return(job, base_tip, allowed)
+    first = waited_for(job, base_tip, gone) if gone else []
+    if first:
+        refuse("land %s first: %s built on %s, which is not landed yet, and the commits that would come back are its own; the base was not changed"
+               % (" and ".join(first), job["task"], "it" if len(first) == 1 else "them"), land_first=first,
+               hint="land %s, then check %s again" % (", ".join(first), job["task"]))
     if gone:
         newest = git(job["project"], "merge-base", "--independent", *gone[:200]).split()   # naming these allows the others too
         rows = [{"commit": commit, "subject": git(job["project"], "log", "-1", "--no-show-signature", "--format=%s", commit)} for commit in gone[:20]]
