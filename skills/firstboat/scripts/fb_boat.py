@@ -1331,6 +1331,8 @@ def sort_boat(state, row):
             return KEPT, "it is %s, and task %s is not over" % (row["state"], slug)
         if stage == "waiting":
             return WORKING if awake else KEPT, "the start of task %s is not finished: dispatch it again" % slug
+        if stage == "checked" and fb_task.pr_open(task):
+            return KEPT, "task %s has pull request #%d open: it goes when the pull request is merged (fb_land.py look)" % (slug, task["pull_request"]["number"])
         if stage in ("reported", "checked") and task["kind"] == "ship":
             return KEPT, "task %s %s" % (slug, "waits for your yes to merge" if stage == "checked" else
                                          "is reported, its result is not landed yet: it waits for the check and your yes to merge")

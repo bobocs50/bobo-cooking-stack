@@ -4,6 +4,7 @@
   python fb_land.py check --task S --proof "<command>" [--proof ..] [--on boat|laptop] [--timeout <seconds>] [--link <folder> ..]
   python fb_land.py land  --task S --commit <tip> --proof "<command>" --words "<the owner's yes>" [the same options]
   python fb_land.py files --task S
+  python fb_land.py look [--task S]   what became of the open pull requests (pull requests on: fb_pull.py)
 
 --on boat (the default): check needs the task's commit to contain the newest base (else it refuses and names fb_crew.py base). It
 starts the proof itself on the task's boat, in a clean copy of exactly the fetched commit, in the background (longer than one exec call
@@ -1242,7 +1243,7 @@ def land_on_boat(slug, proofs, words, commit, returns=(), environment=None):
 
 def as_pull_request(job, record, words, back, environment=None):
     """Instead of the merge: push fb/<task> at the proven commit and open its pull request, or renew the open one. The task stays checked
-    and holds the pull request."""
+    and holds the pull request; fb_land.py look lands it when GitHub says it is merged."""
     slug = job["task"]
     found = fb_pull.open_pull_request(job, record, {"slug": slug, "ask": job["ask"]}, environment)
     note = "pull request #%d %s at %s: %s; %s%s; the owner: %s" % (found["number"], "renewed by the push" if found["renewed"] else "opened",
@@ -1293,6 +1294,7 @@ def main(argv=None):
     parser = Parser(description="Prove a fetched task on the newest base, and land it.", epilog="More: the top of this file.")
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("files").add_argument("--task", required=True)
+    sub.add_parser("look", help="ask gh what became of the open pull requests").add_argument("--task")
     for name in ("check", "land"):
         part = sub.add_parser(name)
         part.add_argument("--task", required=True)
@@ -1314,6 +1316,14 @@ def main(argv=None):
     if args.command == "files":
         hold_back()
         fb_common.emit(dict({"ok": True}, **files_of(args.task)))
+        return 0
+    if args.command == "look":
+        rows, landed = fb_pull.look(args.task)
+        record = {"pull_requests": rows}
+        if landed:
+            record["cleaned"] = tidy_up(whole)   # a merged pull request: its boat goes as after a landing
+            record["order_cost"] = order_cost(landed[-1])
+        fb_common.emit(dict({"ok": True}, **{key: value for key, value in record.items() if value is not None}))
         return 0
     on_boat = args.on == "boat"
     held_back = [] if on_boat else hold_back()   # the boat program needs its own environment; nothing from a boat runs here

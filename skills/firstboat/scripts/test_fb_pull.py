@@ -266,6 +266,92 @@ class Refusals(PullRequest):
         self.assertEqual([], self.gh_calls())
 
 
+class Look(PullRequest):
+    """From checked to an open pull request to landed, with the fake gh; closed, red checks and comments."""
+
+    def setUp(self):
+        super().setUp()
+        self.tip_one = self.boat_task("one", {"b.txt": "b\n"})
+        self.boat_check("one")
+        self.assertEqual(0, self.land_cli("one")[0])
+
+    def github(self, **extra):
+        """What happened on GitHub meanwhile."""
+        rows = self.prs()
+        rows[0]["extra"].update(extra)
+        with open(os.path.join(self.gh_dir, "prs.json"), "w", encoding="utf-8") as handle:
+            json.dump(rows, handle)
+
+    def look(self):
+        code, out = self.run_land("look")
+        self.assertEqual(0, code, out)
+        return out
+
+    def test_the_board_shows_it_open_with_its_number_and_link(self):
+        import fb_task
+        board = "\n".join(fb_task.board_lines(fb_common.load(), 0))
+        self.assertIn("PR #1  one  pull request open, the owner merges it on GitHub: https://github.com/owner/shop/pull/1", board)
+        self.assertNotIn("land?", board)
+        lines, about, _ = fb_task.right_now(fb_common.load(), 0)
+        self.assertIn("one: pull request #1 is open, merge it on GitHub", "\n".join(lines))
+        self.assertNotEqual("yes", about)
+
+    def test_open_then_merged_lands_the_task_and_its_boat_goes(self):
+        out = self.look()
+        self.assertEqual(("open", "#1 open, waits for the owner's merge on GitHub"), (out["pull_requests"][0]["seen"], out["pull_requests"][0]["line"]))
+        self.assertEqual("checked", self.row("one")["state"])
+        self.github(state="MERGED")
+        out = self.look()
+        row = out["pull_requests"][0]
+        self.assertEqual(("merged", "#1 merged on GitHub: one is landed"), (row["seen"], row["line"]))
+        self.assertIn("pull --ff-only origin main", row["pull"])
+        task = self.row("one")
+        self.assertEqual(("landed", "merged"), (task["state"], task["pull_request"]["state"]))
+        self.assertTrue(any("pull request #1 merged on GitHub" in line for line in task["history"]), task["history"])
+        self.assertIn(task["boat"], [boat["name"] for boat in fb_common.load()["boats"] if boat["state"] in ("deleted", "gone")])
+        self.assertEqual(self.first, self.tip(), "the laptop's base moves only when the owner pulls")
+        self.assertEqual([], self.look()["pull_requests"], "a landed one is not looked at again")
+
+    def test_closed_without_a_merge_asks_the_owner_once(self):
+        self.github(state="CLOSED")
+        row = self.look()["pull_requests"][0]
+        self.assertEqual("closed", row["seen"])
+        decisions = fb_common.load()["decisions"]
+        self.assertEqual(([row["decision"]], "one", "open"), ([item["id"] for item in decisions], decisions[0]["task"], decisions[0]["state"]))
+        self.assertIn("closed on GitHub without a merge", decisions[0]["question"])
+        self.assertEqual("checked", self.row("one")["state"])
+        self.assertEqual([], self.look()["pull_requests"])
+        self.assertEqual(1, len(fb_common.load()["decisions"]))
+
+    def test_merged_at_another_commit_is_not_landed(self):
+        self.github(state="MERGED", headRefOid="f" * 40)
+        row = self.look()["pull_requests"][0]
+        self.assertIn("the owner is asked", row["line"])
+        self.assertEqual("checked", self.row("one")["state"])
+
+    def test_red_checks_and_comments_in_one_line(self):
+        self.github(statusCheckRollup=[{"name": "test", "conclusion": "FAILURE"}, {"name": "lint", "conclusion": "SUCCESS"}],
+                    comments=[{"body": "a"}, {"body": "b"}], reviewDecision="CHANGES_REQUESTED")
+        row = self.look()["pull_requests"][0]
+        self.assertEqual("#1 open: checks red: test; changes requested; 2 comments", row["line"])
+        self.assertIn("fb_crew.py tell", row["hint"])
+        self.assertEqual(("checked", "open"), (self.row("one")["state"], self.row("one")["pull_request"]["state"]))
+
+    def test_gh_that_cannot_say_changes_nothing(self):
+        with open(os.path.join(self.gh_dir, "prs.json"), "w", encoding="utf-8") as handle:
+            handle.write("[]")
+        with self.unchanged("one"):
+            row = self.look()["pull_requests"][0]
+        self.assertEqual("unknown", row["seen"])
+
+    def test_one_task_from_checked_to_landed(self):
+        """Done when: with the option on, one task goes from checked to an open pull request to landed with the fake gh."""
+        self.assertEqual(("checked", "open"), (self.row("one")["state"], self.row("one")["pull_request"]["state"]))
+        self.assertEqual(self.tip_one, self.on_origin("fb/one"))
+        self.github(state="MERGED")
+        self.look()
+        self.assertEqual("landed", self.row("one")["state"])
+
 
 if __name__ == "__main__":
     unittest.main()

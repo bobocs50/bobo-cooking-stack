@@ -72,6 +72,11 @@ def succeeded(task):
     return task["state"] == "landed" or (task["kind"] == "scout" and task["state"] == "checked")
 
 
+def pr_open(task):
+    """The task's pull request is open on GitHub (fb_pull.py): it lands when the owner merges it there."""
+    return (task.get("pull_request") or {}).get("state") == "open"
+
+
 def is_over(task):
     return task["state"] == "dropped" or succeeded(task)
 
@@ -408,6 +413,9 @@ def board_lines(state, now):
             done.append([slug, task["state"], ask])
         elif task["state"] == "waiting":
             waiting.append([slug, reasons.get(slug, "waits for a free place"), ask])
+        elif task["state"] == "checked" and pr_open(task):
+            owner.append(["PR #%d" % task["pull_request"]["number"], slug, "pull request open, the owner merges it on GitHub: %s"
+                          % short(task["pull_request"]["url"], 100)])
         elif task["state"] == "checked":
             owner.append(["land?", slug, "checked, waits for a yes to land: " + ask])
         else:
@@ -464,10 +472,12 @@ def right_now(state, now):
     except (ImportError, FirstboatError):
         lines.append("  Money: not known (a boat of a size without a known price)")
     questions = [row for row in state["decisions"] if row["state"] == "open"]
-    yes = [task["slug"] for task in state["tasks"] if task["kind"] == "ship" and task["state"] == "checked"]
+    yes = [task["slug"] for task in state["tasks"] if task["kind"] == "ship" and task["state"] == "checked" and not pr_open(task)]
     blocked = [item["task"] for item in plan(state)["blocked"]]
     wants = (["%s: %s" % (row["id"], short(row["question"], 60)) for row in questions]
              + ["%s waits for your yes to land" % slug for slug in yes]
+             + ["%s: pull request #%d is open, merge it on GitHub" % (task["slug"], task["pull_request"]["number"])
+                for task in state["tasks"] if task["state"] == "checked" and pr_open(task)]
              + ["%s waited on a task that was dropped: drop it or add it again" % slug for slug in blocked])
     lines.append("  Waits for you: %s" % ("nothing" if not wants else wants[0]))
     lines += ["                 " + item for item in wants[1:]]

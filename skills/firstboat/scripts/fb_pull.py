@@ -10,7 +10,7 @@ With it on, fb_land.py land needs what it always needs (the fetched commit, a pa
 yes), but instead of the merge it pushes only fb/<task> to the project's origin and opens one pull request there with gh, both from
 the laptop with the owner's own git and gh login. A boat never gets a GitHub login and never pushes. Never a push to the base branch,
 never a force push, never a merge of the pull request: the owner merges it on GitHub. An open pull request of the branch is renewed
-by the push and never opened twice. Python 3, standard library only.
+by the push and never opened twice. fb_land.py look asks gh what became of it. Python 3, standard library only.
 """
 
 import json
@@ -209,3 +209,94 @@ def open_pull_request(job, record, task, environment=None):
         found = {"number": int(url.rsplit("/", 1)[1]), "url": url}
     return dict(found, branch=branch, repo=repo, commit=job["tip"], base=job["base"], renewed=renewed)
 
+
+# ---------------------------------------------------------------- what became of it
+
+VIEW_FIELDS = "state,headRefOid,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,comments"
+
+
+def ask_owner(state, slug, question):
+    """An open decision for the owner, once: the same question is not asked twice. Returns its id."""
+    for row in state["decisions"]:
+        if row["state"] == "open" and row["task"] == slug and row["question"] == question:
+            return row["id"]
+    number = 1 + max([int(row["id"][1:]) for row in state["decisions"]], default=0)
+    state["decisions"].append({"id": "D%d" % number, "task": slug, "question": question, "recommendation": "", "state": "open",
+                               "asked": fb_common.stamp(), "answer": "", "answered": ""})
+    return "D%d" % number
+
+
+def view(task, environment=None):
+    """gh's fields of the task's pull request, or (None, why)."""
+    pr, project = task["pull_request"], None
+    try:
+        project = fb_common.load()["projects"][task["project"]]["path"]
+        done = gh(project, "pr", "view", str(pr["number"]), "--repo", pr["repo"], "--json", VIEW_FIELDS, environment=environment)
+        fields = json.loads(done.stdout) if done.returncode == 0 else None
+        why = None if isinstance(fields, dict) and isinstance(fields.get("state"), str) else "gh gave no answer: %s" % said(done)
+    except (FirstboatError, KeyError, ValueError) as error:
+        fields, why = None, fb_common.scrub(str(error))[:300]
+    return (fields, None) if why is None else (None, why)
+
+
+def open_line(pr, fields):
+    """One line for an open pull request: its checks, its comments, a review that wants changes."""
+    import fc_watch   # the laptop side's reading of the checks
+    health, failed = fc_watch.health(fields)
+    comments = len(fields.get("comments") or [])
+    parts = ["checks red: %s" % ", ".join(failed)] if health == "red" else []
+    parts += ["conflicts with the base"] if health == "conflict" else []
+    parts += ["changes requested"] if str(fields.get("reviewDecision") or "").upper() == "CHANGES_REQUESTED" else []
+    parts += ["%d comment%s" % (comments, "" if comments == 1 else "s")] if comments else []
+    line = "#%d open: %s" % (pr["number"], "; ".join(parts)) if parts else "#%d open, waits for the owner's merge on GitHub" % pr["number"]
+    return line, bool(parts)
+
+
+def look(slug=None, environment=None):
+    """What became of the open pull requests (or the one of slug). Merged at the proven commit: the task is landed. Closed without a merge,
+    or merged at another commit: the owner is asked. Open: one line on its checks and comments. Returns (rows, landed slugs)."""
+    state = fb_common.load()
+    tasks = [task for task in state["tasks"] if (task.get("pull_request") or {}).get("state") == "open" and (slug is None or task["slug"] == slug)]
+    if slug is not None and not tasks:
+        fb_common.find_task(state, slug)
+        refuse("%s has no open pull request" % slug)
+    rows, landed = [], []
+    for task in tasks:
+        pr = task["pull_request"]
+        row = {"task": task["slug"], "number": pr["number"], "url": pr["url"]}
+        fields, why = view(task, environment)
+        if fields is None:
+            rows.append(dict(row, seen="unknown", line="#%d: not known now (%s); look again later" % (pr["number"], why)))
+            continue
+        seen = fields["state"].upper()
+        if seen == "OPEN":
+            line, act = open_line(pr, fields)
+            rows.append(dict(row, seen="open", line=line, **({"hint": "send the crewmate back to work: fb_crew.py tell --boat <boat> after "
+                                                                       "fb_boat.py resume; the next check and land renews the same pull request"}
+                                                                     if act else {})))
+            continue
+        with fb_common.change() as now:
+            again = fb_common.find_task(now, task["slug"])
+            if (again.get("pull_request") or {}).get("number") != pr["number"] or again["pull_request"].get("state") != "open":
+                continue   # changed meanwhile: the next look sees it
+            head = str(fields.get("headRefOid") or "")
+            if seen == "MERGED" and head == pr["commit"] and again["state"] == "checked" and again.get("commit") == pr["commit"]:
+                import fb_task
+                again["pull_request"]["state"] = "merged"
+                fb_task.set_state(now, again, "landed", "pull request #%d merged on GitHub at %s" % (pr["number"], head[:12]))
+                landed.append(task["slug"])
+                rows.append(dict(row, seen="merged", line="#%d merged on GitHub: %s is landed" % (pr["number"], task["slug"]),
+                                 pull="git -C \"%s\" pull --ff-only origin %s" % (now["projects"][task["project"]]["path"], pr["base"])))
+            elif seen == "MERGED":
+                question = ("Pull request #%d of %s was merged on GitHub at %s, not at the proven commit %s (or the task moved on since). "
+                            "Count it as landed, or look at it first?" % (pr["number"], task["slug"], head[:12] or "?", pr["commit"][:12]))
+                again["pull_request"]["state"] = "merged"
+                rows.append(dict(row, seen="merged", line="#%d merged at another commit than the proven one: the owner is asked" % pr["number"],
+                                 decision=ask_owner(now, task["slug"], question)))
+            else:
+                question = ("Pull request #%d of %s was closed on GitHub without a merge. Open it again on GitHub, send the task back to work, "
+                            "or drop the task?" % (pr["number"], task["slug"]))
+                again["pull_request"]["state"] = "closed"
+                rows.append(dict(row, seen="closed", line="#%d closed without a merge: the owner is asked" % pr["number"],
+                                 decision=ask_owner(now, task["slug"], question)))
+    return rows, landed
