@@ -548,10 +548,15 @@ class Claude(Case):
         before = server()
         for text in ("/logout now", "!ls all", "# note", "C:/Program Files/Git/logout now"):
             self.refused(2, fb_crew.restart, "boat-1", text)
+        size = lambda: fb_boat.Client().exec(self.boat()["id"], "tmux display-message -p -t =boat-1: '#{window_width}x#{window_height}'; "
+                                                                   "tmux show-options -wv -t =boat-1: window-size")[1].split()
+        self.assertEqual(size(), ["140x50", "manual"], "narrow enough that Claude opens no diff panel, and a wide terminal that attaches does not widen it")
+        fb_boat.Client().exec(self.boat()["id"], "tmux set-option -w -t =boat-1: window-size latest \\; resize-window -t =boat-1: -x 200 -y 50")
         fb_crew.tell("boat-1", "die 4")
         self.until(lambda: fb_boat.probe(fb_boat.Client(), self.boat())["session"] == "dead", "claude is dead")
         self.assertTrue(fb_crew.restart("boat-1", "long words " * 4000)["continued"])
         self.assertEqual(server(), before)
+        self.assertEqual(size(), ["140x50", "manual"], "a session of an older start, 200 columns wide, gets the new size")
         name = re.search(r"message-[0-9a-f]+\.md", self.log("start")[-1]["argv"][-1]).group(0)
         self.assertTrue(os.path.isfile(self.home("firstboat", name)))
 
