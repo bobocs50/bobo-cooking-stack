@@ -29,7 +29,7 @@ the night boat is on duty, starts and changes nothing and never asks Boat. Exit 
 4 a file or the state is damaged, 6 the lock is busy.
 
 For the other scripts: brief_path, set_state (inside their own change() block), NEXT, is_over, free_places.
-The shape of the brief and the crew rules follow fc_brief.py of ../../firstclaude. Python 3, standard library only.
+The shape of the brief and the crew rules follow fc_brief.py. Python 3, standard library only.
 """
 
 import argparse
@@ -671,6 +671,7 @@ COMMANDS = (
     ("/bearings", "the board: boats, questions, tasks, money"),
     ("/afk, /quiet, /stow", "away mode / fewer updates / save the chat"),
     ("/night-boat 8", "works on for 8 hours with the laptop off"),
+    ("/night-boat help", "what goes on at night, what stops, the cost"),
     ("/firstboat-view", "live; Enter in a pane writes to that boat"),
     ("/firstboat cost", "the cost: 24 hours, this order, 30 days"),
     ("/firstboat make the template", "once: the boat every boat is copied from"),

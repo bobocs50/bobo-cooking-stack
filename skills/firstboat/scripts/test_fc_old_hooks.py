@@ -1,21 +1,16 @@
 #!/usr/bin/env python3
-"""test_fc_shims.py - the firstclaude 2.x shims and the rewrite of the old hand-written hooks. Run: python test_fc_shims.py
+"""test_fc_old_hooks.py - the rewrite of the hooks a user wrote by hand for skills/firstclaude. Run: python test_fc_old_hooks.py
 
-A shim (skills/firstclaude/scripts/fc_*.py) runs the script of the same name in skills/firstboat/scripts with the same arguments,
-stdin and exit code. Temp skills folders hold a shim and a made-up moved script; the real ~/.claude is never read or written.
-The rewrite of the hooks (fc_install.rewrite_old_hooks, sync_settings) is tried with / paths and with \\ paths, as on Windows.
+That folder is gone since 3.0.0; a hook that still names it is pointed at firstboat by the install (fc_install.rewrite_old_hooks,
+sync_settings). Tried with / paths and with \\ paths, as on Windows, in temp folders: the real ~/.claude is never read or written.
 """
 
 import json
 import os
-import shutil
-import subprocess
 import sys
 import tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SHIMS = os.path.join(os.path.dirname(os.path.dirname(HERE)), "firstclaude", "scripts")
-HOOKS = ("fc_after_compact.py", "fc_digest.py", "fc_dialog.py", "fc_watch_guard.py")
 FAILED = []
 
 
@@ -25,52 +20,7 @@ def check(label, condition, detail=""):
         FAILED.append(label)
 
 
-def run(script, *args, stdin=""):
-    done = subprocess.run([sys.executable, script] + list(args), input=stdin.encode("utf-8"), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    return done.returncode, done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace")
-
-
 def main():
-    names = sorted(n for n in os.listdir(HERE) if n.startswith("fc_") and n.endswith(".py") and n not in ("fc_text.py", "fc_crew_fixture.py"))
-    check("21 runnable fc scripts, and a shim of the same name for each", len(names) == 21 and sorted(os.listdir(SHIMS)) == names, str(sorted(set(names) ^ set(os.listdir(SHIMS)))))
-    bodies = {open(os.path.join(SHIMS, n), "rb").read() for n in names}
-    check("the 21 shims have one and the same body", len(bodies) == 1)
-    with tempfile.TemporaryDirectory() as tmp:
-        skills = os.path.join(tmp, "skills")
-        old, new = os.path.join(skills, "firstclaude", "scripts"), os.path.join(skills, "firstboat", "scripts")
-        os.makedirs(old)
-        os.makedirs(new)
-        probe = "import sys, json\nprint(json.dumps([sys.argv[1:], sys.stdin.read(), __name__]))\nsys.exit(7)\n"
-        for name in ("fc_wait.py", "fc_digest.py"):
-            shutil.copyfile(os.path.join(SHIMS, name), os.path.join(old, name))
-        for name in ("fc_wait.py", "fc_digest.py"):
-            with open(os.path.join(new, name), "w", encoding="utf-8") as fh:
-                fh.write(probe)
-        code, out, err = run(os.path.join(old, "fc_wait.py"), "declare", "--minutes", "5", stdin="some stdin\n")
-        got = json.loads(out) if out.strip().startswith("[") else None
-        check("a shim hands argv, stdin and __main__ to the moved script, and returns its exit code 7", code == 7 and got == [["declare", "--minutes", "5"], "some stdin\n", "__main__"], (code, out, err))
-        with open(os.path.join(new, "fc_wait.py"), "w", encoding="utf-8") as fh:
-            fh.write("print('no exit call')\n")
-        code, out, _ = run(os.path.join(old, "fc_wait.py"))
-        check("a moved script that ends without sys.exit gives exit 0", code == 0 and out.strip() == "no exit call", (code, out))
-        with open(os.path.join(new, "fc_wait.py"), "w", encoding="utf-8") as fh:
-            fh.write("raise SystemExit('said this')\n")
-        code, out, err = run(os.path.join(old, "fc_wait.py"))
-        check("sys.exit with a text gives exit 1 and the text on stderr", code == 1 and "said this" in err, (code, err))
-
-        shutil.rmtree(os.path.join(skills, "firstboat"))
-        code, out, err = run(os.path.join(old, "fc_digest.py"), stdin='{"hook_event_name": "SessionStart"}')
-        check("a hook shim with no firstboat: exit 0, nothing on stdout or stderr", code == 0 and out == "" and err == "", (code, out, err))
-        code, out, err = run(os.path.join(old, "fc_wait.py"), "--help")
-        said = json.loads(out.strip().splitlines()[0]) if out.strip() else {}
-        check("another shim with no firstboat: exit 2 and one JSON line with the install line", code == 2 and len(out.strip().splitlines()) == 1 and "skill firstboat" in said.get("install", "") and "part of firstboat" in said.get("error", ""), (code, out))
-
-    for name in names:   # each of the 21 against its moved script: the same exit code and the same text
-        a, b = run(os.path.join(SHIMS, name), "--help"), run(os.path.join(HERE, name), "--help")
-        check("%s --help through the shim equals the moved script" % name, a == b and a[0] in (0, 2), "%r %r" % (a[:2], b[:2]))
-    hook_names = {n for n in names if n in HOOKS}
-    check("the four hook names are the ones that exit 0 without firstboat", len(hook_names) == 4)
-
     sys.path.insert(0, HERE)
     import fc_install  # type: ignore[import-not-found]
 

@@ -39,7 +39,7 @@ Each file is written to a temp file beside it and renamed over the old one, so
 a failed write leaves the old file whole, never a cut one; the temp file is
 removed. A failure stops the install with exit 4: skills before it are done.
 
-Installing firstboat (and firstclaude, which pulls it in) also registers scripts/fc_watch_guard.py as a Stop hook in
+Installing firstboat also registers scripts/fc_watch_guard.py as a Stop hook in
 <config dir>/settings.json ("guard": "added", "updated" when an entry named an
 older path, "present", "skipped" with "guard_reason", or "off" with --no-guard).
 Other keys and hooks are kept; a backup settings.json.fc-backup-<time> is written
@@ -268,8 +268,6 @@ def install(source, commit="HEAD", target=None, skills=None, keep=None, guard=Tr
         if not SKILL_NAME.fullmatch(name if isinstance(name, str) else ""):
             raise InstallError(EXIT_BAD_INPUT, "not a skill name: %r" % name)
     wanted = list(skills or [])
-    if "firstclaude" in wanted and "firstboat" not in wanted:
-        wanted.append("firstboat")   # the stub of firstclaude is empty without firstboat
     asked = {}
     for entry in keep or []:
         name, relative = split_keep(entry)

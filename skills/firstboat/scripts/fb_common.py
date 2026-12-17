@@ -16,7 +16,7 @@ else ~/.claude; FIRSTBOAT_HOME names the folder itself), never in a project and 
 A state file that cannot be read is refused (StateError), never read as empty: an empty list of boats
 would let the maximum and the spending limit be broken. No network call belongs inside change().
 
-The lock and the atomic write follow fc_text.py of ../../firstclaude. Python 3, standard library only.
+The lock and the atomic write follow fc_text.py. Python 3, standard library only.
 """
 
 import contextlib

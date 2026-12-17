@@ -8,6 +8,7 @@ import os
 import shlex
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unittest
@@ -1026,6 +1027,68 @@ class Narrow(test_fb_crew.Case):
             self.assertEqual((start, []), self.look(later, start + 60), name + ": only the clock moved")
             self.assertEqual(start + 120, self.look(pane + "\n● new words", start + 120)[0], name)
         self.assertEqual([], self.done, "nothing was told or restarted within the silence")
+
+
+class WhichNightBoat(unittest.TestCase):
+    """The ledger keeps the night boats of earlier nights, deleted, under the same name: status reads tonight's."""
+
+    def word(self, state_tonight, live):
+        rows = [{"id": "id-%d" % number, "name": "firstboat-night", "kind": "captain", "state": state, "runs": [{"until": until, "deadline": 9000}]}
+                for number, (state, until) in enumerate((("deleted", 1000), ("deleted", 5000), (state_tonight, None if live else 9000)))]
+        client = mock.Mock()
+        client.list.return_value = [{"id": "id-2", "state": "running"}] if live else []
+        with mock.patch.object(fb_night, "read_status", side_effect=lambda _client, row: {"read": row["id"]}):
+            return fb_night.night_boat_word({"boats": rows}, {"captain": "firstboat-night"}, client)
+
+    def test_tonights_runs_beside_two_deleted_ones(self):
+        self.assertEqual(("running", None, None, {"read": "id-2"}), self.word("running", True))
+
+    def test_when_tonights_is_gone_too_the_time_is_the_newest_ones(self):
+        word, since, sentence, _says = self.word("gone", False)
+        self.assertEqual(("stopped", fb_common.stamp(9000)), (word, since))
+        self.assertIn(since, sentence)
+
+
+class Help(unittest.TestCase):
+    """/night-boat help: a short page that reads the state and starts nothing, also while a night is on."""
+
+    def page(self, home):
+        said = io.StringIO()
+        with mock.patch.dict(os.environ, {"FIRSTBOAT_HOME": home}), mock.patch.object(fb_boat, "Client", side_effect=AssertionError("help asks Boat")), \
+                mock.patch.object(fb_night, "give", side_effect=AssertionError("help gives the night")), contextlib.redirect_stdout(said):
+            self.assertEqual(0, fb_night.main(["help"]))
+        page = said.getvalue()
+        page.encode("ascii")
+        self.assertEqual([], [line for line in page.splitlines() if len(line) > 80], "it fits 80 columns")
+        self.assertLess(len(page.splitlines()), 25, "one screen")
+        return page
+
+    def test_with_no_folder_nothing_is_made(self):
+        with tempfile.TemporaryDirectory() as top:
+            home = os.path.join(top, "never")
+            page = self.page(home)
+            self.assertFalse(os.path.exists(home))
+        for words in ("/night-boat 2", "10 hours", "/ahoy", "never into main", "cents an hour", "No night is on."):
+            self.assertIn(words, page)
+
+    def test_while_a_night_is_on_it_names_the_end_and_changes_nothing(self):
+        with tempfile.TemporaryDirectory() as home:
+            with mock.patch.dict(os.environ, {"FIRSTBOAT_HOME": home}):
+                with fb_common.change() as state:
+                    state["night"] = {"status": "on", "number": 3, "since": "2026-12-17 22:00:00", "end": 1797580800.0}
+                with open(fb_common.state_path(), "rb") as handle:
+                    before = handle.read()
+            page = self.page(home)
+            with mock.patch.dict(os.environ, {"FIRSTBOAT_HOME": home}), open(fb_common.state_path(), "rb") as handle:
+                self.assertEqual(before, handle.read())
+        self.assertIn("A night is on since 2026-12-17 22:00:00.\n  It ends at %s at the latest." % fb_common.stamp(1797580800.0), page)
+        self.assertNotIn("No night is on", page)
+
+    def test_the_skill_sends_help_to_the_page_before_anything_else(self):
+        with open(os.path.join(HERE, "..", "..", "night-boat", "SKILL.md"), encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertIn('fb_night.py" help', text)
+        self.assertLess(text.index('fb_night.py" help'), text.index('fb_task.py" board'))
 
 
 class LongProof(unittest.TestCase):

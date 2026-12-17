@@ -704,15 +704,15 @@ class Help(Case):
     def page(self, *args, **env):
         done = self.raw(*(args or ("help",)), **env)
         self.assertEqual((done.returncode, done.stderr), (0, b""), done.stdout)
-        return done.stdout.decode("ascii")
+        return done.stdout.decode("ascii").replace("\r\n", "\n")
 
     def test_the_same_page_with_no_words_and_every_command_named(self):
         page = self.page()
         self.assertEqual(page, self.page("help"))
-        self.assertEqual(page, self.raw().stdout.decode("ascii"))
+        self.assertEqual(page, self.raw().stdout.decode("ascii").replace("\r\n", "\n"))
         self.assertTrue(page.startswith("firstboat: one crew, in the laptop's terminals and on rented boats"), page.splitlines()[0])
         names = ["/firstboat <order>", "/firstboat <order> on the laptop", "/firstboat <order> on boats", "/firstboat max 5 boats: <order>",
-                 "/ahoy", "/bearings", "/afk, /quiet, /stow", "/night-boat 8", "/firstboat-view", "/firstboat cost",
+                 "/ahoy", "/bearings", "/afk, /quiet, /stow", "/night-boat 8", "/night-boat help", "/firstboat-view", "/firstboat cost",
                  "/firstboat make the template", "/firstboat max 3 as pull requests: <order>", "/firstboat help"]
         commands = page.split("Commands\n", 1)[1].split("\n\n", 1)[0].splitlines()
         firsts = [line[2:].split("  ")[0] for line in commands if not line.startswith("   ")]

@@ -50,7 +50,7 @@ Four Claude Code skills for building real software with AI agents.
 - `/glendonize`: gives a repo its rules, checks and decision log
 - `/grilling`: grills you on a plan, decision by decision
 - `/whiteboard`: opens a hand-drawn board that Claude reads back
-- `/firstboat <order>`: firstboat splits the order and picks laptop or boats for each task; add `on the laptop` or `on boats` to decide for all, or name the split in your words (`/firstclaude <order>` still works in 2.x: it means `on the laptop`)
+- `/firstboat <order>`: firstboat splits the order and picks laptop or boats for each task; add `on the laptop` or `on boats` to decide for all, or name the split in your words
 - `/ahoy` and `/bearings`: where the crew stands, as a catch-up or a fresh board; one board over the laptop and boats
 - `/afk` and `/quiet`: away mode, and fewer routine updates
 - `/stow`: saves what is only in the chat before a reset
@@ -58,7 +58,7 @@ Four Claude Code skills for building real software with AI agents.
 - `/firstboat make the template`: the one-time template
 - `/firstboat cost`: what the boats cost, this order and the last 24 hours
 - `/firstboat help`: the commands, what runs now and the next step
-- `/night-boat [hours]`: the crew works on while the laptop is off; `/ahoy` takes the night back
+- `/night-boat [hours]`: the crew works on while the laptop is off; `/ahoy` takes the night back; `/night-boat help` explains it
 - `/firstboat-view`: all running boats live in one window; Enter in a boat's pane opens a line, and what you type goes to that boat's Claude
 - Pull requests: only when you ask for them (`/firstboat ... as pull requests: <order>`); nothing is pushed unasked
 - Each boat's desktop shows its Claude live in a terminal that only looks
