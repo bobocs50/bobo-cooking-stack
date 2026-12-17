@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""fb_money.py - what the boats cost, read from the ledger for `fb_boat.py cost` (and the end of an order). It changes nothing.
+
+What the ledger keeps of a deleted boat: its row stays with state deleted or gone, its size and every run (from, until,
+deadline), so its cost can be counted later. A boat that took a second task (fb_crew.py reuse) notes in "held" until when it
+held the earlier one; the earlier task's row is a ghost with no runs. A reuse from before that note has no such time: the split
+of that boat between its tasks is "not known", never guessed. The same for an order given before an order noted its start, and
+for a size whose price is not known.
+
+  pieces(state, now)        [(row, task or None, from, until)] of every run, a boat that held two tasks split by time
+  page(state, now, boat)    the lines of /firstboat cost; boat: what Boat itself says (fb_boat.boat_numbers), or None
+  order_cost(state, now)    {"dollars", "hours", "tasks", "text"} of the newest order; "text" alone when it is not known
+
+Python 3, standard library only.
+"""
+
+import time
+
+import fb_boat
+import fb_common
+import fb_task
+from fb_common import FirstboatError
+
+DAY, MONTH = 24 * 3600, 30 * 24 * 3600
+
+
+def epoch(text):
+    """A stamp of fb_common.stamp() as seconds, or None."""
+    try:
+        return time.mktime(time.strptime(text, "%Y-%m-%d %H:%M:%S"))
+    except (TypeError, ValueError):
+        return None
+
+
+def price(row):
+    try:
+        return fb_boat.price(row.get("size"))
+    except FirstboatError:
+        return None
+
+
+def unsplit(state):
+    """The ids of boats that held more than one task with no note of when the first one ended."""
+    held = {}
+    for row in state["boats"]:
+        if row.get("id"):
+            held.setdefault(row["id"], set()).update(item["task"] for item in row.get("held") or [])
+    return {row["id"] for row in state["boats"] if row.get("id") and row["state"] == "gone" and not row["runs"] and row.get("task")
+            and row["task"] not in held.get(row["id"], ())}
+
+
+def pieces(state, now):
+    """Every run of every boat as (row, task, from, until); an open run ends now. A boat that held two tasks is cut at the time it
+    took the next one. A boat in unsplit() gives its pieces with task None and is named in tasks_not_known()."""
+    found, unknown = [], unsplit(state)
+    for row in state["boats"]:
+        held = sorted(row.get("held") or [], key=lambda item: item["until"])
+        for run in row["runs"]:
+            start, end = run["from"], run["until"] if run["until"] is not None else max(now, run["from"])
+            for item in held + [{"task": row.get("task"), "until": None}]:
+                stop = end if item["until"] is None else min(end, item["until"])
+                if stop > start:
+                    found.append((row, None if row.get("id") in unknown else item["task"], start, stop))
+                    start = stop
+    return found
+
+
+def tasks_not_known(state):
+    """The tasks whose share cannot be told: they were on a boat that held two tasks before that boat noted when."""
+    ids = unsplit(state)
+    return {row["task"] for row in state["boats"] if row.get("id") in ids and row.get("task")}
+
+
+def total(parts, start, end):
+    """(dollars, hours, a price was not known) of the parts between start and end."""
+    dollars = hours = 0.0
+    missing = False
+    for row, _task, begin, until in parts:
+        seconds = max(0, min(until, end) - max(begin, start))
+        if not seconds:
+            continue
+        hours += seconds / 3600.0
+        cost = price(row)
+        missing = missing or cost is None
+        dollars += seconds / 3600.0 * (cost or 0)
+    return dollars, hours, missing
+
+
+def money(dollars, missing=False):
+    return "not known (a boat of a size without a known price)" if missing else "$%.2f" % dollars
+
+
+def order_tasks(state):
+    """(the tasks of the newest order, its start) or (None, None) when the order has no start noted."""
+    started = (state.get("order") or {}).get("started")
+    if not isinstance(started, (int, float)):
+        return None, None
+    return [task for task in state["tasks"] if (epoch(task.get("created")) or 0) >= started], started
+
+
+def per_task(state, now, tasks):
+    """[(task, dollars, hours, why not known or "")]."""
+    parts, unknown = pieces(state, now), tasks_not_known(state)
+    rows = []
+    for task in tasks:
+        if task["slug"] in unknown:
+            rows.append((task, 0.0, 0.0, "not known: its boat also held another task, and when it changed was not noted"))
+            continue
+        dollars, hours, missing = total([part for part in parts if part[1] == task["slug"]], 0, now)
+        rows.append((task, dollars, hours, "not known (a boat of a size without a known price)" if missing else ""))
+    return rows
+
+
+def order_cost(state, now=None):
+    now = time.time() if now is None else now
+    tasks, started = order_tasks(state)
+    if tasks is None:
+        return {"text": "The cost of this order is not known: it was given before firstboat noted when an order starts."}
+    rows = per_task(state, now, tasks)
+    if any(why for _task, _dollars, _hours, why in rows):
+        return {"text": "The cost of this order is not known in full: %s."
+                % "; ".join("%s %s" % (task["slug"], why) for task, _dollars, _hours, why in rows if why)}
+    dollars, hours = sum(row[1] for row in rows), sum(row[2] for row in rows)
+    return {"dollars": round(dollars, 4), "hours": round(hours, 2), "tasks": len(rows),
+            "text": "This order cost $%.2f of rented boat time: %s, %.1f boat hours." % (dollars, fb_task.plural(len(rows), "task"), hours)}
+
+
+def clock(seconds):
+    return time.strftime("%H:%M", time.localtime(seconds))
+
+
+def page(state, now=None, boat=None):
+    """The lines of /firstboat cost."""
+    now = time.time() if now is None else now
+    parts = pieces(state, now)
+    limit = state["settings"]["limit"]
+    day, _hours, missing = total(parts, now - DAY, now)
+    lines = ["What the rented boats cost (Boat's bill for boat time; your Claude plan is apart)", "",
+             "Last 24 hours: %s of the $%.2f limit" % (money(day, missing), limit), "  " + fb_boat.limit_line(state), "", "Running now"]
+    running = [row for row in state["boats"] if row["state"] in fb_boat.COUNTED and row["runs"]]
+    for row in running:
+        run, cost = row["runs"][-1], price(row)
+        name = "%s (%s)" % (row["name"], row.get("task") or row.get("kind") or "-")
+        if cost is None:
+            lines.append("  %s: not known (a size without a known price)" % name)
+            continue
+        so_far = max(0, now - run["from"]) / 3600.0 * cost
+        more = max(0, run["deadline"] - now) / 3600.0 * cost
+        lines.append("  %s: $%.2f so far in this run; at most $%.2f more until it stops by itself at %s (while it works, that stop moves on)"
+                     % (name, so_far, more, clock(run["deadline"])))
+    if not running:
+        lines.append("  none")
+    tasks, started = order_tasks(state)
+    if tasks is None:
+        lines += ["", "This order: %s" % ("not known (it was given before firstboat noted when an order starts)" if state["tasks"] else "there is none yet")]
+    else:
+        rows = per_task(state, now, tasks)
+        if any(why for *_rest, why in rows):
+            head = "not known in full"
+        else:
+            head = "$%.2f, %.1f boat hours" % (sum(row[1] for row in rows), sum(row[2] for row in rows))
+        lines += ["", "This order (since %s): %s" % (fb_common.stamp(started), head)]
+        width = max([len(task["slug"]) for task, *_rest in rows] + [4])
+        for task, dollars, hours, why in rows:
+            lines.append("  %s  %-8s %s" % (task["slug"].ljust(width), task["state"], why or "%5.1f h  $%.2f" % (hours, dollars)))
+        if not rows:
+            lines.append("  no task yet")
+    month, _hours, missing = total(parts, now - MONTH, now)
+    first = min([run["from"] for row in state["boats"] for run in row["runs"]] or [now])
+    since = " (firstboat's record starts %s)" % fb_common.stamp(first)[:10] if first > now - MONTH and state["boats"] else ""
+    lines += ["", "Last 30 days: %s%s" % (money(month, missing), since)]
+    lines += night_lines(state, parts, now)
+    if boat is not None:
+        lines += [""] + boat
+    return lines
+
+
+def night_lines(state, parts, now):
+    """The night boat's share of the last night, when there was one."""
+    night = state.get("night")
+    if not isinstance(night, dict) or not night.get("status"):
+        return []
+    start = epoch(night.get("since"))
+    if start is None:
+        return ["", "Night %s: not known (its start was not noted)" % night.get("number", "?")]
+    end = epoch(night.get("taken")) or now
+    dollars, _hours, missing = total(parts, start, end)
+    own, _hours, missing_own = total([part for part in parts if part[0].get("kind") == "captain"], start, end)
+    return ["", "Night %s (%s, %s to %s): %s in all, of which the night boat's own boat %s"
+            % (night.get("number", "?"), night.get("date", "?"), night.get("since"), night.get("taken") or "now",
+               money(dollars, missing), money(own, missing_own))]

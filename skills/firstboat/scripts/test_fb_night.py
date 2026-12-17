@@ -89,6 +89,8 @@ class Night(test_fb_crew.Case):
         self.git("merge-base", "--is-ancestor", one, two)
         self.assertEqual({row["state"] for row in fb_common.load()["boats"] if row["state"] != "gone"} - {"stopped", "deleted"}, set())
         self.assertEqual(self.task("fix")["state"], "reported")
+        second = next(row for row in fb_common.load()["boats"] if row["task"] == "second" and row["state"] != "gone")
+        self.assertEqual(["fix"], [item["task"] for item in second["held"]], "a boat that took the next task notes when, for its cost")
         # the proof after the night is the boat's, not the laptop's: the boat is stopped by then, and the task's own boat is found
         # also where the night boat gave it to the next task. The refusal names fb_boat.py resume; after it the proof runs on the boat.
         with self.assertRaises(fb_common.FirstboatError) as stopped:

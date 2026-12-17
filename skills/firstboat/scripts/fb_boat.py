@@ -13,6 +13,8 @@
   keep --boat B [--off]              name a boat (also one of the owner's) as kept: it is never offered or deleted | end that
   view --boat B                      open the boat's desktop in the browser, with its terminal in front
   spend                              dollars spent, and the worst case
+  cost                               plain text for /firstboat cost: the last 24 hours, what runs, this order per task, 30 days,
+                                     the night (fb_money.py); reads only
   template-make | template-save      make the template every boat is copied from: a saved snapshot ($100 plan), or the stopped
                                      template boat itself (boat fork, any plan); template-make also renews it
 
@@ -1673,7 +1675,7 @@ def build_parser():
     sub = add("set")
     sub.add_argument("key")
     sub.add_argument("value")
-    for name in ("settings", "projects", "sync", "spend", "template-make", "template-save"):
+    for name in ("settings", "projects", "sync", "spend", "cost", "template-make", "template-save"):
         add(name)
     add("allow", "--repo", "--words", optional=("--name",))
     add("disallow", "--name")
@@ -1688,7 +1690,7 @@ def build_parser():
     return parser
 
 
-READ_ONLY = ("settings", "projects", "list", "spend")   # the commands that still work while the night boat is on duty
+READ_ONLY = ("settings", "projects", "list", "spend", "cost")   # the commands that still work while the night boat is on duty
 
 
 def run(args):
@@ -1703,6 +1705,8 @@ def run(args):
         was = {key: before["settings"][key] for key in ("max", "limit", "ttl")}
         running_before = sum(boat["state"] in COUNTED for boat in before["boats"])
         save_settings(values)
+        with fb_common.change() as state:
+            state["order"] = {"started": now_epoch()}   # what /firstboat cost counts as this order; an older state has none
         cleaned = housekeep(always=True)
         state = fb_common.load()
         running = sum(boat["state"] in COUNTED for boat in state["boats"])
@@ -1760,6 +1764,10 @@ def run(args):
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    if args.command == "cost":
+        import fb_money
+        print("\n".join(fb_money.page(fb_common.load())), flush=True)
+        return 0
     fb_common.emit(dict({"ok": True}, **run(args)))
     return 0
 
