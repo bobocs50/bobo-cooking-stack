@@ -61,6 +61,7 @@ URGENCY = ("gone", "login", "question", "blocked", "usedup", "limit", "stopped",
 COPILOT_EVENTS = {"done": "report", "died": "gone", "question": "question", "stalled": "stalled", "login": "login",
                   "refused": "refused", "blocked": "blocked"}
 COPILOT = "copilot "
+LAPTOP_CREW = (COPILOT, "codex ")      # a Codex (fb_copilot.py --agent codex) stands beside them as "codex <name>"
 BUSY = ("sent", "working")
 WAITING = ("question", "reported")
 ENDED = ("stopped", "gone", "error")   # boat states
@@ -383,8 +384,9 @@ class Watcher:
         except Exception:   # noqa: BLE001 - the boats come first
             return 0
         for name, record in found:
-            evidence = {key: value for key, value in record.items() if key not in ("ok", "name", "event")}
-            self.add(COPILOT_EVENTS.get(record["event"], "gone"), {"name": COPILOT + name}, copilot=record["event"], **evidence)
+            evidence = {key: value for key, value in record.items() if key not in ("ok", "name", "event", "crewmate")}
+            self.add(COPILOT_EVENTS.get(record["event"], "gone"), {"name": record.get("crewmate") or COPILOT + name},
+                     copilot=record["event"], **evidence)
         return working
 
     def owner_told(self, state):
@@ -560,8 +562,8 @@ def speak(events, beat=lambda: None, save=lambda: None):
     names = [name for name in URGENCY if name in events] or list(events)
     parts = []
     for name in names:
-        part = {"event": name, "boats": sorted(one for one in events[name] if not one.startswith(COPILOT)), "evidence": events[name]}
-        copilots = sorted(one for one in events[name] if one.startswith(COPILOT))
+        part = {"event": name, "boats": sorted(one for one in events[name] if not one.startswith(LAPTOP_CREW)), "evidence": events[name]}
+        copilots = sorted(one for one in events[name] if one.startswith(LAPTOP_CREW))
         parts.append(dict(part, copilots=copilots) if copilots else part)
     line = dict({"ok": True}, **parts[0])
     if parts[1:]:

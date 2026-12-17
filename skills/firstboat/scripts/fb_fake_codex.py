@@ -215,7 +215,7 @@ def handle(message):
         thread = str(uuid.uuid4())
         STATE["thread"], STATE["settings"] = thread, params
         save_thread(thread, cwd=params.get("cwd"), model=params.get("model") or DEFAULT_MODEL, turns=0)
-        log(event="thread", params=params)
+        log(event="thread", thread=thread, params=params)
         reply(thread_reply(thread, params))
     elif method == "thread/resume":
         thread = params.get("threadId")

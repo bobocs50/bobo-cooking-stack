@@ -1480,9 +1480,10 @@ def read_watched(repo, fc_dir, errors=None):
         return None, None
     if rows is None:
         return None, None
-    # A Copilot's row (Crewmate "copilot <name>", fb_copilot.py task) has no terminal to sample: fb_watch.py watches it.
+    # A Copilot's row (Crewmate "copilot <name>", fb_copilot.py task; a Codex's "codex <name>") has no terminal to sample: fb_watch.py
+    # watches it.
     watched = [r for r in rows if r.get("state", "").lower() in WATCHED_STATES and fc_text.whole(SAFE_SLUG, r.get("task", ""))
-               and not r.get("crewmate", "").strip().lower().startswith("copilot ")]
+               and not r.get("crewmate", "").strip().lower().startswith(("copilot ", "codex "))]
     return rows, watched
 
 
