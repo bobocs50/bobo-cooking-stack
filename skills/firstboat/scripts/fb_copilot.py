@@ -52,6 +52,13 @@ Models: a Copilot runs only on claude-sonnet-5.5 or claude-opus-5.5 (--model son
 other model, auto included, is refused before the start. The model is always named to Copilot (--model at every launch), kept in
 setup.json, and a woken session is put on it again (session/set_model when Copilot says it runs another one).
 
+Codex: the same commands drive Codex CLI (OpenAI) as a crewmate, with --agent codex at start and task; every other call
+finds the program by its name. Only when `codex` is on PATH (else nothing of it is offered or shown), over its own app-server
+(JSON-RPC over stdio: thread/start, thread/resume, turn/start, turn/steer, approvals and request_user_input), in the class
+CodexLine: the differences stand there and in PROGRAMS. Codex runs on OpenAI's models (its default unless --model names one),
+with approvals "untrusted", its sandbox read-only or workspace-write limited to the --write folders, network off. A folder any
+Copilot was given is refused for Codex: content only the owner's Copilot may read never goes to it.
+
 Exit codes: 0 ok, 2 bad input, 3 refused (wrong key, a name in use, a forbidden path), 4 a damaged file, 5 the background
 process cannot be reached. wait, as in fb_watch.py: 10 done, 11 question, 12 died (Copilot's process ended), 17 timeout,
 18 nothing to wait for, 19 login (Copilot is not signed in), 22 permission refused, 23 blocked (the turn kept ending on a
@@ -119,12 +126,21 @@ FOLLOW_UP = ("Your last request was refused by the rules of this task: %s. Do no
 
 
 CREW = "copilot "            # the Crewmate cell of a Copilot's task in crew.md: "copilot <name>"
+# The one place per program. A setup.json without "agent" is a Copilot's: every call made before Codex came works unchanged.
+PROGRAMS = {
+    "copilot": {"word": "Copilot", "full": "GitHub Copilot", "crew": "copilot ", "login": "copilot login", "mark": "--acp"},
+    "codex": {"word": "Codex", "full": "Codex", "crew": "codex ", "login": "codex login", "mark": "app-server"},
+}
+# Codex: never one of these on its command line or in its settings (they switch the approvals or the sandbox off).
+CODEX_FORBIDDEN = ("--dangerously-bypass-approvals-and-sandbox", "--yolo", "--full-auto", "danger-full-access", "never")
+CODEX_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,79}")
+CODEX_TOOLS = ("commandExecution", "fileChange", "mcpToolCall", "dynamicToolCall", "webSearch", "imageView")
 SHIP_SHELLS = ("git add", "git commit", "git status", "git diff", "git log", "git rev-parse")   # a ship commits on its own branch
 BRIEF = """# Task: {slug}
 
 Kind: {kind} ({kind_words})
 Project: {project}
-For: GitHub Copilot ({model}), from the first mate
+For: {who} ({model}), from the first mate
 Your folder: {folder}
 {branch_line}
 ## The ask (the owner's words)
@@ -186,9 +202,41 @@ def model_alias(ident):
 
 
 def copilot_of(crewmate):
-    """The Copilot name of a crew.md Crewmate cell "copilot <name>", or None for a Claude crewmate."""
+    """The name of a crew.md Crewmate cell "copilot <name>" (or "codex <name>"), or None for a Claude crewmate."""
     cell = str(crewmate or "").strip()
-    return cell[len(CREW):].strip() if cell.lower().startswith(CREW) and NAME.fullmatch(cell[len(CREW):].strip()) else None
+    for one in PROGRAMS.values():
+        if cell.lower().startswith(one["crew"]) and NAME.fullmatch(cell[len(one["crew"]):].strip()):
+            return cell[len(one["crew"]):].strip()
+    return None
+
+
+def agent_of(setup):
+    return "codex" if (setup or {}).get("agent") == "codex" else "copilot"
+
+
+def codex_here():
+    """True only when this computer has Codex: FB_CODEX_BIN or `codex` on PATH. Without it nothing of Codex is offered."""
+    return bool(os.environ.get("FB_CODEX_BIN") or shutil.which("codex"))
+
+
+def pick_model(agent, model, default=DEFAULT_MODEL):
+    """Copilot: sonnet or opus only (model_id). Codex: OpenAI's models, None for Codex's own default."""
+    if agent != "codex":
+        return model_id(model or default)
+    given = str(model or "").strip()
+    if given and (not CODEX_MODEL.fullmatch(given) or given.lower() in MODELS or given.lower().startswith("claude")):
+        raise FirstboatError(BAD_INPUT, "Codex runs OpenAI's models: name one Codex knows, or none for its default; %r is refused" % model)
+    return given or None
+
+
+def shown_model(setup):
+    if agent_of(setup) == "codex":
+        return setup.get("model") or "codex default"
+    return model_alias(model_id(setup.get("model") or DEFAULT_MODEL))
+
+
+def crew_label(setup):
+    return PROGRAMS[agent_of(setup)]["crew"]
 
 
 def place(name=None):
@@ -450,6 +498,49 @@ def find_copilot(given=None):
     return os.path.abspath(program)
 
 
+def find_codex(given=None):
+    program = given or os.environ.get("FB_CODEX_BIN") or shutil.which("codex")
+    if not program:
+        raise FirstboatError(BAD_INPUT, "codex is not on PATH")
+    if not os.path.isfile(program) and shutil.which(program):
+        program = shutil.which(program)
+    if not os.path.isfile(program):
+        raise FirstboatError(BAD_INPUT, "no Codex program at %s" % program)
+    return os.path.abspath(program)
+
+
+def codex_command(setup):
+    """`codex app-server` over stdio. Its settings go into thread/start (codex_settings), never an option that turns the
+    approvals or the sandbox off."""
+    program = setup["program"]
+    command = ([sys.executable, program] if program.endswith(".py") else [program]) + ["app-server"]
+    if any(word in CODEX_FORBIDDEN for word in command):
+        raise FirstboatError(REFUSED, "a forbidden option reached Codex's command line")
+    return command
+
+
+def codex_settings(setup):
+    """The settings of thread/start and thread/resume: approvals "untrusted" (Codex asks before each command that is not one of
+    its known read-only ones), the sandbox read-only, or workspace-write with only the --write folders writable, no network, the
+    temp folders not writable, no web search, browser, computer use, apps or memories; questions on (request_user_input)."""
+    writes = list(setup["writes"])
+    settings = {"cwd": setup["folder"], "approvalPolicy": "untrusted", "sandbox": "workspace-write" if writes else "read-only",
+                "model": setup.get("model") or None,
+                "config": {"sandbox_workspace_write": {"writable_roots": writes, "network_access": False, "exclude_tmpdir_env_var": True,
+                                                       "exclude_slash_tmp": True},
+                           "web_search": "disabled",
+                           "features": {"default_mode_request_user_input": True, "apps": False, "browser_use": False,
+                                        "browser_use_external": False, "computer_use": False, "in_app_browser": False,
+                                        "remote_plugin": False, "memories": False}}}
+    if settings["approvalPolicy"] in CODEX_FORBIDDEN or settings["sandbox"] in CODEX_FORBIDDEN:
+        raise FirstboatError(REFUSED, "a forbidden setting reached Codex")
+    return settings
+
+
+def program_command(setup):
+    return codex_command(setup) if agent_of(setup) == "codex" else copilot_command(setup)
+
+
 def copilot_command(setup):
     """The command line of `copilot --acp` for this setup. Never one of FORBIDDEN."""
     program = setup["program"]
@@ -666,7 +757,7 @@ class Line:
     # ---- Copilot
 
     def launch(self):
-        command = copilot_command(self.setup)
+        command = program_command(self.setup)
         env = dict(os.environ)
         env.setdefault("COPILOT_AUTO_UPDATE", "false")
         # Under --acp, Copilot 1.0.127 and 1.0.128 ignore --disallow-temp-dir (only the interactive app reads that option) and read
@@ -767,15 +858,7 @@ class Line:
             if kind == "agent_message_chunk":
                 content = update.get("content") or {}
                 if content.get("type") == "text" and isinstance(content.get("text"), str):
-                    with self.cond:
-                        self.text.append(content["text"])
-                        self.counts["chunks"] += 1
-                        if sum(len(part) for part in self.text) > TEXT_MAX:
-                            self.text = ["".join(self.text)[-TEXT_MAX:]]
-                        tail = "".join(self.text[-40:])[-2000:]
-                    found = CREDITS.findall(tail)
-                    if found:
-                        self.credits_used = "%s/%s" % found[-1]
+                    self.add_text(content["text"])
             elif kind == "tool_call":
                 self.counts["tools"] += 1
         elif method == "github.com/copilot/sessionEvent":
@@ -809,6 +892,18 @@ class Line:
                     self.finish_turn(later)
                 elif unprompted:
                     self.add_event("done", stop="session.idle", source="background")
+
+    def add_text(self, text):
+        """A piece of the agent's text of this turn, kept in memory only."""
+        with self.cond:
+            self.text.append(text)
+            self.counts["chunks"] += 1
+            if sum(len(part) for part in self.text) > TEXT_MAX:
+                self.text = ["".join(self.text)[-TEXT_MAX:]]
+            tail = "".join(self.text[-40:])[-2000:]
+        found = CREDITS.findall(tail)
+        if found:
+            self.credits_used = "%s/%s" % found[-1]
 
     def on_request(self, ident, method, params):
         self.active = time.time()
@@ -867,6 +962,13 @@ class Line:
         if allow and chosen is None:
             allow, what = False, dict(what, why="no allow-once choice offered")
             chosen = next((one for one in options if str(one.get("kind", "")).startswith("reject")), None)
+        self.count(allow, what)
+        if chosen is None:
+            return {"outcome": {"outcome": "cancelled"}}
+        return {"outcome": {"outcome": "selected", "optionId": chosen.get("optionId")}}
+
+    def count(self, allow, what):
+        """An allowed request is counted by its kind; a refused one is counted, listed in look and wakes wait."""
         if allow:
             self.allowed[what["kind"]] = self.allowed.get(what["kind"], 0) + 1
         else:
@@ -876,9 +978,6 @@ class Line:
                 self.refusals = (self.refusals + [what])[-50:]
                 self.turn_refusals.append(what)
             self.add_event("refused", refusal=what)
-        if chosen is None:
-            return {"outcome": {"outcome": "cancelled"}}
-        return {"outcome": {"outcome": "selected", "optionId": chosen.get("optionId")}}
 
     # ---- questions
 
@@ -886,10 +985,12 @@ class Line:
         if params.get("mode") != "form":
             self.acp.respond(ident, {"action": "decline"})
             return
+        self.open_question(ident, params.get("message"), question_fields(params.get("requestedSchema")))
+
+    def open_question(self, ident, message, fields):
         self.counts["questions"] += 1
         with self.cond:
-            self.question = {"id": ident, "message": str(params.get("message") or "")[:4000],
-                             "fields": question_fields(params.get("requestedSchema")), "before": self.state}
+            self.question = {"id": ident, "message": str(message or "")[:4000], "fields": fields, "before": self.state}
             self.state = "question"
         event = self.add_event("question")
         self.question["seq"] = event["seq"]
@@ -924,10 +1025,13 @@ class Line:
                     event["seen"] = True
             self.state = question["before"] if question["before"] not in ("question", "idle") else "working"
             self.cond.notify_all()
-        self.acp.respond(question["id"], reply)
+        self.acp.respond(question["id"], self.answer_reply(reply))
         change_setup(self.name, asked=None)
         log(self.name, "answered", action=reply["action"])
         return {"answered": reply["action"]}
+
+    def answer_reply(self, reply):
+        return reply
 
     # ---- prompts
 
@@ -945,8 +1049,7 @@ class Line:
         self.counts["prompts"] += 1
         self.active = time.time()
         try:
-            ident = self.acp.request("session/prompt", {"sessionId": self.session, "prompt": [{"type": "text", "text": text}]},
-                                     then=self.prompt_done)
+            ident = self.start_turn(text)
         except FirstboatError:
             with self.cond:
                 self.prompt = None
@@ -955,6 +1058,16 @@ class Line:
             if self.prompt == "sending":
                 self.prompt = ident
         log(self.name, "prompt", prompts=self.counts["prompts"])
+
+    def start_turn(self, text):
+        """Sends the prompt; prompt_done runs when its turn ends. The id that stands in self.prompt while it runs."""
+        return self.acp.request("session/prompt", {"sessionId": self.session, "prompt": [{"type": "text", "text": text}]},
+                                then=self.prompt_done)
+
+    def steer(self, text):
+        """A message into the running turn: "injected", "promptRequired" (no turn runs any more) or another outcome."""
+        reply = self.acp.request("_session/steering", {"sessionId": self.session, "prompt": [{"type": "text", "text": text}]}, timeout=60)
+        return (reply or {}).get("outcome")
 
     def prompt_done(self, result, error):
         if isinstance(error, dict) and error.get("code") == -1:
@@ -1036,8 +1149,7 @@ class Line:
                 self.counts["queued"] += 1
                 log(self.name, "queued", queued=len(self.queue))
                 return {"how": "queued"}
-            reply = self.acp.request("_session/steering", {"sessionId": self.session, "prompt": [{"type": "text", "text": text}]}, timeout=60)
-            outcome = (reply or {}).get("outcome")
+            outcome = self.steer(text)
             if outcome == "injected":
                 self.counts["steered"] += 1
                 log(self.name, "steered", steered=self.counts["steered"])
@@ -1049,7 +1161,7 @@ class Line:
                 if self.prompt is None:
                     self.send_prompt(text + STATUS_NOTE)
                     return {"how": "prompt"}
-            raise FirstboatError(REFUSED, "Copilot did not take the message (%s)" % (outcome or "no outcome"))
+            raise FirstboatError(REFUSED, "%s did not take the message (%s)" % (PROGRAMS[agent_of(self.setup)]["word"], outcome or "no outcome"))
 
     # ---- what the calls see
 
@@ -1061,7 +1173,7 @@ class Line:
                     "allowed": dict(self.allowed), "refused": len(self.refusals), "refusals": list(self.refusals[-20:]),
                     "unseen": unseen, "credits": self.setup.get("credits"), "credits_used": self.credits_used,
                     "followups": self.followups, "ended": self.ended, "reason": self.reason or None,
-                    "model": model_alias(model_id(self.setup.get("model") or DEFAULT_MODEL))}
+                    "model": shown_model(self.setup)}
 
     def question_record(self):
         return {"question": self.question["message"], "fields": self.question["fields"]}
@@ -1203,7 +1315,8 @@ class Line:
         except (FirstboatError, OSError) as error:
             text = str(error)
             login = "auth" in text.lower() or "sign" in text.lower() or "login" in text.lower()
-            self.reason = ("Copilot is not signed in on this computer: the owner types `copilot login` in a terminal" if login
+            who = PROGRAMS[agent_of(self.setup)]
+            self.reason = ("%s is not signed in on this computer: the owner types `%s` in a terminal" % (who["word"], who["login"]) if login
                            else text) + ("" if not self.stderr else " | " + " / ".join(self.stderr[-5:]))
             self.stopping = True
             if self.process and self.process.poll() is None:
@@ -1227,6 +1340,161 @@ class Line:
         while True:
             client, _ = server.accept()
             threading.Thread(target=self.handle, args=(client,), daemon=True).start()
+
+
+class CodexLine(Line):
+    """The background process of one Codex: `codex app-server` over stdio (JSON-RPC, one object per line), the names of Codex CLI
+    0.178's protocol (`codex app-server generate-json-schema`). The rules, the events, the waits and the calls are Line's; only
+    how the program is spoken to differs, here. A declined request does not end Codex's turn: it goes on without it."""
+
+    def __init__(self, name, wake):
+        super().__init__(name, wake)
+        self.changes = {}             # the paths of each fileChange item, for its approval request
+
+    def open_session(self):
+        self.acp.request("initialize", {"clientInfo": {"name": "firstboat-fb-copilot", "title": "firstboat", "version": "1"},
+                                        "capabilities": {"experimentalApi": True}}, timeout=60)
+        self.acp.send({"jsonrpc": "2.0", "method": "initialized"})
+        account = self.acp.request("account/read", {}, timeout=60) or {}
+        if account.get("requiresOpenaiAuth") and not account.get("account"):
+            raise FirstboatError(REFUSED, "Codex is not signed in")
+        self.steering = True
+        params = codex_settings(self.setup)
+        if self.wake:
+            if not self.session:
+                raise FirstboatError(REFUSED, "there is no earlier conversation to wake")
+            self.loading = True
+            try:
+                opened = self.acp.request("thread/resume", dict(params, threadId=self.session, excludeTurns=True), timeout=120) or {}
+            finally:
+                self.loading = False
+        else:
+            opened = self.acp.request("thread/start", params, timeout=120) or {}
+            self.session = (opened.get("thread") or {}).get("id")
+            if not self.session:
+                raise FirstboatError(REFUSED, "Codex gave no thread id")
+            change_setup(self.name, session=self.session)
+        sandbox = opened.get("sandbox") if isinstance(opened.get("sandbox"), dict) else {}
+        if opened.get("approvalPolicy") not in (None, "untrusted") or sandbox.get("type") not in (None, "readOnly", "workspaceWrite") \
+                or sandbox.get("networkAccess"):
+            raise FirstboatError(REFUSED, "Codex runs with other approvals or another sandbox than asked (its own config or policy); "
+                                          "it is not used")
+        log(self.name, "model", model=opened.get("model"), how="named" if self.setup.get("model") else "codex default")
+        self.stderr = []
+        log(self.name, "ready", woken=self.wake)
+        self.set_state("idle")
+
+    def start_turn(self, text):
+        reply = self.acp.request("turn/start", {"threadId": self.session, "input": [{"type": "text", "text": text}]}, timeout=120) or {}
+        turn = (reply.get("turn") or {}).get("id")
+        if not turn:
+            raise FirstboatError(REFUSED, "Codex gave no turn id")
+        return turn
+
+    def steer(self, text):
+        deadline = time.time() + 10
+        while self.prompt == "sending" and time.time() < deadline:
+            time.sleep(0.05)
+        turn = self.prompt
+        if not isinstance(turn, str) or turn == "sending":
+            return "promptRequired"
+        try:
+            self.acp.request("turn/steer", {"threadId": self.session, "expectedTurnId": turn, "input": [{"type": "text", "text": text}]},
+                             timeout=60)
+        except FirstboatError as error:
+            if error.code == REFUSED:      # the turn ended meanwhile: the message becomes the next prompt
+                return "promptRequired"
+            raise
+        return "injected"
+
+    def on_notice(self, method, params):
+        self.active = time.time()
+        if self.loading or (params.get("threadId") and params.get("threadId") != self.session):
+            return                     # the old conversation, or another thread (a sub-agent's)
+        if method == "item/agentMessage/delta" and isinstance(params.get("delta"), str):
+            self.add_text(params["delta"])
+        elif method == "item/started":
+            item = params.get("item") or {}
+            if item.get("type") in CODEX_TOOLS:
+                self.counts["tools"] += 1
+            if item.get("type") == "fileChange":
+                self.changes[item.get("id")] = [one.get("path") for one in item.get("changes") or [] if isinstance(one, dict)]
+            if item.get("type") == "agentMessage" and self.text:
+                self.add_text("\n")      # each message on lines of its own: the STATUS line stays a line
+        elif method == "turn/started":
+            self.counts["turns"] += 1
+            with self.cond:
+                if self.prompt is None and self.state not in ("died", "starting"):
+                    if not self.unprompted:
+                        self.text = []
+                    self.unprompted = True
+                    self.set_state("working")
+        elif method == "turn/completed":
+            turn = params.get("turn") or {}
+            with self.cond:
+                mine = self.prompt is not None and self.prompt in ("sending", turn.get("id"))
+                unprompted = self.prompt is None and self.unprompted
+                if unprompted:
+                    self.unprompted = False
+                    self.set_state("idle")
+            if mine:
+                if turn.get("status") == "failed":
+                    self.prompt_done(None, {"message": (turn.get("error") or {}).get("message") or "the turn failed"})
+                else:
+                    self.prompt_done({"stopReason": turn.get("status") or "completed"}, None)
+            elif unprompted:
+                self.add_event("done", stop="completed", source="background")
+
+    def on_request(self, ident, method, params):
+        self.active = time.time()
+        if method == "item/commandExecution/requestApproval":
+            allow, what = self.decide({"kind": "execute", "rawInput": {"command": unwrap_shell(params.get("command") or "")}})
+            self.count(allow, what)
+            self.acp.respond(ident, {"decision": "accept" if allow else "decline"})
+        elif method == "item/fileChange/requestApproval":
+            if params.get("grantRoot"):
+                allow, what = False, {"kind": "edit", "path": params["grantRoot"], "why": "asks to write a whole folder for the session"}
+            else:
+                allow, what = self.decide({"kind": "edit", "rawInput": {"paths": self.changes.get(params.get("itemId")) or []}})
+            self.count(allow, what)
+            self.acp.respond(ident, {"decision": "accept" if allow else "decline"})
+        elif method == "item/permissions/requestApproval":
+            self.count(False, {"kind": "permissions", "path": None, "why": "more rights for the sandbox are refused"})
+            self.acp.respond(ident, {"permissions": {}, "scope": "turn"})
+        elif method == "item/tool/requestUserInput":
+            questions = [one for one in params.get("questions") or [] if isinstance(one, dict) and one.get("id")]
+            fields = []
+            for one in questions:
+                field = {"name": str(one["id"]), "type": "string", "required": True}
+                for key, word in (("header", "title"), ("question", "description")):
+                    if isinstance(one.get(key), str):
+                        field[word] = one[key][:500]
+                choices = [str(option.get("label")) for option in one.get("options") or [] if isinstance(option, dict) and option.get("label")]
+                if choices:
+                    field["choices" if not one.get("isOther") else "suggested"] = choices[:50]
+                fields.append(field)
+            self.open_question(ident, "\n".join(str(one.get("question") or "") for one in questions), fields)
+        elif method == "mcpServer/elicitation/request":
+            self.acp.respond(ident, {"action": "decline"})
+        else:
+            self.acp.respond(ident, error={"code": -32601, "message": "not offered by this client"})
+
+    def answer_reply(self, reply):
+        """request_user_input's answer: {"answers": {question id: {"answers": [...]}}}; a decline answers nothing."""
+        if reply.get("action") != "accept":
+            return {"answers": {}}
+        return {"answers": {key: {"answers": [str(one) for one in value] if isinstance(value, list) else [str(value)]}
+                            for key, value in (reply.get("content") or {}).items()}}
+
+
+def unwrap_shell(command):
+    """Codex names a command as its shell runs it ("/bin/bash -lc 'npm test'"): the command inside is what the rules judge."""
+    words = shell_words(command)
+    if len(words) == 3 and program_of(words[0]) in ("bash", "sh", "zsh") and words[1] in ("-c", "-lc"):
+        return words[2]
+    if len(words) >= 3 and program_of(words[0]) in ("powershell", "pwsh") and words[-2].lower() == "-command":
+        return words[-1]
+    return command
 
 
 def closed(client):
@@ -1346,12 +1614,15 @@ def cmd_start(args):
 
 def start_copilot(args, task=None):
     name = check_name(args.name)
+    agent = getattr(args, "agent", None) or "copilot"
     folder = real(args.folder, os.getcwd())
     if not os.path.isdir(folder):
         raise FirstboatError(BAD_INPUT, "not a folder: %s" % args.folder)
     refuse_temp(folder, args.folder)
-    model_id(args.model or DEFAULT_MODEL)       # refused before anything starts
+    model = pick_model(agent, args.model)       # refused before anything starts
     text = own_text(args.task, args.task_file, "the task")
+    if agent == "codex" and args.credits is not None:
+        raise FirstboatError(BAD_INPUT, "Codex has no limit of AI credits; --credits is for Copilot")
     if args.credits is not None and args.credits < MIN_CREDITS:
         raise FirstboatError(BAD_INPUT, "Copilot takes at least %d AI credits as a limit" % MIN_CREDITS)
     for rule in args.allow_shell or []:
@@ -1365,16 +1636,39 @@ def start_copilot(args, task=None):
                                       "another name" % name)
     setup = {"name": name, "folder": folder, "reads": folder_list(args.read, os.getcwd()), "writes": folder_list(args.write, os.getcwd()),
              "shells": [" ".join(rule.split()) for rule in args.allow_shell or []], "credits": args.credits,
-             "model": model_id(args.model or DEFAULT_MODEL),
-             "program": find_copilot(args.copilot), "session": None, "created": fb_common.stamp(), "task": task}
-    copilot_command(setup)
+             "model": model, "session": None, "created": fb_common.stamp(), "task": task}
+    if agent == "codex":
+        setup.update(agent="codex", program=find_codex(getattr(args, "codex", None)))
+        refuse_for_codex(setup)
+    else:
+        setup["program"] = find_copilot(args.copilot)
+    program_command(setup)
     os.makedirs(place(name), exist_ok=True)
     change_setup(name, **setup)
     log(name, "start", reads=len(setup["reads"]), writes=len(setup["writes"]), shells=len(setup["shells"]))
     spawn(name, wake=False)
     told = call(name, "tell", timeout=90, text=text)
-    return {"ok": True, "name": name, "state": "working", "how": told.get("how"), "model": model_alias(setup["model"]),
+    return {"ok": True, "name": name, "state": "working", "how": told.get("how"), "model": shown_model(setup),
             "folder": folder, "reads": setup["reads"], "writes": setup["writes"], "shells": setup["shells"], "credits": setup["credits"]}
+
+
+def refuse_for_codex(setup):
+    """Codex never gets a folder that any Copilot was given (its folder, --read or --write, also of a stopped one): that is
+    content only the owner's Copilot may read. Codex may write its own folder whenever it may write at all (its sandbox), so
+    with --write its folder must be one of them."""
+    mine = [setup["folder"]] + setup["reads"] + setup["writes"]
+    for other in all_names():
+        theirs = read_json_quiet(setup_path(other)) or {}
+        if agent_of(theirs) != "copilot" or not theirs.get("folder"):
+            continue
+        for folder in [theirs["folder"]] + list(theirs.get("reads") or []) + list(theirs.get("writes") or []):
+            for one in mine:
+                if inside(one, [folder]) or inside(folder, [one]):
+                    raise FirstboatError(REFUSED, "%s is a folder of Copilot %s: content only the owner's Copilot may read never goes "
+                                                  "to Codex" % (one, other))
+    if setup["writes"] and not inside(setup["folder"], setup["writes"]):
+        raise FirstboatError(BAD_INPUT, "Codex may write its own folder whenever it may write at all: give its folder as a --write "
+                                        "folder too, or start it in the folder it may write")
 
 
 def task_check(setup):
@@ -1425,7 +1719,9 @@ def cmd_task(args):
     repo = os.path.abspath(args.repo)
     slug = crew_call(fc_task.check_slug, args.slug)
     name = check_name(args.name or slug)
-    model = model_id(args.model or ("opus" if args.kind == "scout" else "sonnet"))
+    agent = args.agent or "copilot"
+    model = pick_model(agent, args.model, "opus" if args.kind == "scout" else "sonnet")
+    who = PROGRAMS[agent]
     if any(row.get("task") == slug for row in crew_rows(repo)):
         raise FirstboatError(REFUSED, "%s is in %s already; a name is used once" % (slug, os.path.join(repo, ".firstclaude", "crew.md")))
     brief = os.path.join(repo, ".firstclaude", "briefs", slug + ".md")
@@ -1460,7 +1756,8 @@ def cmd_task(args):
     reads = folder_list(args.read, os.getcwd())
     text = BRIEF.format(
         slug=slug, kind=args.kind, kind_words="changes code and ends in commits on its branch" if args.kind == "ship"
-        else "reads and ends in a short report; it changes no code", project=os.path.basename(repo), model=model, folder=folder,
+        else "reads and ends in a short report; it changes no code", project=os.path.basename(repo), who=who["full"],
+        model=model or "its default model", folder=folder,
         branch_line="Your branch: %s (commit your work there)\n" % branch if args.kind == "ship" else "", ask=ask,
         steps="\n".join("%d. %s" % (number, step) for number, step in enumerate(steps, 1)),
         outside="\n".join("- " + own_text(item, None, "out of scope") for item in args.out_of_scope or []) or "- Everything the ask does not name.",
@@ -1472,7 +1769,7 @@ def cmd_task(args):
     fb_common.write_text(brief, text)
     try:
         start = argparse.Namespace(name=name, folder=folder, task=text, task_file=None, read=reads, write=write_roots, allow_shell=shells,
-                                   credits=args.credits, model=model, copilot=args.copilot, quiet=True)
+                                   credits=args.credits, model=model, copilot=args.copilot, quiet=True, agent=agent, codex=args.codex)
         started = start_copilot(start, task={"repo": repo, "slug": slug, "kind": args.kind, "brief": brief, "promises": promises,
                                              "branch": branch, "base": git_out(folder, "rev-parse", "HEAD") if args.kind == "ship" else None})
     except BaseException:
@@ -1480,10 +1777,10 @@ def cmd_task(args):
             os.remove(brief)
         raise
     stamp = fc_task.now(None)
-    crew_call(fc_task.add, repo, slug, args.kind, CREW + name, folder if args.kind == "ship" else "-", branch, None, stamp,
-              "Copilot on %s" % model_alias(model))
-    crew_call(fc_task.state, repo, slug, "working", "copilot started", None, None, None, None, None, stamp)
-    fb_common.emit(dict(started, task=slug, brief=brief, crewmate=CREW + name, place="laptop: " + CREW + name, branch=branch,
+    crew_call(fc_task.add, repo, slug, args.kind, who["crew"] + name, folder if args.kind == "ship" else "-", branch, None, stamp,
+              "%s on %s" % (who["word"], started["model"]))
+    crew_call(fc_task.state, repo, slug, "working", "%s started" % agent, None, None, None, None, None, stamp)
+    fb_common.emit(dict(started, task=slug, brief=brief, crewmate=who["crew"] + name, place="laptop: " + who["crew"] + name, branch=branch,
                         promises=promises))
     return OK
 
@@ -1492,7 +1789,7 @@ def wake(name):
     setup = load_setup(name)
     if not setup.get("session"):
         raise FirstboatError(REFUSED, "%s never had a conversation to wake; start it anew under another name" % name)
-    change_setup(name, model=model_id(setup.get("model") or DEFAULT_MODEL))    # refused here when an old setup names another model
+    change_setup(name, model=pick_model(agent_of(setup), setup.get("model")))    # refused here when an old setup names another model
     log(name, "wake")
     spawn(name, wake=True)
 
@@ -1587,7 +1884,10 @@ def peek(stall_minutes=STALL):
             if result is not None and result.code == UNREACHABLE and not setup.get("stopped") and not setup.get("death_seen"):
                 with contextlib.suppress(FirstboatError, OSError):
                     change_setup(name, death_seen=True)
-                found.append((name, ended_record(name, setup)))
+                record = ended_record(name, setup)
+                if agent_of(setup) == "codex":
+                    record["crewmate"] = PROGRAMS["codex"]["crew"] + name
+                found.append((name, record))
             continue
         if result.get("state") in ("working", "background", "question", "starting"):
             working += 1
@@ -1599,7 +1899,10 @@ def peek(stall_minutes=STALL):
         if result["event"] in ("died", "login"):
             with contextlib.suppress(FirstboatError, OSError):
                 change_setup(name, death_seen=True)
-        found.append((name, {key: value for key, value in result.items() if key != "seqs"}))
+        record = {key: value for key, value in result.items() if key != "seqs"}
+        if agent_of(read_json_quiet(setup_path(name))) == "codex":
+            record["crewmate"] = PROGRAMS["codex"]["crew"] + name
+        found.append((name, record))
     return found, working
 
 
@@ -1678,8 +1981,8 @@ def cmd_wait(args):
 REPORT = """# Report: {slug}
 
 Kind: {kind}
-Crewmate: copilot {name} ({model})
-Written: {time}, by fb_copilot.py report (the script's own check; nothing of Copilot's text and nothing of a document)
+Crewmate: {crew}{name} ({model})
+Written: {time}, by fb_copilot.py report (the script's own check; nothing of {word}'s text and nothing of a document)
 
 State: {state}; ended: {ended}
 Counts: {counts}
@@ -1710,14 +2013,16 @@ def cmd_report(args):
         look = {"state": "stopped" if setup.get("stopped") else "not running", "counts": None, "ended": None, "credits_used": None,
                 "refused": None}
     check = task_check(setup)
-    record = {"ok": True, "name": name, "task": task["slug"], "kind": task["kind"], "model": model_alias(setup.get("model") or ""),
+    record = {"ok": True, "name": name, "task": task["slug"], "kind": task["kind"],
+              "model": shown_model(setup) if agent_of(setup) == "codex" else model_alias(setup.get("model") or ""),
               "state": look["state"], "ended": look.get("ended"), "counts": look.get("counts"), "credits_used": look.get("credits_used"),
               "refused": look.get("refused"), **check}
     if task["kind"] == "scout":
         path = os.path.join(task["repo"], ".firstclaude", "reports", task["slug"] + ".md")
         counts = look.get("counts") or {}
         text = REPORT.format(
-            slug=task["slug"], kind=task["kind"], name=name, model=record["model"], time=fb_common.stamp(), state=record["state"],
+            slug=task["slug"], kind=task["kind"], name=name, crew=crew_label(setup), word=PROGRAMS[agent_of(setup)]["word"],
+            model=record["model"], time=fb_common.stamp(), state=record["state"],
             ended=record["ended"] or "-", counts=", ".join("%s %s" % (key, counts[key]) for key in ("prompts", "turns", "tools", "questions", "refused")
                                                             if key in counts) or "not known (the Copilot does not run)",
             credits=record["credits_used"] or "-", refused=record["refused"] if record["refused"] is not None else "-",
@@ -1752,7 +2057,7 @@ def crew_tasks(open_only=True):
         if open_only and state not in ("sent", "working", "unknown"):
             continue
         rows.append({"name": name, "task": task["slug"], "repo": task["repo"], "kind": task["kind"], "state": state,
-                     "model": model_alias(setup.get("model") or MODELS[DEFAULT_MODEL])})
+                     "model": shown_model(setup), "crew": crew_label(setup)})
     return rows
 
 
@@ -1766,8 +2071,9 @@ def night_part(save=False):
             change_setup(row["name"], night={"since": fb_common.stamp(), "was": row["now"]})
     if not rows:
         return [], ""
-    named = ", ".join("%s (copilot %s, %s)" % (row["task"], row["name"], row["model"]) for row in rows)
-    return rows, "Copilot tasks on the laptop: %s. %s" % (named, NIGHT_WORDS)
+    named = ", ".join("%s (%s%s, %s)" % (row["task"], row["crew"], row["name"], row["model"]) for row in rows)
+    words = " and ".join(word for word in ("Copilot", "Codex") if any(row["crew"] == word.lower() + " " for row in rows))
+    return rows, "%s tasks on the laptop: %s. %s" % (words, named, NIGHT_WORDS)
 
 
 def morning():
@@ -1780,6 +2086,8 @@ def morning():
         name = row["name"]
         setup = load_setup(name)
         item = {"task": row["task"], "name": name, "model": row["model"]}
+        if row["crew"] != CREW:
+            item["crewmate"] = row["crew"] + name
         if running(name):
             item.update(how="works", now=crew_word(name))
         elif setup.get("stopped") and not setup.get("night"):
@@ -1804,7 +2112,7 @@ def morning():
 def cmd_ahoy(args):
     found = morning()
     words = {"works": "works on", "woken": "woken with its old conversation", "stopped": "stopped", "left": "could not be woken"}
-    say = ["%s (copilot %s, %s): %s" % (one["task"], one["name"], one["model"], words[one["how"]]) +
+    say = ["%s (%s, %s): %s" % (one["task"], one.get("crewmate") or CREW + one["name"], one["model"], words[one["how"]]) +
            ("; left to do: %s" % one["left"] if one["how"] == "left" else "") for one in found]
     fb_common.emit({"ok": True, "copilots": found, "say": " ".join(say) or "No Copilot task is open."})
     return OK
@@ -1817,7 +2125,7 @@ def crew_word(name):
         setup = load_setup(check_name(name))
     except FirstboatError:
         return "no Copilot of that name"
-    model = model_alias(setup.get("model") or MODELS[DEFAULT_MODEL])
+    model = shown_model(setup)
     try:
         look = call(name, "look", timeout=5)
         state = "question open" if look.get("question") else "done" if look["state"] == "idle" and look.get("ended") == "done" else look["state"]
@@ -1825,14 +2133,16 @@ def crew_word(name):
             state = "blocked"
     except FirstboatError:
         state = "stopped" if setup.get("stopped") else "paused" if setup.get("session") else "died"
-    return "Copilot %s, %s" % (state, model)
+    return "%s %s, %s" % (PROGRAMS[agent_of(setup)]["word"], state, model)
 
 
 def cmd_look(args):
     name = check_name(args.name)
     setup = load_setup(name)
     base = {"folder": setup["folder"], "reads": setup["reads"], "writes": setup["writes"], "shells": setup["shells"],
-            "credits": setup.get("credits"), "model": model_alias(setup.get("model") or MODELS[DEFAULT_MODEL])}
+            "credits": setup.get("credits"), "model": shown_model(setup)}
+    if agent_of(setup) == "codex":
+        base["agent"] = "codex"
     try:
         record = call(name, "look")
     except FirstboatError as error:
@@ -1870,7 +2180,7 @@ def cmd_stop(args):
         time.sleep(0.1)
     killed = []
     # What is left: ended only when its command line is the one this script started for this name.
-    if setup.get("copilot_pid") and alive(setup["copilot_pid"]) and "--acp" in process_command_line(setup["copilot_pid"]):
+    if setup.get("copilot_pid") and alive(setup["copilot_pid"]) and PROGRAMS[agent_of(setup)]["mark"] in process_command_line(setup["copilot_pid"]):
         kill_tree(setup["copilot_pid"])
         killed.append("copilot")
     if setup.get("daemon_pid") and alive(setup["daemon_pid"]):
@@ -1898,20 +2208,27 @@ def cmd_list(args):
         except FirstboatError:
             row = {"name": name, "state": "stopped" if setup.get("stopped") else "died", "wakes": bool(setup.get("session"))}
         row["folder"] = setup.get("folder")
-        row["model"] = model_alias(setup.get("model") or MODELS[DEFAULT_MODEL])
+        row["model"] = shown_model(setup)
+        if agent_of(setup) == "codex":
+            row["agent"] = "codex"
         rows.append(row)
-    fb_common.emit({"ok": True, "copilots": rows})
+    fb_common.emit(dict({"ok": True, "copilots": rows}, **({"codex": True} if codex_here() else {})))
     return OK
 
 
 def cmd_serve(args):
     name = check_name(args.name)
-    Line(name, args.wake).serve()
+    (CodexLine if agent_of(load_setup(name)) == "codex" else Line)(name, args.wake).serve()
     return OK
 
 
 def parser():
-    top = argparse.ArgumentParser(description="Hand tasks to GitHub Copilot CLI over ACP (see the top of this file).")
+    # Codex shows in the help only on a computer that has it.
+    codex = codex_here()
+    top = argparse.ArgumentParser(description="Hand tasks to GitHub Copilot CLI over ACP%s (see the top of this file)."
+                                  % (", or to Codex CLI over its app-server (--agent codex)" if codex else ""))
+    agent_help = "copilot (the default) or codex" if codex else argparse.SUPPRESS
+    codex_help = "the Codex program when it is not on PATH" if codex else argparse.SUPPRESS
     sub = top.add_subparsers(dest="command", required=True)
     one = sub.add_parser("start")
     one.add_argument("name")
@@ -1924,6 +2241,8 @@ def parser():
     one.add_argument("--credits", type=int)
     one.add_argument("--model")
     one.add_argument("--copilot")
+    one.add_argument("--agent", choices=tuple(PROGRAMS), default="copilot", help=agent_help)
+    one.add_argument("--codex", help=codex_help)
     one = sub.add_parser("task")
     one.add_argument("--repo", required=True)
     one.add_argument("--slug", required=True)
@@ -1945,6 +2264,8 @@ def parser():
     one.add_argument("--credits", type=int)
     one.add_argument("--model")
     one.add_argument("--copilot")
+    one.add_argument("--agent", choices=tuple(PROGRAMS), default="copilot", help=agent_help)
+    one.add_argument("--codex", help=codex_help)
     one = sub.add_parser("tell")
     one.add_argument("name")
     one.add_argument("text", nargs="?")
