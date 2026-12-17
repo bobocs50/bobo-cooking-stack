@@ -11,7 +11,7 @@ Laptop (the user's /night-boat and /ahoy):
   python fb_night.py keytest --boat B            real try 1: a limited key on one boat; the five rights work, create, wake, extend and delete
                                                  are refused, a revoked key is refused. Use a throwaway boat: a refused delete that is not
                                                  refused deletes it.
-On the night boat's boat (started by give, never typed by hand): serve | init | pack
+On the night boat's boat (started by give, never typed by hand): serve | init | pack | page (the plain page its desktop shows)
 
 The key has five rights: look, run, read, write, stop; on named boats; it ends with the night. It cannot create, wake, extend or
 delete a boat. The night boat merges only into night/<date> and only a commit whose proof just passed, on the crew boat, in a clean copy
@@ -222,6 +222,7 @@ def hand_over(client, date, number, hours, ttl, wait):
     put_text(client, captain, RUN_SH, NIGHT + "/run.sh")
     fb_crew.run(client, captain, "chmod 600 {n}/key; cd {n}; rm -f stop done; tmux kill-session -t night 2>/dev/null; "
                 "tmux new-session -d -s night 'bash {n}/run.sh'".format(n=NIGHT), "starting the night boat")
+    desktop = show_page(client, captain)
     watcher_gone = end_laptop_watcher()
     look = first_look(client, captain, wait)
     if not look:
@@ -231,7 +232,7 @@ def hand_over(client, date, number, hours, ttl, wait):
     with fb_common.change() as change:
         change["night"]["status"] = "on"
     return {"night": number, "date": date, "night_boat": captain["name"], "tasks": slugs, "boats": [row["name"] for row in rows],
-            "ends": fb_common.stamp(end), "locked": True, "watcher_ended": watcher_gone, "first_look": look,
+            "ends": fb_common.stamp(end), "locked": True, "watcher_ended": watcher_gone, "first_look": look, "desktop": desktop,
             "say": "You can close the laptop. /ahoy takes the work back at any hour."}
 
 
@@ -242,6 +243,84 @@ export FIRSTBOAT_HOME="$HOME/firstboat-night/home"
 export BOAT_API_KEY="$(cat key)"
 while [ ! -f stop ] && [ ! -f done ]; do python3 skill/scripts/fb_night.py serve >> log 2>&1; sleep 5; done
 """
+
+
+# ---------------------------------------------------------------- the page on the night boat's desktop
+
+PAGE = "page"       # the tmux session on the night boat's boat that shows it; its desktop shows that session, read only
+PAGE_EVERY = 30     # seconds until the page is written anew
+
+
+def show_page(client, row):
+    """Start the page in its tmux session (once) and put it on the boat's desktop. Never raises: returns the text for the field
+    "desktop" (fb_crew.show_on_desktop), so a desktop that fails never stops the night."""
+    loop = "cd {n} && export FIRSTBOAT_HOME={n}/home && while :; do python3 skill/scripts/fb_night.py page; sleep 5; done".format(n=NIGHT)
+    try:
+        fb_crew.run(client, row, "tmux has-session -t ={page} 2>/dev/null || tmux new-session -d -s {page} -x 120 -y 40 {loop}".format(
+            page=PAGE, loop=quote("bash -c " + quote(loop))), "starting the page", 30)
+    except Exception as error:    # noqa: BLE001 - the night goes on without its page
+        return "error: " + clean_error(error)[:200]
+    return fb_crew.show_on_desktop(client, row, PAGE)
+
+
+def page_text(state, status, now):
+    """The night as plain text: until when it goes, which boats run on what, what is done, what waits. It names no key, no login and
+    no address: only names of boats and tasks, states and times."""
+    night = state.get("night") or {}
+    tasks = state.get("tasks") or []
+    by_slug = {task["slug"]: task for task in tasks}
+
+    def word(task):
+        return (task.get("night") or {}).get("phase") or task["state"]
+    lines = ["firstboat - night %s of %s" % (night.get("number", "?"), night.get("date", "?")), ""]
+    end = night.get("end")
+    if end:
+        left = max(0, int(end - now)) // 60
+        lines.append("The night goes until %s (%d h %02d min left)." % (fb_common.stamp(end), left // 60, left % 60))
+    if night.get("finished"):
+        lines.append("The night boat is done since %s; it stops its boats and itself." % night["finished"])
+    if status:
+        seen = "Last look %s (look %s)" % (status.get("time", "?"), status.get("looks", "?"))
+        lines.append(seen + ("." if status.get("network", True) else ": Boat did not answer, the next look tries again."))
+    lines += ["", "Boats that run"]
+    boats = [boat for boat in state.get("boats") or [] if boat.get("kind") == "crew" and boat.get("state") == "running"]
+    lines += ["  %-20s %-28s %s" % (boat["name"], boat.get("task") or "-", word(by_slug[boat["task"]]) if boat.get("task") in by_slug else "")
+              for boat in boats] or ["  none"]
+    done = [task for task in tasks if word(task) == "merged" or task["state"] in ("landed", "checked")]
+    lines += ["", "Done"] + (["  %-28s %s" % (task["slug"], word(task)) for task in done] or ["  nothing yet"])
+    you = [task for task in tasks if word(task) in ("held", "asked")]
+    if you:
+        lines += ["", "Waits for you in the morning"] + ["  %-28s %s" % (task["slug"], word(task)) for task in you]
+    waiting = [task for task in tasks if task["state"] == "waiting"]
+    lines += ["", "Waits"] + (["  %-28s %s" % (task["slug"], "after " + ", ".join(task["waits_on"]) if task.get("waits_on") else "for a boat")
+                               for task in waiting] or ["  nothing"])
+    lines += ["", "This page renews itself. It only shows: nothing typed here reaches the night."]
+    return fb_common.scrub("\n".join(lines))
+
+
+def page(every=None, rounds=None):
+    """On the night boat's boat: write the page to the terminal, again and again (as often as the night boat looks, at most every
+    PAGE_EVERY seconds). A failure is shown and tried again."""
+    os.environ.setdefault("FIRSTBOAT_HOME", os.path.join(night_dir(), "home"))
+    if every is None:
+        every = min(PAGE_EVERY, float(os.environ.get("FIRSTBOAT_NIGHT_INTERVAL", PAGE_EVERY)))
+    done = 0
+    while rounds is None or done < rounds:
+        try:
+            try:
+                with open(os.path.join(night_dir(), "status.json"), encoding="utf-8") as handle:
+                    status = json.load(handle)
+            except (OSError, ValueError):
+                status = None
+            text = page_text(fb_common.load(), status, time.time())
+        except Exception as error:    # noqa: BLE001 - the page says so and is written again
+            text = "The night cannot be read just now (%s); the page tries again." % clean_error(error)[:200]
+        sys.stdout.write("\x1b[H\x1b[2J" + text + "\n")
+        sys.stdout.flush()
+        done += 1
+        if rounds is None or done < rounds:
+            time.sleep(every)
+    return 0
 
 
 def no_claude(client, boat):
@@ -996,6 +1075,7 @@ def main(argv=None):
     commands.add_parser("keytest").add_argument("--boat", required=True)
     commands.add_parser("init")
     commands.add_parser("pack")
+    commands.add_parser("page")
     loop = commands.add_parser("serve")
     loop.add_argument("--interval", type=float, default=float(os.environ.get("FIRSTBOAT_NIGHT_INTERVAL", INTERVAL)))
     loop.add_argument("--steps", type=int)
@@ -1004,6 +1084,8 @@ def main(argv=None):
         return init()
     if args.command == "pack":
         return pack()
+    if args.command == "page":
+        return page()
     if args.command == "serve":
         return captain(args.interval, args.steps)
     if args.command == "give":

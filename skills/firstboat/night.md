@@ -28,7 +28,7 @@ A refusal or a failed `take`: say its `error` plainly. Never go around it.
 
 ## The night boat
 
-A plain script (`fb_night.py serve`), no Claude, no GitHub login, on one small boat of its own (`firstboat-night`). It keeps the crew boats working, merges what is proven and writes the morning page. It costs a few cents an hour.
+A plain script (`fb_night.py serve`), no Claude, no GitHub login, on one small boat of its own (`firstboat-night`). It keeps the crew boats working, merges what is proven and writes the morning page. It costs a few cents an hour. Its desktop shows a plain page of the night (boats, done, waiting, the end), renewed by itself; `fb_boat.py view` looks in, also while it is on duty.
 
 ## The limited key
 

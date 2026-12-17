@@ -11,7 +11,8 @@
   delete --boat B [--discard W]      only when the work was fetched, or with the owner's words
   clean [--look]                     delete what is left over and holds nothing, and show every boat of the account in plain words
   keep --boat B [--off]              name a boat (also one of the owner's) as kept: it is never offered or deleted | end that
-  view --boat B                      open the boat's desktop in the browser, with its terminal in front
+  view --boat B                      open the boat's desktop in the browser, with its terminal in front (Claude or the night's
+                                     page, read only; also while the night boat is on duty)
   spend                              dollars spent, and the worst case
   cost                               plain text for /firstboat cost: the last 24 hours, what runs, this order per task, 30 days,
                                      the night (fb_money.py); reads only
@@ -1602,10 +1603,21 @@ def view_boat(name, client=None):
         raise FirstboatError(REFUSED, "%s is %s; only a running boat can be looked into" % (name, row["state"]))
     client = client or Client()
     _owned(client, row)
-    inside = " -- tmux attach -t %s" % shlex.quote(name) if row["kind"] == "crew" else ""
-    code, _, _ = client.exec(row["id"], "DISPLAY=:0 setsid nohup gnome-terminal --maximize%s >/dev/null 2>&1 </dev/null &" % inside)
+    desktop = _view_terminal(client, row)
     _open_secret(client.desktop(row["id"]), name)
-    return {"boat": name, "opened": True, "terminal": code == 0}
+    return {"boat": name, "opened": True, "terminal": not desktop.startswith(("error", "no ")), "desktop": desktop}
+
+
+def _view_terminal(client, row):
+    """A crew boat shows its Claude, the night boat its page, both read only and never twice (fb_crew.show_on_desktop): looking in
+    changes nothing, so it also works while the night boat is on duty. The template boat gets a terminal to log Claude in."""
+    import fb_crew
+    if row["kind"] == "crew":
+        return fb_crew.show_on_desktop(client, row)
+    if row["kind"] == "captain":
+        return fb_crew.show_on_desktop(client, row, "page")
+    code, _, _ = client.exec(row["id"], "DISPLAY=:0 setsid nohup gnome-terminal --maximize >/dev/null 2>&1 </dev/null &")
+    return "gnome-terminal on :0" if code == 0 else "error: exit %s" % code
 
 
 def _open_secret(url, name):
@@ -1712,7 +1724,7 @@ def build_parser():
     return parser
 
 
-READ_ONLY = ("settings", "projects", "list", "spend", "cost")   # the commands that still work while the night boat is on duty
+READ_ONLY = ("settings", "projects", "list", "spend", "cost", "view")   # the commands that still work while the night boat is on duty
 
 
 def run(args):

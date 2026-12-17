@@ -1773,8 +1773,8 @@ class Desktop(Case):
         code, text = self.in_process("view", "--boat", "boat-1", browser=lambda url: opened.append(url) or True)
         self.assertEqual((0, 1), (code, len(opened)), text)
         self.assertIn(DESKTOP_SECRET, opened[0])
-        self.assertIn("DISPLAY=:0", self.calls("exec")[-1][-1])
-        self.assertIn("gnome-terminal --maximize -- tmux attach -t boat-1", self.calls("exec")[-1][-1])
+        self.assertIn("tmux attach-session -r -f ignore-size -t =$S", self.calls("exec")[-1][-1])    # Claude, read only (test_fb_desktop.py)
+        self.assertIn('"desktop": "no desktop"', text)                                                  # the fake boat has none here
         failed = [self.in_process("view", "--boat", "boat-1", browser=browser) for browser in (broken, lambda url: False)]
         self.fault("desktop", "garbage")
         failed.append(self.in_process("view", "--boat", "boat-1"))

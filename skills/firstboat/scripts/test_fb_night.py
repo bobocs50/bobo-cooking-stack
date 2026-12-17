@@ -195,6 +195,57 @@ class Night(test_fb_crew.Case):
         self.assertEqual(self.run_main(fb_boat, "list")[0], 0)
         self.assertIsNone(fb_common.night_row())
 
+    def test_the_night_boats_desktop_shows_a_plain_page_and_looking_in_works_at_night(self):
+        given = self.give()
+        self.assertEqual("no desktop", given["desktop"])       # the night goes on without one
+        row = next(b for b in fb_common.load()["boats"] if b["kind"] == "captain")
+        client = fb_boat.Client()
+        shown = lambda: client.exec(row["id"], "tmux capture-pane -p -t =page:")[1]
+        self.until(lambda: "Boats that run" in shown() and "boat-1" in shown() and "Last look" in shown(), "the page is up")
+        page = shown()
+        self.assertIn("The night goes until", page)
+        with open(os.path.join(self.captain_box(), "key"), encoding="utf-8") as handle:
+            self.assertNotIn(handle.read().strip(), page)
+        home = os.path.dirname(self.captain_box())
+        import fb_fake_boat
+        fb_fake_boat.install_desktop(home)
+        self.assertEqual("ghostty on :0", fb_night.show_page(client, row))
+        self.until(lambda: "Boats that run" in client.exec(row["id"], "tmux -L desk capture-pane -p -t =term:")[1], "the desktop shows it")
+        self.assertIn("read-only", client.exec(row["id"], "tmux list-clients -t =page -F '#{client_flags}'")[1])
+        self.assertEqual("ghostty on :0", fb_night.show_page(client, row))   # again: still one page, one terminal
+        self.assertEqual("1", client.exec(row["id"], "tmux ls | grep -c '^page:'")[1].strip())
+        with mock.patch.object(fb_boat.webbrowser, "open", lambda url: True):
+            for name in ("boat-1", row["name"]):
+                code, out = self.run_main(fb_boat, "view", "--boat", name)
+                self.assertEqual(0, code, out)
+                self.assertIn('"desktop"', out)
+        self.assertEqual(self.task("fix")["state"], "sent")    # nothing moved
+        fb_night.take(wait=30)
+
+    def test_the_page_names_the_boats_what_is_done_what_waits_and_the_end(self):
+        state = {"night": {"number": 3, "date": "2026-12-17", "end": 7200.0, "finished": None},
+                 "tasks": [{"slug": "a", "state": "reported", "night": {"phase": "merged"}},
+                           {"slug": "b", "state": "sent", "night": {"phase": "fixing"}},
+                           {"slug": "c", "state": "waiting", "waits_on": ["b"]},
+                           {"slug": "d", "state": "question", "night": {"phase": "asked"}}],
+                 "boats": [{"name": "boat-1", "kind": "crew", "state": "running", "task": "b", "id": "bx_1"},
+                           {"name": "boat-2", "kind": "crew", "state": "stopped", "task": "a"},
+                           {"name": "firstboat-night", "kind": "captain", "state": "running"}]}
+        text = fb_night.page_text(state, {"time": "2026-12-17 01:00:00", "looks": 7, "network": False, "key": "boat_" + "x" * 30}, 3600.0)
+        self.assertIn("1 h 00 min left", text)
+        self.assertRegex(text, r"boat-1 +b +fixing")
+        for gone in ("boat-2", "firstboat-night", "bx_1", "x" * 30):
+            self.assertNotIn(gone, text)
+        self.assertRegex(text.split("Done")[1], r"^\n  a +merged")
+        self.assertRegex(text.split("\nWaits\n")[1], r"^  c +after b")
+        self.assertIn("d", text.split("Waits for you in the morning")[1].split("\nWaits\n")[0])
+        self.assertIn("Boat did not answer", text)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), mock.patch.object(fb_common, "load", side_effect=[state, ValueError("odd")]):
+            fb_night.page(every=0, rounds=2)
+        self.assertEqual(2, out.getvalue().count("\x1b[2J"))    # written anew, also when it cannot be read
+        self.assertIn("tries again", out.getvalue())
+
     def test_the_laptop_watcher_ends_when_the_night_is_given(self):
         lock = fb_watch.Lock(30)
         lock.take(False)
