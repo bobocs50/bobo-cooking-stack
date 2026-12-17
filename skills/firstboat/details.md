@@ -4,18 +4,25 @@ The short page is the [README](README.md). Here is what it leaves out: the live 
 
 ## The live view
 
-`/firstboat-view` opens one window with a pane per running boat, each showing its Claude session, and a board below: what runs, what is next, what waits for you, what was spent. `/firstboat` opens it by itself after the first start. New boats get a pane, finished ones lose theirs. It only reads: closing it stops no boat.
+`/firstboat-view` opens one window with a pane per running boat and a board below: what runs, what is next, what waits for you, what was spent. `/firstboat` opens it by itself after the first start.
+
+- **A pane is Claude's own screen**, cell by cell with its colours, exactly as Claude shows it in a terminal: nothing is summarised, joined or wrapped; logins are masked with stars of the same width. The boat's tmux window gets the size of the pane (again when the pane changes), so Claude lays itself out for it; at least 60x20, where the scripts that read Claude's screen were measured to still work, and at most 143 columns, below the 144 at which Claude opens its own diff panel. A smaller pane shows the lower rows and the left side. Without an open view a boat's window is 140x50. Two windows looking at one boat: the one whose pane changed size last decides.
+- **Looks**: about one a second while the window is in front and the screen changes, slower when nothing changes, every 10 s behind other windows. One look at a time per boat, always through `boat exec`. A look that fails keeps the last picture; the strip says `no answer for 12 s`.
+- **Finished, switched off or asking**: the boat gets one row on the board instead of a pane, saying `finished, waits for your check`, `done, switched off by the night boat`, `switched off` or `asks you a question`. Whether a boat runs is asked of Boat itself every 20 s, so it is right while the night boat is on duty and the laptop's list is old.
+- **More than four working boats**: the picked one (`2` or `Alt+2`) is large, each other one is a row on the board.
+
+It changes nothing on a boat but the size of Claude's window; closing it stops no boat.
 
 **Python is the standard.** The view runs with Python alone in a normal terminal window and needs nothing extra. [WezTerm](https://wezterm.org), a free terminal program, is the nicer option; it comes only when you switch it on: `python scripts/fb_view.py --set wezterm` (back: `--set python`). The setting is kept in firstboat's state folder, not in your project. A window of the other kind that is open already stays the only one.
 
 | | Python (standard) | WezTerm (if set) |
 | --- | --- | --- |
-| Show boat-2 | `2` shows it large | `Alt+2` goes to its pane |
+| Show boat-2 | `2` shows it large | `Alt+2` goes to its pane, or makes it the large one |
 | One boat large | `2`, then `0` for all boats | `Alt+Enter`: full screen, larger text; again: back |
 | The board | always below | `Alt+0` |
 | Close | `q` or Ctrl-C | `Alt+Q` |
 | Window size | not a key: the terminal's own | `Alt+M`: a normal window of two thirds of the screen (as it opens), or maximized |
-| A small window | one boat at a time | the panes get smaller |
+| A small window | one boat large, the others one row each | the panes get smaller |
 
 - **Switch WezTerm on**: install it (Windows `winget install wez.wezterm`, macOS `brew install --cask wezterm`, Linux [see its page](https://wezterm.org/install/linux.html)), then `python scripts/fb_view.py --set wezterm`. Two extras make it nicer: the font Hack Nerd Font, and Python's Pillow, which computes the background from your Windows wallpaper. Set but not installed: Python opens, with a hint. A broken value counts as Python.
 - **For one call**: `--wezterm` or `--plain`. **In the terminal you are in**: `python scripts/fb_view.py --here` from this skill's folder.

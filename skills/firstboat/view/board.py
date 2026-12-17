@@ -64,13 +64,13 @@ class Layout:
         self.panes = {}     # boat -> pane id
         self.shown = None   # (names, places) of the last layout that worked
 
-    def follow(self, names):
-        """Make the window show these boats. True when something changed."""
+    def follow(self, names, board=BOARD_PERCENT):
+        """Make the window show these boats large, the board taking `board` percent of the height. True when something changed."""
         there = {pane["pane_id"]: pane for pane in self.wezterm.panes()}
         self.panes = {name: pane for name, pane in self.panes.items() if pane in there}
         tab = [pane for pane in there.values() if pane["tab_id"] == there[self.board]["tab_id"]]
         zoomed = any(pane["is_zoomed"] for pane in tab)
-        if self.shown and self.shown[0] == names and set(self.panes) == set(names) and (zoomed or self.shown[1] == places(tab)):
+        if self.shown and self.shown[0] == (names, board) and set(self.panes) == set(names) and (zoomed or self.shown[1] == places(tab)):
             return False   # WezTerm shares out a new size unevenly: after the large view the places can be a cell off
         active = next((pane["pane_id"] for pane in tab if pane["is_active"]), None)
         self.shown = None   # until the new layout stands, the next round tries again
@@ -79,21 +79,21 @@ class Layout:
             del self.panes[name]
         if len(tab) > 1:
             self.wezterm.call("move-pane-to-new-tab", "--pane-id", self.board)
-        self.build(columns(names))
+        self.build(columns(names), board)
         if names:
             focus = active if active in self.panes.values() else self.panes[names[0]]
             self.wezterm.call("activate-pane", "--pane-id", focus)
         mine = [self.board] + list(self.panes.values())
-        self.shown = (list(names), places([pane for pane in self.wezterm.panes() if pane["pane_id"] in mine]))
+        self.shown = ((list(names), board), places([pane for pane in self.wezterm.panes() if pane["pane_id"] in mine]))
         if names and zoomed and focus == active:
             self.wezterm.call("zoom-pane", "--zoom", "--pane-id", focus)
         return True
 
-    def build(self, parts):
+    def build(self, parts, board=BOARD_PERCENT):
         """First the top of each column, then each column downwards."""
         for at, column in enumerate(parts):
             if at == 0:
-                self.place(column[0], self.board, "--top", 100 - BOARD_PERCENT)
+                self.place(column[0], self.board, "--top", 100 - board)
             else:
                 self.place(column[0], self.panes[parts[at - 1][0]], "--right", share(len(parts) - at + 1))
         for column in parts:
@@ -118,21 +118,84 @@ class Names:
         return sorted(self.seen, key=lambda name: int(name.split("-")[1]))
 
 
-def rows(state, width, keys=KEYS):
+LIVE_EVERY = 20   # seconds between two questions to Boat about the boats' states
+BIG = 4           # up to so many working boats get a large pane each; with more, only the picked one
+
+
+class Live:
+    """What Boat itself says about the boats: the laptop's list is old while the night boat is on duty."""
+
+    def __init__(self, client=None):
+        self.client, self.states, self.at = client, {}, 0.0
+
+    def follow(self, state, clock):
+        """name -> running|stopped|..., asked at most every LIVE_EVERY seconds; a failed question keeps the last answer."""
+        if not any(boat.get("id") and boat["state"] == "running" for boat in state["boats"]):
+            return {}   # nothing to ask about
+        if clock - self.at >= LIVE_EVERY:
+            self.at = clock
+            try:
+                found = {live["id"]: live["state"] for live in (self.client or fb_boat.Client()).list()}
+                self.states = {boat["name"]: found.get(boat["id"], "deleted") for boat in state["boats"] if boat.get("id")}
+            except (fb_common.FirstboatError, OSError):
+                pass
+        return self.states
+
+
+def night_on(state):
+    return (state.get("night") or {}).get("status") == "on"
+
+
+def arrange(names, said, picked=None):
+    """(the boats with a large pane, the boats with one line on the board). said: name -> what a quiet boat says ('' while it works)."""
+    working = [name for name in names if not said.get(name)]
+    if len(working) > BIG:
+        large = [picked if picked in working else working[0]]
+    else:
+        large = working + ([picked] if picked in names and picked not in working else [])
+    return large, [name for name in names if name not in large]
+
+
+def line(name, boat, said, width):
+    """One row of a boat without a large pane."""
+    look = text.GOLD if "question" in said else text.DIM if "switched off" in said else ""
+    row = " %s● %s%s %s%s %s· %s%s" % (text.colour(name), name, text.RESET, ((boat or {}).get("task") or "").replace("-", " "),
+                                     text.RESET, look, said or "works", text.RESET + text.DIM + "   " + boats.works(boat or {}))
+    return text.wrap(row, width, 1)[0]
+
+
+def rows(state, width, keys=KEYS, small=(), said=None):
     running = boats.crew(state)
+    said = said or {}
     waiting = [task["slug"] for task in state["tasks"] if task.get("state") == "waiting"]
     asks = sum(decision.get("state") == "open" for decision in state["decisions"])
     money = fb_boat.spend(state)
-    out = [" %s⛵ %d boat%s running%s   %s%s   $%.2f spent today, limit $%.0f" % (
-        text.BOLD, len(running), "" if len(running) == 1 else "s", text.RESET, text.DIM, time.strftime("%H:%M:%S"), money["spent"], money["limit"])]
-    if running:
-        chips = ["%s● %s%s %s %s%s%s" % (text.colour(boat["name"]), boat["name"], text.RESET, boat.get("task") or "", text.DIM, boats.left(boat), text.RESET)
-                 for boat in running]
-        out += text.wrap(" " + "  ".join(chips), width, 3)
+    out = [" %s⛵ %d boat%s running%s   %s%s   $%.2f spent today, limit $%.0f%s" % (
+        text.BOLD, len(running), "" if len(running) == 1 else "s", text.RESET, text.DIM, time.strftime("%H:%M:%S"), money["spent"], money["limit"],
+        "   the night boat is on duty" if night_on(state) else "")]
+    byname = {boat["name"]: boat for boat in running}
+    out += [line(name, byname.get(name), said.get(name, ""), width) for name in small]
     out += text.wrap(text.DIM + " next: " + (", ".join(waiting) or "nothing"), width, 2)
     if asks:
         out += text.wrap(text.BOLD + text.GOLD + " %d question%s for you" % (asks, "" if asks == 1 else "s"), width, 1)
     return out + [text.DIM + keys]
+
+
+def said_of(state, names, live, folder=None):
+    """name -> what each boat says, from what Boat says and what its pane saw (the pane writes it into said-<name>.txt)."""
+    out = {}
+    tasks = {task["slug"]: task for task in state["tasks"]}
+    byname = {boat["name"]: boat for boat in state["boats"]}
+    for name in names:
+        boat = byname.get(name)
+        seen = None
+        if folder:
+            try:
+                seen = json.loads(fb_common.read_text(os.path.join(folder, "said-%s.json" % name)))
+            except (OSError, ValueError):
+                seen = None
+        out[name] = boats.says(boat, seen, tasks.get((boat or {}).get("task")), live.get(name), night_on(state))
+    return out
 
 
 def tell_keys(layout):
@@ -146,17 +209,31 @@ def note(fault):
         log.write("%s %s\n" % (fb_common.stamp(), fault))
 
 
+def picked():
+    """The boat that Alt and its number asked for last (boats.lua writes it), or None."""
+    try:
+        return fb_common.read_text(os.environ.get("FIRSTBOAT_PICK", "")).strip() or None
+    except OSError:
+        return None
+
+
 def main():
     layout = Layout(WezTerm(), int(os.environ["WEZTERM_PANE"]), lambda name: [sys.executable, "-X", "utf8", os.path.join(HERE, "boat.py"), name])
-    names, before = Names(), ""
+    names, live, before = Names(), Live(), ""
+    folder = fb_common.folder("view")
     time.sleep(1.5)   # the window has its full size only after a moment
     while True:
         fault = ""
         try:
             state = fb_common.load()
-            if layout.follow(names.now(state, time.time())):
+            shown = names.now(state, time.time())
+            states = live.follow(state, time.time())
+            fb_common.write_text(os.path.join(folder, "live.json"), json.dumps({"boats": states, "night": night_on(state)}) + "\n")
+            said = said_of(state, shown, states, folder)
+            large, small = arrange(shown, said, picked())
+            if layout.follow(large, min(50, BOARD_PERCENT + 3 * len(small))):
                 tell_keys(layout)
-            text.show(lambda width, height: rows(state, width), boats.EVERY)
+            text.show(lambda width, height: rows(state, width, KEYS, small, said), boats.EVERY)
         except Exception as error:   # only the board can say what went wrong with the window: it must not end
             fault = fb_common.scrub("%s: %s" % (type(error).__name__, error))
             if fault != before:

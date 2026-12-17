@@ -118,6 +118,16 @@ def scrub(text):
     return SECRET_PAIR.sub(_hide_pair, text)
 
 
+def mask(text):
+    """text with every login that scrub() finds turned into stars of the same length: a screen copied cell by cell keeps its columns."""
+    stars = lambda found: re.sub(r"[^\n \t│]", "*", found.group(0))
+    text = BROKEN.sub(lambda found: stars(found) if _hide_broken(found) != found.group(0) else found.group(0), text)
+    for pattern in SECRET_PATTERNS:
+        text = pattern.sub(stars, text)
+    return SECRET_PAIR.sub(lambda found: found.group(0) if _hide_pair(found) == found.group(0)
+                           else found.group(1) + "*" * (len(found.group(0)) - len(found.group(1))), text)
+
+
 def scrub_value(value):
     if isinstance(value, str):
         return scrub(value)

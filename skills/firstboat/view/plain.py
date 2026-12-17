@@ -35,34 +35,57 @@ def grid(count, width, height):
     return 0
 
 
-def cell(name, boat, lines, width, height):
-    """One boat's pane, exactly that large."""
-    rows = [text.wrap(row, width, 1)[0] for row in boats.rows(name, boat, lines, width, height, key="key %s")[:height]]
+def cell(name, boat, watch, width, height, state=""):
+    """One boat's pane, exactly that large; the boat's window gets its size."""
+    if watch is not None:
+        watch.wanted = boats.fit(width, height - 1)
+    rows = boats.rows(name, boat, watch, width, height, key="key %s", state=state)[:height]
     return rows + [" " * width] * (height - len(rows))
 
 
-def frame(state, names, lines, width, height, large=None):
-    """The whole picture, exactly `height` rows of `width` cells. lines: boat -> its screen."""
+def said(state, names, watches, live):
+    """name -> what a quiet boat says, '' while it works."""
+    tasks = {task["slug"]: task for task in state["tasks"]}
+    byname = {boat["name"]: boat for boat in state["boats"]}
+    return {name: boats.says(byname.get(name), getattr(watches.get(name), "seen", None), tasks.get((byname.get(name) or {}).get("task")),
+                             live.get(name), board.night_on(state)) for name in names}
+
+
+def frame(state, names, watches, width, height, large=None, live=None):
+    """The whole picture, exactly `height` rows of `width` cells. watches: boat -> its Watch. large: the boat picked with its key.
+    Up to four working boats side by side; with more, the picked one large and the others one row each on the board."""
     if width < 20 or height < 6:
         return [text.wrap("too small", max(width, 3), 1)[0]] + [""] * (height - 1)
     running = {boat["name"]: boat for boat in boats.crew(state)}
-    foot = [text.wrap(row, width, 1)[0] for row in board.rows(state, width, KEYS)]
-    most = max(1, height // 3)
-    foot = foot[:most - 1] + foot[-1:] if len(foot) > most else foot   # the keys stay, whatever has to go
+    words = said(state, names, watches, live or {})
+    big, small = board.arrange(names, words, large)
+
+    def board_rows(small):
+        foot = [text.wrap(row, width, 1)[0] for row in board.rows(state, width, KEYS, small, words)]
+        most = max(1, height // 2)
+        return foot[:most - 1] + foot[-1:] if len(foot) > most else foot   # the keys stay, whatever has to go
+
+    foot = board_rows(small)
+    if len(big) > 1 and grid(len(big), width, height - len(foot) - 1) < 2:   # no room for each: one large, the others one row each
+        big = [large if large in big else big[0]]
+        small = [name for name in names if name not in big]
+        foot = board_rows(small)
     room = height - len(foot) - 1
 
     def pane(name, wide, high):
-        return cell(name, running.get(name), lines.get(name, [text.DIM + " looking"]), wide, high)
+        return cell(name, running.get(name), watches.get(name), wide, high, words.get(name, ""))
 
-    count = grid(len(names), width, room)
+    count = grid(len(big), width, room)
     if not names:
         body = text.wrap(text.DIM + " No boat runs. A new one shows up here by itself.", width, 2)[:room]
         body += [" " * width] * (room - len(body))
-    elif large in names or count < 2:
-        body = pane(large if large in names else names[0], width, room)
+    elif not big:
+        body = [" " * width] * room
+    elif large in big or count < 2:
+        body = pane(large if large in big else big[0], width, room)
     else:
         parts = []
-        for at, column in enumerate(board.columns(names, count)):
+        for at, column in enumerate(board.columns(big, count)):
             wide = (width - count + 1) // count
             wide = width - (wide + 1) * (count - 1) if at == count - 1 else wide
             highs = [room // len(column)] * len(column)
@@ -74,29 +97,41 @@ def frame(state, names, lines, width, height, large=None):
 
 
 class Screens:
-    """The latest screen of every boat, each looked at by its own thread."""
+    """The latest picture of every boat, each looked at by its own thread: one look at a time per boat. Another thread asks
+    Boat itself about the boats' states."""
 
-    def __init__(self, look=boats.screen):
-        self.look, self.wanted, self.lines, self.threads = look, {}, {}, {}
+    def __init__(self, watch=boats.Watch, live=None):
+        self.make, self.wanted, self.watches, self.threads, self.front = watch, {}, {}, {}, True
+        self.live, self.states = live or board.Live(), {}
 
     def follow(self, state):
         self.wanted = {boat["name"]: boat for boat in boats.crew(state)}
+        self.state = state
         for name in self.wanted:
             if name not in self.threads or not self.threads[name].is_alive():
+                self.watches.setdefault(name, self.make(name))
                 self.threads[name] = threading.Thread(target=self.watch, args=(name,), daemon=True)   # daemon: leaving waits for no boat
                 self.threads[name].start()
+        if "live" not in self.threads or not self.threads["live"].is_alive():
+            self.threads["live"] = threading.Thread(target=self.ask, daemon=True)
+            self.threads["live"].start()
+
+    def ask(self):
+        while True:
+            with contextlib.suppress(Exception):   # in a thread nobody would see it; the last answer stays
+                self.states = dict(self.live.follow(self.state, time.time()))
+            time.sleep(1)
 
     def watch(self, name):
         while True:
             boat = self.wanted.get(name)
             if boat is None:
-                self.lines.pop(name, None)
+                self.watches.pop(name, None)
                 return
-            try:
-                self.lines[name] = self.look(boat)
-            except Exception as error:   # in a thread nobody would see it
-                self.lines[name] = ["no answer just now (%s)" % type(error).__name__]
-            time.sleep(boats.EVERY)
+            watch = self.watches[name]
+            if watch.due(self.front, time.time()) <= 0:
+                watch.look(boat)
+            time.sleep(0.1)
 
 
 # ---------------------------------------------------------------- the terminal
@@ -105,13 +140,13 @@ class Terminal:
     """The terminal this runs in: its own page while the view is open, and everything as it was afterwards, however it ends."""
 
     def __init__(self):
-        self.undo = []
+        self.undo, self.front = [], True
 
     def __enter__(self):
         try:
             (self.windows if WINDOWS else self.posix)()
-            self.undo.append(lambda: self.write(text.RESET + "\x1b[?25h\x1b[?1049l"))
-            self.write("\x1b[?1049h\x1b[2J\x1b[?25l")
+            self.undo.append(lambda: self.write(text.RESET + "\x1b[?1004l\x1b[?25h\x1b[?1049l"))
+            self.write("\x1b[?1049h\x1b[2J\x1b[?25l\x1b[?1004h")   # 1004: the terminal says when its window comes to the front or goes
             self.title("firstboat")
         except BaseException:
             self.__exit__()
@@ -177,7 +212,8 @@ class Terminal:
         return columns - 1, rows   # the last column stays free: some terminals break the line there
 
     def draw(self, rows, height):
-        text.draw(rows, height)
+        self.painter = getattr(self, "painter", None) or text.Painter()
+        self.painter.paint(rows, height)
 
     def keys(self, wait):
         """What was typed within `wait` seconds, as a string. Arrows and other long codes are left out."""
@@ -198,6 +234,8 @@ class Terminal:
         if not select.select([sys.stdin], [], [], wait)[0]:
             return ""
         data = os.read(sys.stdin.fileno(), 64)
+        if b"\x1b[I" in data or b"\x1b[O" in data:
+            self.front = data.rfind(b"\x1b[I") > data.rfind(b"\x1b[O")
         return "q" if not data else "" if data[:1] == b"\x1b" else data.decode("utf-8", "replace")   # no data: the terminal is gone
 
 
@@ -217,13 +255,15 @@ def run(terminal, screens):
                 fault = "could not read (%s), trying again" % fb_common.scrub(str(error))
         large = large if large in shown else None
         width, height = terminal.size()
-        rows = [""] * height if state is None else frame(state, shown, screens.lines, width, height, large)
+        rows = [""] * height if state is None else frame(state, shown, screens.watches, width, height, large, screens.states)
         if fault:
             rows[0] = text.wrap(text.ROSE + " " + fault, max(width, 3), 1)[0]
         if (rows, width, height) != painted:
             painted = (rows, width, height)
             terminal.draw(rows, height)
-        for key in terminal.keys(0.2):
+        typed = terminal.keys(0.2)
+        screens.front = getattr(terminal, "front", True)
+        for key in typed:
             if key in "qQ\x03":
                 return
             if key == "0":

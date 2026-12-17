@@ -330,6 +330,14 @@ class Panes(unittest.TestCase):
                 self.assertEqual(told, {name: str(pane) for name, pane in dict(self.layout.panes, board=0).items()})
 
 
+def seen_watch(name, lines, **flags):
+    """A Watch that has looked once and saw these lines."""
+    watch = boat.Watch(name)
+    watch.seen = dict({"session": "alive", "report": False, "question": False, "lines": list(lines)}, **flags)
+    watch.at = watch.good = time.time()
+    return watch
+
+
 class Boats(unittest.TestCase):
     def test_list_of_names(self):
         state = state_of("boat-10", "boat-2", "boat-3", "boat-4")
@@ -342,46 +350,167 @@ class Boats(unittest.TestCase):
         self.assertEqual(names.now(state_of(), 200), [])
 
     def test_board(self):
-        state = state_of("boat-2", tasks=[{"slug": "later", "state": "waiting"}], decisions=[{"state": "open"}, {"state": "answered"}])
+        state = state_of("boat-2", "boat-3", tasks=[{"slug": "later", "state": "waiting"}], decisions=[{"state": "open"}, {"state": "answered"}])
         seen = text.bare("\n".join(board.rows(state, 100)))
-        for part in ("1 boat running", "limit $5", "boat-2", "task-boat-2", "30 min left", "next: later", "1 question for you", "Alt+M", "Alt+Q"):
+        for part in ("2 boats running", "limit $5", "next: later", "1 question for you", "Alt+M", "Alt+Q"):
             self.assertIn(part, seen)
+        self.assertNotIn("task boat 2", seen)   # a boat with a large pane has its own strip
+        small = text.bare("\n".join(board.rows(state, 100, board.KEYS, ["boat-3"], {"boat-3": "finished, waits for your check"})))
+        self.assertIn("boat-3 task boat 3 · finished, waits for your check", small)
         self.assertIn("0 boats running", text.bare(board.rows(state_of(), 100)[0]))
+        state["night"] = {"status": "on"}
+        self.assertIn("the night boat is on duty", text.bare(board.rows(state, 100)[0]))
 
     def test_rows_fit_the_pane(self):
         one = state_of("boat-2")["boats"][0]
         one["task"] = "a-very-long-name-for-a-task-that-does-not-fit"
         lines = ["\x1b[1mword\x1b[0m " * 60, "漢字" * 40, "x" * 300, "◯ general-purpose  Check   1m 4s · ↓ 3.2k tokens"] * 5
-        for width, height in ((30, 8), (45, 12), (105, 54)):
-            rows = boat.rows("boat-2", one, lines, width, height)
-            self.assertLessEqual(len(rows), height)
-            for row in rows:
-                self.assertEqual(sum(map(text.cells, text.bare(row))), width, repr(row))
+        for watch in (seen_watch("boat-2", lines), None, boat.Watch("boat-2")):
+            for width, height in ((30, 8), (45, 12), (105, 54)):
+                rows = boat.rows("boat-2", one, watch, width, height)
+                self.assertEqual(len(rows), height)
+                for row in rows:
+                    self.assertEqual(sum(map(text.cells, text.bare(row))), width, repr(row))
 
-    def test_screen_hides_logins_and_survives_a_silent_boat(self):
+    def answer(self, client, out, code=0):
+        client.return_value.exec.side_effect = None
+        client.return_value.exec.return_value = (code, out, "")
+
+    def test_a_look_hides_logins_and_a_lost_answer_keeps_the_picture(self):
         one = state_of("boat-2")["boats"][0]
+        watch = boat.Watch("boat-2")
+        key = "sk-" + "ant1" * 8
         with mock.patch.object(boat.fb_boat, "Client") as client:
-            client.return_value.exec.return_value = (0, "key sk-" + "ant1" * 8 + "\nsecond  ", "")
-            self.assertEqual(boat.screen(one), ["key [hidden]", "second"])
-            client.return_value.exec.return_value = (1, "", "can't find session")
-            self.assertEqual(boat.screen(one), ["no Claude session on this boat"])
+            self.answer(client, "look 0 140x50 report\n\x1b[31mkey " + key + "\x1b[0m\nsecond  \n")
+            self.assertTrue(watch.look(one, 1000))
+            self.assertEqual(watch.seen["lines"], ["\x1b[31mkey " + "*" * len(key) + "\x1b[0m", "second  "])   # same width, colours stay
+            self.assertEqual((watch.seen["session"], watch.seen["report"], watch.seen["question"]), ("alive", True, False))
+            before = watch.seen
             client.return_value.exec.side_effect = boat.fb_boat.Unreachable("no line")
-            self.assertEqual(boat.screen(one), ["no answer just now (Unreachable)"])
+            self.assertFalse(watch.look(one, 1005))
+            self.assertIs(watch.seen, before)
+            self.assertEqual(watch.failed, "Unreachable")
+            self.answer(client, "garbage")
+            self.assertFalse(watch.look(one, 1020))
+            self.assertIs(watch.seen, before)
+            self.answer(client, "look none\n")
+            self.assertTrue(watch.look(one, 1030))
+            self.assertEqual(watch.seen["session"], "none")
+        pane = text.bare("\n".join(boat.rows("boat-2", one, seen_watch("boat-2", ["\u25cf hello"]), 80, 6)))
+        self.assertIn("\u25cf hello", pane)
+        self.assertNotIn("no answer", pane)
+        old = seen_watch("boat-2", ["\u25cf hello"])
+        old.failed, old.good = "Unreachable", time.time() - 30
+        pane = text.bare("\n".join(boat.rows("boat-2", one, old, 100, 6)))
+        self.assertIn("\u25cf hello", pane)   # the last picture stays, with a small mark
+        self.assertRegex(pane, r"no answer for 3\d s")
+
+    def test_the_window_gets_the_size_of_the_pane_and_the_last_viewer_wins(self):
+        self.assertEqual(boat.fit(100, 30), (100, 30))
+        self.assertEqual(boat.fit(20, 5), boat.LEAST)
+        self.assertEqual(boat.fit(400, 90)[0], 143, "never wide enough for Claude's own diff panel")
+        one = state_of("boat-2")["boats"][0]
+        first, second, sent = boat.Watch("boat-2"), boat.Watch("boat-2"), []
+        exec_ = lambda ident, command, timeout: sent.append(command) or (0, "look 0 1x1\n", "")
+        with mock.patch.object(boat.fb_boat, "Client", lambda: mock.Mock(exec=exec_)):
+            first.wanted = (100, 30)
+            self.assertEqual(first.due(True, 0), 0)
+            first.look(one, 1)
+            second.wanted = (80, 24)
+            second.look(one, 2)
+            first.look(one, 3)   # its pane kept its size: it gives the window no size, the other viewer's stays
+            first.wanted = (90, 30)
+            first.look(one, 4)
+        self.assertIn("resize-window -t =boat-2: -x 100 -y 30", sent[0])
+        self.assertIn("resize-window -t =boat-2: -x 80 -y 24", sent[1])
+        self.assertNotIn("resize-window", sent[2])
+        self.assertIn("resize-window -t =boat-2: -x 90 -y 30", sent[3])
+
+    def test_the_look_on_a_real_tmux(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        home = os.path.join(holder.name, "home")
+        os.makedirs(os.path.join(home, "firstboat"))
+        env = dict(os.environ, TMUX_TMPDIR=holder.name, HOME=home)
+        env.pop("TMUX", None)
+        run = lambda command: subprocess.run(["bash", "-c", command], env=env, capture_output=True, text=True, timeout=30).stdout
+        self.addCleanup(run, "tmux kill-session -t =boat-2")   # its own tmux in its own folder (TMUX_TMPDIR)
+        run("tmux new-session -d -s boat-2 -x 140 -y 50 \"printf '\\033[48;5;22m green \\033[0m line\\n'; sleep 60\"")
+        time.sleep(0.5)
+        seen = boat.parse(run(boat.script("boat-2", (77, 21))))
+        self.assertEqual((seen["session"], seen["size"], seen["report"]), ("alive", "77x21", False))
+        self.assertIn("\x1b[48;5;22m green ", seen["lines"][0])   # the background stays
+        self.assertEqual(len(seen["lines"]), 21)
+        self.assertEqual(run("tmux show-options -wv -t =boat-2: window-size").strip(), "manual")
+        fb_common.write_text(os.path.join(home, "firstboat", "report.md"), "done\n")
+        self.assertTrue(boat.parse(run(boat.script("boat-2")))["report"])
+        self.assertEqual(boat.parse(run(boat.script("boat-9")))["session"], "none")
+
+    def test_looks_are_slower_when_nothing_changes_and_seldom_behind(self):
+        watch = seen_watch("boat-2", ["a"])
+        watch.at, watch.wanted, watch.asked = 100.0, None, None
+        self.assertEqual(watch.due(True, 100), boat.FAST)
+        watch.still = 10
+        self.assertEqual(watch.due(True, 100), boat.SLOW)
+        self.assertEqual(watch.due(False, 100), boat.AWAY)
+        watch.wanted = (80, 24)
+        self.assertEqual(watch.due(False, 100), 0, "a new size is given at once")
+
+    def test_what_a_boat_says(self):
+        one = state_of("boat-2")["boats"][0]
+        alive = {"session": "alive", "report": False, "question": False}
+        self.assertEqual(boat.says(one, alive, {"state": "working"}, "running"), "")
+        self.assertEqual(boat.says(one, dict(alive, report=True), {"state": "working"}, "running"), "finished, waits for your check")
+        self.assertEqual(boat.says(one, alive, {"state": "reported"}, "running"), "finished, waits for your check")
+        self.assertEqual(boat.says(one, dict(alive, question=True), {}, "running"), "asks you a question")
+        self.assertEqual(boat.says(one, None, {"state": "working", "night_merged": True}, "stopped", night=True), "done, switched off by the night boat")
+        self.assertEqual(boat.says(one, None, {"state": "working"}, "stopped", night=True), "switched off by the night boat")
+        self.assertEqual(boat.says(one, None, {}, "stopped"), "switched off")
+        self.assertEqual(boat.says(one, dict(alive, session="dead"), {}, "running"), "Claude has ended")
+
+    def test_more_than_four_boats_one_large_and_the_others_one_row(self):
+        names = ["boat-%d" % number for number in range(2, 8)]
+        self.assertEqual(board.arrange(names[:4], {}), (names[:4], []))
+        self.assertEqual(board.arrange(names, {}), (["boat-2"], names[1:]))
+        self.assertEqual(board.arrange(names, {}, "boat-5"), (["boat-5"], ["boat-2", "boat-3", "boat-4", "boat-6", "boat-7"]))
+        said = {"boat-3": "finished, waits for your check"}
+        self.assertEqual(board.arrange(names[:3], said), (["boat-2", "boat-4"], ["boat-3"]))
+        self.assertEqual(board.arrange(names[:3], said, "boat-3"), (["boat-2", "boat-4", "boat-3"], []), "picked, it is large again")
+
+    def test_live_states_come_from_boat(self):
+        state = state_of("boat-2", "boat-3")
+        client = mock.Mock()
+        client.list.return_value = [{"id": "bx_boat-2", "state": "stopped"}]
+        live = board.Live(client)
+        self.assertEqual(live.follow(state, 100), {"boat-2": "stopped", "boat-3": "deleted"})
+        client.list.side_effect = boat.fb_boat.Unreachable("no line")
+        self.assertEqual(live.follow(state, 100 + board.LIVE_EVERY), {"boat-2": "stopped", "boat-3": "deleted"}, "the last answer stays")
+        self.assertEqual(client.list.call_count, 2)
+        live.follow(state, 101 + board.LIVE_EVERY)
+        self.assertEqual(client.list.call_count, 2, "not more often than every LIVE_EVERY seconds")
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        fb_common.write_text(os.path.join(holder.name, "said-boat-3.json"), json.dumps({"session": "alive", "report": True, "question": False}))
+        self.assertEqual(board.said_of(dict(state, night={"status": "on"}), ["boat-2", "boat-3"], {"boat-2": "stopped", "boat-3": "running"}, holder.name),
+                         {"boat-2": "switched off by the night boat", "boat-3": "finished, waits for your check"})
 
     def test_strip_names_the_key(self):
         one = state_of("boat-2")["boats"][0]
-        self.assertIn("boat-2  Alt+2  task-boat-2", text.bare(boat.rows("boat-2", one, [], 80, 5)[0]))
-        self.assertNotIn("Alt+", text.bare(boat.rows("boat-12", one, [], 80, 5)[0]))   # no key has two digits
+        self.assertIn("boat-2  Alt+2  task boat 2", text.bare(boat.rows("boat-2", one, None, 80, 5)[0]))
+        self.assertNotIn("Alt+", text.bare(boat.rows("boat-12", one, None, 80, 5)[0]))   # no key has two digits
+        self.assertIn("works 1 min", text.bare(boat.rows("boat-2", one, None, 80, 5)[0]))
+        self.assertIn("task boat 2 · finished, waits for your check",
+                      text.bare(boat.rows("boat-2", one, None, 120, 5, state="finished, waits for your check")[0]))
 
-    def test_text_of_claude(self):
+    def test_agents_and_escapes(self):
         lines = ["● done", "────────", "❯", "  auto mode on (shift+tab to cycle)", "◯ general-purpose  One", "↓ 3 more", ""]
-        self.assertEqual(text.body(lines), ["● done", "◯ One", "↓ 3 more"])
         self.assertEqual(text.agents(lines), 4)
         self.assertNotIn("\x1b]", "".join(text.wrap("a\x1b]0;title\x07b\x1b[2Jc", 10, 1)))
 
     def test_a_new_size_is_painted_at_once(self):
         sizes, painted = iter([(50, 10), (50, 10), (20, 5)] + [(20, 5)] * 50), []
-        with mock.patch.object(text, "size", lambda: next(sizes)), mock.patch.object(text, "draw", lambda rows, height: painted.append(height)):
+        with mock.patch.object(text, "size", lambda: next(sizes)), \
+                mock.patch.object(text.Painter, "paint", lambda self, rows, height: painted.append(height)):
             text.show(lambda width, height: [], 0.5)
         self.assertEqual(painted, [10, 5])
 
@@ -593,8 +722,14 @@ class Plain(Folder):
     def run_with(self, terminal, look=lambda boat: ["screen of " + boat["name"]]):
         """The loop with a clock that is a second further at every turn."""
         clock = iter(range(int(time.time()), int(time.time()) + 10000))
-        screens = plain.Screens(look)
-        screens.follow = lambda state: screens.lines.update((boat_["name"], look(boat_)) for boat_ in boat.crew(state))
+        screens = plain.Screens()
+
+        def follow(state):
+            names = [boat_["name"] for boat_ in boat.crew(state)]
+            screens.watches = {name: screens.watches.get(name) or seen_watch(name, []) for name in names}
+            for boat_ in boat.crew(state):
+                screens.watches[boat_["name"]].seen["lines"] = look(boat_)
+        screens.follow = follow
         with mock.patch.object(plain, "time", mock.Mock(time=lambda: next(clock))):
             plain.run(terminal, screens)
         return terminal.pictures
@@ -602,7 +737,7 @@ class Plain(Folder):
     def test_every_picture_fits_exactly(self):
         for count in range(8):
             names = ["boat-%d" % number for number in range(2, 2 + count)]
-            lines = {name: ["word " * 60, "漢字" * 50, "◯ general-purpose  Check"] * 30 for name in names}
+            lines = {name: seen_watch(name, ["word " * 60, "漢字" * 50, "\x1b[48;5;22m◯ general-purpose  Check"] * 30) for name in names}
             for width, height in ((20, 6), (79, 24), (99, 30), (119, 30), (160, 45), (211, 63), (300, 20)):
                 for large in (None, "boat-2"):
                     rows = plain.frame(state_of(*names), names, lines, width, height, large)
@@ -613,7 +748,7 @@ class Plain(Folder):
 
     def test_side_by_side_or_one_at_a_time(self):
         names = ["boat-2", "boat-3", "boat-4"]
-        lines = {name: ["screen of " + name] for name in names}
+        lines = {name: seen_watch(name, ["screen of " + name]) for name in names}
         wide = text.bare("\n".join(plain.frame(state_of(*names), names, lines, 160, 45)))
         self.assertTrue(all("screen of " + name in wide for name in names))
         narrow = text.bare("\n".join(plain.frame(state_of(*names), names, lines, 80, 24)))
@@ -634,7 +769,7 @@ class Plain(Folder):
         pictures = self.run_with(FakeTerminal("2", lambda: self.put("boat-2", "boat-3"), "0", "", lambda: self.put("boat-3"), *[""] * 20))
         self.assertNotIn("boat-3", pictures[0])
         self.assertTrue(any("screen of boat-2" in picture and "screen of boat-3" in picture for picture in pictures))
-        self.assertTrue(any("this pane closes in a moment" in picture for picture in pictures))
+        self.assertTrue(any("finished or switched off" in picture for picture in pictures))
         self.assertNotIn("boat-2 ", pictures[-1].replace("2 boat-2 and so on", ""))
 
     def test_a_damaged_state_is_said_and_gets_over(self):
@@ -650,18 +785,44 @@ class Plain(Folder):
             self.assertEqual(len(self.run_with(FakeTerminal(*[""] * 10))), 1)
 
     def test_threads_end_with_their_boat(self):
-        screens, looked = plain.Screens(lambda boat_: looked.append(boat_["name"]) or 1 / 0), []
-        with mock.patch.object(boat, "EVERY", 0.01):
-            screens.follow(state_of("boat-2"))
-            thread = screens.threads["boat-2"]
-            end = time.time() + 5
-            while "boat-2" not in screens.lines and time.time() < end:
-                time.sleep(0.01)
-            self.assertEqual(screens.lines["boat-2"], ["no answer just now (ZeroDivisionError)"])
-            screens.follow(state_of())
-            thread.join(5)
+        looked = []
+
+        class Failing(boat.Watch):
+            def look(self, boat_, now=None):
+                looked.append(boat_["name"])
+                self.failed = "ZeroDivisionError"
+                return False
+
+        screens = plain.Screens(Failing, live=mock.Mock(follow=lambda state, clock: {}))
+        screens.follow(state_of("boat-2"))
+        thread = screens.threads["boat-2"]
+        end = time.time() + 5
+        while not looked and time.time() < end:
+            time.sleep(0.01)
+        self.assertEqual(looked[:1], ["boat-2"])
+        pane = text.bare("\n".join(plain.frame(state_of("boat-2"), ["boat-2"], screens.watches, 80, 20)))
+        self.assertIn("no answer yet (ZeroDivisionError), trying again", pane)   # before the first picture; never an empty pane later
+        screens.follow(state_of())
+        thread.join(5)
         self.assertFalse(thread.is_alive())
         self.assertTrue(thread.daemon)
+
+    def test_more_than_four_boats(self):
+        names = ["boat-%d" % number for number in range(2, 8)]
+        watches = {name: seen_watch(name, ["screen of " + name]) for name in names}
+        state = state_of(*names)
+        for large in (None, "boat-5"):
+            picture = text.bare("\n".join(plain.frame(state, names, watches, 160, 45, large)))
+            shown = [name for name in names if "screen of " + name in picture]
+            self.assertEqual(shown, [large or "boat-2"])
+            for name in names:
+                if name not in shown:
+                    self.assertIn("\u25cf %s task %s" % (name, name.replace("-", " ")), picture)   # one row each
+        watches["boat-3"].seen["report"] = True
+        picture = text.bare("\n".join(plain.frame(state_of(*names[:3]), names[:3], watches, 160, 45)))
+        self.assertNotIn("screen of boat-3", picture)
+        self.assertIn("boat-3 task boat 3 · finished, waits for your check", picture)
+        self.assertEqual(watches["boat-2"].wanted[0], 79, "the boat's window gets the size of its pane")
 
     def test_terminal_is_restored_however_it_ends(self):
         for fault in (None, KeyboardInterrupt, SystemExit, ValueError):
@@ -675,7 +836,7 @@ class Plain(Folder):
                 with contextlib.suppress(*([fault] if fault else [])), plain.Terminal():
                     if fault:
                         raise fault()
-            self.assertTrue(out.getvalue().endswith("\x1b[?25h\x1b[?1049l"), fault)
+            self.assertTrue(out.getvalue().endswith("\x1b[?1004l\x1b[?25h\x1b[?1049l"), fault)
             self.assertEqual(undone, ["keyboard"])
 
     def test_the_window_is_called_firstboat_and_the_title_comes_back(self):
@@ -719,65 +880,6 @@ class Plain(Folder):
             os.close(theirs)
 
 
-class Readable(unittest.TestCase):
-    """A screen with Claude's side panel reads as paragraphs; tables, diffs and plain screens stay as they were."""
-
-    def rows(self, lines, width=90):
-        return [text.bare(row).rstrip() for row in text.claude(lines, width)]
-
-    def test_the_side_panel_is_cut_off(self):
-        for column in (110, 120):
-            seen = self.rows(screens.panel_screen(column), 90)
-            self.assertFalse([row for row in seen if "\u2502" in row or "No changes" in row], seen)
-            self.assertTrue(seen[0].startswith("\u25cf I read the three scripts") and seen[1].startswith("  "), seen)
-            self.assertEqual(sum(row.startswith("\u25cf") for row in seen), 2)   # two paragraphs, joined and wrapped once
-
-    def test_no_word_stands_alone_at_the_panel(self):
-        for width in (60, 90, 150, 219):
-            seen = self.rows(screens.panel_screen(), width)
-            paragraph = [row for row in seen if not row.startswith(("  -", "\u23bf"))]
-            self.assertTrue(all(len(row.split()) > 1 for row in paragraph), (width, seen))
-        wide = self.rows(screens.panel_screen(), 219)
-        self.assertEqual(len([row for row in wide if row.startswith("\u25cf")]), 2)
-        self.assertEqual(len(wide), 4, wide)   # two paragraphs, one list item, "Ran"; each on one row
-
-    def test_a_list_item_keeps_its_indent(self):
-        seen = self.rows(screens.panel_screen(), 60)
-        at = next(number for number, row in enumerate(seen) if row.startswith("  - first"))
-        self.assertTrue(seen[at + 1].startswith("    "), seen)
-
-    def test_a_panel_over_part_of_the_height(self):
-        lines = ["\u25cf a plain row that has no panel"] + screens.with_panel(["  row %d of the block" % number for number in range(6)], 60) + ["  after"]
-        seen = self.rows(lines)
-        self.assertFalse([row for row in seen if "\u2502" in row or "No changes" in row], seen)
-        self.assertIn("  after", seen)
-
-    def test_the_colours_stay_right_of_the_cut(self):
-        row = "\x1b[38;2;1;2;3mred part" + " " * 50 + "\x1b[0m\u2502 panel"
-        out = text.cut(row, 58)
-        self.assertEqual(text.bare(out), "red part")
-        self.assertTrue(out.startswith("\x1b[38;2;1;2;3m"))
-
-    def test_a_table_a_box_a_diff_and_code_stay(self):
-        table = screens.table_screen()
-        self.assertEqual(text.apart(table), (table, 0))
-        box = ["\u256d" + "\u2500" * 40 + "\u256e"] + ["\u2502 line %d" % n + " " * 30 + "\u2502" for n in range(5)] + ["\u2570" + "\u2500" * 40 + "\u256f"]
-        self.assertEqual(text.apart(box), (box, 0))
-        diff = screens.diff_screen()
-        self.assertEqual(text.apart(diff), (diff, 0))
-        shown = self.rows(diff, 100)
-        self.assertIn("      42 -    return a | 1", shown)
-        self.assertIn("      42 +    return a | 2", shown)
-        self.assertEqual(sum(row.count("\u2502") for row in self.rows(table)), 9)
-        self.assertEqual(self.rows(table)[1:3], ["  \u250c\u2500\u2500\u2500\u2500\u2500\u2500\u252c\u2500\u2500\u2500\u2500\u2500\u2500\u2510", "  \u2502 name \u2502 size \u2502"])
-
-    def test_a_screen_without_a_panel(self):
-        lines = ["\u25cf Short row.", "  and its second row, which is short", "", "\u25cf " + "word " * 40]
-        seen = self.rows(lines, 50)
-        self.assertEqual(seen[:2], ["\u25cf Short row.", "  and its second row, which is short"])
-        self.assertEqual(text.apart(lines), (lines, 0))
-
-
 class Captured(unittest.TestCase):
     """The real screens of the fault: Claude's diff panel on a 200-column boat, and the same work at 143 columns."""
 
@@ -788,10 +890,63 @@ class Captured(unittest.TestCase):
             whole = "\n".join(rows)
             for private in ("/tmp/", "scratchpad", "claude-1000", "file://", "/home/"):
                 self.assertNotIn(private, whole, name)
-            border = sum(text.bars(row)[-1:] == [110] for row in rows)
+            border = sum([char for _, char in text.grid(row)][110:111] == ["\u2502"] for row in rows)
             self.assertEqual(border >= 40, name.endswith("_200") and "no_border" not in name, (name, border))
         self.assertIn("1 file changed", text.bare(screens.real("panel_no_border_200")[1])[110:])
         self.assertFalse([row for row in screens.real("narrow_143") if len(text.bare(row)) > 143])
+
+
+def cells_of(row):
+    return "".join(char for _, char in text.grid(row))
+
+
+class Copied(unittest.TestCase):
+    """A pane is Claude's screen as tmux shows it: cell by cell, with colours and background, nothing joined or wrapped."""
+
+    def test_the_picture_of_the_fault_is_copied_cell_by_cell(self):
+        for name in ("panel_done_200", "panel_dialog_200", "panel_no_border_200", "narrow_143"):
+            source = screens.real(name)
+            for width, height in ((200, 50), (143, 50), (90, 30), (60, 20)):
+                shown = text.copy(source, width, height)
+                self.assertEqual(len(shown), height)
+                for row, before in zip(shown, source[-height:]):
+                    self.assertEqual(sum(map(text.cells, text.bare(row))), width, (name, width))
+                    # each row is the start of one row of Claude's: the right column never stands between the sentences of the left
+                    self.assertEqual(cells_of(row).rstrip(), cells_of(before)[:width].rstrip(), (name, width))
+        done = text.copy(screens.real("panel_done_200"), 200, 50)
+        self.assertTrue(any("\x1b[48;5;22m" in row for row in done), "the green of the diff stays where Claude drew it")
+        self.assertEqual(sum(cells_of(row).startswith("\u25cf I added sub(a, b)") for row in done), 1)
+        self.assertTrue(all(re.search(r"\x1b\[0m *$", row) for row in done), "no colour runs past a row")
+
+    def test_a_small_pane_shows_the_lower_rows_and_the_left_side(self):
+        source = ["row %d " % number + "x" * 100 for number in range(30)]
+        shown = text.copy(source, 40, 10)
+        self.assertEqual([cells_of(row) for row in shown], [source[number][:40] for number in range(20, 30)])
+        self.assertEqual(text.bare(text.copy(["漢字漢字"], 5, 1)[0]), "漢字 ")   # half a wide character is a space
+        self.assertEqual(text.copy([], 4, 2), ["    ", "    "])
+
+    def test_a_table_and_a_diff_stay_as_they_are(self):
+        for source in (screens.table_screen(), screens.diff_screen()):
+            self.assertEqual([text.bare(row).rstrip() for row in text.copy(source, 80, len(source))], [row.rstrip() for row in source])
+
+    def test_logins_are_masked_with_the_same_width(self):
+        key = "sk-" + "ant1" * 8
+        rows = text.masked(["\x1b[32mexport KEY=" + key + "\x1b[0m done", "漢字 password: hunter2hunter2"], boat.fb_common.mask)
+        self.assertEqual(rows[0], "\x1b[32mexport KEY=" + "*" * len(key) + "\x1b[0m done")
+        self.assertNotIn("hunter2", rows[1])
+        self.assertEqual([sum(map(text.cells, text.bare(row))) for row in rows], [len("export KEY=") + len(key) + 5, 4 + 1 + len("password: hunter2hunter2")])
+
+    def test_only_changed_rows_are_painted_and_the_cursor_stays_hidden(self):
+        out = io.StringIO()
+        painter = text.Painter(out)
+        self.assertEqual(painter.paint(["a", "b", "c"], 3), 3)
+        self.assertIn("\x1b[?25l", out.getvalue())
+        out.truncate(0)
+        out.seek(0)
+        self.assertEqual(painter.paint(["a", "B", "c"], 3), 1)
+        self.assertIn("\x1b[2;1HB", out.getvalue())
+        self.assertNotIn("\x1b[1;1H", out.getvalue())
+        self.assertEqual(painter.paint(["a", "B", "c"], 3), 0)
 
 
 class Command(unittest.TestCase):
