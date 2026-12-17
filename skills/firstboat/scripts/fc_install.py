@@ -184,7 +184,7 @@ def python_word():
 
 # A hook that the user wrote by hand from compaction.md or watch.md, with the old place of the script: the path ends in
 # skills/firstclaude/scripts/fc_<name>.py and a quote. / or \\ (or a doubled one) between the parts, as on Windows.
-OLD_HOOK = re.compile(r'(skills[\\/]+)firstclaude([\\/]+scripts[\\/]+fc_(?:after_compact|digest|dialog)\.py")$')
+OLD_HOOK = re.compile(r'(?<![\w.-])(skills[\\/]+)firstclaude([\\/]+scripts[\\/]+fc_(?:after_compact|digest|dialog)\.py")$')
 
 
 def rewrite_old_hooks(hooks):
