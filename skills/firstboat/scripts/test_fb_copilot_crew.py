@@ -20,6 +20,7 @@ import fc_crew_fixture  # noqa: E402
 SCRIPT = os.path.join(HERE, "fb_copilot.py")
 FAKE = os.path.join(HERE, "fb_fake_copilot.py")
 SECRET = "INTERNAL-PDF-7731"     # stands for document content
+EXIT_STALLED = 14
 
 
 def git(folder, *argv):
@@ -45,8 +46,12 @@ class Case(unittest.TestCase):
             handle.write(".firstclaude/\n")
         with open(os.path.join(self.repo, ".firstclaude", "crew.md"), "w", encoding="utf-8") as handle:
             handle.write(fc_crew_fixture.full_crew(task_rows=[]))
+        with open(os.path.join(self.repo, ".firstclaude", "decisions.md"), "w", encoding="utf-8") as handle:
+            handle.write("# Decisions\n\n| Id | Asked | Task | Question | State | Answer | Closed |\n|---|---|---|---|---|---|---|\n")
+        # no boat program on the PATH: a crew of Copilots alone needs none
+        path = os.pathsep.join(one for one in os.environ.get("PATH", "").split(os.pathsep) if not os.path.exists(os.path.join(one, "boat")))
         self.env = dict(os.environ, FIRSTBOAT_HOME=self.home, FAKE_COPILOT_DIR=self.fake, FB_COPILOT_BIN=FAKE, FB_COPILOT_READY="30",
-                        CLAUDE_CONFIG_DIR=os.path.join(self.root, "config"), FAKE_BOAT_DIR=self.root)
+                        CLAUDE_CONFIG_DIR=os.path.join(self.root, "config"), FAKE_BOAT_DIR=self.root, PATH=path, BOAT_BIN="")
         self.names = []
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         self.addCleanup(self.stop_all)
@@ -111,6 +116,10 @@ class Case(unittest.TestCase):
                               encoding="utf-8", timeout=60, stdin=subprocess.DEVNULL, cwd=self.repo)
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout
+
+    def watch(self, *more):
+        """fb_watch.py, the one watch over boats and Copilots: its exit code and its line."""
+        return self.call("--interval", "1", "--max-minutes", "0.5", *more, script=os.path.join(HERE, "fb_watch.py"), timeout=120)
 
     def fake_log(self):
         try:
@@ -185,6 +194,74 @@ class Give(Case):
         rows, watched = fc_watch.read_watched(self.repo, os.path.join(self.repo, ".firstclaude"))
         self.assertIn("quiet", [row["task"] for row in rows])
         self.assertNotIn("quiet", [row["task"] for row in watched])
+
+
+
+class Talk(Case):
+    def test_a_question_wakes_the_one_watch_and_the_answer_goes_into_the_same_conversation(self):
+        self.task("asker", "scout", "ask Which currency? | EUR, USD\nsay counted")
+        code, line, out = self.watch()
+        self.assertEqual((code, line["event"], line["copilots"], line["boats"]), (11, "question", ["copilot asker"], []), out)
+        evidence = line["evidence"]["copilot asker"]
+        self.assertEqual((evidence["question"], evidence["fields"][0]["choices"]), ("Which currency?", ["EUR", "USD"]))
+        self.assertIn("Copilot question open", self.board())
+        code, record, out = self.cli("answer", "asker", "EUR")
+        self.assertEqual((code, record["answered"]), (0, "accept"), out)
+        code, line, out = self.watch()
+        self.assertEqual((code, line["event"], line["copilots"]), (10, "report", ["copilot asker"]), out)
+        self.assertEqual([one["result"] for one in self.fake_log() if one["event"] == "elicitation"],
+                         [{"action": "accept", "content": {"answer": "EUR"}}])
+        self.assertEqual(self.watch()[0], 18, "told once; then nothing works")
+
+    def test_a_question_for_the_owner_outlives_the_copilot_and_its_answer_wakes_the_old_conversation(self):
+        self.task("held", "scout", "ask Which year? | 2025, 2026")
+        self.assertEqual(self.watch()[0], 11)
+        code, _, out = self.tool("fc_decisions.py", "add", "--repo", self.repo, "--question", "Which year should the scout count?",
+                                 "--task", "held")
+        self.assertEqual(code, 0, out)
+        self.assertIn("Which year should the scout count?", self.board())
+        setup = fb_copilot.read_json(os.path.join(self.home, "copilot", "held", "setup.json"))
+        for pid in (setup["copilot_pid"], setup["daemon_pid"]):       # the laptop slept: both are gone
+            fb_copilot.kill_tree(pid)
+        code, line, out = self.watch()
+        self.assertEqual((code, line["event"], line["copilots"]), (12, "gone", ["copilot held"]), out)
+        self.assertIn("Copilot paused", self.board())
+        code, record, out = self.cli("answer", "held", "2026")
+        self.assertEqual((code, record["answered"], record["woken"]), (0, "as a message", True), out)
+        log = self.fake_log()
+        self.assertEqual([one["session"] for one in log if one["event"] == "load"], [one["session"] for one in log if one["event"] == "new"])
+        self.assertIn("The answer to your question from before: 2026", [one["text"] for one in log if one["event"] == "prompt"][-1])
+        self.assertEqual(self.watch()[0], 10)
+
+    def test_refused_died_and_stalled_wake_it_too(self):
+        self.task("nosy", "scout", "read %s/secret.txt" % self.root)
+        code, line, out = self.watch()
+        self.assertEqual((code, line["event"], line["copilots"]), (22, "refused", ["copilot nosy"]), out)
+        self.task("sleepy", "scout", "sleep 6")
+        seen = []
+        for _ in range(4):
+            code, line, out = self.watch("--stall", "0.03")
+            seen += [(line["event"], tuple(line.get("copilots", [])))] + [(one["event"], tuple(one.get("copilots", []))) for one in line.get("other", [])]
+            if ("stalled", ("copilot sleepy",)) in seen:
+                break
+        self.assertIn(("stalled", ("copilot sleepy",)), seen)
+        self.task("slow", "scout", "sleep 6")
+        code, record, out = self.cli("wait", "slow", "--minutes", "0.3", "--stall", "0.02")
+        self.assertEqual((code, record["event"]), (EXIT_STALLED, "stalled"), out)
+        self.task("mortal", "scout", "die 3")
+        events = []
+        for _ in range(4):
+            code, line, out = self.watch("--stall", "5")
+            events += [(line["event"], tuple(line.get("copilots", [])))] + [(one["event"], tuple(one.get("copilots", []))) for one in line.get("other", [])]
+            if ("gone", ("copilot mortal",)) in events:
+                break
+        self.assertIn(("gone", ("copilot mortal",)), events)
+
+    def test_a_watch_over_copilots_alone_needs_no_boat_program(self):
+        self.task("alone", "scout", "say hi")
+        code, line, out = self.watch()
+        self.assertEqual((code, line["event"]), (10, "report"), out)
+        self.assertEqual(self.watch()[0], 18)
 
 
 if __name__ == "__main__":

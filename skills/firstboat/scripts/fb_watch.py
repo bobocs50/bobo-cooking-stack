@@ -54,8 +54,13 @@ import fb_task
 from fb_common import FirstboatError
 
 EXIT = {"report": 10, "question": 11, "gone": 12, "stopped": 13, "stalled": 14, "unreachable": 15, "limit": 16,
-        "timeout": 17, "nothing": 18, "login": 19, "usedup": 20, "told": 21}
-URGENCY = ("gone", "login", "question", "usedup", "limit", "stopped", "report", "told", "stalled", "unreachable")
+        "timeout": 17, "nothing": 18, "login": 19, "usedup": 20, "told": 21, "refused": 22, "blocked": 23}
+URGENCY = ("gone", "login", "question", "blocked", "usedup", "limit", "stopped", "report", "refused", "told", "stalled", "unreachable")
+# A Copilot of the laptop (fb_copilot.py) is watched in the same sample, by its own background process, never by a boat call:
+# its event in the words of this watcher. Its name stands under "copilots" ("copilot <name>"), never under "boats".
+COPILOT_EVENTS = {"done": "report", "died": "gone", "question": "question", "stalled": "stalled", "login": "login",
+                  "refused": "refused", "blocked": "blocked"}
+COPILOT = "copilot "
 BUSY = ("sent", "working")
 WAITING = ("question", "reported")
 ENDED = ("stopped", "gone", "error")   # boat states
@@ -300,7 +305,7 @@ def about_money(error):
 class Watcher:
     def __init__(self, interval, stall, client=None, beat=lambda: None, clock=time.time):
         self.interval, self.stall, self.beat, self.clock = interval, stall * 60, beat, clock
-        self.client = client or fb_boat.Client()
+        self.client = client or no_boats() or fb_boat.Client()
         self.last, self.boats = read_memory()
         self.told = read_told()
         self.first = True
@@ -363,10 +368,24 @@ class Watcher:
         if listed:
             self.clean(now)
         self.owner_told(state)
+        copilots = self.copilots()
         # kept while the boat is there, also when its task is checked: it may be sent back
         there = {boat.get("id") for boat in state["boats"] if boat["state"] != "deleted"}
         self.boats = {ident: entry for ident, entry in self.boats.items() if ident in there}
-        return self.events, len([1 for _, boat, _ in rows if boat["state"] not in ENDED])
+        return self.events, len([1 for _, boat, _ in rows if boat["state"] not in ENDED]) + copilots
+
+    def copilots(self):
+        """The Copilots of the laptop in the same sample (fb_copilot.peek): their events, and how many still work. A Copilot that
+        does not answer costs at most a few seconds, and nothing it does stops the watch of the boats."""
+        try:
+            import fb_copilot
+            found, working = fb_copilot.peek(self.stall / 60)
+        except Exception:   # noqa: BLE001 - the boats come first
+            return 0
+        for name, record in found:
+            evidence = {key: value for key, value in record.items() if key not in ("ok", "name", "event")}
+            self.add(COPILOT_EVENTS.get(record["event"], "gone"), {"name": COPILOT + name}, copilot=record["event"], **evidence)
+        return working
 
     def owner_told(self, state):
         """Each message the owner typed to a boat in the live view, once, until the first mate has read it (fb_task.py told)."""
@@ -380,6 +399,8 @@ class Watcher:
 
     def sync(self):
         """(the list of boats answered, ids of the boats that ran until now and are stopped)."""
+        if self.client is NO_BOATS:
+            return False, set()
         ran = {boat["id"] for boat in steady(fb_common.load)["boats"]
                if boat["state"] == "running" or boat["state"] == "stopping" and boat.get("call") != "stop"}   # seen while it stopped by itself
         changed = together({"sync": lambda: steady(lambda: fb_boat.sync(self.client))}, self.beat)["sync"]
@@ -518,6 +539,17 @@ class Watcher:
             task["state"] = steady(step)
 
 
+NO_BOATS = object()   # the client of a watcher with no boat program and no boat: it watches the Copilots only
+
+
+def no_boats():
+    """NO_BOATS when there is no boat program and the ledger holds no boat (a crew of Copilots alone), else None."""
+    state = steady(fb_common.load)
+    if fb_boat.program_found()[0] is None and not [boat for boat in state["boats"] if boat["state"] != "deleted"]:
+        return NO_BOATS
+    return None
+
+
 def run_is_full(boat):
     run = (boat.get("runs") or [{}])[-1]
     return run.get("until") is not None and run["until"] == run.get("deadline")
@@ -526,7 +558,11 @@ def run_is_full(boat):
 def speak(events, beat=lambda: None, save=lambda: None):
     """Log, remember, print: in this order, so a crash repeats an event and never loses it."""
     names = [name for name in URGENCY if name in events] or list(events)
-    parts = [{"event": name, "boats": sorted(events[name]), "evidence": events[name]} for name in names]
+    parts = []
+    for name in names:
+        part = {"event": name, "boats": sorted(one for one in events[name] if not one.startswith(COPILOT)), "evidence": events[name]}
+        copilots = sorted(one for one in events[name] if one.startswith(COPILOT))
+        parts.append(dict(part, copilots=copilots) if copilots else part)
     line = dict({"ok": True}, **parts[0])
     if parts[1:]:
         line["other"] = parts[1:]

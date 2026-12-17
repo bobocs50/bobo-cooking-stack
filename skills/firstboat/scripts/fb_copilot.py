@@ -79,7 +79,8 @@ from fb_common import BAD_INPUT, BAD_STATE, OK, REFUSED, UNREACHABLE, FirstboatE
 WINDOWS = os.name == "nt"
 # Close to fb_watch.py: 10 done (its report), 11 question, 12 died (its gone), 17 timeout, 18 nothing, 19 login; 22 refused is new
 # (21 is fb_watch's told), so a watcher can take these over unchanged.
-EXIT = {"done": 10, "question": 11, "died": 12, "timeout": 17, "nothing": 18, "login": 19, "refused": 22, "blocked": 23}
+EXIT = {"done": 10, "question": 11, "died": 12, "stalled": 14, "timeout": 17, "nothing": 18, "login": 19, "refused": 22, "blocked": 23}
+STALL = 15.0                          # minutes without a sign of Copilot at work until wait says "stalled", as fb_watch.py does
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,39}")
 # The only models a Copilot may run on: the owner's rule, as for Claude crewmates. The ids are the ones Copilot CLI 1.0.127 lists.
 MODELS = {"sonnet": "claude-sonnet-5.5", "opus": "claude-opus-5.5"}
@@ -636,6 +637,8 @@ class Line:
         self.stderr = []              # the first lines Copilot writes to stderr, kept only until the session is ready
         self.stopping = False
         self.acp = self.process = None
+        self.active = time.time()     # the last sign of work: text, a tool, a request, a session event, a prompt
+        self.stall_told = None        # the value of active when "stalled" was last told: once per quiet stretch
 
     # ---- events
 
@@ -750,6 +753,7 @@ class Line:
         self.add_event("died", code=code, reason=reason)
 
     def on_notice(self, method, params):
+        self.active = time.time()
         if method == "session/update":
             update = params.get("update") or {}
             kind = update.get("sessionUpdate")
@@ -802,6 +806,7 @@ class Line:
                     self.add_event("done", stop="session.idle", source="background")
 
     def on_request(self, ident, method, params):
+        self.active = time.time()
         if method == "session/request_permission":
             self.acp.respond(ident, self.permission(params))
         elif method == "elicitation/create":
@@ -883,6 +888,7 @@ class Line:
             self.state = "question"
         event = self.add_event("question")
         self.question["seq"] = event["seq"]
+        change_setup(self.name, asked=fb_common.stamp())     # no text: only that a question waits for its answer
 
     def op_answer(self, request):
         with self.cond:
@@ -914,6 +920,7 @@ class Line:
             self.state = question["before"] if question["before"] not in ("question", "idle") else "working"
             self.cond.notify_all()
         self.acp.respond(question["id"], reply)
+        change_setup(self.name, asked=None)
         log(self.name, "answered", action=reply["action"])
         return {"answered": reply["action"]}
 
@@ -931,6 +938,7 @@ class Line:
             self.state = "working"
             self.cond.notify_all()
         self.counts["prompts"] += 1
+        self.active = time.time()
         try:
             ident = self.acp.request("session/prompt", {"sessionId": self.session, "prompt": [{"type": "text", "text": text}]},
                                      then=self.prompt_done)
@@ -1053,8 +1061,9 @@ class Line:
     def question_record(self):
         return {"question": self.question["message"], "fields": self.question["fields"]}
 
-    def pending(self, standing):
-        """The first event a waiter should see, or None."""
+    def pending(self, standing, stall=None):
+        """The first event a waiter should see, or None. stall (seconds): a Copilot at work with no sign of it for so long is
+        "stalled", told once per quiet stretch."""
         if self.question and standing:
             return {"event": "question", "seqs": [self.question["seq"]], **self.question_record()}
         for event in self.events:
@@ -1070,14 +1079,20 @@ class Line:
                 return {"event": "question", "seqs": [event["seq"]], **self.question_record()}
             record = {key: value for key, value in event.items() if key not in ("seen", "seq", "time")}
             return dict(record, seqs=[event["seq"]])
+        quiet = time.time() - self.active
+        if stall and self.state in ("working", "background") and not self.question and quiet >= stall and self.stall_told != self.active:
+            self.stall_told = self.active
+            log(self.name, "stalled", minutes=round(quiet / 60, 1))
+            return {"event": "stalled", "seqs": [], "minutes_quiet": round(quiet / 60, 1)}
         return None
 
     def op_wait(self, request, client):
         deadline = time.time() + max(0.0, float(request.get("seconds") or 0))
         standing = bool(request.get("standing", True))
+        stall = float(request.get("stall") or 0)
         with self.cond:
             while True:
-                found = self.pending(standing)
+                found = self.pending(standing, stall)
                 if found:
                     return dict(found, state=self.state)
                 if self.state == "idle" and not self.finishing:
@@ -1483,7 +1498,27 @@ def cmd_answer(args):
         raise FirstboatError(BAD_INPUT, "--decline takes no answer")
     if not args.decline and args.text is None and not fields:
         raise FirstboatError(BAD_INPUT, "give the answer, --field NAME=VALUE, or --decline")
-    reply = call(name, "answer", text=args.text, fields=fields, decline=args.decline)
+    setup = load_setup(name)
+    try:
+        reply = call(name, "answer", text=args.text, fields=fields, decline=args.decline)
+    except FirstboatError as error:
+        lost = error.code == UNREACHABLE or (error.code == REFUSED and "no open question" in str(error))
+        if not (lost and setup.get("asked")):
+            raise
+        # The question is gone with its turn (Copilot ended, the laptop slept, the owner took the night to answer): the answer
+        # goes into the same conversation as a message, and wakes it when it does not run.
+        if args.decline:
+            text = "Your question from before is declined. Go on without it, or say in the STATUS line what is missing."
+        else:
+            given = ", ".join("%s: %s" % pair for pair in fields.items())
+            text = "The answer to your question from before: %s" % (args.text if args.text is not None else given)
+        woken = not running(name)
+        if woken:
+            wake(name)
+        told = call(name, "tell", timeout=90, text=text)
+        change_setup(name, asked=None)
+        fb_common.emit({"ok": True, "name": name, "answered": "as a message", "how": told.get("how"), "woken": woken})
+        return OK
     fb_common.emit({"ok": True, "name": name, "answered": reply.get("answered")})
     return OK
 
@@ -1500,6 +1535,55 @@ def ended_record(name, setup):
     event = "login" if "not signed in" in str(ended.get("reason")) else "died"
     return {"ok": True, "event": event, "name": name, "state": "died", "reason": ended.get("reason") or "the background process is gone",
             "code": ended.get("code")}
+
+
+def peek(stall_minutes=STALL):
+    """For fb_watch.py, the one watch over boats and Copilots: ([(name, record)], how many Copilots work). Waits for nothing: each
+    background process says at once what it has that was not told yet (done, question, refused, blocked, stalled), a gone one is
+    told once as died (or login). What is told counts as seen. A stopped Copilot is left alone. Never raises for one Copilot."""
+    names = [name for name in all_names() if not (read_json_quiet(setup_path(name)) or {}).get("stopped")]
+    results = {}
+
+    def one(name):
+        try:
+            results[name] = call(name, "wait", timeout=10, seconds=0, standing=False, stall=stall_minutes * 60)
+        except FirstboatError as error:
+            results[name] = error
+
+    threads = [threading.Thread(target=one, args=(name,), daemon=True) for name in names]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(15)
+    found, working = [], 0
+    for name in names:
+        result = results.get(name)
+        if isinstance(result, FirstboatError) or result is None:
+            setup = read_json_quiet(setup_path(name)) or {}
+            if result is not None and result.code == UNREACHABLE and not setup.get("stopped") and not setup.get("death_seen"):
+                with contextlib.suppress(FirstboatError, OSError):
+                    change_setup(name, death_seen=True)
+                found.append((name, ended_record(name, setup)))
+            continue
+        if result.get("state") in ("working", "background", "question", "starting"):
+            working += 1
+        if result["event"] in ("nothing", "timeout"):
+            continue
+        if result.get("seqs"):
+            with contextlib.suppress(FirstboatError):
+                call(name, "ack", timeout=10, seqs=result["seqs"])
+        if result["event"] in ("died", "login"):
+            with contextlib.suppress(FirstboatError, OSError):
+                change_setup(name, death_seen=True)
+        found.append((name, {key: value for key, value in result.items() if key != "seqs"}))
+    return found, working
+
+
+def read_json_quiet(path):
+    try:
+        return read_json(path)
+    except FirstboatError:
+        return None
 
 
 def cmd_wait(args):
@@ -1522,7 +1606,7 @@ def cmd_wait(args):
 
     def one(name):
         try:
-            results.put((name, call(name, "wait", timeout=seconds + 30, seconds=seconds, standing=single)))
+            results.put((name, call(name, "wait", timeout=seconds + 30, seconds=seconds, standing=single, stall=args.stall * 60)))
         except FirstboatError as error:
             results.put((name, error))
 
@@ -1715,6 +1799,7 @@ def parser():
     one.add_argument("names", nargs="*")
     one.add_argument("--all", action="store_true")
     one.add_argument("--minutes", type=float, default=60.0)
+    one.add_argument("--stall", type=float, default=STALL, help="quiet minutes until a Copilot at work counts as stalled")
     for word in ("look", "stop"):
         sub.add_parser(word).add_argument("name")
     one = sub.add_parser("read")
