@@ -1295,7 +1295,7 @@ class Clean(OnBoat):
         self.fault("resume", "plan")
         self.refused(3, fb_boat.resume_boat, "boat-1")
         self.assertEqual(("stopped", True), (self.row()["state"], fb_common.unfetched(self.row())))
-        self.stays("left over", "never fetched")
+        self.stays("left over", "wakes it once", look=True)
         self.assertEqual([], self.calls("delete"))
 
     def test_a_boat_resumed_by_hand_keeps_unfetched_work(self):
@@ -1353,16 +1353,17 @@ class Clean(OnBoat):
         self.assertEqual(("work that was never fetched", "nothing while it is stopped"), (row["holds"], row["costs"].split(",")[0]))
         for to in ("landed", "dropped"):
             self.task_is(to)
-            self.stays("left over", "never fetched")
+            self.stays("left over", "wakes it once", look=True)
 
-    def test_a_boat_that_stopped_by_itself_is_named_with_the_way_out(self):
+    def test_a_boat_that_stopped_by_itself_is_woken_once_and_goes(self):
         self.fetched()
         self.task_is("landed")
         self.clock(7300)
-        self.stays("left over", "resume --boat boat-1")
+        self.stays("left over", "wakes it once, fetches its branch and deletes it when nothing is left", look=True)
         self.assertEqual([], self.calls("resume"))
-        fb_boat.resume_boat("boat-1")
-        self.assertEqual(1, len(fb_boat.clean()["deleted"]))
+        out = fb_boat.clean()
+        self.assertEqual((["boat-1"], 1), ([row["boat"] for row in out["deleted"]], len(self.calls("resume"))))
+        self.assertEqual("deleted", self.row()["state"])
 
     def test_an_open_question_is_kept(self):
         self.left_over("dropped")
@@ -1617,6 +1618,104 @@ class Today(Case):
         os.remove(os.path.join(work, "loose.txt"))
         out = fb_boat.clean()   # a running boat that holds nothing new: landed, and it goes as after a landing
         self.assertEqual((["more"], [row["name"]]), ([one["task"] for one in out["landed"]], [one["boat"] for one in out["deleted"]]))
+
+    # ---- step 3: a stopped boat whose task is over, without a proof that everything was fetched, is woken once
+    def dropped_by_itself(self, slug="five", loose=False):
+        """boat-5 of today: its task was dropped, its commit was never fetched, and it stopped without a proof."""
+        row, work, home = self.boat_for(slug)
+        head = self.commit_on(work, slug + ".txt")
+        if loose:
+            self.write(os.path.join(work, "loose.txt"), "not committed")
+        with fb_common.change() as state:
+            fb_common.find_task(state, slug)["state"] = "dropped"
+        self.stop_by_itself(row)
+        self.assertEqual(("stopped", True), (self.row(row["name"])["state"], fb_common.unfetched(self.row(row["name"]))))
+        return self.row(row["name"]), head
+
+    def test_a_dropped_task_s_boat_is_woken_fetched_and_deleted(self):
+        row, head = self.dropped_by_itself()
+        look = fb_boat.clean(look=True)
+        self.assertIn("wakes it once", next(one for one in look["boats"] if one["boat"] == row["name"])["why"])
+        out = fb_boat.clean()
+        self.assertEqual([{"boat": row["name"], "task": "five", "done": "deleted", "why": out["woken"][0]["why"]}], out["woken"])
+        self.assertEqual([row["name"]], [one["boat"] for one in out["deleted"]])
+        self.assertEqual(head, self.git(self.project, "rev-parse", "fb/five"), "the branch stays on the laptop")
+        self.assertEqual(("deleted", 1, []), (self.row(row["name"])["state"], len(self.calls("resume")), self.live()))
+        self.assertEqual("dropped", self.task("five")["state"])
+
+    def test_boat_7_without_a_proof_is_woken_its_task_lands_and_it_goes(self):
+        row = self.reported("seven", proof=False)
+        self.assertTrue(fb_common.unfetched(row))
+        out = fb_boat.clean()
+        self.assertEqual((["seven"], [row["name"]], 1), ([one["task"] for one in out["landed"]], [one["boat"] for one in out["deleted"]],
+                                                          len(self.calls("resume"))))
+        self.assertEqual(("landed", []), (self.task("seven")["state"], self.live()))
+
+    def test_the_three_cases_of_today_in_one_clean(self):
+        two, six, seven = self.reported("two"), self.reported("six"), self.reported("seven", proof=False)
+        five, _ = self.dropped_by_itself()
+        boxes = self.boxes()
+        boxes["bx_owner1"] = {"id": "bx_owner1", "name": "boat-1", "state": "stopped", "labels": {}, "size": "small", "deadline": 0}
+        self.put_json("boats.json", boxes)
+        out = fb_boat.clean()
+        self.assertEqual({two["name"], six["name"], seven["name"], five["name"]}, {one["boat"] for one in out["deleted"]})
+        self.assertEqual(["bx_owner1"], [box["id"] for box in self.live()], "the owner's boat-1 is never touched")
+        self.assertEqual([("not ours", "boat-1")], [(one["group"], one["boat"]) for one in out["boats"]])
+        self.assertEqual(["landed", "landed", "landed", "dropped"], [self.task(slug)["state"] for slug in ("two", "six", "seven", "five")])
+
+    def test_uncommitted_files_are_never_thrown_away(self):
+        row, _ = self.dropped_by_itself(loose=True)
+        out = fb_boat.clean()
+        self.assertEqual(("kept", []), (out["woken"][0]["done"], out["deleted"]))
+        self.assertIn("holds work that was not saved: say keep or delete", out["woken"][0]["why"])
+        self.assertIn("1 files that are not committed", out["woken"][0]["why"])
+        self.assertEqual("stopped", self.row(row["name"])["state"])
+        again = fb_boat.clean()
+        self.assertEqual(([], 1), (again["woken"], len(self.calls("resume"))), "once only")
+        self.assertIn("say keep or delete", next(one for one in again["boats"] if one["boat"] == row["name"])["why"])
+        self.assertEqual([], self.calls("delete"))
+
+    def test_a_failed_wake_is_not_tried_again_and_says_why(self):
+        row, _ = self.dropped_by_itself()
+        self.fault("resume", "plan")
+        out = fb_boat.clean()
+        self.assertEqual("kept", out["woken"][0]["done"])
+        self.assertIn("the wake failed", out["woken"][0]["why"])
+        self.assertEqual(([], "stopped"), (fb_boat.clean()["woken"], self.row(row["name"])["state"]))
+        self.assertEqual((1, []), (len(self.calls("resume")), self.calls("delete")))
+        self.assertIn("the wake failed", next(one for one in fb_boat.clean(look=True)["boats"] if one["boat"] == row["name"])["why"])
+
+    def test_the_maximum_and_the_limit_hold_and_the_wake_waits(self):
+        row, _ = self.dropped_by_itself()
+        self.boat_for("busy")
+        fb_boat.save_settings({"max": "1"})
+        out = fb_boat.clean()
+        self.assertEqual(("waits", []), (out["woken"][0]["done"], self.calls("resume")))
+        self.assertIn("not woken now", next(one for one in out["boats"] if one["boat"] == row["name"])["why"])
+        self.assertNotIn("woken", self.row(row["name"]), "no try was used")
+        fb_boat.save_settings({"max": "5", "limit": "0.01"})
+        self.assertEqual(("waits", []), (fb_boat.clean()["woken"][0]["done"], self.calls("resume")))
+        fb_boat.save_settings({"limit": "5"})
+        self.assertEqual("deleted", fb_boat.clean()["woken"][0]["done"])
+
+    def test_never_while_the_night_boat_is_on_duty(self):
+        self.dropped_by_itself()
+        with fb_common.change() as state:
+            state["night"] = {"status": "on", "since": "x", "date": "d"}
+        self.assertEqual([], fb_boat.wake_left(fb_boat.Client()))
+        self.assertEqual([], self.calls("resume"))
+
+    def test_one_boat_at_a_time(self):
+        first, _ = self.dropped_by_itself("five")
+        second, _ = self.dropped_by_itself("nine")
+        order, real = [], fb_boat._wake_one
+
+        def logged(client, row, landed):
+            order.append(("in", row["name"], [box["state"] for box in self.live()].count("ready")))
+            return real(client, row, landed)
+        with mock.patch.object(fb_boat, "_wake_one", logged):
+            self.assertEqual(["deleted", "deleted"], [one["done"] for one in fb_boat.clean()["woken"]])
+        self.assertEqual([("in", first["name"], 0), ("in", second["name"], 0)], order, "the second wakes after the first is gone")
 
     def test_a_look_changes_nothing(self):
         self.reported("two")

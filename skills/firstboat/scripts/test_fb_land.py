@@ -293,11 +293,14 @@ class Tidy(Case):
         self.assertEqual((code, [row["boat"] for row in record["cleaned"]["deleted"]]), (0, ["boat-1"]), record)
         self.assertEqual(self.fakes(), ["deleted-bx_1"])
 
-    def test_a_boat_without_proof_stays(self):
+    def test_a_boat_without_proof_is_woken_once_and_stays_when_that_fails(self):
         self.task("one", {"b.txt": "b"})
         self.boat(clean_at_stop=False)
+        fb_common.write_text(os.path.join(self.root, "fake", "faults.json"), json.dumps([{"on": "resume", "kind": "plan", "times": 1}]))
         code, record = self.land("one")
-        self.assertEqual((code, record["cleaned"], self.fakes()), (0, None, ["bx_1"]))
+        self.assertEqual((code, [row["done"] for row in record["cleaned"]["woken"]], self.fakes()), (0, ["kept"], ["bx_1"]), record)
+        self.assertIn("the wake failed", record["cleaned"]["woken"][0]["why"])
+        self.assertEqual("stopped", fb_common.load()["boats"][0]["state"])
 
     def test_a_service_that_is_away_does_not_spoil_the_landing(self):
         self.task("one", {"b.txt": "b"})

@@ -1261,6 +1261,8 @@ def sort_boat(state, row):
     if task is None:
         return LEFT_OVER, "no task belongs to it, so nobody can say what it holds"
     slug, stage = task["slug"], task["state"]
+    if (row.get("woken") or {}).get("why") and not awake and fb_common.unfetched(row):
+        return (LEFT_OVER if stage in ("landed", "dropped") else KEPT), row["woken"]["why"]
     if stage == "question" or any(ask["task"] == slug and ask["state"] == "open" for ask in state["decisions"]):
         return KEPT, "a question of task %s waits for an answer" % slug
     fetched_scout = task["kind"] == "scout" and stage in ("reported", "checked") and work.get("fetched_at")
@@ -1274,11 +1276,11 @@ def sort_boat(state, row):
         return (WORKING, "task %s is %s" % (slug, stage)) if awake else (KEPT, "the work of task %s is not fetched" % slug)
     if row["state"] not in ("running", "stopped"):
         return LEFT_OVER, "it is %s, so nobody can look at what it holds" % row["state"]
-    if work and not work.get("fetched_at"):
+    if work and not work.get("fetched_at") and awake:
         return LEFT_OVER, "task %s is %s, but the work was never fetched; only the owner's words delete it (delete --discard)" % (slug, stage)
     if work and not awake and fb_common.unfetched(row):
-        return LEFT_OVER, ("task %s is %s, but it stopped without a look at whether something changed after the fetch; after `fb_boat.py resume "
-                           "--boat %s` the next clean looks, and deletes it if nothing did" % (slug, stage, row["name"]))
+        return LEFT_OVER, ("task %s is %s, but it stopped without a proof that all its work was fetched; the next clean wakes it once, "
+                           "fetches its branch and deletes it when nothing is left" % (slug, stage))
     return LEFT_OVER, ""
 
 
@@ -1381,6 +1383,129 @@ def land_from_base(client, only=None):
     return landed
 
 
+NOT_SAVED = "holds work that was not saved: say keep or delete"
+
+
+def to_wake(state):
+    """The stopped crew boats that the cleaner wakes once: their task is over (landed or dropped), or its commits are in its base
+    already, and nothing proves that all of their work was fetched."""
+    found = []
+    for row in state["boats"]:
+        task = _task_of(state, row)
+        if (row["kind"] != "crew" or row["state"] != "stopped" or not row.get("work") or row.get("woken") or task is None
+                or row["id"] in state.get("kept", {}) or not fb_common.unfetched(row)
+                or any(ask["task"] == task["slug"] and ask["state"] == "open" for ask in state["decisions"])):
+            continue
+        if task["state"] in ("landed", "dropped") or _in_base(state, row):
+            found.append(row)
+    return found
+
+
+def wake_left(client, landed=None):
+    """Wake each boat of to_wake() once, one after another: resume it (with the maximum and the spending limit), fetch its branch to the
+    laptop as fb/<task>, look again and delete it when nothing is left. A boat whose try failed stays, with the reason in row.woken.why;
+    uncommitted files are never thrown away. Never while the night boat is on duty. Returns [{boat, task, done, why}]; a task that
+    counts as landed after the fetch is added to landed."""
+    landed = [] if landed is None else landed
+    if fb_common.night_row():
+        return []
+    results = []
+    for row in to_wake(fb_common.load()):
+        done, why = _wake_one(client, row, landed)
+        if done is not None:
+            results.append({"boat": row["name"], "task": row["task"], "done": done, "why": why})
+    return results
+
+
+def _wake_one(client, row, landed):
+    """(done, why): done is "deleted", "kept" (the try failed or found unsaved work) or "waits" (not tried: no place or no money).
+    A task that counts as landed after the fetch is added to landed."""
+    name, token = row["name"], row["token"]
+    with fb_common.change() as state:   # the one try is claimed first: of two cleaners only one wakes it
+        now = _row(state, token)
+        if now.get("woken") or now["state"] != "stopped" or now["work"] != row["work"] or fb_common.night_row(state):
+            return None, ""
+        now["woken"] = {"at": now_epoch(), "why": None}
+    try:
+        resume_boat(name, client)
+    except FirstboatError as error:
+        if error.code in (MAX_REACHED, LIMIT_REACHED, RATE_LIMITED):   # nothing was done: the next clean tries again
+            with fb_common.change() as state:
+                _row(state, token).pop("woken", None)
+            return "waits", "not woken now: %s" % short(str(error), 200)
+        return "kept", _woken(client, token, "the wake failed: %s" % short(str(error), 200), stop=False)
+    try:
+        row = _row(fb_common.load(), token)
+        seen = probe(client, row)
+        if seen["dirty"] or seen["elsewhere"]:
+            what = ("%d files that are not committed" % seen["dirty"] if seen["dirty"] > 0 else
+                    "commits or files on another branch, in a stash or in another worktree")
+            return "kept", _woken(client, token, "%s (%s)" % (NOT_SAVED, what))
+        _fetch_rest(client, row, seen)
+        landed.extend(land_from_base(client, only={token}))
+        state = fb_common.load()
+        row = _row(state, token)
+        if sort_boat(state, row) != (LEFT_OVER, ""):
+            return "kept", _woken(client, token, "its branch was fetched, but it does not go: %s" % (sort_boat(state, row)[1] or "?"))
+        _sweep_one(client, row)
+    except FirstboatError as error:
+        if error.code == fb_common.BAD_STATE:
+            raise
+        return "kept", _woken(client, token, "woken once to fetch it, and that failed: %s" % short(str(error), 200))
+    return "deleted", "woken once, its branch fetched to the laptop, nothing was left on it"
+
+
+def _woken(client, token, why, stop=True):
+    """The one try is over and the boat stays: it is stopped again, and the reason stays in its row."""
+    if stop:
+        with contextlib.suppress(FirstboatError):
+            stop_boat(_row(fb_common.load(), token)["name"], client)
+    with fb_common.change() as state:
+        row = _row(state, token)
+        row["woken"] = {"at": (row.get("woken") or {}).get("at") or now_epoch(), "why": why}
+    return why
+
+
+def _fetch_rest(client, row, seen):
+    """Bring the task branch of a woken boat to the laptop. A task that waits for its landing is fetched as always (fb_crew.py fetch); for
+    one that is over, only the branch comes, to fb/<task>, and its newest report beside the old one."""
+    import fb_crew   # it imports this file
+    state = fb_common.load()
+    task, work = _task_of(state, row), row["work"]
+    if task["state"] in ("reported", "checked"):
+        fb_crew.fetch(task["slug"], client)
+        return
+    repo = fb_crew.project_path(state, task["project"])
+    script = ("mkdir -p {remote} && cd {folder} || exit 1; head=$(git rev-parse -q --verify {ref}) || {{ echo nobranch; exit 0; }}; "
+              "count=$(git rev-list --count {base}..\"$head\") || exit 1; rm -f {remote}/result.bundle; "
+              "if [ \"$count\" != 0 ]; then git bundle create -q {remote}/result.bundle {base}..{ref} || exit 1; fi; "
+              "echo \"packed $head $count\"").format(folder=shlex.quote(work["dir"]), remote=REMOTE, ref=shlex.quote("refs/heads/" + work["branch"]),
+                                                    base=shlex.quote(work["base_commit"]))
+    last = (fb_crew.run(client, row, script, "packing the branch", 600).strip().splitlines() or [""])[-1]
+    said = re.fullmatch(r"packed (%s) ([0-9]{1,9})" % fb_crew.SHA.pattern, last)
+    if not said:
+        raise FirstboatError(REFUSED, "%s has no branch %s, or its answer was not understood" % (row["name"], work["branch"]))
+    head, count = said.group(1), int(said.group(2))
+    if head != seen["head"]:
+        raise FirstboatError(REFUSED, "the work folder on %s is not at the end of %s" % (row["name"], work["branch"]))
+    earlier = {(other.get("work") or {}).get("fetched_head") for other in state["boats"]
+               if other.get("task") == task["slug"] and other["token"] != row["token"]} - {None}
+    if count:
+        with fb_crew.transit(task["slug"] + ".rest") as path:
+            client.get(row["id"], REMOTE + "/result.bundle", path)
+            fb_crew.take_commits(repo, task["slug"], work, path, head, earlier)
+    report = seen["report"]
+    if report and report != work.get("fetched_report"):
+        text = fb_crew.get_report(client, row, task["slug"], report)
+        fb_common.write_text(os.path.join(fb_common.folder("reports"), "%s.%s.md" % (task["slug"], row["name"])), text)
+    with fb_common.change() as state:
+        now = _row(state, row["token"])
+        if now["work"] != work:
+            raise FirstboatError(REFUSED, "%s changed while its branch was fetched" % row["name"])
+        now["work"].update(fetched_head=head, fetched_report=report, fetched_at=now_epoch())
+        _history(state, now, "%s woken by the cleaner, %s fetched to %s" % (row["name"], work["branch"], head[:12]))
+
+
 def clean(client=None, look=False):
     """Compare, count as landed what is in its base already, delete what is left over and holds nothing (not with look), and sort every
     boat of the account."""
@@ -1388,13 +1513,15 @@ def clean(client=None, look=False):
     lost = [row["lost_work"] for row in sync(client) if row.get("lost_work")]
     landed = [] if look else land_from_base(client)
     deleted, stay = ([], {}) if look else sweep(client)
-    result = {"deleted": [{"boat": row["name"], "task": row["task"], "why": row["note"]} for row in deleted], "lost_work": lost,
-              "landed": landed}
+    woken = [] if look else wake_left(client, landed)
+    result = {"deleted": [{"boat": row["name"], "task": row["task"], "why": row["note"]} for row in deleted]
+              + [{"boat": row["boat"], "task": row["task"], "why": row["why"]} for row in woken if row["done"] == "deleted"],
+              "lost_work": lost, "landed": landed, "woken": woken}
     try:
         lives = client.list()
     except BoatError as error:
         raise FirstboatError(error.code, "the boats cannot be listed after the cleaning: %s" % error, **result)
-    result["boats"] = survey(fb_common.load(), lives, stay)
+    result["boats"] = survey(fb_common.load(), lives, stay, {row["boat"]: row["why"] for row in woken if row["done"] == "waits"})
     result["lines"] = ["landed: task %s, %s, so %s goes as after a landing" % (row["task"], "its commits are in %s already" % row["base"], row["boat"])
                        for row in landed] + ["deleted: %s, %s" % (row["boat"], row["why"]) for row in result["deleted"]] + [
         "%s: %s (%s, %s), holds %s, costs %s. %s" % tuple(row[key] for key in ("group", "boat", "state", "age", "holds", "costs", "why"))
@@ -1402,14 +1529,17 @@ def clean(client=None, look=False):
     return result
 
 
-def survey(state, lives, stay=None):
-    """One plain row for every boat in the ledger and in the live list, in the order of the groups."""
+def survey(state, lives, stay=None, waits=None):
+    """One plain row for every boat in the ledger and in the live list, in the order of the groups. waits: {name: why} of the boats
+    that the cleaner did not wake this time."""
     now, found, by_id = now_epoch(), [], {live["id"]: live for live in lives}
     rows = [row for row in state["boats"] if row["state"] not in OVER]
     for row in rows:
         group, why = sort_boat(state, row)
         if (group, why) == (LEFT_OVER, ""):
             group, why = (stay or {}).get(row["token"]) or (group, "nothing is left to do or to save; a clean deletes it")
+        if row["name"] in (waits or {}):
+            why = waits[row["name"]]
         if row["id"] in by_id and by_id[row["id"]]["labels"].get(LABEL) != row["token"]:
             group, why = NOT_OURS, "it was started here, but its label is gone or changed"
         spent = _cost({"boats": [row]}, 0, lambda run: max(now, run["from"]))
@@ -1457,7 +1587,8 @@ def _holds(row):
 def housekeep(always=False):
     """clean() where nobody asked for it: whatever happens, the caller goes on. None when the ledger has nothing to delete."""
     try:
-        return clean() if always or may_go(fb_common.load()) else None
+        state = fb_common.load()
+        return clean() if always or may_go(state) or to_wake(state) else None
     except Exception as error:   # an order or a landing must not fail, or look failed, because of the cleaner
         return {"error": short("not cleaned: %s" % error), "deleted": getattr(error, "extra", {}).get("deleted", [])}
 
