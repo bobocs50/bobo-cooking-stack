@@ -75,6 +75,26 @@ class Skills(unittest.TestCase):
         folders = sorted(os.path.basename(os.path.dirname(path)) for path in glob.glob(os.path.join(SKILLS, "*", "SKILL.md")))
         self.assertEqual(listed, folders)
 
+    def test_firstboat_names_help_and_cost_and_its_readme_stays_short(self):
+        with open(os.path.join(SKILLS, "firstboat", "SKILL.md"), encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertIn('argument-hint: "[max N:] <order> | ahoy | help | cost"', text)
+        self.assertIn('fb_task.py" help', text)
+        self.assertIn('fb_boat.py" cost', text)
+        for name in ("firstboat/README.md", "../README.md"):
+            with open(os.path.join(SKILLS, name), encoding="utf-8") as handle:
+                readme = handle.read()
+            self.assertIn("/firstboat cost", readme, name)
+            self.assertIn("/firstboat help", readme, name)
+        with open(os.path.join(SKILLS, "firstboat", "README.md"), encoding="utf-8") as handle:
+            prose = re.sub(r"```.*?```", "", handle.read(), flags=re.S)
+        words = len(" ".join(line for line in prose.splitlines() if not line.strip().startswith(("|", "<", "[!["))).split())
+        self.assertLess(words, 350, "README prose")
+        for path in glob.glob(os.path.join(SKILLS, "*", "*.md")):   # a laptop command says python; a boat's brief says python3
+            with open(path, encoding="utf-8") as handle:
+                found = re.findall(r"(?m)^\s*python3 |`python3 [^`]*fb_", handle.read())
+            self.assertEqual([], found, path)
+
     def test_the_check_sees_a_planted_one(self):
         self.assertEqual(hits("a\notherwise $5 in any\nok \\$5 and $ARGUMENTS and $x"), [(2, "otherwise $5 in any")])
 
