@@ -13,6 +13,11 @@ land runs nothing here: it moves the base only to exactly the commit with a reco
 the base still is the one the proof was made on. --link is for --on laptop only.
 --on laptop is the old way, for when the owner asks: the rest of this text.
 
+With the glendonize harness (fb_harness.py) --proof may be left out: the proof is the project's own test command, worked out from the
+change between the base and the fetched commit (the targeted drills, else the full free gate); a --proof given there must be one of
+its own commands and runs after it. A paid script is never run, the marker that lets one through is taken out of the proof's
+environment, and a change to the harness itself runs the base's full gate and is named in look_at. Without the harness --proof is needed.
+
 files lists what the branch changed and "look_at"; it runs and merges nothing. Read it before check.
 check merges fb/<slug> into the present base in a temporary worktree outside the project and runs the proof
 there. Passed: exit 0, the task is checked. A conflict or a failed proof: exit 3, the base stays as it is.
@@ -71,6 +76,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fb_boat  # noqa: E402
 import fb_common  # noqa: E402
 import fb_crew  # noqa: E402
+import fb_harness  # noqa: E402
 import fb_task  # noqa: E402
 from fb_common import BAD_INPUT, BAD_STATE, REFUSED, FirstboatError, git  # noqa: E402
 
@@ -217,8 +223,10 @@ def hold_back():
     return names
 
 
-def proof_env():
-    return dict({name: value for name, value in os.environ.items() if kept(name, value)}, GIT_TERMINAL_PROMPT="0")
+def proof_env(unset=()):
+    """unset: the markers that let a paid run through (fb_harness.py); they never reach the proof."""
+    return dict({name: value for name, value in os.environ.items() if kept(name, value) and name.upper() not in {n.upper() for n in unset}},
+                GIT_TERMINAL_PROMPT="0")
 
 
 def descendants(pid):
@@ -363,7 +371,7 @@ def stop_later():
         raise KeyboardInterrupt
 
 
-def run_proof(line, folder, output, timeout):
+def run_proof(line, folder, output, timeout, unset=()):
     """Run one command in folder. Returns {"command", "exit", "seconds"}; exit is None after a timeout."""
     words = resolve(split_proof(line), folder)
     adopt_orphans()
@@ -373,7 +381,7 @@ def run_proof(line, folder, output, timeout):
             try:
                 with stop_later():
                     job = Job() if WINDOWS else None
-                    process = subprocess.Popen(words, cwd=folder, env=proof_env(), stdin=subprocess.DEVNULL, stdout=out,
+                    process = subprocess.Popen(words, cwd=folder, env=proof_env(unset), stdin=subprocess.DEVNULL, stdout=out,
                                                stderr=subprocess.STDOUT, start_new_session=not WINDOWS, creationflags=Job.SUSPENDED if job else 0)
                     if job:
                         job.take(process)
@@ -956,21 +964,32 @@ def read_task(state, slug):
     return {"task": slug, "project": row["path"], "base": work["base"], "tip": tip, "sent": work["base_commit"], "message": "Merge %s: %s" % (branch, fb_common.scrub(first))}
 
 
+def harness_proofs(job, base_tip, given):
+    """(proofs, markers, look_at): with the glendonize harness the proof is worked out from the change (fb_harness.py), else given as before."""
+    found = fb_harness.proofs_for_task(job["project"], base_tip, job["tip"], given)
+    if found is None:
+        if not given:
+            raise FirstboatError(BAD_INPUT, "--proof is needed: %s has no glendonize harness whose gate could be the proof" % job["project"])
+        return list(given), (), []
+    return found["proofs"], found["markers"], found["look_at"]
+
+
 def prove(job, proofs, links, timeout, returns=()):
     """Merge and run the proofs in a temporary worktree. Returns the record of what passed."""
     project, base_tip = job["project"], tip_of(job["project"], job["base"])
     check_returns(job, base_tip, returns)
+    proofs, unset, harness = harness_proofs(job, base_tip, proofs)
     with worktree(project, base_tip, links) as (tree, output):
         commit, how = merge(job, tree, base_tip)
         record = {"base": job["base"], "base_commit": base_tip, "tip": job["tip"], "commit": commit, "merge": how, "proof": [],
-                  "look_at": changes(project, base_tip, commit)[1]}
+                  "look_at": changes(project, base_tip, commit)[1] + harness}
         keep_submodules(project, base_tip, commit)
         for name in links:
             make_link(project, tree, name)
         before = picture(tree, commit)
         with watch_settings(project, record):
             for line in proofs:
-                result = run_proof(line, tree, output, timeout)
+                result = run_proof(line, tree, output, timeout, unset)
                 record["proof"].append(result)
                 if result["exit"] != 0:
                     why = "ran longer than %g s and was stopped" % timeout if result["exit"] is None else "ended with exit code %d" % result["exit"]
@@ -1147,13 +1166,14 @@ def check_on_boat(slug, proofs, timeout, returns=(), client=None, poll=None):
     project, base_tip = job["project"], tip_of(job["project"], job["base"])
     check_returns(job, base_tip, returns)
     need_base(job, base_tip)
+    proofs, unset, harness = harness_proofs(job, base_tip, proofs)
     keep_submodules(project, base_tip, job["tip"])
-    look_at = changes(project, base_tip, job["tip"])[1]
+    look_at = changes(project, base_tip, job["tip"])[1] + harness
     client = client or fb_boat.Client()
     fb_boat.sync(client)   # a boat stops by itself: the list says what is true now
     boat = fb_crew.running(boat_of_task(fb_common.load(), slug))
     work = fb_crew.sent_work(boat)
-    result = fb_crew.prove_in_clean_copy(client, boat, work["dir"], job["tip"], proofs, timeout, poll)
+    result = fb_crew.prove_in_clean_copy(client, boat, work["dir"], job["tip"], proofs, timeout, poll, unset)
     record = dict(result, on="boat", base=job["base"], base_commit=base_tip, tip=job["tip"], merge="the commit holds the base already",
                   look_at=look_at, git_changed=[])
     proved_record(slug, record, record["passed"])
@@ -1170,6 +1190,7 @@ def land_on_boat(slug, proofs, words, commit, returns=()):
     check_yes(slug, job["tip"], commit)
     project, base = job["project"], job["base"]
     check_main(project, base)
+    proofs = harness_proofs(job, tip_of(project, base), proofs)[0]
 
     def proved_commit():
         found = fb_common.find_task(fb_common.load(), slug).get("proved") or {}
@@ -1224,7 +1245,8 @@ def main(argv=None):
         part.add_argument("--task", required=True)
         part.add_argument("--on", choices=("boat", "laptop"), default="boat",
                           help="where the proof runs: on the task's boat (default; land then runs nothing) or on this laptop, when the owner asks")
-        part.add_argument("--proof", action="append", required=True, help="a command without shell operators; may be repeated")
+        part.add_argument("--proof", action="append", default=[],
+                          help="a command without shell operators; may be repeated. With the glendonize harness it may be left out (fb_harness.py)")
         part.add_argument("--link", action="append", default=[], help="an ignored folder of the main checkout, such as node_modules")
         part.add_argument("--timeout", type=float, default=900, help="seconds for each proof (default 900)")
         part.add_argument("--returns", action="append", default=[], metavar="COMMIT",

@@ -12,6 +12,9 @@ and the briefs cannot drift apart.
                          [--out-of-scope <text> ...]
                          --done-when <condition> --proof <command>
                          [--worktree <abs path>] [--branch <branch>]
+      (a ship in a repo with the glendonize harness may leave --proof out: its own
+      free gate is the proof and the brief names the rule for the targeted drills;
+      a --proof that is not one of its own test commands is refused, exit 3)
                          [--model <model>] [--report-file <abs path>]
                          [--expect-minutes <n>]
       writes the brief. --expect-minutes, the time you say at dispatch, becomes the
@@ -87,6 +90,7 @@ TEMPLATE = os.path.join(HERE, "fc_brief_template.md")
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import fb_harness  # noqa: E402
 import fc_config  # type: ignore[import-not-found]  # noqa: E402
 import fc_text  # type: ignore[import-not-found]  # noqa: E402
 
@@ -101,7 +105,7 @@ EXIT_NOT_SET_UP = 6
 SAFE_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
 MODELS = ("sonnet", "opus", "fable")    # the aliases `claude --model` takes (claude --help)
-CONDITIONS = ("ship", "scout", "ship-command", "no-ship-command", "validate", "model", "expect")
+CONDITIONS = ("ship", "scout", "ship-command", "no-ship-command", "validate", "model", "expect", "harness")
 AGENTS_LINE = "Read AGENTS.md and CLAUDE.md in "
 REREAD_LINE = "read this brief again from the top"
 DIALOG_LINE = "only the user can answer"
@@ -295,6 +299,14 @@ def new(args):
     out_of_scope = [one_line("--out-of-scope", s) for s in (args.out_of_scope or [])]
     done_when = one_line("--done-when", args.done_when)
     proof = proof_value(args.proof)
+    proof_rule = ""
+    if kind == "ship":
+        try:   # the glendonize harness (fb_harness.py): its own gate is the proof, another command is refused
+            proof, proof_rule = fb_harness.for_add(repo, "HEAD", proof)
+        except fb_harness.FirstboatError as error:
+            raise BriefError(EXIT_BAD_INPUT if error.code == fb_harness.BAD_INPUT else EXIT_REFUSED, str(error))
+    elif proof is None:
+        raise BriefError(EXIT_BAD_INPUT, "give --proof: for a scout, how the report shows it is complete")
     model = args.model or ("opus" if kind == "scout" else "sonnet")
     expect = args.expect_minutes
     if expect is not None and not 1 <= expect <= 9999:
@@ -326,6 +338,8 @@ def new(args):
         conditions.add("model")
     if expect:
         conditions.add("expect")
+    if proof_rule:
+        conditions.add("harness")
     numbered = []
     for index, step in enumerate(steps, 1):
         numbered.append("%d. %s" % (index, step))
@@ -345,6 +359,7 @@ def new(args):
         "out_of_scope": "\n".join("- " + str(s) for s in out_of_scope) if out_of_scope else "- Anything the steps do not name; an improvement nobody asked for is a note in the report, not work.",
         "done_when": done_when or "",
         "proof": proof or "",
+        "proof_rule": proof_rule,
         "ship_command": ship_command or "",
         "validate": "; ".join("`%s`" % v for v in validate),
         "model": model or "",
@@ -543,7 +558,7 @@ def main(argv=None):
     part.add_argument("--step", action="append", help="one numbered step; repeat")
     part.add_argument("--out-of-scope", action="append", help="one line; repeat")
     part.add_argument("--done-when", required=True)
-    part.add_argument("--proof", required=True, help="the proving command")
+    part.add_argument("--proof", help="the proving command; a ship in a project with the glendonize harness may leave it out (fb_harness.py)")
     part.add_argument("--worktree", help="absolute; required for a ship")
     part.add_argument("--branch")
     part.add_argument("--model", choices=MODELS, help="the model of the crewmate and its agents; default sonnet for a ship, opus for a scout "

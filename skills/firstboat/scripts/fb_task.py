@@ -4,6 +4,8 @@
   python fb_task.py add --task S --project P --kind ship|scout (--ask T | --ask-file PATH) --step T [--step T ...]
                         [--out-of-scope T ...] --done-when T --proof T [--waits-on S ...] [--model sonnet|opus|fable]
       a new task in state waiting, and its brief, <home>/briefs/<slug>.md, from fb_brief_template.md
+      a ship in a project with the glendonize harness (fb_harness.py) may leave --proof out: its own free gate is the proof, and the
+      brief names it with the rule for the targeted drills; a --proof that is not one of its own test commands is refused
       --model is the crewmate's own Claude model, kept with the task: sonnet for a ship, opus for a scout
   python fb_task.py append --task S --heading H --text T    a dated section at the end of the brief (fb_crew.py send delivers it)
   python fb_task.py state --task S --to X [--note T]        move a task, only along NEXT; "order_cost" when a drop ends the order
@@ -31,6 +33,7 @@ import sys
 import time
 
 import fb_common
+import fb_harness
 from fb_common import BAD_INPUT, BAD_STATE, REFUSED, FirstboatError
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fb_brief_template.md")
@@ -120,6 +123,8 @@ def brief_text(task):
     # a boat has python3 and no python; on the laptop fb_land.py takes both names
     proof = re.sub(r"^python(?=\s)", "python3", task["proof"]) if task["kind"] == "ship" else task["proof"]
     outside = "\n".join("- " + item for item in task["out_of_scope"]) or "- Everything the ask does not name."
+    if task.get("proof_rule"):
+        proof += "\n\n" + task["proof_rule"]
     return render(fb_common.read_text(TEMPLATE), task["kind"], {
         "slug": task["slug"], "kind": task["kind"], "project": task["project"], "ask": task["ask"], "steps": steps,
         "out_of_scope": outside, "done_when": task["done_when"], "proof": proof})
@@ -144,12 +149,17 @@ def cmd_add(args):
         "slug": slug, "kind": args.kind, "project": args.project, "state": "waiting", "ask": ask_value(args),
         "steps": [fb_common.own_words("--step", step) for step in args.step],
         "out_of_scope": [fb_common.own_words("--out-of-scope", item) for item in args.out_of_scope],
-        "done_when": fb_common.own_words("--done-when", args.done_when), "proof": fb_common.own_words("--proof", args.proof),
+        "done_when": fb_common.own_words("--done-when", args.done_when), "proof": None if args.proof is None else fb_common.own_words("--proof", args.proof),
         "waits_on": list(dict.fromkeys(args.waits_on)), "model": args.model or model_of({"kind": args.kind}), "boat": None, "commit": None, "history": [],
         "created": fb_common.stamp()}
     with fb_common.change() as state:
         if args.project not in state["projects"]:
             raise FirstboatError(REFUSED, "the project %s is not allowed: the owner allows it first (fb_boat.py allow)" % args.project)
+        if task["kind"] == "ship":
+            task["proof"], rule = fb_harness.for_add(state["projects"][args.project]["path"], "HEAD", task["proof"])
+            task.update({"proof_rule": rule} if rule else {})
+        elif task["proof"] is None:
+            raise FirstboatError(BAD_INPUT, "--proof is needed: for a scout, the sentence that says how the report shows it is complete")
         known = {row["slug"] for row in state["tasks"]}
         if slug in known:
             raise FirstboatError(REFUSED, "there is already a task named %s; a name is used once, also after its task is over" % slug)
@@ -531,7 +541,7 @@ def build_parser():
 
     must, many = {"required": True}, {"nargs": "+", "action": "extend", "default": []}
     add = command("add", cmd_add, task=must, project=must, kind={"required": True, "choices": ("ship", "scout")},
-                  step=dict(many, required=True), out_of_scope=many, done_when=must, proof=must, waits_on=many,
+                  step=dict(many, required=True), out_of_scope=many, done_when=must, proof={}, waits_on=many,
                   model={"choices": MODELS})
     ask = add.add_mutually_exclusive_group(required=True)
     ask.add_argument("--ask")
