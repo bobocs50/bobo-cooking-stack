@@ -285,6 +285,82 @@ def look_in_script(name):
             "2>/dev/null || true; ").format(text=quote(LOOK_IN.replace("@NAME@", quote("=" + name))), remote=REMOTE, line=quote(line))
 
 
+# ---------------------------------------------------------------- the boat's desktop: what the livestream shows
+
+# ~/firstboat/desktop.sh on the boat: one terminal, maximised and in front, that shows a tmux session and only looks (read only, and
+# ignore-size with a fixed window size, so its window never changes the session's width). Opened again when it was closed, never
+# two (a lock, and a window of that title counts as open); it ends with the session. Arguments: session, terminal program, title.
+DESKTOP_LOOP = r"""#!/bin/bash
+S=$1; T=$2; NAME=$3
+exec 9>>"$HOME/firstboat/desktop.lock"
+flock -n 9 || exit 0
+export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
+titles() { wmctrl -l 2>/dev/null | sed 's/^[^ ]* *[^ ]* *[^ ]* //'; }
+open() { command -v wmctrl >/dev/null 2>&1 && titles | grep -qxF "$NAME"; }
+front() {
+  command -v wmctrl >/dev/null 2>&1 || return 0
+  for i in $(seq 1 40); do
+    if open; then wmctrl -F -r "$NAME" -b add,maximized_vert,maximized_horz; wmctrl -F -a "$NAME"; return 0; fi
+    sleep 0.25
+  done
+}
+while tmux has-session -t "=$S" 2>/dev/null; do
+  if open; then sleep 3; continue; fi
+  tmux set-option -w -t "=$S:" window-size manual >/dev/null 2>&1
+  look="tmux attach-session -r -f ignore-size -t =$S"
+  case $T in
+    ghostty) ghostty --gtk-single-instance=false --title="$NAME" --font-size=10 --window-padding-x=0 --window-padding-y=0 \
+               --confirm-close-surface=false --keybind=clear -e $look 9>&- & ;;
+    gnome-terminal) gnome-terminal --wait --maximize --title="$NAME" -- $look 9>&- & ;;
+    *) "$T" -maximized -T "$NAME" -e $look 9>&- & ;;
+  esac
+  pid=$!; began=$SECONDS
+  front
+  wait $pid
+  if [ $((SECONDS - began)) -lt 3 ]; then sleep 8; else sleep 1; fi    # a terminal that cannot start is not tried in a hurry
+done
+"""
+
+# Finds the display and a terminal program, writes desktop.sh and starts it apart from this call. Prints one line "fb-desktop: ...".
+# FIRSTBOAT_X11_DIR and FIRSTBOAT_TERMINALS are for the tests (the fake boat sets the first): a real boat has neither.
+DESKTOP_START = r"""S=@SESSION@; NAME=@TITLE@
+X="${FIRSTBOAT_X11_DIR:-/tmp/.X11-unix}"
+n=$(ls "$X" 2>/dev/null | sed -n 's/^X\([0-9][0-9]*\)$/\1/p' | sort -n | head -n 1)
+if [ -z "$n" ]; then echo "fb-desktop: no desktop"; exit 0; fi
+term=
+for one in ${FIRSTBOAT_TERMINALS:-ghostty gnome-terminal xterm}; do
+  if command -v "$one" >/dev/null 2>&1; then term=$one; break; fi
+done
+if [ -z "$term" ]; then echo "fb-desktop: no terminal program"; exit 0; fi
+for need in flock setsid; do command -v $need >/dev/null 2>&1 || { echo "fb-desktop: error: no $need"; exit 0; }; done
+mkdir -p "$HOME/firstboat" && printf '%s' @LOOP@ > "$HOME/firstboat/desktop.sh" || { echo "fb-desktop: error: desktop.sh cannot be written"; exit 0; }
+DISPLAY=":$n" setsid nohup bash "$HOME/firstboat/desktop.sh" "$S" "$term" "$NAME" >/dev/null 2>&1 </dev/null &
+echo "fb-desktop: $term on :$n"
+"""
+DESKTOP_WAIT = 20    # seconds for that call at most
+
+
+def desktop_title(session):
+    return "firstboat " + session
+
+
+def show_on_desktop(client, boat, session=None):
+    """Put the boat's tmux session (its Claude, or the night boat's page) on its desktop, read only. Never raises and never stops a
+    start: returns the text for the result's field "desktop": "<terminal> on :<display>", "no desktop", "no terminal program" or
+    "error: ..."."""
+    session = session or boat["name"]
+    script = (DESKTOP_START.replace("@SESSION@", quote(session)).replace("@TITLE@", quote(desktop_title(session)))
+              .replace("@LOOP@", quote(DESKTOP_LOOP)))
+    try:
+        code, out, err = client.exec(boat["id"], script, timeout=DESKTOP_WAIT)
+    except Exception as error:    # noqa: BLE001 - whatever goes wrong here, the boat starts as without a desktop
+        return "error: " + cut(str(error), 200)
+    said = [line[len("fb-desktop: "):].strip() for line in (out or "").splitlines() if line.startswith("fb-desktop: ")]
+    if code != 0 or not said:
+        return "error: " + (cut(err or out or "", 200) or "exit %s" % code)
+    return said[-1]
+
+
 def style_option(client, boat):
     """Put crew_style.md on the boat; the option that makes it part of Claude's system prompt. "" when the owner set normal."""
     if fb_common.load()["settings"].get("style", STYLES[0]) == "normal":
@@ -499,7 +575,7 @@ def work(slug, client=None):
     confirmed = wait_for_claude(client, boat) if alive else launch(client, boat, mode, BRIEF_PROMPT, False, model_for(state, boat))
     if not boat.get("claude"):
         save_claude(boat, mode, False)
-    return {"boat": boat["name"], "task": slug, "started": not alive, "confirmed": confirmed}
+    return {"boat": boat["name"], "task": slug, "started": not alive, "confirmed": confirmed, "desktop": show_on_desktop(client, boat)}
 
 
 def restart(name, note="", client=None):
@@ -510,7 +586,7 @@ def restart(name, note="", client=None):
     note = message_line(text) if note else ""
     client = client or fb_boat.Client()
     if pane_of(client, boat)[0] == "alive":
-        return {"boat": name, "restarted": False, "why": "Claude still runs there; use tell"}
+        return {"boat": name, "restarted": False, "why": "Claude still runs there; use tell", "desktop": show_on_desktop(client, boat)}
     if len(note) > TEXT_MAX:
         note = as_file(client, boat, text)
     mode = state["settings"]["mode"]
@@ -522,7 +598,9 @@ def restart(name, note="", client=None):
             raise
         continued = False    # no conversation to continue: a fresh one
         confirmed = launch(client, boat, mode, (BRIEF_PROMPT + " " + note).strip(), False, model_for(state, boat))
-    return {"boat": name, "restarted": True, "continued": continued, "confirmed": confirmed, "restarts": save_claude(boat, mode, True)}
+    restarts = save_claude(boat, mode, True)
+    return {"boat": name, "restarted": True, "continued": continued, "confirmed": confirmed, "restarts": restarts,
+            "desktop": show_on_desktop(client, boat)}
 
 
 def input_box(styled):
