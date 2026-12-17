@@ -81,8 +81,12 @@ def is_over(task):
     return task["state"] == "dropped" or succeeded(task)
 
 
-def satisfied(task):
-    """A task that others may build on: over, or (at night) merged into the night branch with its proof passed."""
+def satisfied(task, state=None):
+    """A task that others may build on: over, or (at night) merged into the night branch with its proof passed. A pull request merged on
+    GitHub counts once the owner's local base holds it (fb_pull.waits_for_pull): a new task starts from that base."""
+    if (task.get("pull_request") or {}).get("state") == "merged" and task["state"] == "landed":
+        import fb_pull
+        return fb_pull.waits_for_pull(state if state is not None else fb_common.load(), task) is None
     return is_over(task) or bool(task.get("night_merged"))
 
 
@@ -270,12 +274,13 @@ def plan(state):
             undecided.append(task["slug"])   # the owner has not answered: no paid boat for it yet
             continue
         dropped = [slug for slug in task["waits_on"] if by_slug[slug]["state"] == "dropped"]
-        pending = [slug for slug in task["waits_on"] if not satisfied(by_slug[slug])]
+        pending = [slug for slug in task["waits_on"] if not satisfied(by_slug[slug], state)]
         boat = fb_common.task_boat(state, task["slug"])
         if dropped:
             blocked.append({"task": task["slug"], "dropped": dropped})
         elif pending:
-            waiting.append({"task": task["slug"], "on": pending})
+            pulls = pull_waits(state, [by_slug[slug] for slug in pending])
+            waiting.append(dict({"task": task["slug"], "on": pending}, **({"why": pulls} if pulls else {})))
         elif boat and boat["state"] in COUNTS_AS_RUNNING:
             going_on.append(task["slug"])
         else:
@@ -284,6 +289,17 @@ def plan(state):
     left = max(0, places - len(wake))
     return {"free_places": places, "wake": wake, "next": ready[:left], "continue": going_on,
             "waiting_for_place": len(ready[left:]), "waiting": waiting, "blocked": blocked, "undecided": undecided}
+
+
+def pull_waits(state, tasks):
+    """"waits for your pull of <project>: <the pull line>" for the tasks merged on GitHub that the local base does not hold yet, else ""."""
+    import fb_pull
+    lines = []
+    for task in tasks:
+        line = fb_pull.waits_for_pull(state, task)
+        if line and "waits for your pull of %s: %s" % (task["project"], line) not in lines:
+            lines.append("waits for your pull of %s: %s" % (task["project"], line))
+    return "; ".join(lines)
 
 
 def cmd_next(args):
@@ -391,7 +407,7 @@ def waiting_reasons(state):
     """{slug: why it waits} for every waiting task."""
     found = plan(state)
     reasons = {item["task"]: "blocked: %s was dropped" % ", ".join(item["dropped"]) for item in found["blocked"]}
-    reasons.update((item["task"], "waits on " + ", ".join(item["on"])) for item in found["waiting"])
+    reasons.update((item["task"], item.get("why") or "waits on " + ", ".join(item["on"])) for item in found["waiting"])
     reasons.update((slug, "waits for the owner's answer") for slug in found["undecided"])
     reasons.update((slug, "free to go") for slug in found["next"])
     reasons.update((slug, "start broke off or is under way") for slug in found["continue"])

@@ -212,7 +212,7 @@ def open_pull_request(job, record, task, environment=None):
 
 # ---------------------------------------------------------------- what became of it
 
-VIEW_FIELDS = "state,headRefOid,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,comments"
+VIEW_FIELDS = "state,headRefOid,mergeCommit,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision,comments"
 
 
 def ask_owner(state, slug, question):
@@ -252,6 +252,31 @@ def open_line(pr, fields):
     return line, bool(parts)
 
 
+def pull_line(path, base):
+    return "git -C \"%s\" pull --ff-only origin %s" % (path, base)
+
+
+def waits_for_pull(state, task):
+    """For a task landed by a merge on GitHub: the owner's pull line while the local base does not hold that merge yet, else None.
+    Held: the proven commit is in the base (a merge commit or a fast-forward), or the commit GitHub merged it as is (squash, rebase).
+    A task that waits on it starts from the local base, so it waits for that pull. Nothing is fetched or pulled here."""
+    pr = task.get("pull_request") or {}
+    if task.get("state") != "landed" or pr.get("state") != "merged":
+        return None
+    row = state["projects"].get(task.get("project")) or {}
+    path = row.get("path") or "<project>"
+    for commit in (pr.get("commit"), pr.get("merge_commit")):
+        if not commit or not row.get("path"):
+            continue
+        try:
+            done = fb_common.git(path, "merge-base", "--is-ancestor", commit, "refs/heads/" + pr["base"], check=False, timeout=30)
+        except FirstboatError:
+            break
+        if done.returncode == 0:
+            return None
+    return pull_line(path, pr.get("base") or "<base>")
+
+
 def look(slug=None, environment=None):
     """What became of the open pull requests (or the one of slug). Merged at the proven commit: the task is landed. Closed without a merge,
     or merged at another commit: the owner is asked. Open: one line on its checks and comments. Returns (rows, landed slugs)."""
@@ -280,13 +305,16 @@ def look(slug=None, environment=None):
             if (again.get("pull_request") or {}).get("number") != pr["number"] or again["pull_request"].get("state") != "open":
                 continue   # changed meanwhile: the next look sees it
             head = str(fields.get("headRefOid") or "")
+            merged_as = (fields.get("mergeCommit") or {}).get("oid") if isinstance(fields.get("mergeCommit"), dict) else None
+            if isinstance(merged_as, str) and re.fullmatch(r"[0-9a-f]{40,64}", merged_as):
+                again["pull_request"]["merge_commit"] = merged_as   # a squash or rebase merge: the base holds this one, not the proven commit
             if seen == "MERGED" and head == pr["commit"] and again["state"] == "checked" and again.get("commit") == pr["commit"]:
                 import fb_task
                 again["pull_request"]["state"] = "merged"
                 fb_task.set_state(now, again, "landed", "pull request #%d merged on GitHub at %s" % (pr["number"], head[:12]))
                 landed.append(task["slug"])
                 rows.append(dict(row, seen="merged", line="#%d merged on GitHub: %s is landed" % (pr["number"], task["slug"]),
-                                 pull="git -C \"%s\" pull --ff-only origin %s" % (now["projects"][task["project"]]["path"], pr["base"])))
+                                 pull=pull_line(now["projects"][task["project"]]["path"], pr["base"])))
             elif seen == "MERGED":
                 question = ("Pull request #%d of %s was merged on GitHub at %s, not at the proven commit %s (or the task moved on since). "
                             "Count it as landed, or look at it first?" % (pr["number"], task["slug"], head[:12] or "?", pr["commit"][:12]))

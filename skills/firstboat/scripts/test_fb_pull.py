@@ -353,5 +353,59 @@ class Look(PullRequest):
         self.assertEqual("landed", self.row("one")["state"])
 
 
+class WaitsOnPull(Look):
+    """A task that waits on one merged on GitHub starts from the local base: it waits until the owner's pull brought that merge."""
+
+    def setUp(self):
+        super().setUp()
+        with fb_common.change() as state:
+            state["tasks"].append({"slug": "two", "kind": "ship", "project": "shop", "state": "waiting", "ask": "after one", "waits_on": ["one"],
+                                   "boat": None, "commit": None, "history": []})
+
+    def merged_on_github(self, way):
+        """GitHub's merge, as a commit on a side branch: what the owner's pull would bring. Returns it."""
+        self.git("checkout", "-q", "-b", "github", "main")
+        if way == "merge":
+            self.git("merge", "-q", "--no-ff", "--no-edit", "fb/one")
+        elif way == "squash":
+            self.git("merge", "-q", "--squash", "fb/one")
+            self.git("commit", "-q", "-m", "one (#1)")
+        else:
+            self.git("cherry-pick", self.tip_one)
+        merged = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "main")
+        return merged
+
+    def plan(self):
+        import fb_task
+        return fb_task.plan(fb_common.load())
+
+    def check_way(self, way):
+        merged = self.merged_on_github(way)
+        self.github(state="MERGED", mergeCommit={"oid": merged})
+        self.look()
+        self.assertEqual(("landed", merged), (self.row("one")["state"], self.row("one")["pull_request"]["merge_commit"]))
+        found = self.plan()
+        self.assertEqual([], found["next"])
+        why = found["waiting"][0]["why"]
+        self.assertEqual('waits for your pull of shop: git -C "%s" pull --ff-only origin main' % self.repo, why)
+        import fb_task
+        self.assertIn(why, "\n".join(fb_task.board_lines(fb_common.load(), 0)))
+        with self.assertRaises(fb_common.FirstboatError):
+            fb_land.fb_boat._check_task(fb_common.load(), "two")
+        self.git("merge", "-q", "--ff-only", merged)   # the owner's pull
+        found = self.plan()
+        self.assertEqual((["two"], []), (found["next"], found["waiting"]))
+
+    def test_a_merge_commit(self):
+        self.check_way("merge")
+
+    def test_a_squash_merge(self):
+        self.check_way("squash")
+
+    def test_a_rebase_merge(self):
+        self.check_way("rebase")
+
+
 if __name__ == "__main__":
     unittest.main()

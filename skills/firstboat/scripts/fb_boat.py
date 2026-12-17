@@ -607,7 +607,8 @@ def _check_task(state, slug):
     if task["state"] != "waiting":
         raise FirstboatError(REFUSED, "the task %s is %s, not waiting; no boat is started for it" % (slug, task["state"]))
     by_slug = {other["slug"]: other for other in state["tasks"]}
-    open_ones = [name for name in task.get("waits_on") or [] if name not in by_slug or not _is_over(by_slug[name])]
+    open_ones = [name for name in task.get("waits_on") or [] if name not in by_slug or not _is_over(by_slug[name])
+                 or not fb_task.satisfied(by_slug[name], state)]   # merged on GitHub, not pulled yet
     if open_ones:
         raise FirstboatError(REFUSED, "the task %s waits for %s" % (slug, ", ".join(open_ones)))
     boat = fb_common.task_boat(state, slug)
