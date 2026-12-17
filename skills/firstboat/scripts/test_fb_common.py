@@ -196,5 +196,39 @@ class Small(Base):
             self.assertEqual(caught.exception.code, common.REFUSED)
 
 
+class ClaudeNow(unittest.TestCase):
+    """What Claude does now, on the screens measured from 46 to 140 columns (screens_fixture.py)."""
+
+    def test_every_measured_screen(self):
+        import screens_fixture
+        for name, does, width, rows in screens_fixture.measured():
+            self.assertEqual(does, common.claude_now(rows), name)
+
+    @staticmethod
+    def without_footer(rows):
+        plain = [common.plain(row) for row in rows]
+        last = max(at for at, row in enumerate(plain) if common.SCREEN_RULE.match(row))
+        return rows[:last + 1]
+
+    def test_a_footer_gone_for_want_of_room(self):
+        import screens_fixture
+        for name, does, width, rows in screens_fixture.measured():
+            if name.startswith(("work_", "done_", "idle_agents")):
+                self.assertEqual(does, common.claude_now(self.without_footer(rows)), name)
+
+    def test_in_doubt_it_works(self):
+        box = ["● Ready.", "─" * 46, "❯ ", "─" * 46]
+        self.assertEqual(common.WORKS, common.claude_now(box + ["  ⏵⏵ auto mode on · 3 shells · /tasks to se…"]))
+        self.assertEqual(common.WORKS, common.claude_now(box))
+        self.assertEqual(common.WORKS, common.claude_now(box + ["  ⏵⏵ auto mode on · 3 shells · e…"]))
+        self.assertEqual(common.IDLE, common.claude_now(box + ["  ⏵⏵ auto mode on · 3 shells · ↓ to ma…"]), "cut after its place")
+        self.assertEqual(common.IDLE, common.claude_now(["✻ Cooked for 42m"] + box + ["  ⏵⏵ auto mode on · 3 shells · /tasks…"]))
+
+    def test_the_words_in_the_talk_are_not_the_footer(self):
+        box = ["─" * 60, "❯ ", "─" * 60, "  ⏵⏵ auto mode on (shift+tab to cycle)"]
+        self.assertEqual(common.IDLE, common.claude_now(["● I was told: press esc to interrupt", "  * a list item…"] + box))
+        self.assertEqual(common.IDLE, common.claude_now(["", "Claude is gone"]), "no input box is no turn")
+
+
 if __name__ == "__main__":
     unittest.main()

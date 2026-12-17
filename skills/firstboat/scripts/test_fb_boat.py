@@ -31,6 +31,10 @@ needs_bash = unittest.skipUnless(HAS_BASH, "the fake boat needs bash to run comm
 needs_tmux = unittest.skipIf(fb_fake_boat.NO_TMUX, fb_fake_boat.NO_TMUX)
 
 
+# after a tmux line on a boat: wait (at most 10 s) until this text stands in the pane of boat-1
+SHOWN = "; for i in $(seq 500); do tmux capture-pane -p -t =boat-1: 2>/dev/null | grep -q '%s' && break; sleep 0.02; done"
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="fb-test-")
@@ -39,6 +43,11 @@ class Case(unittest.TestCase):
         self.home, self.fake = self.path("home"), self.path("fake")
         os.makedirs(self.fake)
         env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        # view and template-make put a terminal on the boat's screen; the fake boat runs that here, where it would open a real
+        # window on this machine's display (shared with every other test and the person at it): a stand-in that only writes it down
+        self.write(self.path("stand-ins", "gnome-terminal"), "#!/bin/sh\necho \"$*\" >> \"$HOME/gnome-terminal.log\"\n")
+        os.chmod(self.path("stand-ins", "gnome-terminal"), 0o755)
+        env["PATH"] = self.path("stand-ins") + os.pathsep + env.get("PATH", "")
         env.update(FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.fake, BOAT_BIN=FAKE, FIRSTBOAT_PAUSE="0.01", HOME=self.path("user"), USERPROFILE=self.path("user"),
                    GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
         patched = mock.patch.dict(os.environ, env, clear=True)
@@ -176,6 +185,29 @@ class Pure(Case):
             with self.assertRaises(fb_common.FirstboatError) as caught:
                 fb_boat.find_program()
         self.assertIn("https://docs.boat.dev/quickstart", str(caught.exception))
+
+    def test_ready_and_order_with_the_boat_program_missing(self):
+        os.environ["BOAT_BIN"] = self.path("no-boat-here")
+        code, out = self.cli("ready")
+        self.assertEqual((0, True, False, None, False), (code, out["ok"], out["ready"], out["boat"], out["template"]))
+        self.assertIn("no-boat-here", out["why"])
+        code, out = self.cli("order", "--max", "2")
+        self.assertEqual((0, True, None, None, 2), (code, out["ok"], out["cleaned"], out["boat"], out["max"]))
+        self.assertIn("no-boat-here", out["why"])   # before: cleaned held {"error": "not cleaned: the boat program is not at ..."}
+        self.assertFalse(os.path.exists(os.path.join(self.fake, "calls.jsonl")), "the boat program was never run")
+
+    def test_ready_needs_the_program_and_a_template_and_never_runs_the_program(self):
+        with mock.patch.object(fb_boat, "Client", side_effect=AssertionError("ready builds no Client")):
+            out = fb_boat.ready()
+            self.assertEqual((False, FAKE, False), (out["ready"], out["boat"], out["template"]))
+            self.assertIn("make the template", out["why"])
+            with fb_common.change() as state:
+                state["template"] = {"way": "snapshot", "saved": "x"}
+            self.assertEqual((True, FAKE, True), (lambda out: (out["ready"], out["boat"], out["template"]))(fb_boat.ready()))
+        with fb_common.change() as state:
+            state["night"] = {"status": "on", "number": 1, "since": "x", "date": "x"}
+        self.assertEqual(0, self.cli("ready")[0], "ready reads only, also while the night boat has the crew")
+        self.assertFalse(os.path.exists(os.path.join(self.fake, "calls.jsonl")))
 
     def test_hours_belong_to_one_order(self):
         for words, hours in ((["--hours", "10"], 10), ([], 1), (["--hours", "0.5"], 0.5)):
@@ -891,8 +923,8 @@ class Work(OnBoat):
         self.fetched()
         client = fb_boat.Client()
         # the crewmate writes something at the moment its session ends
-        client.exec(self.boat["id"], "tmux new-session -d -s boat-1 \"trap 'echo x > /home/user/work/p/late.txt; exit' HUP TERM; while :; do sleep 0.05; done\"")
-        time.sleep(0.3)
+        client.exec(self.boat["id"], "tmux new-session -d -s boat-1 \"trap 'echo x > /home/user/work/p/late.txt; exit' HUP TERM; echo trap set; "
+                                     "while :; do sleep 0.05; done\"" + SHOWN % "trap set")
         real = fb_boat.probe
 
         def slow(*args):
@@ -1381,12 +1413,29 @@ class Clean(OnBoat):
 
     @needs_tmux
     def test_a_claude_at_work_is_not_ended(self):
+        """A real screen of 46 columns whose footer is cut ('· 1 shell · esc to interr…'), shown by tmux on the boat."""
+        import screens_fixture
         self.fetched()
         self.task_is("landed")
-        fb_boat.Client().exec(self.boat["id"], "tmux new-session -d -s boat-1 'echo esc to interrupt; sleep 50'")
-        time.sleep(0.3)
+        with open(os.path.join(self.box, "screen.ans"), "w", encoding="utf-8") as handle:
+            handle.write("\n".join(screens_fixture.real("work_1shell_46")[:49]))
+        fb_boat.Client().exec(self.boat["id"], "tmux new-session -d -s boat-1 -x 46 -y 50 'cat screen.ans; sleep 50'" + SHOWN % "empty prompt")
         self.stays("working", "at work")
         self.assertEqual("alive", fb_boat.probe(fb_boat.Client(), self.row())["session"])
+
+    def test_every_measured_screen_at_work_is_not_ended(self):
+        import screens_fixture
+        self.fetched()
+        self.task_is("landed")
+        real = fb_boat.probe
+        for name, does, width, rows in sorted(screens_fixture.measured(), key=lambda one: one[1] != fb_common.WORKS):   # working ones first
+            seen = lambda client, row: dict(real(client, row), session="alive", question=None, pane=fb_common.plain("\n".join(rows)))
+            with mock.patch.object(fb_boat, "probe", seen):
+                if does == fb_common.WORKS:
+                    self.stays("working", "at work")
+                else:
+                    self.assertEqual(["boat-1"], [row["boat"] for row in fb_boat.clean()["deleted"]], name)
+                    break   # it is gone now: one idle screen is enough to see the other side
 
     def test_a_boat_of_the_user_is_never_touched(self):
         self.left_over()

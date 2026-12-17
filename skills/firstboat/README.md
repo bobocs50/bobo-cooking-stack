@@ -19,7 +19,7 @@ One Claude Code session, the first mate, leads a crew. The crew works in your ot
 - Only a version that passed its tests is merged, after your yes.
 - Finished boats are deleted by themselves.
 - Boats work on while the laptop sleeps, an hour or the hours you name; `/night-boat` while it is off.
-- Boat work is never pushed for you.
+- Nothing is pushed unasked: pull requests only when you ask for them.
 
 ## Commands
 
@@ -36,6 +36,7 @@ One Claude Code session, the first mate, leads a crew. The crew works in your ot
 | `/stow` | Saves what exists only in the chat, before a reset or the end of a session |
 | `/firstboat-view` | Opens the live window with one pane per running boat |
 | `/firstboat cost` | What the boats cost: the last 24 hours against the limit, what runs, this order per task, 30 days, the night; beside Boat's own count |
+| `/firstboat max 3 as pull requests: <order>` | Each task lands as a pull request on GitHub that you merge there, pushed from your laptop; "pull requests on for <project>" makes it that project's way ([landing.md](landing.md)) |
 | `/firstboat help` | One short page: the commands, what runs and what waits for you right now, and the next step (`/firstboat` alone shows it too) |
 
 ## Where a task runs
@@ -61,7 +62,8 @@ One Claude Code session, the first mate, leads a crew. The crew works in your ot
 | Crew | Laptop terminals you have open, and boats; one task each, only as many as useful |
 | Watcher | Runs in the background, costs no tokens; wakes the first mate on a report, a question, a stall, a used-up limit or a stopped boat, and keeps working boats alive |
 | Live window | One pane per working boat, showing Claude's screen exactly as Claude draws it: a plain Python window, or WezTerm (a terminal app) when switched on |
-| Landing | Boat: tests on its own boat, then merges exactly the version that passed, after your yes. Laptop: a local merge or a pull request, your way, `yolo` too ([laptop-landing.md](laptop-landing.md)) |
+| Writing to a boat | In the live window, Enter in a boat's pane opens a line: what you type there goes to that boat's Claude (A on the board: to all working boats, after one question). The first mate sees each message and checks the work against it too |
+| Landing | Boat: tests on its own boat, then merges exactly the version that passed, after your yes; your laptop runs no tests. Laptop: a local merge or a pull request, your way, `yolo` too ([laptop-landing.md](laptop-landing.md)) |
 | Night boat | A plain script on one small boat, no Claude: it watches the crew, tests each result on its boat and merges it into `night/<date>`, never `main`; your laptop is locked until `/ahoy` |
 | Cleaner | Deletes finished boats, never unsaved work; removes a laptop task's worktree and branch |
 | Limits | A maximum of boats, a spending limit, and an automatic stop for every boat |
@@ -101,6 +103,6 @@ npx skills@latest add bobocs50/bobo-cooking-stack --skill firstboat
 |---|---|
 | ![Six boats, one finished](pictures/view_boats6.png) | ![Eight boats: two are rows](pictures/view_boats8.png) |
 
-Plugin install: see the [root README](../../README.md#install). More in [details.md](details.md) (the live window's keys, the guards, tests), [laptop-details.md](laptop-details.md) (the laptop crew), [boats.md](boats.md) (boats and money), [PARITY.md](PARITY.md) (against firstmate) and [SKILL.md](SKILL.md) (the rules).
+Plugin install: see the [root README](../../README.md#install). More in [details.md](details.md) (the live window's keys, the guards, tests), [laptop-details.md](laptop-details.md) (the laptop crew), [boats.md](boats.md) (boats and money), [PARITY.md](PARITY.md) and [SKILL.md](SKILL.md) (the rules).
 
-Follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen (MIT); the idea is theirs, no firstmate code or text is included. MIT License ([LICENSE](../../LICENSE)).
+Follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen (MIT); no firstmate code or text is included. MIT License ([LICENSE](../../LICENSE)).

@@ -33,12 +33,14 @@ Python alone is the standard and needs nothing extra. WezTerm is the nicer optio
 | one boat on the full screen in larger text | | Alt+Enter |
 | the board | always below | Alt+0 |
 | window size | the terminal's own | Alt+M: two thirds of the screen (as it opens) or maximized |
+| write to the boat's Claude | Enter while it is large, or the only one; Enter sends, Esc leaves | Enter in its pane |
+| write to all working boats (asks once) | A | A on the board |
 | close | q | Alt+Q |
 
 In a small normal terminal one boat is large and the others are one row each.
 
 ## What it never does
 
-It starts and stops no boat and changes nothing on one but the size of Claude's window; closing the window stops none.
+It starts and stops no boat and changes nothing on one but the size of Claude's window and the text the user types into a pane's line (that goes through `fb_crew.py tell`, and the watcher says `told`); closing the window stops none.
 
 The whole desktop of one boat is something else: `fb_boat.py view --boat <boat>` opens it in the browser ([firstboat](../firstboat/SKILL.md) step 4).

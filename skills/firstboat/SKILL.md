@@ -75,13 +75,16 @@ Boat tasks are kept by `fb_task.py`, laptop tasks in the project's `.firstclaude
 
    ```
    fb_task.py add --task <name> --project <project> --kind ship|scout --ask "<the user's own words>"
-     --step "<concrete, with paths>" ... --out-of-scope "<what not to touch>" ... --done-when "<condition>" --proof "<command>" [--waits-on <name> ...] [--model sonnet|opus|fable]
+     --step "<concrete, with paths>" ... --out-of-scope "<what not to touch>" ... --done-when "<condition>" --proof "<command>" [--waits-on <name> ...] [--model sonnet|opus|fable] [--pull-request on|off]
    ```
+
+   An order "as pull requests" (or "not as pull requests") gives each of its tasks `--pull-request on` (or `off`); "pull requests on for <project>" is `fb_boat.py pull-requests` ([landing.md](landing.md) "As a pull request").
 
    In Git Bash a text that starts with `/` is changed into a path on the way: put `MSYS_NO_PATHCONV=1` in front of the command and write every path as `C:/...`. The scripts refuse a text that was changed like this.
 
    The crewmate knows the brief and the project, nothing else. Put your own context into the steps, and name pieces for parallel work only where that makes the result better or faster. Two tasks that touch the same file: say so in both briefs; the one that lands second merges the first.
 4. The proof runs on the task's own boat, which has Linux ([landing.md](landing.md)); `--on laptop` runs it on the laptop when the owner asks, so it is one plain command, no `&&`, that works in both places. `python` and `python3` both work: the brief says `python3`, the only one a boat has. For a scout it is a sentence that says how the report shows it is complete; nothing runs it.
+   A ship in a project with the glendonize harness (`fb_harness.py`): leave `--proof` out; its own free gate is the proof, the brief names it and the rule for the targeted drills, and the project's own rules decide which tests a change needs ([landing.md](landing.md) "With the glendonize harness").
 5. **Models.** Opus or Fable plan, split, write briefs, take design decisions and check a report. Building goes to Sonnet first, to Opus when the piece is hard or Sonnet failed at it once, to Fable last (fable < opus < sonnet for execution). A crewmate itself starts on the `--model` of `fb_task.py add` (`sonnet`, `opus` or `fable`; default sonnet for a ship, opus for a scout; name `--model opus` for a look or design task) and again on it at each restart. A used-up limit on a boat's own Claude wakes you as `usedup` ([watch.md](watch.md)). The model is named at every start of a helper. A model whose limit is used up (Claude prints: You've hit your Fable limit, resets ...) is replaced by the next one at once, Fable by Opus, Opus by Sonnet, and the report says so.
 
 ## Step 3: Send

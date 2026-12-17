@@ -68,6 +68,49 @@ def plain(text):
     return ESCAPES.sub("", text.replace("\r\n", "\n"))
 
 
+# ---------------------------------------------------------------- what Claude does now, from its screen
+
+WORKS, ASKS, IDLE = "works", "asks", "idle"
+SCREEN_RULE = re.compile("^─{20,}")    # Claude's own rules start at column 0, around the input box
+TURN_WORDS = "esc to interrupt"
+# The status line above the input box, at column 0: "✢ Cooking… (2m 19s · ↓ 1.2k tokens)" while a turn runs (at 46 columns
+# also "✽ Sock-hopping… " without the parenthesis), "✻ Cooked for 42m · done" or "✻ Waiting for 2 background agents" after it.
+STATUS = re.compile(r"^[·✢✳✶✻✽*]\s+(?=\S)")
+RUNNING = re.compile(r"^[·✢✳✶✻✽*]\s+\S[^…\n]*…\s*(?:\(.*)?$")
+DIALOG = re.compile(r"(?i)\b(enter to (confirm|select)|space to select|esc to (cancel|exit|reject))\b")
+DIALOG_MARK = re.compile(r"^[\s│]*❯\s*(?:\d+[.)]\s|(?:Yes|No)\b)")
+
+
+def claude_now(lines):
+    """WORKS, ASKS or IDLE: what Claude does now, from the rows of its screen (with or without colours). Measured on Claude Code
+    2.1.351 from 46 to 140 columns (scripts/screens/): Claude cuts its footer with … when the window is narrow, so
+    "esc to interrupt" can be gone ("esc to interr…", "/tasks to se…"). Then the status line above the input box decides:
+    "Verb… (" runs, "Verb for 1m 2s" is over. In doubt WORKS: a wrong "finished" can stop or delete a boat, a wrong "works" only waits."""
+    rows = [plain(line).rstrip() for line in lines]
+    rows = [line for line in rows if line.strip()]
+    rules = [at for at, line in enumerate(rows) if SCREEN_RULE.match(line)]
+    boxed = len(rules) >= 2 and rows[rules[-2] + 1][:1] in ("❯", ">") and rules[-1] - rules[-2] <= 12
+    if not boxed:   # no input box: a question stands in its place, or the screen is not Claude's (yet)
+        below = rows[rules[-1] + 1:] if rules else rows[-15:]
+        if any(DIALOG.search(line) or DIALOG_MARK.match(line) for line in below):
+            return ASKS
+    footer = rows[rules[-1] + 1] if boxed and rules[-1] + 1 < len(rows) else ""
+    if TURN_WORDS in footer.lower():
+        return WORKS
+    status = [line for line in (rows[max(0, rules[-2] - 8):rules[-2]] if boxed else rows[-12:]) if STATUS.match(line)]
+    if status and RUNNING.match(status[-1]):
+        return WORKS
+    cut = footer.endswith("…")
+    if cut:
+        last = footer[:-1].rsplit("·", 1)[-1].strip().lower()
+        if last and TURN_WORDS.startswith(last):    # "esc to interr…", "es…"
+            return WORKS
+    if boxed and footer and (not cut or footer[:-1].rsplit("·", 1)[-1].strip()[:1] in ("←", "↓")):
+        return IDLE    # the whole footer, or cut only after the place where "esc to interrupt" would stand
+    # "Cooked for 42m" says the turn is over; a screen without Claude's input box is no turn; a box with nothing to tell: in doubt
+    return IDLE if status or not boxed else WORKS
+
+
 # Logins that can be told by their form alone. Every repetition is bounded: a long line must not take long.
 KNOWN_KEY = re.compile(
     r"(?<![A-Za-z0-9])(?:sk-[A-Za-z0-9_-]{12,}|[sr]k_(?:live|test)_[A-Za-z0-9]{10,}|gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{16,}"
@@ -271,6 +314,45 @@ def locked(path, wait=LOCK_WAIT, stale=LOCK_STALE):
         with contextlib.suppress(OSError):
             if retry_permission(lambda: read_text(lock)) == mine:
                 retry_permission(lambda: os.remove(lock))
+
+
+@contextlib.contextmanager
+def boat_lock(name, wait=60.0, what="a message"):
+    """Hold the lock of one boat's input line: two texts typed into one Claude at the same moment would be glued together.
+    The system's own file lock, so it goes with a process that dies, also in the middle of a long tell; it holds between threads
+    of one process too, because every call opens the file anew."""
+    path = os.path.join(folder("locks"), "input-%s.lock" % name)
+    handle = open(path, "a+b")
+    try:
+        deadline = time.time() + wait
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    handle.seek(0)
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.time() >= deadline:
+                    raise FirstboatError(LOCK_BUSY, "another message is being typed into %s right now, so %s was not sent; "
+                                         "try again in a moment" % (name, what), told=False)
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                import msvcrt
+                handle.seek(0)
+                with contextlib.suppress(OSError):
+                    msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    finally:
+        handle.close()
 
 
 def empty_state():

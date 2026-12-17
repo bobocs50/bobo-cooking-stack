@@ -6,6 +6,7 @@
   python fb_crew.py work --task S              start Claude in tmux and pass the folder-trust question
   python fb_crew.py restart --boat B [--note T]  start Claude again after a resume or a crash, in the same conversation
   python fb_crew.py tell --boat B --text T     clear the input line, type one line, send it, see that it arrived
+  (the live view calls from_owner: what the owner types into a boat's pane goes the same way, and is kept for the first mate)
   python fb_crew.py question --task S          the question it wrote, plain text, logins hidden
   python fb_crew.py answer --task S --text T   answer the crewmate's question (resumes the boat when it is stopped)
   python fb_crew.py read --boat B              the last lines of its screen, plain text, logins hidden
@@ -175,8 +176,7 @@ RULE = "\u2500" * 20    # a line that starts with it, at column 0, is one of Cla
 DIM = re.compile(r"\x1b\[(?:[0-9;]*;)?2m.*?(?=\x1b\[(?:0|22)?m|\n|\Z)")
 # Claude's own cursor stands on the first letter of a grey hint: that letter is shown inverted, not dim
 HINT_CURSOR = re.compile(r"\x1b\[(?:[0-9;]*;)?7m(?:\x1b\[[0-9;]*m)*[^\x1b\n](?=(?:\x1b\[[0-9;]*m)*?\x1b\[(?:[0-9;]*;)?2m)")
-FOOTER = re.compile(r"(?i)\b(enter to (confirm|select)|space to select|esc to (cancel|exit|reject))\b")
-MARKED = re.compile(r"^[\s│]*❯\s*(?:\d+[.)]\s|(?:Yes|No)\b)")
+FOOTER, MARKED = fb_common.DIALOG, fb_common.DIALOG_MARK    # a question's own footer, its marked line: as fb_common.claude_now reads them
 OPTION = re.compile(r"^[\s│]*(❯)?\s*(?:\d+[.)]\s*)?((?:Yes|No)\b.*?)[\s│]*$")
 # The only two questions that are answered: name -> (words on the screen, its yes line)
 KNOWN = {"trust": ("accessing workspace", "Yes, I trust this folder"),
@@ -637,13 +637,23 @@ def refuse_open_question(client, boat):
     """Only answer puts question.md aside: a question settled in any other way would stay open for the watcher."""
     if run(client, boat, "[ ! -f %s/question.md ] || echo open" % REMOTE, "looking for a question").strip():
         raise FirstboatError(REFUSED, "%s has an open question, so nothing was sent; read it with fb_crew.py question --task %s and settle it with "
-                             "fb_crew.py answer --task %s --text \"...\"" % (boat["name"], boat["task"], boat["task"]), told=False)
+                             "fb_crew.py answer --task %s --text \"...\"" % (boat["name"], boat["task"], boat["task"]), told=False,
+                             question=True)
+
+
+TELL_WAIT = 90.0    # seconds a tell waits for another one to the same boat to end
 
 
 def tell(name, text, client=None):
-    """Clear the input line, type, look that exactly this text stands there, press Enter, look that it arrived."""
+    """Clear the input line, type, look that exactly this text stands there, press Enter, look that it arrived.
+    One text at a time per boat, from the first mate and from the live view alike (fb_common.boat_lock)."""
     text = fb_common.own_words("--text", text)
     line = message_line(text)
+    with fb_common.boat_lock(name, TELL_WAIT):
+        return typed(name, text, line, client)
+
+
+def typed(name, text, line, client):
     boat = running(fb_common.find_boat(fb_common.load(), name))
     client = client or fb_boat.Client()
     refuse_open_question(client, boat)
@@ -687,6 +697,59 @@ def tell(name, text, client=None):
         raise FirstboatError(error.code, "it is not known whether the message arrived on %s; look with read before you tell it again: %s" % (name, error))
     raise FirstboatError(UNREACHABLE, "the message was not seen on the screen of %s after Enter; look with read before you tell it again" % name,
                          told=False, pane=shown(look[2]))
+
+
+# ---------------------------------------------------------------- the owner writes to a boat from the live view
+
+def owner_refusal(name, text, state):
+    """Why a text the owner typed in the live view must not go to the boat, as a plain sentence; "" when it may go."""
+    if not text.strip():
+        return "nothing was typed"
+    if any(unicodedata.category(char) == "Cc" and char != "\n" for char in text):
+        return "the text holds a control character (a Ctrl key or Esc); only text goes to a boat, so nothing was sent"
+    first = text.lstrip()[:1]
+    if first in "/!#":
+        return ("a text that starts with %s would be %s, not a message to Claude, so nothing was sent; begin it with a word"
+                % (first, {"/": "a command of Claude Code", "!": "a command of the shell", "#": "a note for Claude's memory"}[first]))
+    if fb_common.night_row(state):
+        return "the night boat is on duty: nothing goes to a boat from the view until the work is taken back (/ahoy)"
+    boat = next((boat for boat in reversed(state["boats"]) if boat["name"] == name and boat["state"] not in ("deleted", "gone")), None)
+    if boat is None:
+        return "%s is switched off, so nothing was sent" % name
+    if boat.get("kind") != "crew":
+        return "%s is no boat of the crew" % name
+    if boat["state"] != "running" or not boat.get("id"):
+        return "%s is %s, so nothing was sent; the first mate can wake it" % (name, "switched off" if boat["state"] in ("stopped", "deleted") else boat["state"])
+    return ""
+
+
+def from_owner(name, text, client=None):
+    """What the owner typed into a boat's pane of the live view: sent with tell, and then kept for the first mate (the state,
+    the board, the watcher's event told, and the task's brief under fb_task.TOLD_HEADING). A refusal or a failure is a
+    FirstboatError with a plain sentence; told=False means it did not arrive."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    why = owner_refusal(name, text, fb_common.load())
+    if why:
+        raise FirstboatError(BAD_INPUT if "nothing was typed" in why or "starts with" in why or "control" in why else REFUSED, why, told=False)
+    try:
+        result = tell(name, text, client=client)
+    except FirstboatError as error:
+        extra = error.extra
+        if extra.get("dialog"):
+            message = ("Claude on %s shows a question on its screen; Enter would answer it, so nothing was sent. Answer it on the boat "
+                       "itself (the first mate opens it)" % name)
+        elif extra.get("question"):
+            message = "%s has asked the first mate a question; the first mate answers it first, so nothing was sent" % name
+        elif "session" in extra:
+            message = "Claude does not run on %s now, so nothing was sent; the first mate can start it again" % name
+        else:   # the words for the first mate's command line, said for the pane
+            raise FirstboatError(error.code, str(error).replace("look with read before you tell it again", "look at the pane before you send it again"),
+                                 **extra)
+        raise FirstboatError(error.code, message, told=False)
+    with fb_common.change() as state:
+        boat = fb_common.find_boat(state, name)
+        row = fb_task.told_by_owner(state, name, boat.get("task"), text)
+    return dict(result, id=row["id"], task=row["task"])
 
 
 def tell_or_restart(client, boat, text):
@@ -924,10 +987,13 @@ PROOF_NO_PID = 60.0    # seconds a proof may take to write its first note before
 PROOF_TAIL = 20        # lines of output that come back
 
 
-def proof_runner(commit, commands, timeout):
+def proof_runner(commit, commands, timeout, unset=()):
     """The shell script that runs on the boat, in the background (its argument is the work folder): a clean clone of exactly commit, the commands one after
     another (the first failure stops), then what they changed. It writes `result` last, in one move."""
     rows = " ".join(quote(line) for line in commands)
+    # the markers that let a paid run through (fb_harness.py) never reach the proof
+    clear = "".join("unset %s; " % name for name in unset if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", name))
+    clear += "for v in $(compgen -e | grep -i '_PAID_OK$'); do unset \"$v\"; done; " if unset else ""
     return """#!/bin/bash
 cd "$(dirname "$0")" || exit 1
 echo $$ > pid.tmp && mv pid.tmp pid
@@ -938,7 +1004,7 @@ finish() {{ printf '%s\\n' "$@" > result.tmp && mv result.tmp result; exit 0; }}
 rows=()
 for line in {rows}; do
   echo "\\$ $line" >> out.log
-  ( cd copy && exec timeout --kill-after=10 {timeout} bash -c "$line" ) >> out.log 2>&1 < /dev/null
+  ( cd copy && {clear}exec timeout --kill-after=10 {timeout} bash -c "$line" ) >> out.log 2>&1 < /dev/null
   code=$?
   rows+=("exit $code")
   [ "$code" -eq 0 ] || break
@@ -947,7 +1013,7 @@ head=$(git -C copy rev-parse HEAD)
 git -C copy status --porcelain --untracked-files=no > changed.txt 2>&1
 git -C copy ls-files --others --exclude-standard > left.txt 2>&1
 finish "setup 0" "${{rows[@]}}" "head $head"
-""".format(commit=quote(commit), rows=rows, timeout=int(timeout))
+""".format(commit=quote(commit), rows=rows, timeout=int(timeout), clear=clear)
 
 
 def proof_look(folder_here, lines):
@@ -964,7 +1030,7 @@ def proof_look(folder_here, lines):
             "tail -n {lines} out.log").format(dir=quote(folder_here), lines=lines)
 
 
-def prove_in_clean_copy(client, boat, folder, commit, commands, timeout=900.0, poll=None):
+def prove_in_clean_copy(client, boat, folder, commit, commands, timeout=900.0, poll=None, unset=()):
     """Run the commands on the boat, in a clean clone of exactly commit made from the work folder, in the background, and look
     until they are done: a proof may take longer than the 600 s that one exec call allows. Nothing is written in the work folder.
     Returns {"commit", "command", "proof": [{"command", "exit"}], "exit", "passed", "why", "last_lines", "changed", "left_behind",
@@ -975,7 +1041,7 @@ def prove_in_clean_copy(client, boat, folder, commit, commands, timeout=900.0, p
         raise FirstboatError(BAD_INPUT, "not a full commit: %r" % commit)
     poll = PROOF_POLL if poll is None else poll
     folder_here = "%s/proofs/%s" % (REMOTE, hashlib.sha256(("%s %s %s" % (commit, time.time(), os.getpid())).encode()).hexdigest()[:16])
-    script = proof_runner(commit, commands, timeout)
+    script = proof_runner(commit, commands, timeout, unset)
     start = ("set -e; mkdir -p {dir}; echo {blob} | base64 -d > {dir}/run.sh; cd {dir}; "
              "setsid nohup bash run.sh {folder} > /dev/null 2>&1 < /dev/null & echo started").format(
                  dir=quote(folder_here), folder=quote(folder), blob=base64.b64encode(script.encode()).decode())

@@ -3,6 +3,7 @@
 
 import contextlib
 import glob
+import io
 import json
 import os
 import re
@@ -10,6 +11,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -181,6 +183,26 @@ class Screen(unittest.TestCase):
                            ("", ("", False)), ("Starting ...", ("", False))):
             self.assertEqual(fb_crew.screen(pane), kind, pane)
 
+
+    def test_the_measured_screens(self):
+        """tell reads the screens measured from 46 to 140 columns (screens_fixture.py): the question, the input box, the message above it."""
+        import screens_fixture
+        typed = "A message from the first mate is in ~/firstboat/message-0123456789.md. Read it and follow it."
+        sent = "Start `sleep 900` with the Bash tool with run_in_background true. Do not wait for it. Then run `sleep 40` in the foreground and say ok."
+        for name, does, width, rows in screens_fixture.measured():
+            styled = "\n".join(rows)
+            kind = name.split("_")[0]
+            self.assertEqual({"trust": ("trust", False), "trust20": ("trust", False), "dialog": ("other", False),
+                              "dialog20": ("other", False)}.get(kind, ("ready", False)), fb_crew.screen(styled), name)
+            if does == fb_common.ASKS:
+                self.assertIsNone(fb_crew.input_box(styled), name)
+            else:
+                self.assertEqual(fb_crew.squeezed(typed) if kind == "typed" else "", fb_crew.squeezed(fb_crew.input_box(styled)), name)
+            if name.startswith("work_1shell"):
+                self.assertEqual(1, len(fb_crew.said(styled, sent)), name)
+            if kind == "trust":   # the mark moved to yes, as Down does it
+                yes = fb_common.plain(styled).replace("❯ No, exit", "  No, exit").replace("  Yes, I trust", "❯ Yes, I trust")
+                self.assertEqual(("trust", True), fb_crew.screen(yes), name)
 
 class Send(Case):
     needs_screen = False
@@ -683,6 +705,30 @@ class Tell(Case):
         self.assertEqual((told["told"], told["removed"], self.lines()), (True, "/login", ["say hello"]))
         self.assertNotIn("Unknown command", fb_crew.read("boat-1"))
 
+    def test_one_text_at_a_time_per_boat(self):
+        """A second tell waits for the first; a lock held by another process (the live view) keeps a tell out until it ends."""
+        import threading
+        done = []
+        other = threading.Thread(target=lambda: done.append(fb_crew.tell("boat-1", "say one from the view")["told"]))
+        other.start()
+        self.assertTrue(fb_crew.tell("boat-1", "say two from the first mate")["told"])
+        other.join(60)
+        self.assertEqual(done, [True])
+        self.assertEqual(sorted(self.lines()), ["say one from the view", "say two from the first mate"], "each whole, none glued")
+        holder = subprocess.Popen([sys.executable, "-c", "import sys, time; sys.path.insert(0, %r); import fb_common\n"
+                                   "with fb_common.boat_lock('boat-1'):\n print('held', flush=True); time.sleep(30)" % HERE],
+                                  stdout=subprocess.PIPE, encoding="utf-8")
+        self.addCleanup(holder.kill)
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+        with mock.patch.object(fb_crew, "TELL_WAIT", 0.5):
+            error = self.refused(6, fb_crew.tell, "boat-1", "say three")
+        self.assertIn("another message is being typed into boat-1", str(error))
+        holder.kill()
+        holder.wait()
+        holder.stdout.close()
+        self.assertTrue(fb_crew.tell("boat-1", "say three")["told"], "a lock of a process that ended is free")
+        self.assertEqual(len(self.lines()), 3)
+
     def test_a_grey_hint_under_the_cursor_is_no_typed_text(self):
         self.switch("hint")
         for text in ("say one", "say two"):
@@ -827,6 +873,169 @@ class InputLine(unittest.TestCase):
         self.assertFalse(fb_crew.arrived(self.box("The"), sent + self.box(""), text + " And more."))
         # the border at a line's end does not hide a message that stood before Enter
         self.assertFalse(fb_crew.arrived(sent + self.box("x"), sent + self.box(""), text))
+
+
+class Owner(Case):
+    """What the owner types into a boat's pane of the live view: it arrives through tell and is kept for the first mate, or it is
+    refused with a plain sentence and nothing reaches the boat."""
+
+    def setUp(self):
+        super().setUp()
+        tries = fb_crew.SEEN_TRIES
+        fb_crew.SEEN_TRIES = 2
+        self.addCleanup(setattr, fb_crew, "SEEN_TRIES", tries)
+        self.start()
+
+    def lines(self):
+        return [row["text"] for row in self.log("line")]
+
+    def board(self):
+        return "\n".join(fb_task.board_lines(fb_common.load(), time.time()))
+
+    def test_a_message_arrives_and_the_first_mate_has_it(self):
+        typed = "say Bitte auch die Umlaute prüfen: äöü ß € 漢字\nund die zweite Zeile " + SECRET
+        result = fb_crew.from_owner("boat-1", typed)
+        self.assertEqual((result["told"], result["id"], result["task"]), (True, "M1", "fix"))
+        self.assertEqual(self.lines(), ["say Bitte auch die Umlaute prüfen: äöü ß € 漢字 und die zweite Zeile " + SECRET],
+                         "a pasted text with a line break is one message")
+        row = fb_common.load()["told"][0]
+        self.assertEqual((row["boat"], row["task"], row["read"]), ("boat-1", "fix", False))
+        self.assertIn("äöü ß € 漢字\nund die zweite Zeile", row["text"])
+        self.assertNotIn(SECRET, json.dumps(fb_common.load(), ensure_ascii=False), "no login in the state")
+        self.assertIn("M1  boat-1  fix", self.board())
+        brief = fb_common.read_text(fb_task.brief_path("fix"))
+        self.assertIn("\n## " + fb_task.TOLD_HEADING + " (", brief)
+        self.assertIn("äöü ß € 漢字\nund die zweite Zeile", brief)
+        self.assertNotIn(SECRET, brief)
+        read = self.json_of(["told"])
+        self.assertEqual([one["id"] for one in read["told"]], ["M1"])
+        self.assertNotIn("M1", self.board(), "read: off the board")
+        self.assertEqual(self.json_of(["told"])["told"], [])
+        fb_crew.from_owner("boat-1", "say noch etwas")
+        self.assertEqual([one["id"] for one in fb_common.load()["told"]], ["M1", "M2"])
+
+    def json_of(self, argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(fb_task.main(argv), 0)
+        return json.loads(out.getvalue())
+
+    def refusal(self, text, words, code=3):
+        with self.assertRaises(fb_common.FirstboatError) as caught:
+            fb_crew.from_owner("boat-1", text)
+        self.assertEqual((caught.exception.code, caught.exception.extra.get("told")), (code, False), caught.exception)
+        self.assertIn(words, str(caught.exception))
+        self.assertEqual(self.lines(), [], "nothing reached Claude")
+        self.assertEqual(fb_common.load().get("told", []), [], "nothing was kept")
+        return caught.exception
+
+    def test_a_command_of_claude_or_of_the_shell_is_refused(self):
+        self.refusal("/clear", "a command of Claude Code", 2)
+        self.refusal("  /login", "a command of Claude Code", 2)
+        self.refusal("!rm -rf build", "a command of the shell", 2)
+        self.refusal("#remember this", "begin it with a word", 2)
+
+    def test_control_characters_and_nothing_are_refused(self):
+        for text in ("say a\x1b[A", "say \x03", "say \x1b", "say a\tb", "say\x00"):
+            self.refusal(text, "control character", 2)
+        self.refusal("  \n ", "nothing was typed", 2)
+
+    def test_a_stopped_boat_is_refused(self):
+        with fb_common.change() as state:
+            state["boats"][0]["state"] = "stopped"
+        self.refusal("say hello", "boat-1 is switched off")
+
+    def test_the_night_boat_on_duty_is_refused(self):
+        with fb_common.change() as state:
+            state["night"] = {"status": "on", "since": fb_common.stamp(), "date": "2026-12-17"}
+        self.refusal("say hello", "the night boat is on duty")
+
+    def test_a_dialog_on_the_screen_is_refused(self):
+        self.put(self.home("dialog"), "─" * 60 + "\n Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n")
+        asks = "cat %s; read -rsn1 key; echo got > %s; exec sleep 100" % (self.home("dialog"), self.home("got"))
+        fb_boat.Client().exec(self.boat()["id"], "tmux respawn-pane -k -t =boat-1: bash -c %s; sleep 0.5" % shlex.quote(asks))
+        self.refusal("say yes", "shows a question on its screen")
+        self.assertFalse(os.path.exists(self.home("got")), "no key reached the dialog")
+
+    def test_an_open_question_of_the_crewmate_is_refused(self):
+        self.say("ask Red or blue?")
+        before = len(self.log("line"))
+        with self.assertRaises(fb_common.FirstboatError) as caught:
+            fb_crew.from_owner("boat-1", "say blue")
+        self.assertIn("has asked the first mate a question", str(caught.exception))
+        self.assertEqual((len(self.log("line")), fb_common.load().get("told", [])), (before, []))
+
+    def test_a_message_that_did_not_arrive_says_so_in_the_words_of_the_pane(self):
+        self.put(self.home(".fake_claude", "lost-enter"), "")
+        error = self.refusal("say hello", "look at the pane before you send it again", 5)
+        self.assertNotIn("with read", str(error))
+
+    def test_claude_that_does_not_run_is_refused(self):
+        fb_boat.Client().exec(self.boat()["id"], "tmux kill-server; true")
+        self.refusal("say hello", "Claude does not run on boat-1")
+
+
+class FromThePane(Case):
+    """Done when: with the fake boat a message typed into a boat's pane of the live view reaches Claude's input, and the first mate
+    sees it in the state, on the board, from the watcher and in the brief."""
+
+    def test_typed_in_the_wezterm_pane_and_in_the_python_view(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(HERE), "view"))
+        import boat as pane
+        import fb_watch
+        import plain
+        self.start()
+        typed = ["", "\r", "say Hallo aus dem Fenster: äöü ß € 漢字", "\x1b[D\x1b[C", "\x1b[200~ und\r\nweiter\x1b[201~", "\r"]
+        pictures = []
+
+        def read(wait):
+            time.sleep(min(wait, 0.05))
+            return typed.pop(0) if typed else ""
+        painted = []
+        with mock.patch.object(pane.text, "size", lambda: (90, 30)), mock.patch.object(pane.text.Painter, "paint",
+                                                                                     lambda painter, rows, height: painted.append(rows)), \
+                mock.patch.object(pane, "front", lambda: True):
+            watch, last, stop = pane.Watch("boat-1"), {}, threading.Event()
+            end = time.time() + 60
+            follow = threading.Thread(target=pane.follow, args=("boat-1", watch, last, read), kwargs={"stop": stop}, daemon=True)
+            follow.start()
+            while time.time() < end and not any("arrived on boat-1" in text_of(rows) for rows in painted[-3:]):
+                time.sleep(0.2)
+            stop.set()
+            follow.join(10)
+            pictures = [text_of(rows) for rows in painted]
+        self.assertEqual(self.log("line")[-1]["text"], "say Hallo aus dem Fenster: äöü ß € 漢字 und weiter")
+        self.assertTrue(any("› say Hallo" in picture for picture in pictures), "the line showed the text")
+        self.assertTrue(any("sending to boat-1" in picture for picture in pictures))
+        self.assertTrue(any("arrived on boat-1 at" in picture for picture in pictures))
+        row = fb_common.load()["told"][0]
+        self.assertEqual((row["boat"], row["task"], row["text"]), ("boat-1", "fix", "say Hallo aus dem Fenster: äöü ß € 漢字 und\nweiter"))
+        self.assertIn("boat-1  fix", "\n".join(fb_task.board_lines(fb_common.load(), time.time())))
+        self.assertIn("## " + fb_task.TOLD_HEADING, fb_common.read_text(fb_task.brief_path("fix")))
+        events, _ = fb_watch.Watcher(30, 15).sample()
+        self.assertEqual(events["told"]["boat-1"]["messages"][0]["id"], "M1")
+        # the same from the Python view: 0 then Enter writes to the only boat shown
+        terminal = types.SimpleNamespace(size=lambda: (120, 40), draw=lambda rows, height: None, front=True)
+        turns = ["", "\r", "say zweite Nachricht", "\r"]
+
+        def keys(wait):
+            time.sleep(wait)
+            if turns:
+                return turns.pop(0)
+            return "q" if len(fb_common.load().get("told", [])) == 2 or time.time() > end else ""
+        end = time.time() + 60
+        terminal.keys = keys
+        screens = plain.Screens()
+        try:
+            plain.run(terminal, screens)
+        finally:
+            pane.give_back([(one, screens.wanted.get(name)) for name, one in list(screens.watches.items())])
+        self.assertEqual(self.log("line")[-1]["text"], "say zweite Nachricht")
+        self.assertEqual([row["id"] for row in fb_common.load()["told"]], ["M1", "M2"])
+
+
+def text_of(rows):
+    return "\n".join(re.sub(r"\x1b\[[0-9;:]*m", "", row) for row in rows)
 
 
 class Answer(Case):

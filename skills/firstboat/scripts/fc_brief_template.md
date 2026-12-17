@@ -22,6 +22,7 @@ Read back to the user: {read_back}
 
 ## Done when
 {done_when}, proven by: `{proof}`
+?harness {proof_rule}
 
 ## Rules
 - Read AGENTS.md and CLAUDE.md in {worktree_path} first, if present: they are this project's rules.

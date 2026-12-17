@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -22,6 +23,7 @@ import fb_view
 import board   # fb_view has put ../view on the path
 import boat
 import glass
+import line as inputline
 import plain
 import text
 import screens_fixture as screens
@@ -441,7 +443,9 @@ class Boats(unittest.TestCase):
         run = lambda command: subprocess.run(["bash", "-c", command], env=env, capture_output=True, text=True, timeout=30).stdout
         self.addCleanup(run, "tmux kill-session -t =boat-2")   # its own tmux in its own folder (TMUX_TMPDIR)
         run("tmux new-session -d -s boat-2 -x 140 -y 50 \"printf '\\033[48;5;22m green \\033[0m line\\n'; sleep 60\"")
-        time.sleep(0.5)
+        end = time.time() + 10
+        while "green" not in run("tmux capture-pane -p -t =boat-2:") and time.time() < end:   # the line stands in the pane
+            time.sleep(0.02)
         seen = boat.parse(run(boat.script("boat-2", (77, 21))))
         self.assertEqual((seen["session"], seen["size"], seen["report"]), ("alive", "77x21", False))
         self.assertIn("\x1b[48;5;22m green ", seen["lines"][0])   # the background stays
@@ -513,6 +517,14 @@ class Boats(unittest.TestCase):
         said = boat.parse("look 0 1x1\n\u25cf the words esc to interrupt in the talk above\n" + "\n".join(footer) + "\n  \u23f5\u23f5 auto mode on\n")
         self.assertFalse(said["busy"], "only the footer below the input box counts")
 
+    def test_a_narrow_pane_that_cuts_the_footer_still_works(self):
+        """boat-6 at 46 columns: '· 1 shell · esc to interr…' said finished while it worked. Every measured screen, with an old report.md."""
+        one = state_of("boat-2")["boats"][0]
+        for name, does, width, rows in screens.measured():
+            seen = boat.parse("look 0 %dx50 report\n" % width + "\n".join(rows) + "\n")
+            self.assertEqual(does == fb_common.WORKS, seen["busy"], name)
+            self.assertEqual("" if does == fb_common.WORKS else boat.FINISHED, boat.says(one, seen, {"state": "working"}, "running"), name)
+
     def test_up_to_six_panes_working_boats_first(self):
         names = ["boat-%d" % number for number in range(2, 10)]
         self.assertEqual(board.arrange(names[:6], {}), (names[:6], []))
@@ -545,9 +557,43 @@ class Boats(unittest.TestCase):
         self.assertEqual(client.list.call_count, 2, "not more often than every LIVE_EVERY seconds")
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
-        fb_common.write_text(os.path.join(holder.name, "said-boat-3.json"), json.dumps({"session": "alive", "report": True, "question": False, "busy": False}))
+        fb_common.write_text(os.path.join(holder.name, "said-boat-3.json"), json.dumps({"session": "alive", "report": True, "question": False, "busy": False,
+                                                                                         "id": "bx_boat-3", "task": "task-boat-3", "at": time.time()}))
         self.assertEqual(board.said_of(dict(state, night={"status": "on"}), ["boat-2", "boat-3"], {"boat-2": "stopped", "boat-3": "running"}, holder.name),
                          {"boat-2": "switched off by the night boat", "boat-3": "finished, the first mate checks it"})
+
+    def test_a_new_boat_under_an_old_name_is_not_finished(self):
+        """boat-6 was deleted, a new boat-6 started a minute later for another task: the old said-boat-6.json (alive, report) and the
+        old look say nothing about it."""
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        state = state_of("boat-6")
+        old = dict(state["boats"][0], id="bx_old", task="task-old", state="deleted")
+        state["boats"].insert(0, old)
+        said = {"session": "alive", "report": True, "question": False, "busy": False, "id": "bx_old", "task": "task-old", "at": time.time()}
+        fb_common.write_text(os.path.join(holder.name, "said-boat-6.json"), json.dumps(said))
+        self.assertEqual({"boat-6": ""}, board.said_of(state, ["boat-6"], {"boat-6": "running"}, holder.name))
+        self.assertNotIn("finished", text.bare("\n".join(board.rows(state, 120, board.KEYS, ["boat-6"], board.said_of(
+            state, ["boat-6"], {"boat-6": "running"}, holder.name), {}))))
+        mine = dict(said, id="bx_boat-6", task="task-boat-6")
+        fb_common.write_text(os.path.join(holder.name, "said-boat-6.json"), json.dumps(mine))
+        self.assertEqual({"boat-6": boat.FINISHED}, board.said_of(state, ["boat-6"], {"boat-6": "running"}, holder.name), "its own file counts")
+        fb_common.write_text(os.path.join(holder.name, "said-boat-6.json"), json.dumps(dict(mine, at=time.time() - boat.SAID_FRESH - 1)))
+        self.assertEqual({"boat-6": ""}, board.said_of(state, ["boat-6"], {"boat-6": "running"}, holder.name), "an old file says nothing")
+        # without a pane: the board's own look, of this boat only
+        rowed, look = boat.Rows(), boat.parse("look 0 140x50 report\n" + "\n".join(screens.real("narrow_143")) + "\n")
+        rowed.boats = {"boat-6": old}
+        rowed.watches["boat-6"] = watch = boat.Watch("boat-6")
+        watch.seen, watch.of = look, ("bx_old", "task-old")
+        rowed.boats = {"boat-6": state["boats"][1]}
+        self.assertEqual({}, rowed.seen())
+        self.assertEqual({"boat-6": ""}, board.said_of(state, ["boat-6"], {"boat-6": "running"}, None, rowed.seen()))
+        watch.of = ("bx_boat-6", "task-boat-6")
+        self.assertEqual({"boat-6": boat.FINISHED}, board.said_of(state, ["boat-6"], {"boat-6": "running"}, None, rowed.seen()))
+        # the pane of boat-6 forgets the picture of the old boat
+        watch.of = ("bx_old", "task-old")
+        watch.follow_boat(state["boats"][1])
+        self.assertEqual((None, None), (watch.seen, watch.of_boat(state["boats"][1])))
 
     def test_strip_names_the_key(self):
         one = state_of("boat-2")["boats"][0]
@@ -917,10 +963,13 @@ class Plain(Folder):
         import pty
         import select
         import signal
+        import struct
         import termios
         self.put()
         for leave in (b"q", b"\x03", signal.SIGTERM):
             ours, theirs = pty.openpty()
+            # a size, as a real terminal has: then the view paints, and the wait below ends when it did (not after its 20 seconds)
+            __import__("fcntl").ioctl(theirs, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
             before, seen = termios.tcgetattr(theirs), b""
             child = subprocess.Popen([sys.executable, fb_view.__file__, "--here"], stdin=theirs, stdout=theirs, stderr=theirs, start_new_session=True,
                                      preexec_fn=lambda: __import__("fcntl").ioctl(0, termios.TIOCSCTTY, 0))
@@ -982,14 +1031,141 @@ class OwnScreen(Folder):
             while b"finished or switched off" not in seen and time.time() < end:
                 if select.select([ours], [], [], 0.2)[0]:
                     seen += os.read(ours, 65536)
+            os.write(ours, b"\r")   # Enter: the input line of a boat that is gone does not open, and says why
+            while b"boat-2 is switched off, so nothing was sent" not in seen and time.time() < end:
+                if select.select([ours], [], [], 0.2)[0]:
+                    seen += os.read(ours, 65536)
+            self.assertIn(b"boat-2 is switched off, so nothing was sent", seen)
             child.send_signal(leave)
             self.assertEqual(child.wait(20), 0, leave)
             while select.select([ours], [], [], 0.2)[0]:
                 seen += os.read(ours, 65536)
             self.assertTrue(seen.startswith(b"\x1b[?1049h"), seen[:40])
             self.assertTrue(seen.endswith(b"\x1b[?1049l"), (leave, seen[-40:]))
+            self.assertLess(seen.index(b"\x1b[?2004h"), seen.rindex(b"\x1b[?2004l"), "pastes are marked while the pane runs, and no longer after")
             os.close(ours)
             os.close(theirs)
+
+
+class Writing(Folder):
+    """The input line in the Python view, on the board and in a WezTerm pane. The sending is a stand-in here; test_fb_crew.py
+    FromThePane sends through the fake boat."""
+
+    put = Plain.put
+
+    def setUp(self):
+        super().setUp()
+        import threading
+        self.sent, self.gate, self.failing = [], threading.Event(), ""
+        self.gate.set()
+
+    def send(self, name, value):
+        self.gate.wait(10)
+        if self.failing:
+            raise fb_common.FirstboatError(fb_common.UNREACHABLE, self.failing, told=False)
+        self.sent.append((name, value))
+        return {"told": True}
+
+    def until_sent(self, count):
+        end = time.time() + 10
+        while len(self.sent) < count and not self.failing and time.time() < end:
+            time.sleep(0.01)
+        time.sleep(0.05)
+        return ""
+
+    def run_talking(self, terminal):
+        looks = iter(range(100000))
+        clock = iter(range(int(time.time()), int(time.time()) + 100000))
+        screens = plain.Screens()
+
+        def follow(state):
+            names = [boat_["name"] for boat_ in boat.crew(state)]
+            screens.watches = {name: screens.watches.get(name) or seen_watch(name, []) for name in names}
+            for name in names:
+                screens.watches[name].seen["lines"] = ["screen of %s, look %d" % (name, next(looks))]
+        screens.follow = follow
+        with mock.patch.object(plain, "time", mock.Mock(time=lambda: next(clock))):
+            plain.run(terminal, screens, send=self.send)
+        return terminal.pictures
+
+    def test_the_python_view(self):
+        self.put("boat-2", "boat-3")
+        self.gate.clear()
+        pictures = self.run_talking(FakeTerminal(
+            "", "\r", "2", "\r", "Hallo ", "\x1b[200~Welt\nzwei\x1b[201~", "", "", "\r", "", "", self.gate.set, lambda: self.until_sent(1), "", "",
+            "\r", "Fehler", "", lambda: setattr(self, "failing", "the message was not seen on the screen of boat-2 after Enter"), "\r",
+            lambda: time.sleep(0.3), "", "", "\x1b", "", "q", size=(120, 30)))
+        self.assertIn("show one boat first (2 shows boat-2 large), then Enter", pictures[2])
+        typing = [picture for picture in pictures if "› Hallo Welt↵zwei" in picture]
+        self.assertGreater(len(typing), 2)
+        self.assertGreater(len({re.search(r"look \d+", picture).group() for picture in typing}), 1, "the picture goes on while somebody types")
+        self.assertTrue(all(line_of(picture, "› ").startswith("› ") for picture in typing), "the line is the pane's last row")
+        self.assertTrue(any("sending to boat-2" in picture for picture in pictures))
+        self.assertTrue(any("arrived on boat-2 at" in picture for picture in pictures))
+        self.assertEqual(self.sent, [("boat-2", "Hallo Welt\nzwei")])
+        failed = [picture for picture in pictures if "not arrived on boat-2: the message was not seen" in picture]
+        self.assertTrue(failed and "› Fehler" in failed[-1], "a text that did not arrive stays in the line")
+        self.assertEqual(len(self.sent), 1)
+        self.assertNotIn("› Fehler", pictures[-1], "Esc leaves")
+
+    def test_the_line_refuses_at_once(self):
+        self.put("boat-2", night={"status": "on", "since": "now", "date": "today"})
+        pictures = self.run_talking(FakeTerminal("", "\r", "", "a", "", "q", size=(120, 30)))
+        self.assertNotIn("the night boat is on duty: nothing", pictures[0])
+        self.assertTrue(any(picture.count("the night boat is on duty: nothing goes to a boat") == 2 for picture in pictures), "Enter, then A")
+        self.assertFalse(any(" › " in picture for picture in pictures), "no line opened")
+        self.put("boat-2")
+        pictures = self.run_talking(FakeTerminal("", "\r", "/clear", "\r", "", "\x1b", "q", size=(120, 30)))
+        self.assertTrue(any("a command of Claude Code, not a message" in picture for picture in pictures))
+        self.assertEqual(self.sent, [])
+
+    def board_turns(self, talk, *chunks, width=110, height=9):
+        keys, painter, out, typed = inputline.Keys(), text.Painter(io.StringIO()), [], list(chunks)
+
+        def read(wait):
+            return typed.pop(0) if typed else ""
+        with mock.patch.object(text, "size", lambda: (width, height)):
+            while typed:
+                board.show(lambda w, h: ["the board" + " and more" * 30], 0, painter, read, keys, talk)
+                if talk.mode == "sending":
+                    talk.thread.join(10)
+                    board.show(lambda w, h: ["the board" + " and more" * 30], 0, painter, read, keys, talk)
+                out.append("\n".join(text.bare(row) for row in painter.last))
+                self.assertTrue(all(len(text.bare(row)) <= width for row in painter.last), "no row is wider than the pane")
+        return out
+
+    def test_the_board_writes_to_all_working_boats_after_one_question(self):
+        state = state_of("boat-2", "boat-3", "boat-4", "boat-5")
+        state["boats"][3]["state"] = "stopped"
+        current = {"state": state, "names": ["boat-2", "boat-3", "boat-4"], "said": {"boat-4": boat.FINISHED}}
+        talk = board.talk_to_all(current, self.send)
+        seen = self.board_turns(talk, "A", "Alle: bitte committen", "\r", "n", "\r", "y", "")
+        self.assertIn("to all working boats: boat-2, boat-3 · Enter sends", seen[0])
+        self.assertIn("› Alle: bitte committen", seen[1])
+        self.assertIn("send this to boat-2, boat-3? Enter or y sends", seen[2])
+        self.assertIn("to all working boats", seen[3], "n goes back to the text")
+        self.assertEqual(self.sent, [("boat-2", "Alle: bitte committen"), ("boat-3", "Alle: bitte committen")])
+        self.assertIn("arrived on boat-2, boat-3 at", seen[-1])
+        self.assertTrue(all(picture.startswith("the board") for picture in seen), "the board stays above the line")
+        current["state"] = state_of("boat-2", night={"status": "on", "since": "now", "date": "today"})
+        self.assertIn("the night boat is on duty", self.board_turns(talk, "a")[0])
+
+    def test_a_wezterm_pane_that_cannot_be_written_to_says_why(self):
+        follower = types.SimpleNamespace(state=state_of("boat-2"))
+        follower.state["boats"][0]["state"] = "stopped"
+        talk = boat.talk_to("boat-2", follower, self.send)
+        talk.start()
+        self.assertFalse(talk.open)
+        self.assertIn("boat-2 is switched off", text.bare(talk.rows(80)[0]))
+        follower.state["boats"][0]["state"] = "running"
+        talk.start()
+        self.assertTrue(talk.open)
+
+
+def line_of(picture, start):
+    """The row of the picture that holds `start`, from there on."""
+    found = [row for row in picture.split("\n") if start in row]
+    return found[-1][found[-1].index(start):] if found else ""
 
 
 class Captured(unittest.TestCase):
