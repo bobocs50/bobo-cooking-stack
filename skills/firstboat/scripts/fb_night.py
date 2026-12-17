@@ -664,7 +664,8 @@ def night_boat_word(state, night, client):
     "done" (it stopped before its end time: it stops itself when its work is finished), "stopped" (at or after its end time, or its
     boat is not there) or "no answer" (it runs and its report cannot be read, or Boat does not answer). Reads only: Boat's live list,
     never a sync, so the ledger is not changed. since is the time of the stop when the ledger knows it, else None."""
-    row = next((boat for boat in state["boats"] if boat["name"] == night.get("captain") and boat.get("kind") == "captain"), None)
+    rows = [boat for boat in state["boats"] if boat["name"] == night.get("captain") and boat.get("kind") == "captain"]   # earlier nights' too
+    row = next((boat for boat in reversed(rows) if boat["state"] not in fb_boat.OVER), rows[-1] if rows else None)
     if row is None or not row.get("id"):
         return "stopped", None, "The night boat's boat is not in the ledger.", None
     try:

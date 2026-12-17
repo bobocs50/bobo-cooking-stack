@@ -701,6 +701,26 @@ class Narrow(test_fb_crew.Case):
         self.assertEqual([], self.done, "nothing was told or restarted within the silence")
 
 
+class WhichNightBoat(unittest.TestCase):
+    """The ledger keeps the night boats of earlier nights, deleted, under the same name: status reads tonight's."""
+
+    def word(self, state_tonight, live):
+        rows = [{"id": "id-%d" % number, "name": "firstboat-night", "kind": "captain", "state": state, "runs": [{"until": until, "deadline": 9000}]}
+                for number, (state, until) in enumerate((("deleted", 1000), ("deleted", 5000), (state_tonight, None if live else 9000)))]
+        client = mock.Mock()
+        client.list.return_value = [{"id": "id-2", "state": "running"}] if live else []
+        with mock.patch.object(fb_night, "read_status", side_effect=lambda _client, row: {"read": row["id"]}):
+            return fb_night.night_boat_word({"boats": rows}, {"captain": "firstboat-night"}, client)
+
+    def test_tonights_runs_beside_two_deleted_ones(self):
+        self.assertEqual(("running", None, None, {"read": "id-2"}), self.word("running", True))
+
+    def test_when_tonights_is_gone_too_the_time_is_the_newest_ones(self):
+        word, since, sentence, _says = self.word("gone", False)
+        self.assertEqual(("stopped", fb_common.stamp(9000)), (word, since))
+        self.assertIn(since, sentence)
+
+
 class LongProof(unittest.TestCase):
     """The proof of the night boat is fb_crew.prove_in_clean_copy, run in a thread: the looks go on while it runs."""
     BOAT = {"name": "boat-1", "id": "bx_1", "task": "t1"}
