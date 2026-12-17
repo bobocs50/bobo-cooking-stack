@@ -38,7 +38,7 @@ The WezTerm window is tested on Windows 11 only; its input line (Enter in a pane
 
 The live view's input line sends text only, never single keys. To type keys to a boat's Claude, for example to answer a dialog:
 
-- **Ask the first mate** to show you `boat-2`. It opens the boat's desktop in your browser, with Claude's screen in a terminal.
+- **Ask the first mate** to show you `boat-2`. It opens the boat's desktop in your browser, where a terminal shows Claude live but only looks, with a font that follows the window's size. Open a new terminal there to type.
 - **On Boat's own web page**, open a terminal on the boat. It goes to that boat's Claude by itself. So does any other new terminal there, on its desktop or over SSH.
 - What you type there goes to Claude. To leave without stopping it, press Ctrl-B, then D: you get a normal shell on the boat, and `tmux attach` takes you back. Closing the tab does no harm either.
 - "Claude does not run on this boat now" means that the boat was resumed or is still starting. Ask the first mate.

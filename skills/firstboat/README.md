@@ -62,6 +62,7 @@ One Claude Code session, the first mate, leads a crew. The crew works in your ot
 | Crew | Laptop terminals you have open, and boats; one task each, only as many as useful |
 | Watcher | Runs in the background, costs no tokens; wakes the first mate on a report, a question, a stall, a used-up limit or a stopped boat, and keeps working boats alive |
 | Live window | One pane per working boat, showing Claude's screen exactly as Claude draws it: a plain Python window, or WezTerm (a terminal app) when switched on |
+| Boat's desktop | Each boat's desktop (its livestream at Boat) shows Claude live in a terminal that only looks, its font following the window; the night boat's shows a page of the night |
 | Writing to a boat | In the live window, Enter in a boat's pane opens a line: what you type there goes to that boat's Claude (A on the board: to all working boats, after one question). The first mate sees each message and checks the work against it too |
 | Landing | Boat: tests on its own boat, then merges exactly the version that passed, after your yes; your laptop runs no tests. Laptop: a local merge or a pull request, your way, `yolo` too ([laptop-landing.md](laptop-landing.md)) |
 | Night boat | A plain script on one small boat, no Claude: it watches the crew, tests each result on its boat and merges it into `night/<date>`, never `main`; your laptop is locked until `/ahoy` |
