@@ -177,12 +177,24 @@ def start_crew(client, slugs, wait):
     return started
 
 
+def renew_crew(client, slugs, end):
+    """The crew boats of tonight that ran already keep their old automatic stop, and the night's key cannot renew them: they are
+    renewed here to the end of the night (settings.ttl is the night's by now), before the key is made. Returns their names."""
+    renewed = []
+    for row in fb_common.load()["boats"]:
+        if row.get("task") in slugs and row["state"] == "running" and row["runs"] and row["runs"][-1]["deadline"] < end - 60:
+            fb_boat.extend_boat(row["name"], client)
+            renewed.append(row["name"])
+    return renewed
+
+
 def hand_over(client, date, number, hours, ttl, wait):
+    slugs = fb_common.load()["night"]["tasks"]
+    end = time.time() + ttl
+    renewed = renew_crew(client, slugs, end)
     state = fb_common.load()
-    slugs = state["night"]["tasks"]
     tasks = [task for task in state["tasks"] if task["slug"] in slugs]
     rows = [boat for boat in state["boats"] if boat.get("task") in slugs and boat["state"] == "running"]
-    end = time.time() + ttl
     captain = fb_boat.start_captain(client, wait=int(wait))
     with fb_common.change() as change:
         change["night"]["captain"] = captain["name"]
@@ -232,7 +244,8 @@ def hand_over(client, date, number, hours, ttl, wait):
     with fb_common.change() as change:
         change["night"]["status"] = "on"
     return {"night": number, "date": date, "night_boat": captain["name"], "tasks": slugs, "boats": [row["name"] for row in rows],
-            "ends": fb_common.stamp(end), "locked": True, "watcher_ended": watcher_gone, "first_look": look, "desktop": desktop,
+            "ends": fb_common.stamp(end), "renewed": renewed, "locked": True, "watcher_ended": watcher_gone, "first_look": look,
+            "desktop": desktop,
             "say": "You can close the laptop. /ahoy takes the work back at any hour."}
 
 
@@ -402,6 +415,8 @@ def take(client=None, wait=180.0):
         found = None
         apply_package(package["dir"], package["data"])
     fb_boat.sync(client)
+    with contextlib.suppress(FirstboatError):
+        fb_boat.true_ends(client)    # the night boat's copy has the stop times of the give: Boat's own count
     result = finish_take(client, night, row, how, found, package["data"] if package else None)
     if package:
         shutil.rmtree(package["dir"], ignore_errors=True)

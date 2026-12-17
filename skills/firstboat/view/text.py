@@ -1,7 +1,9 @@
-"""Terminal text for the panes: wrapping that keeps Claude's colours, its frame left out, accents, and the drawing."""
+"""Terminal text for the view: Claude's screen copied cell by cell, wrapping for the board and the strips, and the drawing."""
 
+import contextlib
 import re
 import shutil
+import signal
 import sys
 import time
 import unicodedata
@@ -88,19 +90,6 @@ def fold(line, width, most):
     return rows + [row + RESET + " " * (width - used)]
 
 
-def body(lines):
-    """Claude's screen without its input box, its footer hints and empty lines."""
-    keep = []
-    for line in lines:
-        seen = bare(line).strip()
-        if (not seen or set(seen) <= set("─━▁▔ ") or seen in ("❯", "● main") or seen.startswith(("⎿  Tip:", "──────"))
-                or any(hint in seen for hint in ("shift+tab to cycle", "auto mode on", "tmux focus-events"))):
-            continue
-        diff = re.match(r" +\d+ [-+ ]", bare(line))   # a diff keeps its columns
-        keep.append((line if diff else re.sub(r"(?<=\S) {4,}", "   ", line)).replace("general-purpose  ", ""))
-    return keep
-
-
 def agents(lines):
     """How many agents Claude lists on its screen, with those under "more"."""
     total = 0
@@ -111,108 +100,49 @@ def agents(lines):
     return total
 
 
-def joined(lines, edge=0):
-    """Claude breaks a paragraph at its own text column (`edge`: the panel's column, else the longest row); put the rows back together,
-    so that the paragraph is wrapped once for this pane. Only a row that Claude broke is joined: the word that follows it would not
-    have fitted. Lists keep their indent, code, tables, diffs and commands stay."""
-    edge = edge or max([len(bare(line).rstrip()) for line in lines if not set(bare(line)) & set("│┌├└╭╰─")] + [0])
-    out, indent = [], None
-    for line in lines:
-        seen = bare(line)
-        word = seen.strip().split(" ")[0]
-        if out and indent is not None and len(seen) - len(seen.lstrip()) == indent and word and not LISTY.match(seen.lstrip()):
-            before = bare(out[-1]).rstrip()
-            if len(before) + 1 + len(word) > edge and len(before) >= edge - 24:
-                out[-1] = out[-1].rstrip() + " " + re.sub(r"^((?:\x1b\[[0-9;:]*m)*) +", r"\1", line)
-                continue
-        out.append(line)
-        item = seen.lstrip()
-        code = item.startswith(("$", "⎿", "◯", "↓", "✻", "✽", "✢", "✶", "·", "*", "›", "┌", "├", "└", "│", "╭", "╰")) or seen.startswith("    ") and not ITEM.match(seen).group().strip()
-        indent = None if code or not item else len(ITEM.match(seen).group())
-    return out
+# ---------------------------------------------------------------- Claude's screen, cell by cell
 
-
-LISTY = re.compile(r"[-*•●◯✻›⎿├└│┌╭╰]|\d+[.)] |[+-]\d|\d+ ")
-
-
-def tint(line):
-    """Accents as an editor colours code: names teal, times and amounts gold, waiting violet, faults rose."""
-    seen = bare(line).strip()
-    if seen[:1] and seen[0] in "✻✽✢✶*·∗":
-        return IRIS + bare(line)
-    if seen.startswith(("›", "⎿", "Ran ", "Read ", "Running ", "Listed ")):
-        return DIM + bare(line)
-    if seen.startswith("◯"):
-        return re.sub(r"(\d[\dhms .]*s) · (↓ [\d.]+k? tok\w*)", GOLD + r"\1" + DIM + r" · \2", TEAL + bare(line))
-    if "\x1b[38" in line.split("●")[-1]:
-        return line
-    line = re.sub(r'("[^"\x1b]{3,80}")', TEAL + r"\1" + PLAIN, line)
-    line = re.sub(r"(?<![\w;\[.$])(\$?\d+(?:[.,]\d+)?(?:m \d+s| ?(?:min|s|m|%))?)(?![\w;\[])", GOLD + r"\1" + PLAIN, line)
-    return re.sub(r"\b(fail(?:s|ed|ure|ures)?|red|wrong|lost|refuted|worst|fault|faults)\b", ROSE + r"\1" + PLAIN, line)
-
-
-def bars(line):
-    """The cell columns of every vertical bar (U+2502) in a row."""
-    found, used = [], 0
+def grid(line):
+    """[(colour codes before it, character)] for every cell of a row; the second cell of a wide character has the character ""."""
+    out, codes = [], ""
     for token in TOKEN.findall(line):
-        if token[0] == "\x1b" or ord(token[0]) < 32:
-            continue
-        if token == "│":
-            found.append(used)
-        used += cells(token)
-    return found
+        if SGR.fullmatch(token):
+            codes += token
+        elif token[0] != "\x1b" and ord(token[0]) >= 32 and not 127 <= ord(token[0]) < 160:
+            out.append((codes, token))
+            out += [("", "")] * (cells(token) - 1)
+            codes = ""
+    return out + ([(codes, "")] if codes else [])   # the colour codes after the last character
 
 
-def cut(line, column):
-    """The row up to a cell column, with its colours, without trailing spaces."""
-    out, used = "", 0
-    for token in TOKEN.findall(line):
-        if token[0] != "\x1b" and ord(token[0]) >= 32:
-            if used + cells(token) > column:
-                break
-            used += cells(token)
-        out += token
-    return re.sub(r"(?: |\x1b\[[0-9;:]*m)*$", lambda gap: "".join(SGR.findall(gap.group())), out.rstrip()) + RESET
+def masked(lines, hide):
+    """The rows with every login that hide(text) finds turned into stars, cell for cell; colours and columns stay."""
+    rows = [grid(line) for line in lines]
+    seen = "\n".join("".join(char or "\x00" for _, char in row) for row in rows)
+    hidden = hide(seen).split("\n")
+    if [len(row) for row in hidden] != [len(row) for row in rows]:   # not the same width: then every cell that changed is a star
+        return ["".join(codes + ("*" if char.strip() else char) for codes, char in row) for row in rows]
+    return ["".join(codes + (new if char else "") for (codes, char), new in zip(row, line)) for row, line in zip(rows, hidden)]
 
 
-def apart(lines):
-    """Cut off the side panel Claude draws on a wide screen: one bar in one column in nearly all the rows of a block (a gap of two rows
-    is allowed, and a block may cover only part of the screen). Rows with several bars are a table or a box and stay as they are.
-    Returns the rows and the column where the text ends (0: no panel)."""
-    where = [bars(line) for line in lines]
-    column = 0
-    for candidate in sorted({found[0] for found in where if len(found) == 1 and found[0] >= 30}):
-        rows = [at for at, found in enumerate(where) if found == [candidate]]
-        blocks, block = [], [rows[0]]
-        for at in rows[1:]:
-            if at - block[-1] <= 3:
-                block.append(at)
-            else:
-                blocks.append(block)
-                block = [at]
-        blocks.append(block)
-        lines = list(lines)
-        for block in blocks:
-            if len(block) >= 4 and sum(1 for at in block if bare(lines[at])[:candidate].strip()) * 2 >= len(block):
-                for at in range(block[0], block[-1] + 1):
-                    if where[at] == [candidate]:
-                        lines[at] = cut(lines[at], candidate)
-                column = candidate - 2   # a gutter of one cell, then the bar
-    return lines, column
-
-
-def claude(lines, width):
-    """The rows of one Claude screen for a pane of this width."""
+def copy(lines, width, height):
+    """Claude's screen for a pane of this size, exactly as tmux shows it: colours and background stay, nothing is wrapped.
+    A pane that is too small shows the lower rows and the left columns. Always `height` rows of `width` cells."""
+    lines = list(lines)[-height:] if height > 0 else []
     rows = []
-    lines, edge = apart(lines)
-    for line in joined(body(lines), edge):
-        if "@general" in line:
-            line = line.replace("general-purpose", "an agent").replace("(ctrl+o to expand)", "")
-        else:
-            line = re.sub(r"general-purpose((?:\x1b\[[0-9;:]*m)*) +", r"\1", line)
-        line = tint(line)
-        rows += wrap(line, width, 1 if re.match(r"◯|↓ \d+ more", bare(line).strip()) else 9)
-    return rows
+    for line in lines:
+        out, used = "", 0
+        for codes, char in grid(line):
+            if used >= width:
+                break
+            if char == "":
+                out += codes
+                continue
+            size = cells(char)
+            out += codes + (char if used + size <= width else " ")
+            used += size if used + size <= width else 1
+        rows.append(out + RESET + " " * (width - used))
+    return [" " * width] * (height - len(rows)) + rows
 
 
 def size():
@@ -220,20 +150,65 @@ def size():
     return columns - 1, rows
 
 
-def show(rows, seconds):
+def show(rows, seconds, painter=None):
     """Keep rows(width, height) on the pane for so long; a pane that gets another size is painted anew at once."""
+    painter = painter or Painter()
     end, painted = time.time() + seconds, None
     while True:
         now = size()
         if now != painted:
             painted = now
-            draw(rows(*now), now[1])
+            painter.paint(rows(*now), now[1])
         if time.time() >= end:
             return
         time.sleep(0.1)
 
 
+class Painter:
+    """Paints a picture over the last one: only the rows that changed are written, the cursor stays hidden."""
+
+    def __init__(self, out=None):
+        self.out, self.last = out, []
+
+    def paint(self, rows, height):
+        rows = list(rows[:height]) + [""] * (height - len(rows[:height]))
+        changed = [at for at, row in enumerate(rows) if at >= len(self.last) or self.last[at] != row]
+        codes = "".join("\x1b[%d;1H%s%s\x1b[K" % (at + 1, row, RESET) for at, row in enumerate(rows) if at in changed)
+        if len(self.last) != height:
+            codes = "\x1b[H\x1b[2J\x1b[3J" + "".join("\x1b[%d;1H%s%s\x1b[K" % (at + 1, row, RESET) for at, row in enumerate(rows))
+        self.last = rows
+        out = self.out or sys.stdout
+        out.write("\x1b[?25l" + codes)
+        out.flush()
+        return len(changed)
+
+    def forget(self):
+        self.last = []
+
+
+@contextlib.contextmanager
+def own_screen(out=None):
+    """A pane's own page (the alternate screen): nothing it paints goes into the terminal's scrollback, and the page goes when
+    the pane ends, however it ends (a closed pane or a kill ends it like Ctrl-C)."""
+    out = out or sys.stdout
+    before = {name: signal.getsignal(getattr(signal, name)) for name in ("SIGTERM", "SIGHUP") if hasattr(signal, name)}
+
+    def leave(*_):
+        raise SystemExit(0)
+
+    for name in before:
+        signal.signal(getattr(signal, name), leave)
+    out.write("\x1b[?1049h\x1b[H\x1b[2J\x1b[?25l")
+    out.flush()
+    try:
+        yield
+    finally:
+        out.write(RESET + "\x1b[?25h\x1b[?1049l")
+        out.flush()
+        for name, old in before.items():
+            signal.signal(getattr(signal, name), old)
+
+
 def draw(rows, height):
-    """Paint over the last picture, so that nothing flickers."""
-    sys.stdout.write("\x1b[?25l\x1b[H" + "\n".join(row + RESET + "\x1b[K" for row in rows[:height]) + "\x1b[J")
-    sys.stdout.flush()
+    """Paint a whole picture over the last one."""
+    Painter().paint(rows, height)

@@ -81,13 +81,13 @@ class Desktop(Case):
         self.assertIn("read-only", flags)
         self.assertIn("ignore-size", flags)
         size = lambda: self.on_boat("tmux display-message -p -t =boat-1: '#{window_width}x#{window_height}'").strip()
-        self.assertEqual("200x50", size())       # the session's size, not the desktop window's 120 x 40
+        self.assertEqual("%dx%d" % fb_crew.SIZE, size())       # the session's size, not the desktop window's 120 x 40
         self.desk("send-keys -t =term: -l 'say typed on the desktop'")
         self.desk("send-keys -t =term: Enter C-c C-d")
         time.sleep(1.5)
         self.assertEqual([], [row for row in self.log("line") if "desktop" in row["text"]])
         self.assertEqual("alive", fb_boat.probe(fb_boat.Client(), self.boat())["session"])
-        self.assertEqual("200x50", size())
+        self.assertEqual("%dx%d" % fb_crew.SIZE, size())
         self.assertEqual(1, len(self.opened()))
 
     def test_a_closed_terminal_opens_again_and_there_are_never_two(self):

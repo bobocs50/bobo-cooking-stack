@@ -1295,7 +1295,7 @@ class Clean(OnBoat):
         self.fault("resume", "plan")
         self.refused(3, fb_boat.resume_boat, "boat-1")
         self.assertEqual(("stopped", True), (self.row()["state"], fb_common.unfetched(self.row())))
-        self.stays("left over", "never fetched")
+        self.stays("left over", "wakes it once", look=True)
         self.assertEqual([], self.calls("delete"))
 
     def test_a_boat_resumed_by_hand_keeps_unfetched_work(self):
@@ -1326,7 +1326,7 @@ class Clean(OnBoat):
 
     def test_dropped_and_a_fetched_scout_count_as_over_and_a_waiting_landing_does_not(self):
         self.left_over("checked")
-        self.stays("kept on purpose", "not landed yet")
+        self.stays("kept on purpose", "task a waits for your yes to merge")
         self.task_is("reported", kind="scout")
         self.assertEqual(1, len(fb_boat.clean()["deleted"]))
         self.add_tasks("b", state="waiting")
@@ -1353,16 +1353,17 @@ class Clean(OnBoat):
         self.assertEqual(("work that was never fetched", "nothing while it is stopped"), (row["holds"], row["costs"].split(",")[0]))
         for to in ("landed", "dropped"):
             self.task_is(to)
-            self.stays("left over", "never fetched")
+            self.stays("left over", "wakes it once", look=True)
 
-    def test_a_boat_that_stopped_by_itself_is_named_with_the_way_out(self):
+    def test_a_boat_that_stopped_by_itself_is_woken_once_and_goes(self):
         self.fetched()
         self.task_is("landed")
         self.clock(7300)
-        self.stays("left over", "resume --boat boat-1")
+        self.stays("left over", "wakes it once, fetches its branch and deletes it when nothing is left", look=True)
         self.assertEqual([], self.calls("resume"))
-        fb_boat.resume_boat("boat-1")
-        self.assertEqual(1, len(fb_boat.clean()["deleted"]))
+        out = fb_boat.clean()
+        self.assertEqual((["boat-1"], 1), ([row["boat"] for row in out["deleted"]], len(self.calls("resume"))))
+        self.assertEqual("deleted", self.row()["state"])
 
     def test_an_open_question_is_kept(self):
         self.left_over("dropped")
@@ -1485,6 +1486,303 @@ class Clean(OnBoat):
     def test_a_vanished_boat_is_told_by_the_cleaner_too(self):
         self.put_json("boats.json", {})
         self.assertIn("never fetched", fb_boat.clean()["lost_work"][0])
+
+
+# ---------------------------------------------------------------- the stopped boats of 2026-12-17
+
+@needs_bash
+class Today(Case):
+    """The real cases of 2026-12-17 as fixtures of the state. The project p is a git repository on main; a boat's work folder is a clone
+    of it on fb/<task>, and a fetch by hand puts the boat's branch into the project as fb/<task>, as fb_crew.py fetch does.
+    (a) boat-2, boat-6, boat-7: reported, their commits merged into main by hand (a bundle) and not landed through firstboat.
+    (b) boat-5: its task was dropped, and it stopped without a proof that its work was fetched.
+    (c) boat-1: a boat of the account that is not in the ledger.
+    (d) boat-7 also stopped by itself, without a proof of a clean stop."""
+
+    def setUp(self):
+        super().setUp()
+        self.git(self.project, "init", "-q", "-b", "main")
+        self.write(os.path.join(self.project, "README"), "p")
+        self.git(self.project, "add", "README")
+        self.git(self.project, "commit", "-q", "-m", "start")
+        self.start = self.git(self.project, "rev-parse", "main")
+
+    def git(self, repo, *args):
+        return fb_common.git(repo, "-c", "user.name=t", "-c", "user.email=t@t", *args)
+
+    def boat_for(self, slug, **fields):
+        """A boat for a new ship task, with the project sent to it. Returns (row, work folder, box home)."""
+        self.add_tasks(slug, **fields)
+        row = fb_boat.start_boat(slug)
+        home = os.path.join(self.fake, "boxes", row["id"], "home")
+        work = os.path.join(home, "work", "p")
+        subprocess.run(["git", "clone", "-q", self.project, work], check=True, capture_output=True)
+        self.git(work, "checkout", "-q", "-b", "fb/" + slug)
+        sent = self.git(self.project, "rev-parse", "main")   # what the send bundled: main as it is now
+        self.edit(row["name"], work={"dir": "/home/user/work/p", "base": "main", "base_commit": sent, "branch": "fb/" + slug,
+                                     "fetched_head": None, "fetched_report": None, "fetched_at": None})
+        with fb_common.change() as state:
+            fb_common.find_task(state, slug)["state"] = "working"
+        return self.row(row["name"]), work, home
+
+    def commit_on(self, work, name):
+        self.write(os.path.join(work, name), name)
+        self.git(work, "add", name)
+        self.git(work, "commit", "-q", "-m", name)
+        return self.git(work, "rev-parse", "HEAD")
+
+    def fetch_by_hand(self, row, work, home, report="Outcome: done"):
+        """The report and the branch come home, the task is reported."""
+        slug = row["task"]
+        self.write(os.path.join(home, "firstboat", "report.md"), report)
+        head = self.git(work, "rev-parse", "HEAD")
+        self.git(self.project, "fetch", "-q", work, "+refs/heads/fb/%s:refs/heads/fb/%s" % (slug, slug))
+        with fb_common.change() as state:
+            boat = [boat for boat in state["boats"] if boat["token"] == row["token"]][0]
+            boat["work"].update(fetched_head=head, fetched_at=int(time.time()), fetched_report=hashlib.sha256(report.encode("utf-8")).hexdigest())
+            task = fb_common.find_task(state, slug)
+            task.update(state="reported", commit=head)
+        return head
+
+    def merge_by_hand(self, *slugs):
+        for slug in slugs:
+            self.git(self.project, "merge", "-q", "--no-edit", "fb/" + slug)
+
+    def stop_by_itself(self, row):
+        subprocess.run([sys.executable, FAKE, "stop", row["id"], "--json"], stdout=subprocess.DEVNULL, check=True)
+        fb_boat.sync()
+
+    def reported(self, slug, commit=True, merged=True, proof=True):
+        """A boat whose task is reported; merged by hand into main, stopped with (proof) or without a proof of a clean stop."""
+        row, work, home = self.boat_for(slug)
+        if commit:
+            self.commit_on(work, slug + ".txt")
+        self.fetch_by_hand(row, work, home)
+        if merged:
+            self.merge_by_hand(slug)
+        if proof:
+            fb_boat.stop_boat(row["name"])
+        else:
+            self.stop_by_itself(row)
+        return self.row(row["name"])
+
+    def task(self, slug):
+        return fb_common.find_task(fb_common.load(), slug)
+
+    def test_a_task_merged_by_hand_counts_as_landed_and_its_boat_goes(self):
+        two, six = self.reported("two"), self.reported("six")
+        self.assertEqual(("stopped", False, "reported"), (two["state"], fb_common.unfetched(two), self.task("two")["state"]))
+        out = fb_boat.clean()
+        self.assertEqual([("two", "main", two["name"]), ("six", "main", six["name"])], [(row["task"], row["base"], row["boat"]) for row in out["landed"]])
+        self.assertEqual({two["name"], six["name"]}, {row["boat"] for row in out["deleted"]})
+        for slug in ("two", "six"):
+            self.assertEqual("landed", self.task(slug)["state"])
+            self.assertIn("checked -> landed; its commits are in main already", " | ".join(self.task(slug)["history"]))
+        self.assertIn("landed: task two, its commits are in main already", out["lines"][0])
+        self.assertEqual([], self.live())
+        self.assertEqual([], fb_boat.clean()["landed"])
+
+    def test_a_checked_task_in_its_base_lands_too(self):
+        row = self.reported("seven")
+        with fb_common.change() as state:
+            fb_boat.fb_task.set_state(state, "seven", "checked", "proven")
+        self.assertEqual(["seven"], [one["task"] for one in fb_boat.clean()["landed"]])
+        self.assertEqual("deleted", self.row(row["name"])["state"])
+
+    def test_what_is_not_in_the_base_is_not_landed(self):
+        rows = [self.reported("open", merged=False), self.reported("empty", commit=False, merged=False)]
+        out = fb_boat.clean()
+        self.assertEqual(([], []), (out["landed"], out["deleted"]))
+        self.assertEqual(["reported", "reported"], [self.task(slug)["state"] for slug in ("open", "empty")])
+        self.assertEqual(2, len(self.live()))
+        self.assertEqual(2, len([row for row in rows if self.row(row["name"])["state"] == "stopped"]))
+
+    def test_no_commit_of_its_own_is_no_proof(self):
+        """The task's fetched commit is the one it started from: main holds it, but that says nothing."""
+        self.reported("empty", commit=False, merged=False)
+        self.assertEqual([], fb_boat.clean()["landed"])
+        self.assertEqual("reported", self.task("empty")["state"])
+
+    def test_a_boat_with_unfetched_work_keeps_its_task_reported(self):
+        row, work, home = self.boat_for("more")
+        self.commit_on(work, "a.txt")
+        self.fetch_by_hand(row, work, home)
+        self.merge_by_hand("more")
+        self.commit_on(work, "b.txt")   # after the fetch: it would be lost with the boat
+        out = fb_boat.clean()
+        self.assertEqual(([], []), (out["landed"], out["deleted"]))
+        self.assertEqual("reported", self.task("more")["state"])
+        os.remove(os.path.join(work, "b.txt"))
+        self.git(work, "reset", "-q", "--hard", "HEAD~1")
+        self.write(os.path.join(work, "loose.txt"), "x")   # a file that is not committed
+        self.assertEqual([], fb_boat.clean()["landed"])
+        os.remove(os.path.join(work, "loose.txt"))
+        out = fb_boat.clean()   # a running boat that holds nothing new: landed, and it goes as after a landing
+        self.assertEqual((["more"], [row["name"]]), ([one["task"] for one in out["landed"]], [one["boat"] for one in out["deleted"]]))
+
+    # ---- step 3: a stopped boat whose task is over, without a proof that everything was fetched, is woken once
+    def dropped_by_itself(self, slug="five", loose=False):
+        """boat-5 of today: its task was dropped, its commit was never fetched, and it stopped without a proof."""
+        row, work, home = self.boat_for(slug)
+        head = self.commit_on(work, slug + ".txt")
+        if loose:
+            self.write(os.path.join(work, "loose.txt"), "not committed")
+        with fb_common.change() as state:
+            fb_common.find_task(state, slug)["state"] = "dropped"
+        self.stop_by_itself(row)
+        self.assertEqual(("stopped", True), (self.row(row["name"])["state"], fb_common.unfetched(self.row(row["name"]))))
+        return self.row(row["name"]), head
+
+    def test_a_dropped_task_s_boat_is_woken_fetched_and_deleted(self):
+        row, head = self.dropped_by_itself()
+        look = fb_boat.clean(look=True)
+        self.assertIn("wakes it once", next(one for one in look["boats"] if one["boat"] == row["name"])["why"])
+        out = fb_boat.clean()
+        self.assertEqual([{"boat": row["name"], "task": "five", "done": "deleted", "why": out["woken"][0]["why"]}], out["woken"])
+        self.assertEqual([row["name"]], [one["boat"] for one in out["deleted"]])
+        self.assertEqual(head, self.git(self.project, "rev-parse", "fb/five"), "the branch stays on the laptop")
+        self.assertEqual(("deleted", 1, []), (self.row(row["name"])["state"], len(self.calls("resume")), self.live()))
+        self.assertEqual("dropped", self.task("five")["state"])
+
+    def test_boat_7_without_a_proof_is_woken_its_task_lands_and_it_goes(self):
+        row = self.reported("seven", proof=False)
+        self.assertTrue(fb_common.unfetched(row))
+        out = fb_boat.clean()
+        self.assertEqual((["seven"], [row["name"]], 1), ([one["task"] for one in out["landed"]], [one["boat"] for one in out["deleted"]],
+                                                          len(self.calls("resume"))))
+        self.assertEqual(("landed", []), (self.task("seven")["state"], self.live()))
+
+    def test_the_three_cases_of_today_in_one_clean(self):
+        two, six, seven = self.reported("two"), self.reported("six"), self.reported("seven", proof=False)
+        five, _ = self.dropped_by_itself()
+        boxes = self.boxes()
+        boxes["bx_owner1"] = {"id": "bx_owner1", "name": "boat-1", "state": "stopped", "labels": {}, "size": "small", "deadline": 0}
+        self.put_json("boats.json", boxes)
+        out = fb_boat.clean()
+        self.assertEqual({two["name"], six["name"], seven["name"], five["name"]}, {one["boat"] for one in out["deleted"]})
+        self.assertEqual(["bx_owner1"], [box["id"] for box in self.live()], "the owner's boat-1 is never touched")
+        self.assertEqual([("not ours", "boat-1")], [(one["group"], one["boat"]) for one in out["boats"]])
+        self.assertEqual(["landed", "landed", "landed", "dropped"], [self.task(slug)["state"] for slug in ("two", "six", "seven", "five")])
+
+    def test_uncommitted_files_are_never_thrown_away(self):
+        row, _ = self.dropped_by_itself(loose=True)
+        out = fb_boat.clean()
+        self.assertEqual(("kept", []), (out["woken"][0]["done"], out["deleted"]))
+        self.assertIn("holds work that was not saved: say keep or delete", out["woken"][0]["why"])
+        self.assertIn("1 files that are not committed", out["woken"][0]["why"])
+        self.assertEqual("stopped", self.row(row["name"])["state"])
+        again = fb_boat.clean()
+        self.assertEqual(([], 1), (again["woken"], len(self.calls("resume"))), "once only")
+        self.assertIn("say keep or delete", next(one for one in again["boats"] if one["boat"] == row["name"])["why"])
+        self.assertEqual([], self.calls("delete"))
+
+    def test_a_failed_wake_is_not_tried_again_and_says_why(self):
+        row, _ = self.dropped_by_itself()
+        self.fault("resume", "plan")
+        out = fb_boat.clean()
+        self.assertEqual("kept", out["woken"][0]["done"])
+        self.assertIn("the wake failed", out["woken"][0]["why"])
+        self.assertEqual(([], "stopped"), (fb_boat.clean()["woken"], self.row(row["name"])["state"]))
+        self.assertEqual((1, []), (len(self.calls("resume")), self.calls("delete")))
+        self.assertIn("the wake failed", next(one for one in fb_boat.clean(look=True)["boats"] if one["boat"] == row["name"])["why"])
+
+    def test_the_maximum_and_the_limit_hold_and_the_wake_waits(self):
+        row, _ = self.dropped_by_itself()
+        self.boat_for("busy")
+        fb_boat.save_settings({"max": "1"})
+        out = fb_boat.clean()
+        self.assertEqual(("waits", []), (out["woken"][0]["done"], self.calls("resume")))
+        self.assertIn("not woken now", next(one for one in out["boats"] if one["boat"] == row["name"])["why"])
+        self.assertNotIn("woken", self.row(row["name"]), "no try was used")
+        fb_boat.save_settings({"max": "5", "limit": "0.01"})
+        self.assertEqual(("waits", []), (fb_boat.clean()["woken"][0]["done"], self.calls("resume")))
+        fb_boat.save_settings({"limit": "5"})
+        self.assertEqual("deleted", fb_boat.clean()["woken"][0]["done"])
+
+    def test_never_while_the_night_boat_is_on_duty(self):
+        self.dropped_by_itself()
+        with fb_common.change() as state:
+            state["night"] = {"status": "on", "since": "x", "date": "d"}
+        self.assertEqual([], fb_boat.wake_left(fb_boat.Client()))
+        self.assertEqual([], self.calls("resume"))
+
+    def test_one_boat_at_a_time(self):
+        first, _ = self.dropped_by_itself("five")
+        second, _ = self.dropped_by_itself("nine")
+        order, real = [], fb_boat._wake_one
+
+        def logged(client, row, landed):
+            order.append(("in", row["name"], [box["state"] for box in self.live()].count("ready")))
+            return real(client, row, landed)
+        with mock.patch.object(fb_boat, "_wake_one", logged):
+            self.assertEqual(["deleted", "deleted"], [one["done"] for one in fb_boat.clean()["woken"]])
+        self.assertEqual([("in", first["name"], 0), ("in", second["name"], 0)], order, "the second wakes after the first is gone")
+
+    # ---- step 4: every stopped boat says why it stays and the one thing that ends it
+    def test_each_stopped_boat_says_why_it_stays_and_what_ends_it(self):
+        self.put_json("boats.json", {ident: {"id": ident, "name": name, "state": "stopped", "labels": {}, "size": "small", "deadline": 0}
+                                     for ident, name in (("bx_owner1", "boat-1"), ("bx_owner2", "my-desk"))})
+        rep = self.reported("rep", merged=False)
+        chk = self.reported("chk", merged=False)
+        with fb_common.change() as state:
+            fb_boat.fb_task.set_state(state, "chk", "checked", "proven")
+        loose, _ = self.dropped_by_itself(loose=True)
+        self.assertNotIn("boat-1", (rep["name"], chk["name"], loose["name"]), "the owner's boat-1 keeps its name for itself")
+        out = fb_boat.clean()
+        why = {row["boat"]: row["why"] for row in out["boats"]}
+        self.assertEqual("task rep is reported, its result is not landed yet: it waits for the check and your yes to merge", why[rep["name"]])
+        self.assertEqual("task chk waits for your yes to merge", why[chk["name"]])
+        self.assertTrue(why[loose["name"]].startswith("holds work that was not saved: say keep or delete"), why[loose["name"]])
+        mine = [line for line in out["lines"] if "not mine" in line]
+        self.assertEqual(["not mine, I do not touch it: boat-1, my-desk"], mine, "named once")
+        self.assertEqual(2, sum(rep["name"] + " " in line or chk["name"] + " " in line for line in out["lines"]))
+        self.assertIn("kept on purpose: %s (stopped, task chk, " % chk["name"], "\n".join(out["lines"]))
+        self.assertEqual(["bx_owner1", "bx_owner2"], sorted(box["id"] for box in self.live() if box["id"].startswith("bx_owner")))
+
+    def deleted_on_the_owners_word(self, slug, merged=True, commit=True):
+        """A reported task whose boat was deleted with the owner's words; merged by hand into main or not."""
+        row, work, home = self.boat_for(slug)
+        if commit:
+            self.commit_on(work, slug + ".txt")
+        self.fetch_by_hand(row, work, home)
+        if merged:
+            self.merge_by_hand(slug)
+        fb_boat.delete_boat(row["name"], discard="the owner said: away with it")
+        self.assertEqual(("deleted", "reported"), (self.row(row["name"])["state"], self.task(slug)["state"]))
+        return row
+
+    def test_a_task_whose_boat_was_deleted_lands_when_its_commits_are_in_main(self):
+        """The owner's laptop: model-rule, plan-20 and view-readable stayed reported for ever, their boats deleted on the owner's word."""
+        for slug in ("model-rule", "plan-20", "view-readable"):
+            self.deleted_on_the_owners_word(slug)
+        self.deleted_on_the_owners_word("not-merged", merged=False)
+        self.deleted_on_the_owners_word("nothing-own", merged=False, commit=False)
+        out = fb_boat.clean()
+        self.assertEqual([("model-rule", "main", None), ("plan-20", "main", None), ("view-readable", "main", None)],
+                         [(row["task"], row["base"], row["boat"]) for row in out["landed"]])
+        for slug in ("model-rule", "plan-20", "view-readable"):
+            self.assertEqual("landed", self.task(slug)["state"])
+            self.assertIn("its commits are in main already", self.task(slug)["history"][-1])
+        self.assertIn("landed: task model-rule, its commits are in main already, and its boat was deleted before", out["lines"])
+        self.assertEqual(["reported", "reported"], [self.task(slug)["state"] for slug in ("not-merged", "nothing-own")])
+        self.assertEqual([], fb_boat.clean()["landed"])
+        self.assertEqual([], fb_boat.clean(look=True)["landed"])
+
+    def test_a_task_with_a_new_boat_is_judged_by_that_boat(self):
+        old = self.deleted_on_the_owners_word("again")
+        with fb_common.change() as state:
+            fb_common.find_task(state, "again")["state"] = "waiting"
+        fb_boat.start_boat("again")
+        with fb_common.change() as state:
+            fb_common.find_task(state, "again")["state"] = "reported"
+        self.assertEqual([], fb_boat.clean()["landed"], "its live boat was never fetched")
+        self.assertEqual("reported", self.task("again")["state"])
+        self.assertEqual("deleted", next(row for row in fb_common.load()["boats"] if row["token"] == old["token"])["state"])
+
+    def test_a_look_changes_nothing(self):
+        self.reported("two")
+        out = fb_boat.clean(look=True)
+        self.assertEqual(([], [], "reported"), (out["landed"], out["deleted"], self.task("two")["state"]))
 
 
 # ---------------------------------------------------------------- the desktop and the template
@@ -1705,8 +2003,9 @@ class Plan20(Case):
         fb_boat.keep_boat("firstboat-template", off=True)   # not even without the keep
         out = fb_boat.clean()
         row = next(row for row in out["boats"] if row["boat"] == "firstboat-template")
-        self.assertEqual(("kept on purpose", []), (row["group"], out["deleted"]))
-        self.assertIn("boats are copied from it", row["why"])
+        self.assertEqual(("template", []), (row["group"], out["deleted"]))
+        self.assertIn("needed for new boats: boats are copied from it", row["why"])
+        self.assertTrue(any(line.startswith("template: firstboat-template (stopped), needed for new boats") for line in out["lines"]), out["lines"])
         self.assertEqual([], self.calls("delete"))
         for words in (None, ""):
             self.refused(3 if words is None else 2, fb_boat.delete_boat, "firstboat-template", words)

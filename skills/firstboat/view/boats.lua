@@ -54,6 +54,10 @@ local function pane_of(name)
     if who == name then return tonumber(id) end
   end
 end
+local function write(path, what)
+  local file = path and io.open(path, "w")
+  if file then file:write(what); file:close() end
+end
 local function go_to(name)
   return wezterm.action_callback(report(function(window)
     local tab, wanted = window:mux_window():active_tab(), pane_of(name)
@@ -130,6 +134,11 @@ local function listen(window)
 end
 
 wezterm.on("format-window-title", function() return "firstboat" end)   -- not python.exe
+
+-- The panes look at their boats about once a second while the window is in front, and seldom behind it.
+wezterm.on("window-focus-changed", function(window)
+  report(function() write(given("FIRSTBOAT_FOCUS"), window:is_focused() and "1\n" or "0\n") end)()
+end)
 
 wezterm.on("gui-startup", function()
   local _, _, window = wezterm.mux.spawn_window({})

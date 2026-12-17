@@ -49,7 +49,7 @@ One Claude Code session on your laptop hands tasks to Claude Code agents on rent
 | First mate | Your session: splits the order, checks, merges; never builds |
 | Crew (boats) | One machine per task, only as many as useful |
 | Watcher | Runs in the background, costs no tokens; wakes the first mate on a report, a question, a stall, a used-up limit or a stopped boat, and keeps working boats alive |
-| Live window | One pane per running boat: a plain Python window, or WezTerm (a terminal app) when switched on |
+| Live window | One pane per working boat, showing Claude's screen exactly as Claude draws it: a plain Python window, or WezTerm (a terminal app) when switched on |
 | Landing | Runs the tests on the task's own boat, then merges exactly the version that passed, after your yes; your laptop runs no tests |
 | Night boat | A plain script on one small boat, no Claude: it watches the crew, tests each result on its boat and merges it into `night/<date>`, never `main`; your laptop is locked until `/ahoy` |
 | Cleaner | Deletes finished boats, never unsaved work |
@@ -84,6 +84,10 @@ Claude: Landed, the boats are deleted. Push with the line below (you run it).
 ```sh
 npx skills@latest add bobocs50/bobo-cooking-stack --skill firstboat
 ```
+
+| Live window, six boats, one finished | Eight boats: the finished and the asking one are rows |
+|---|---|
+| ![Six boats, one finished](pictures/view_boats6.png) | ![Eight boats: two are rows](pictures/view_boats8.png) |
 
 Plugin install: see the [root README](../../README.md#install). More in [details.md](details.md) (the live window's keys, looking at one boat, the guards, tests), [boats.md](boats.md) (boats and money) and [SKILL.md](SKILL.md) (the rules).
 
