@@ -14,6 +14,8 @@
   python fb_task.py answer --id D1 --text T                 store the owner's words (fb_crew.py answer tells the boat)
   python fb_task.py list                                    every task and decision
   python fb_task.py board                                   plain text for the first mate
+  python fb_task.py told                                    what the owner typed to a boat in the live view and the first mate
+                                                            has not read yet; afterwards it counts as read (the board shows it until then)
   python fb_task.py help   (or no command at all)          the short page of /firstboat help: the commands, right now, the next step
 
 Every command but board and help prints one JSON line. help reads only: it works with no firstboat folder at all and while
@@ -101,6 +103,55 @@ def set_state(state, task, to, note=""):
     return True
 
 
+def extend_brief(task, heading, text):
+    """A dated section at the end of the task's brief on the laptop (inside the caller's change() block). Returns its path."""
+    path = brief_path(task["slug"])
+    try:
+        old = fb_common.read_text(path)
+    except FileNotFoundError:
+        raise FirstboatError(BAD_STATE, "the brief is gone: %s" % path)
+    gap = "\n" if old.endswith("\n") else "\n\n"
+    fb_common.write_text(path, "%s%s## %s (%s)\n\n%s\n" % (old, gap, heading, fb_common.stamp(), text))
+    fb_common.add_history(task, "brief extended: " + heading)
+    return path
+
+
+# ---------------------------------------------------------------- what the owner typed to a boat in the live view
+
+TOLD_HEADING = "The owner told the boat directly"
+
+
+def told_by_owner(state, boat, slug, text):
+    """Keep a message the owner typed to a boat (after it arrived there): in the state, unread, and in the task's brief under
+    TOLD_HEADING, so that the check is made against it too. Inside the caller's change() block. Returns the row."""
+    rows = state.setdefault("told", [])
+    clean = fb_common.scrub(text).strip()
+    row = {"id": "M%d" % (1 + max([int(old["id"][1:]) for old in rows] or [0])), "boat": boat, "task": slug, "time": fb_common.stamp(),
+           "text": clean, "read": False}
+    rows.append(row)
+    task = next((task for task in state["tasks"] if task["slug"] == slug), None) if slug else None
+    if task is not None:
+        try:
+            extend_brief(task, TOLD_HEADING, clean)
+        except FirstboatError:
+            row["brief"] = "the brief on the laptop is gone"
+    return row
+
+
+def unread(state):
+    return [row for row in state.get("told", []) if not row.get("read")]
+
+
+def cmd_told(args):
+    """The owner's messages the first mate has not read yet; they count as read once printed."""
+    with fb_common.change() as state:
+        rows = unread(state)
+        for row in rows:
+            row["read"] = True
+    fb_common.emit({"ok": True, "told": [{key: value for key, value in row.items() if key != "read"} for row in rows]})
+    return 0
+
+
 # ---------------------------------------------------------------- the brief
 
 def render(template, kind, values):
@@ -181,14 +232,7 @@ def cmd_append(args):
         task = fb_common.find_task(state, args.task)
         if task["state"] in ("landed", "dropped"):
             raise FirstboatError(REFUSED, "%s is %s; a further wish is a new task" % (args.task, task["state"]))
-        path = brief_path(args.task)
-        try:
-            old = fb_common.read_text(path)
-        except FileNotFoundError:
-            raise FirstboatError(BAD_STATE, "the brief is gone: %s" % path)
-        gap = "\n" if old.endswith("\n") else "\n\n"
-        fb_common.write_text(path, "%s%s## %s (%s)\n\n%s\n" % (old, gap, heading, fb_common.stamp(), text))
-        fb_common.add_history(task, "brief extended: " + heading)
+        path = extend_brief(task, heading, text)
     fb_common.emit(dict({"ok": True, "task": args.task, "brief": path, "then": "fb_crew.py send --task " + args.task}, **login_warning(text)))
     return 0
 
@@ -381,7 +425,7 @@ def waiting_reasons(state):
 def board_lines(state, now):
     boats = [boat for boat in state["boats"] if boat["state"] not in ("deleted", "gone")]
     questions = [row for row in state["decisions"] if row["state"] == "open"]
-    if not (boats or state["tasks"] or questions):
+    if not (boats or state["tasks"] or questions or unread(state)):
         return ["No boat, no task and no open question."]
     reasons = waiting_reasons(state)
     owner = [[row["id"], row["task"] or "-", short(row["question"])
@@ -402,6 +446,9 @@ def board_lines(state, now):
     templates = [boat for boat in boats if boat.get("kind") == "template"]
     boat_rows = [[boat["name"], boat["state"], boat["task"] or "-", last_column(state, boat, now)] for boat in boats if boat not in templates]
     lines = []
+    told = [[row["id"], row["boat"], row.get("task") or "-", row["time"][11:16], short(row["text"], 60)] for row in unread(state)]
+    if told:
+        lines += ["The owner told a boat directly (read: fb_task.py told)"] + table(told)
     for title, body in (("Boats (%d of %d places free)" % (free_places(state), state["settings"]["max"]), table(boat_rows)),
                         ("Needs the owner", table(owner)), ("Running", table(running)),
                         ("Waiting", table(waiting)), ("Done", done_lines)):
@@ -543,6 +590,7 @@ def build_parser():
     command("next", cmd_next)
     command("list", cmd_list)
     command("board", cmd_board)
+    command("told", cmd_told)
     command("help", cmd_help)
     command("ask", cmd_ask, question=must, task={}, recommendation={"default": ""})
     command("answer", cmd_answer, id=must, text=must)

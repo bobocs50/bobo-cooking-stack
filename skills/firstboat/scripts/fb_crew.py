@@ -6,6 +6,7 @@
   python fb_crew.py work --task S              start Claude in tmux and pass the folder-trust question
   python fb_crew.py restart --boat B [--note T]  start Claude again after a resume or a crash, in the same conversation
   python fb_crew.py tell --boat B --text T     clear the input line, type one line, send it, see that it arrived
+  (the live view calls from_owner: what the owner types into a boat's pane goes the same way, and is kept for the first mate)
   python fb_crew.py question --task S          the question it wrote, plain text, logins hidden
   python fb_crew.py answer --task S --text T   answer the crewmate's question (resumes the boat when it is stopped)
   python fb_crew.py read --boat B              the last lines of its screen, plain text, logins hidden
@@ -637,7 +638,8 @@ def refuse_open_question(client, boat):
     """Only answer puts question.md aside: a question settled in any other way would stay open for the watcher."""
     if run(client, boat, "[ ! -f %s/question.md ] || echo open" % REMOTE, "looking for a question").strip():
         raise FirstboatError(REFUSED, "%s has an open question, so nothing was sent; read it with fb_crew.py question --task %s and settle it with "
-                             "fb_crew.py answer --task %s --text \"...\"" % (boat["name"], boat["task"], boat["task"]), told=False)
+                             "fb_crew.py answer --task %s --text \"...\"" % (boat["name"], boat["task"], boat["task"]), told=False,
+                             question=True)
 
 
 TELL_WAIT = 90.0    # seconds a tell waits for another one to the same boat to end
@@ -696,6 +698,58 @@ def typed(name, text, line, client):
         raise FirstboatError(error.code, "it is not known whether the message arrived on %s; look with read before you tell it again: %s" % (name, error))
     raise FirstboatError(UNREACHABLE, "the message was not seen on the screen of %s after Enter; look with read before you tell it again" % name,
                          told=False, pane=shown(look[2]))
+
+
+# ---------------------------------------------------------------- the owner writes to a boat from the live view
+
+def owner_refusal(name, text, state):
+    """Why a text the owner typed in the live view must not go to the boat, as a plain sentence; "" when it may go."""
+    if not text.strip():
+        return "nothing was typed"
+    if any(unicodedata.category(char) == "Cc" and char != "\n" for char in text):
+        return "the text holds a control character (a Ctrl key or Esc); only text goes to a boat, so nothing was sent"
+    first = text.lstrip()[:1]
+    if first in "/!#":
+        return ("a text that starts with %s would be %s, not a message to Claude, so nothing was sent; begin it with a word"
+                % (first, {"/": "a command of Claude Code", "!": "a command of the shell", "#": "a note for Claude's memory"}[first]))
+    if fb_common.night_row(state):
+        return "the night boat is on duty: nothing goes to a boat from the view until the work is taken back (/ahoy)"
+    boat = next((boat for boat in reversed(state["boats"]) if boat["name"] == name and boat["state"] not in ("deleted", "gone")), None)
+    if boat is None:
+        return "%s is switched off, so nothing was sent" % name
+    if boat.get("kind") != "crew":
+        return "%s is no boat of the crew" % name
+    if boat["state"] != "running" or not boat.get("id"):
+        return "%s is %s, so nothing was sent; the first mate can wake it" % (name, "switched off" if boat["state"] in ("stopped", "deleted") else boat["state"])
+    return ""
+
+
+def from_owner(name, text, client=None):
+    """What the owner typed into a boat's pane of the live view: sent with tell, and then kept for the first mate (the state,
+    the board, the watcher's event told, and the task's brief under fb_task.TOLD_HEADING). A refusal or a failure is a
+    FirstboatError with a plain sentence; told=False means it did not arrive."""
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    why = owner_refusal(name, text, fb_common.load())
+    if why:
+        raise FirstboatError(BAD_INPUT if "nothing was typed" in why or "starts with" in why or "control" in why else REFUSED, why, told=False)
+    try:
+        result = tell(name, text, client=client)
+    except FirstboatError as error:
+        extra = error.extra
+        if extra.get("dialog"):
+            message = ("Claude on %s shows a question on its screen; Enter would answer it, so nothing was sent. Answer it on the boat "
+                       "itself (the first mate opens it)" % name)
+        elif extra.get("question"):
+            message = "%s has asked the first mate a question; the first mate answers it first, so nothing was sent" % name
+        elif "session" in extra:
+            message = "Claude does not run on %s now, so nothing was sent; the first mate can start it again" % name
+        else:
+            raise
+        raise FirstboatError(error.code, message, told=False)
+    with fb_common.change() as state:
+        boat = fb_common.find_boat(state, name)
+        row = fb_task.told_by_owner(state, name, boat.get("task"), text)
+    return dict(result, id=row["id"], task=row["task"])
 
 
 def tell_or_restart(client, boat, text):

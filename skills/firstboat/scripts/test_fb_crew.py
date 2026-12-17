@@ -3,6 +3,7 @@
 
 import contextlib
 import glob
+import io
 import json
 import os
 import re
@@ -851,6 +852,101 @@ class InputLine(unittest.TestCase):
         self.assertFalse(fb_crew.arrived(self.box("The"), sent + self.box(""), text + " And more."))
         # the border at a line's end does not hide a message that stood before Enter
         self.assertFalse(fb_crew.arrived(sent + self.box("x"), sent + self.box(""), text))
+
+
+class Owner(Case):
+    """What the owner types into a boat's pane of the live view: it arrives through tell and is kept for the first mate, or it is
+    refused with a plain sentence and nothing reaches the boat."""
+
+    def setUp(self):
+        super().setUp()
+        tries = fb_crew.SEEN_TRIES
+        fb_crew.SEEN_TRIES = 2
+        self.addCleanup(setattr, fb_crew, "SEEN_TRIES", tries)
+        self.start()
+
+    def lines(self):
+        return [row["text"] for row in self.log("line")]
+
+    def board(self):
+        return "\n".join(fb_task.board_lines(fb_common.load(), time.time()))
+
+    def test_a_message_arrives_and_the_first_mate_has_it(self):
+        typed = "say Bitte auch die Umlaute prüfen: äöü ß € 漢字\nund die zweite Zeile " + SECRET
+        result = fb_crew.from_owner("boat-1", typed)
+        self.assertEqual((result["told"], result["id"], result["task"]), (True, "M1", "fix"))
+        self.assertEqual(self.lines(), ["say Bitte auch die Umlaute prüfen: äöü ß € 漢字 und die zweite Zeile " + SECRET],
+                         "a pasted text with a line break is one message")
+        row = fb_common.load()["told"][0]
+        self.assertEqual((row["boat"], row["task"], row["read"]), ("boat-1", "fix", False))
+        self.assertIn("äöü ß € 漢字\nund die zweite Zeile", row["text"])
+        self.assertNotIn(SECRET, json.dumps(fb_common.load(), ensure_ascii=False), "no login in the state")
+        self.assertIn("M1  boat-1  fix", self.board())
+        brief = fb_common.read_text(fb_task.brief_path("fix"))
+        self.assertIn("\n## " + fb_task.TOLD_HEADING + " (", brief)
+        self.assertIn("äöü ß € 漢字\nund die zweite Zeile", brief)
+        self.assertNotIn(SECRET, brief)
+        read = self.json_of(["told"])
+        self.assertEqual([one["id"] for one in read["told"]], ["M1"])
+        self.assertNotIn("M1", self.board(), "read: off the board")
+        self.assertEqual(self.json_of(["told"])["told"], [])
+        fb_crew.from_owner("boat-1", "say noch etwas")
+        self.assertEqual([one["id"] for one in fb_common.load()["told"]], ["M1", "M2"])
+
+    def json_of(self, argv):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(fb_task.main(argv), 0)
+        return json.loads(out.getvalue())
+
+    def refusal(self, text, words, code=3):
+        with self.assertRaises(fb_common.FirstboatError) as caught:
+            fb_crew.from_owner("boat-1", text)
+        self.assertEqual((caught.exception.code, caught.exception.extra.get("told")), (code, False), caught.exception)
+        self.assertIn(words, str(caught.exception))
+        self.assertEqual(self.lines(), [], "nothing reached Claude")
+        self.assertEqual(fb_common.load().get("told", []), [], "nothing was kept")
+        return caught.exception
+
+    def test_a_command_of_claude_or_of_the_shell_is_refused(self):
+        self.refusal("/clear", "a command of Claude Code", 2)
+        self.refusal("  /login", "a command of Claude Code", 2)
+        self.refusal("!rm -rf build", "a command of the shell", 2)
+        self.refusal("#remember this", "begin it with a word", 2)
+
+    def test_control_characters_and_nothing_are_refused(self):
+        for text in ("say a\x1b[A", "say \x03", "say \x1b", "say a\tb", "say\x00"):
+            self.refusal(text, "control character", 2)
+        self.refusal("  \n ", "nothing was typed", 2)
+
+    def test_a_stopped_boat_is_refused(self):
+        with fb_common.change() as state:
+            state["boats"][0]["state"] = "stopped"
+        self.refusal("say hello", "boat-1 is switched off")
+
+    def test_the_night_boat_on_duty_is_refused(self):
+        with fb_common.change() as state:
+            state["night"] = {"status": "on", "since": fb_common.stamp(), "date": "2026-12-17"}
+        self.refusal("say hello", "the night boat is on duty")
+
+    def test_a_dialog_on_the_screen_is_refused(self):
+        self.put(self.home("dialog"), "─" * 60 + "\n Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n")
+        asks = "cat %s; read -rsn1 key; echo got > %s; exec sleep 100" % (self.home("dialog"), self.home("got"))
+        fb_boat.Client().exec(self.boat()["id"], "tmux respawn-pane -k -t =boat-1: bash -c %s; sleep 0.5" % shlex.quote(asks))
+        self.refusal("say yes", "shows a question on its screen")
+        self.assertFalse(os.path.exists(self.home("got")), "no key reached the dialog")
+
+    def test_an_open_question_of_the_crewmate_is_refused(self):
+        self.say("ask Red or blue?")
+        before = len(self.log("line"))
+        with self.assertRaises(fb_common.FirstboatError) as caught:
+            fb_crew.from_owner("boat-1", "say blue")
+        self.assertIn("has asked the first mate a question", str(caught.exception))
+        self.assertEqual((len(self.log("line")), fb_common.load().get("told", [])), (before, []))
+
+    def test_claude_that_does_not_run_is_refused(self):
+        fb_boat.Client().exec(self.boat()["id"], "tmux kill-server; true")
+        self.refusal("say hello", "Claude does not run on boat-1")
 
 
 class Answer(Case):
