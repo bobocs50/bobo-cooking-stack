@@ -1,5 +1,6 @@
 """The live view with Python alone, in any normal terminal: the boats side by side, the board below. For whoever has no
-WezTerm. Keys: 2 shows boat-2 large, 3 boat-3 and so on, 0 all boats, q leaves. It only reads.
+WezTerm. Keys: 2 shows boat-2 large, 3 boat-3 and so on, 0 all boats, q leaves. Enter opens the input line of the boat shown
+large (or of the only one shown), A the one for all working boats (line.py); while a line is open every key is the line's.
 
 The panes and the board are those of boat.py and board.py; here they are put together into one picture. Each boat is
 looked at in its own thread, so a slow one holds up neither the keys nor the others.
@@ -15,9 +16,11 @@ import time
 import board
 import boat as boats
 import fb_common
+import fb_crew
+import line
 import text
 
-KEYS = " 2 boat-2 and so on   0 all boats   q leave"
+KEYS = " 2 boat-2 and so on   0 all boats   q leave   Enter writes to the boat shown large   A to all working boats"
 NARROW, LOW = 30, 6   # a pane smaller than this is not readable: then fewer panes, the others one row each
 WINDOWS = os.name == "nt"
 
@@ -30,11 +33,12 @@ def fits(rows, width, height):
     return all((width - len(row) + 1) // len(row) >= NARROW for row in rows) and (not rows or (height - len(rows) + 1) // len(rows) >= LOW)
 
 
-def cell(name, boat, watch, width, height, state=""):
-    """One boat's pane, exactly that large; the boat's window gets its size."""
+def cell(name, boat, watch, width, height, state="", talk=None):
+    """One boat's pane, exactly that large; the boat's window gets its size. Its input line, when open, at its bottom."""
     if watch is not None:
         watch.wanted = boats.fit(width, height - 1)
-    rows = boats.rows(name, boat, watch, width, height, key="key %s", state=state)[:height]
+    bottom = talk.rows(width)[-max(0, height - 2):] if talk and height > 2 else []
+    rows = boats.rows(name, boat, watch, width, height - len(bottom), key="key %s", state=state)[:height - len(bottom)] + bottom
     return rows + [" " * width] * (height - len(rows))
 
 
@@ -46,9 +50,11 @@ def said(state, names, watches, live):
                              live.get(name), board.night_on(state)) for name in names}
 
 
-def frame(state, names, watches, width, height, large=None, live=None):
+def frame(state, names, watches, width, height, large=None, live=None, talks=None, board_talk=None, note=""):
     """The whole picture, exactly `height` rows of `width` cells. watches: boat -> its Watch. large: the boat shown alone with its key.
-    Up to six boats in an even grid (board.grid); a switched-off boat and every boat past six is one row on the board."""
+    Up to six boats in an even grid (board.grid); a switched-off boat and every boat past six is one row on the board.
+    talks: boat -> its input line; board_talk: the line for all working boats, above the keys; note: a hint above the keys."""
+    talks = talks or {}
     if width < 20 or height < 6:
         return [text.wrap("too small", max(width, 3), 1)[0]] + [""] * (height - 1)
     running = {boat["name"]: boat for boat in boats.crew(state)}
@@ -58,8 +64,10 @@ def frame(state, names, watches, width, height, large=None, live=None):
 
     def board_rows(small):
         foot = [text.wrap(row, width, 1)[0] for row in board.rows(state, width, KEYS, small, words, doing)]
-        most = max(1, height // 2)
-        return foot[:most - 1] + foot[-1:] if len(foot) > most else foot   # the keys stay, whatever has to go
+        extra = (board_talk.rows(width) if board_talk else []) + (text.wrap(text.GOLD + " " + note, width, 1) if note else [])
+        foot = foot[:-1] + extra + foot[-1:]
+        most = max(1 + len(extra), height // 2)
+        return foot[:most - 1 - len(extra)] + foot[-1 - len(extra):] if len(foot) > most else foot   # the line and the keys stay
 
     foot = board_rows(small)
     while len(panes) > 1 and not fits(board.grid(panes, width), width, height - len(foot) - 1):   # a small terminal: fewer panes
@@ -70,7 +78,7 @@ def frame(state, names, watches, width, height, large=None, live=None):
     room = height - len(foot) - 1
 
     def pane(name, wide, high):
-        return cell(name, running.get(name), watches.get(name), wide, high, words.get(name, ""))
+        return cell(name, running.get(name), watches.get(name), wide, high, words.get(name, ""), talks.get(name))
 
     if not names:
         body = text.wrap(text.DIM + " No boat runs. A new one shows up here by itself.", width, 2)[:room]
@@ -145,8 +153,9 @@ class Terminal:
     def __enter__(self):
         try:
             (self.windows if WINDOWS else self.posix)()
-            self.undo.append(lambda: self.write(text.RESET + "\x1b[?1004l\x1b[?25h\x1b[?1049l"))
-            self.write("\x1b[?1049h\x1b[2J\x1b[?25l\x1b[?1004h")   # 1004: the terminal says when its window comes to the front or goes
+            self.undo.append(lambda: self.write(text.RESET + "\x1b[?2004l\x1b[?1004l\x1b[?25h\x1b[?1049l"))
+            # 1004: the terminal says when its window comes to the front or goes; 2004: it marks a paste (the input line)
+            self.write("\x1b[?1049h\x1b[2J\x1b[?25l\x1b[?1004h\x1b[?2004h")
             self.title("firstboat")
         except BaseException:
             self.__exit__()
@@ -216,34 +225,35 @@ class Terminal:
         self.painter.paint(rows, height)
 
     def keys(self, wait):
-        """What was typed within `wait` seconds, as a string. Arrows and other long codes are left out."""
-        if WINDOWS:
-            import msvcrt
-            end, typed = time.time() + wait, ""
-            while True:
-                while msvcrt.kbhit():
-                    key = msvcrt.getwch()
-                    if key in "\x00\xe0":
-                        msvcrt.getwch()   # the second half of an arrow or a function key
-                    else:
-                        typed += key
-                if typed or time.time() >= end:
-                    return typed
-                time.sleep(0.03)
-        import select
-        if not select.select([sys.stdin], [], [], wait)[0]:
-            return ""
-        data = os.read(sys.stdin.fileno(), 64)
-        if b"\x1b[I" in data or b"\x1b[O" in data:
-            self.front = data.rfind(b"\x1b[I") > data.rfind(b"\x1b[O")
-        return "q" if not data else "" if data[:1] == b"\x1b" else data.decode("utf-8", "replace")   # no data: the terminal is gone
+        """What was typed within `wait` seconds, as text with its escape codes (line.Keys reads them); "\\x03" when the
+        terminal is gone."""
+        self.reader = getattr(self, "reader", None) or line.Keyboard()
+        return self.reader.read(wait)
 
 
 # ---------------------------------------------------------------- the loop
 
-def run(terminal, screens):
+def run(terminal, screens, send=None):
     """Until q or Ctrl-C: follow the boats and the keys, and paint only what changed."""
     names, state, shown, large, painted, again, fault = board.Names(), None, [], None, None, 0, ""
+    keys, talks, current, note, noted = line.Keys(), {}, {}, "", 0.0
+    all_talk = board.talk_to_all(current, send)
+
+    def pane_talk(name):
+        if name not in talks:
+            def refuse(_, value):
+                return fb_crew.owner_refusal(name, value, state or fb_common.load())
+            talks[name] = line.Talk(lambda: [] if refuse(name, "x") else [name], send or fb_crew.from_owner, refuse,
+                                    why_not=lambda: refuse(name, "x"))
+        return talks[name]
+
+    def talking():
+        return list(talks.values()) + [all_talk]
+
+    def panes_now():
+        words = said(state, shown, screens.watches, screens.states) if state else {}
+        return board.arrange(shown, words)[0]
+
     while True:
         if time.time() >= again:
             again = time.time() + 1
@@ -255,21 +265,45 @@ def run(terminal, screens):
                 fault = "could not read (%s), trying again" % fb_common.scrub(str(error))
         large = large if large in shown else None
         width, height = terminal.size()
-        rows = [""] * height if state is None else frame(state, shown, screens.watches, width, height, large, screens.states)
+        if state is not None:
+            current.update(state=state, names=shown, said=said(state, shown, screens.watches, screens.states))
+        rows = [""] * height if state is None else frame(state, shown, screens.watches, width, height, large, screens.states, talks, all_talk, note)
         if fault:
             rows[0] = text.wrap(text.ROSE + " " + fault, max(width, 3), 1)[0]
         if (rows, width, height) != painted:
             painted = (rows, width, height)
             terminal.draw(rows, height)
-        typed = terminal.keys(0.2)
-        screens.front = getattr(terminal, "front", True)
-        for key in typed:
-            if key in "qQ\x03":
+        for event in keys.feed(terminal.keys(0.2 if not any(talk.open or talk.mode == "sending" for talk in talking()) else 0.05)):
+            if event[0] == "quit":
                 return
-            if key == "0":
-                large = None
-            elif "boat-" + key in shown:
-                large = "boat-" + key
+            if event[0] in ("front", "behind"):
+                terminal.front = event[0] == "front"
+                continue
+            open_talk = next((talk for talk in talking() if talk.open), None)
+            if open_talk:
+                open_talk.key(event)
+            elif event[0] == "enter":
+                one = large if large in panes_now() else (panes_now()[0] if len(panes_now()) == 1 else None)
+                note = "" if one else "show one boat first (2 shows boat-2 large), then Enter; A writes to all working boats"
+                if one:
+                    pane_talk(one).start()
+                noted = time.time()
+            elif event[0] == "text":
+                for key in event[1]:
+                    if key in "qQ":
+                        return
+                    if key in "aA":
+                        all_talk.start()
+                        break   # what follows in the same piece is not typed into the line
+                    elif key == "0":
+                        large = None
+                    elif "boat-" + key in shown:
+                        large = "boat-" + key
+        screens.front = getattr(terminal, "front", True)
+        for talk in talking():
+            talk.tick()
+        if note and time.time() - noted > line.SHOWN:
+            note = ""
 
 
 def main():

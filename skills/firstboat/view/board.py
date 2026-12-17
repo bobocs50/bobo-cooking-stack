@@ -1,5 +1,6 @@
 """The bottom pane of the live view: what runs, what is next, what waits for the user. It also keeps the window
-right: every running boat has one pane, evenly laid out, and a finished boat's pane goes.
+right: every running boat has one pane, evenly laid out, and a finished boat's pane goes. A opens the input line for all
+boats that work now (line.py), which names them and asks once before it sends.
 
 After each change the panes are moved, as they are, into a new tab in the right order (WezTerm cannot even out
 panes it has). What fails stands on the board and in board.log of the view's folder, and is tried again.
@@ -15,6 +16,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(
 import boat as boats
 import fb_boat
 import fb_common
+import fb_crew
+import line as inputline
 import text
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -39,7 +42,8 @@ class WezTerm:
         return json.loads(self.call("list", "--format", "json"))
 
 
-KEYS = " Alt+2 boat-2 and so on   Alt+0 board   Alt+Enter large and back   Alt+M window size   Alt+Q close"
+KEYS = (" Enter in a boat's pane writes to it   A here: to all working boats   Alt+2 boat-2 and so on   Alt+0 board"
+        "   Alt+Enter large and back   Alt+M window size   Alt+Q close")
 
 
 GRID = 6   # at most so many panes; more boats are one row each on the board
@@ -232,10 +236,54 @@ def note(fault):
         log.write("%s %s\n" % (fb_common.stamp(), fault))
 
 
-def main():
+def working(state, names, said):
+    """The boats that work now: running, and neither finished, asking, ended nor switched off."""
+    running = {boat["name"] for boat in boats.crew(state)}
+    return [name for name in names if name in running and not said.get(name)]
+
+
+def talk_to_all(current, send=None):
+    """The board's input line: one text for every boat that works now, asked once before it goes. current: the last round's
+    {"state", "names", "said"}."""
+    def targets():
+        if not current.get("state") or night_on(current["state"]):
+            return []
+        return working(current["state"], current["names"], current["said"])
+
+    def why_not():
+        if current.get("state") and night_on(current["state"]):
+            return "the night boat is on duty: nothing goes to a boat from the view until the work is taken back (/ahoy)"
+        return "no boat works now: there is nobody to write to"
+
+    def refuse(name, value):
+        return fb_crew.owner_refusal(name, value, current.get("state") or fb_common.load())
+    return inputline.Talk(targets, send or fb_crew.from_owner, refuse, all_boats=True, why_not=why_not)
+
+
+def show(rows, seconds, painter, read, keys, talk):
+    """Keep rows(width, height) on the pane for so long, the board's input line at its bottom, and take the keys meanwhile."""
+    end = time.time() + seconds
+    while True:
+        for event in keys.feed(read(0.05)):
+            if event[0] == "quit":
+                raise KeyboardInterrupt
+            if not talk.key(event) and event[0] == "text" and "a" in event[1].lower():
+                talk.start()
+        talk.tick()
+        width, height = text.size()
+        bottom = talk.rows(width)
+        above = [text.wrap(row, width, 1)[0] for row in rows(width, height)[:max(0, height - len(bottom))]]
+        painter.paint(above + [""] * (height - len(bottom) - len(above)) + bottom, height)
+        if time.time() >= end:
+            return
+
+
+def main(read=None):
     layout = Layout(WezTerm(), int(os.environ["WEZTERM_PANE"]), lambda name: [sys.executable, "-X", "utf8", os.path.join(HERE, "boat.py"), name])
     names, live, before, rowed = Names(), Live(), "", boats.Rows()
     folder = fb_common.folder("view")
+    painter, keys, current = text.Painter(), inputline.Keys(), {}
+    talk = talk_to_all(current)
     time.sleep(1.5)   # the window has its full size only after a moment
     while True:
         fault = ""
@@ -245,24 +293,27 @@ def main():
             states = live.follow(state, time.time())
             fb_common.write_text(os.path.join(folder, "live.json"), json.dumps({"boats": states, "night": night_on(state)}) + "\n")
             said = said_of(state, shown, states, folder, rowed.seen())
+            current.update(state=state, names=shown, said=said)
             panes, small = arrange(shown, said)
             if layout.follow(panes, min(50, BOARD_PERCENT + 3 * len(small))):
                 tell_keys(layout)
             rowed.follow(state, [name for name in small if not off(said.get(name, ""))])   # what a boat without a pane does now
-            text.show(lambda width, height: rows(state, width, KEYS, small, said, rowed.doing()), boats.EVERY)
+            show(lambda width, height: rows(state, width, KEYS, small, said, rowed.doing()), boats.EVERY, painter, read, keys, talk)
+        except KeyboardInterrupt:
+            raise
         except Exception as error:   # only the board can say what went wrong with the window: it must not end
             fault = fb_common.scrub("%s: %s" % (type(error).__name__, error))
             if fault != before:
                 note(fault)
-            line = text.ROSE + " trying again: " + fault
-            text.show(lambda width, height: text.wrap(line, width, 4), boats.EVERY)
+            words = text.ROSE + " trying again: " + fault
+            show(lambda width, height: text.wrap(words, width, 4), boats.EVERY, painter, read, keys, talk)
         before = fault
 
 
 if __name__ == "__main__":
     fb_common.utf8_output()
     try:
-        with text.own_screen():
-            main()
+        with text.own_screen(), inputline.Keyboard() as keyboard:
+            main(keyboard.read)
     except KeyboardInterrupt:
         pass
