@@ -1,6 +1,6 @@
 # firstclaude in detail
 
-The short page is the [README](README.md). Here is what it leaves out: a longer day with it, what needs you, the limits in full, the install script, how it is built, and the page list. The rules the first mate follows are in [SKILL.md](SKILL.md).
+The short page is the [README](README.md). Here is what it leaves out: a longer day with it, what needs you, the limits in full, the install script, how it is built, and the page list. The rules the first mate follows are in [laptop.md](laptop.md).
 
 ## How it relates to firstmate
 
@@ -21,8 +21,8 @@ Work no terminal has yet waits in a backlog and goes out as soon as a crewmate i
 
 - **Choosing the crew.** Your open terminals are the crew. It opens terminals itself only if you have none open, ask for more hands, or allowed it with a cap (`Launch up to <N>`, default 0).
 - **Permission prompts.** A crewmate's prompts, and the trust question for a new worktree folder, are clicked in that terminal's tab. The first mate cannot, and never answers one. A crewmate at a dialog sends the first mate one line with what it asks and its recommendation, and the first mate tells you at once which terminal waits on you.
-- **Pushes a repo guards.** If your repo pushes only through its own pipeline, or only you may run it, the first mate hands you the command ([landing.md](landing.md), [validate.md](validate.md)).
-- **The hooks.** It offers them once; you switch them on in `~/.claude/settings.json`: a start-up digest for the first mate, a reminder after a crewmate's compaction ([compaction.md](compaction.md)), a dialog hook that tells the watcher when a crewmate waits on you ([watch.md](watch.md)). The install adds one itself: a guard that holds a turn ending with an open task and no watcher ([launch.md](launch.md); `--no-guard` leaves it out).
+- **Pushes a repo guards.** If your repo pushes only through its own pipeline, or only you may run it, the first mate hands you the command ([laptop-landing.md](laptop-landing.md), [validate.md](validate.md)).
+- **The hooks.** It offers them once; you switch them on in `~/.claude/settings.json`: a start-up digest for the first mate, a reminder after a crewmate's compaction ([compaction.md](compaction.md)), a dialog hook that tells the watcher when a crewmate waits on you ([laptop-watch.md](laptop-watch.md)). The install adds one itself: a guard that holds a turn ending with an open task and no watcher ([launch.md](launch.md); `--no-guard` leaves it out).
 - **Decisions.** Anything only you can decide is written to `.firstclaude/decisions.md` before it is asked.
 
 ## Limits
@@ -45,4 +45,4 @@ One first mate can work for several of your projects: started in a folder of its
 
 ## Read more
 
-[SKILL.md](SKILL.md) holds the rules. The pages: [landing.md](landing.md) (landing modes), [watch.md](watch.md) (the watcher), [launch.md](launch.md) (opening terminals), [validate.md](validate.md), [ahoy.md](ahoy.md), [crew-busy.md](crew-busy.md), [compaction.md](compaction.md), [projects.md](projects.md), [memory.md](memory.md), [talk.md](talk.md).
+[laptop.md](laptop.md) holds the rules. The pages: [laptop-landing.md](laptop-landing.md) (landing modes), [laptop-watch.md](laptop-watch.md) (the watcher), [launch.md](launch.md) (opening terminals), [validate.md](validate.md), [ahoy.md](ahoy.md), [crew-busy.md](crew-busy.md), [compaction.md](compaction.md), [projects.md](projects.md), [memory.md](memory.md), [laptop-talk.md](laptop-talk.md).

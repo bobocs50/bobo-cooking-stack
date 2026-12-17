@@ -1,6 +1,6 @@
 # Projects: one first mate for several repos
 
-A first mate can work for several of the user's projects at once, as firstmate's does. It then lives in a folder of its own outside every project, keeps one list of the projects, finds the project of each request, and sends every task into that project. Each project keeps its own `.firstclaude/` folder with its crew table, tasks, backlog, decisions, landing mode and briefs, exactly as [SKILL.md](SKILL.md) describes for one repo. The projects are the user's existing checkouts; nothing is cloned.
+A first mate can work for several of the user's projects at once, as firstmate's does. It then lives in a folder of its own outside every project, keeps one list of the projects, finds the project of each request, and sends every task into that project. Each project keeps its own `.firstclaude/` folder with its crew table, tasks, backlog, decisions, landing mode and briefs, exactly as [laptop.md](laptop.md) describes for one repo. The projects are the user's existing checkouts; nothing is cloned.
 
 Script: `scripts/fc_projects.py` (Python 3, standard library). It reads the projects' folders and never writes into one, and it runs no git.
 
@@ -26,11 +26,11 @@ Every command but `path` prints one JSON line. Exit 4: the registry file cannot 
 
 ## Step 1: Starting outside a repo
 
-1. At the start (SKILL.md step 1), before the crew: if neither the start folder nor a folder above it holds `.firstclaude/`, this first mate works from its own folder. Run `fc_projects.py list`.
+1. At the start (laptop.md step 1), before the crew: if neither the start folder nor a folder above it holds `.firstclaude/`, this first mate works from its own folder. Run `fc_projects.py list`.
 2. Show the projects, one line each with the name, the folder and whether a crew already works there (`has_state`). A project whose folder is gone (`exists: false`) is said as such and gets no task.
 3. Ask which of the user's checkouts to add: the ones listed stay, and the user names more by their folder. Add each with `add`, the user's words for it as `--desc`. Clone nothing and create no repo; a folder that is not a checkout (exit 2) is told back to the user as the script says it. When a folder's name is an everyday word (notes, app, web, docs, test), suggest a distinct `--name` (`notes-app`, `shop-web`): step 2 matches a name standing as a word of its own, so with a project called `notes` the request "count the words in the notes" goes to it without a question, and "write release notes for tally" asks between tally and notes.
 4. From now on "the repo root" in every page means the root of the task's project. Every script call names it: `cd "<project root>" && python <skill>/scripts/<script> ... --repo "<project root>"` (the `fc_launch.py` calls too, since `--repo` works from any folder, [launch.md](launch.md)); every git call is `git -C "<project root>"`. Nothing is written into the first mate's own folder.
-5. The crew is chosen once (SKILL.md steps 1.1 to 1.6) and serves every project. If `~/.claude/firstclaude/crew.md` (or, from before, a registered project's `crew.md`) already has a crew, show it and ask "same crew?" once for all. The Crew table and `Launch up to <N>` are written once, into `~/.claude/firstclaude/crew.md` (config dir: `CLAUDE_CONFIG_DIR`, else `~/.claude`), and each project's `crew.md` holds its `First mate:` line, Tasks, Backlog and History and no Crew table (SKILL.md step 1.7). Only `python <skill>/scripts/fc_crew.py` writes that file: `add --name <crewmate> [--ref <ref>] [--session-id <id>] [--opened user|launched]` per crewmate (again with only the cells that change, such as `--tasks-done <n>`), `set-cap <N>` for the Launch line, `remove --name <crewmate>` (refused while it holds an open task), `list`. The first time a project gets a task, ask its landing mode for that project (SKILL.md step 1.8), then set it up with `python <skill>/scripts/fc_init.py --repo "<project root>" --first-mate <your name> --crew global` and the landing answers: it writes the project's `crew.md` without a Crew section, `config.md`, `decisions.md` and the exclude line that hides `.firstclaude/`, never overwriting a file (SKILL.md step 1.7).
+5. The crew is chosen once (laptop.md steps 1.1 to 1.6) and serves every project. If `~/.claude/firstclaude/crew.md` (or, from before, a registered project's `crew.md`) already has a crew, show it and ask "same crew?" once for all. The Crew table and `Launch up to <N>` are written once, into `~/.claude/firstclaude/crew.md` (config dir: `CLAUDE_CONFIG_DIR`, else `~/.claude`), and each project's `crew.md` holds its `First mate:` line, Tasks, Backlog and History and no Crew table (laptop.md step 1.7). Only `python <skill>/scripts/fc_crew.py` writes that file: `add --name <crewmate> [--ref <ref>] [--session-id <id>] [--opened user|launched]` per crewmate (again with only the cells that change, such as `--tasks-done <n>`), `set-cap <N>` for the Launch line, `remove --name <crewmate>` (refused while it holds an open task), `list`. The first time a project gets a task, ask its landing mode for that project (laptop.md step 1.8), then set it up with `python <skill>/scripts/fc_init.py --repo "<project root>" --first-mate <your name> --crew global` and the landing answers: it writes the project's `crew.md` without a Crew section, `config.md`, `decisions.md` and the exclude line that hides `.firstclaude/`, never overwriting a file (laptop.md step 1.7).
 
    The two files, in short. `~/.claude/firstclaude/crew.md`, the one crew; `fc_fill.py` finds the table by its `# Crew` heading:
 
@@ -44,7 +44,7 @@ Every command but `path` prints one JSON line. Exit 4: the registry file cannot 
    Launch up to 0
    ```
 
-   A project's `<project root>/.firstclaude/crew.md`, as `fc_init.py --crew global` writes it: `First mate:` under `# Crew` and no table, then Tasks, Backlog and History in the shape of SKILL.md step 1.7:
+   A project's `<project root>/.firstclaude/crew.md`, as `fc_init.py --crew global` writes it: `First mate:` under `# Crew` and no table, then Tasks, Backlog and History in the shape of laptop.md step 1.7:
 
    ```markdown
    # Crew
@@ -66,7 +66,7 @@ Every command but `path` prints one JSON line. Exit 4: the registry file cannot 
 
 ## Step 2: Which project a request is for
 
-1. Before a request is split (SKILL.md step 2), find its project: `python <skill>/scripts/fc_projects.py find -- <the user's words>`.
+1. Before a request is split (laptop.md step 2), find its project: `python <skill>/scripts/fc_projects.py find -- <the user's words>`.
 2. Exit 0: the request names exactly one project, in `match`. `how` says how: `name` (its name stands as a whole word, in any letter case; "application" never names `app`, "tally-cli" never names `tally`) or `path` (its name or folder is a folder in a path in the request). With `"guess": false` go on with it. With `"guess": true` the name is made of letters only and may be an everyday word ("the tally cli"), and nothing else in the request names the project: confirm it with the user in one line before the task goes there. A request names a project plainly when it is the name alone, holds a path through it, or reads "in <name>" or "the <name> repo" (or project, repository); then `guess` is false.
 3. Exit 1: ask, once. `why` says what went wrong and `candidates` lists what could fit: two projects named, names that a word of the request contains or begins ("shop" for shop-api and shop-web; offered, never chosen), descriptions that share a word with the request (offered, never chosen), or nothing at all (every project offered; with none registered, `why` says so and step 1.3 comes first). Use `AskUserQuestion` with up to 4 candidates; with more, list them and let the user type the name. Never guess and never pick the likelier one. A request the user meant for two projects becomes tasks in each.
 4. Name the project in every message about its work: "in tally: the --version flag is ready". Slugs are unique across all registered projects, so a launched terminal's name `fc-<slug>` never meets another.
@@ -75,11 +75,11 @@ Every command but `path` prints one JSON line. Exit 4: the registry file cannot 
 ## Step 3: Briefs, watchers and landing per project
 
 1. The brief lives in `<project root>/.firstclaude/briefs/<slug>.md`, the worktree beside the project (`../<repo>-fc-<slug>`, made with `git -C "<project root>"`), and the row in that project's `crew.md`.
-2. The first mate's loaded rules are those of its own folder, not of the project, and a crewmate's are those of the folder it was opened in. So every brief carries, as the first line of its Rules, "Read AGENTS.md and CLAUDE.md in <the worktree, or the repo for a scout without one> first, if present." The template of `fc_brief.py new` puts it there, and `fc_brief.py check` names a brief without it. Before landing, the first mate reads the project's `AGENTS.md` and `CLAUDE.md` itself ([landing.md](landing.md) step 1).
+2. The first mate's loaded rules are those of its own folder, not of the project, and a crewmate's are those of the folder it was opened in. So every brief carries, as the first line of its Rules, "Read AGENTS.md and CLAUDE.md in <the worktree, or the repo for a scout without one> first, if present." The template of `fc_brief.py new` puts it there, and `fc_brief.py check` names a brief without it. Before landing, the first mate reads the project's `AGENTS.md` and `CLAUDE.md` itself ([laptop-landing.md](laptop-landing.md) step 1).
 3. One watcher per project with an open task: `python <skill>/scripts/fc_watch.py --repo "<project root>"`, each in the background, each with its own lock in that project's `.firstclaude/`. That several watchers can wake one session in turn is not verified.
 4. The watcher guard and the start-up digest cover every registered project whose `crew.md` names this session as its first mate ([launch.md](launch.md) "The watcher guard", [compaction.md](compaction.md) "Install"). The guard names one start command per project that needs one.
-5. A crewmate has one open task at a time across all projects: its pointer file under `~/.claude/firstclaude/crew/` holds one project's folder, and `fc_pointer.py set` and `fc_launch.py spawn` refuse a second task ([compaction.md](compaction.md)). It gets the next task, in any project, once its task is `reported` or has ended (SKILL.md step 6.8); a ship that only waits for the merge holds nobody: `fc_fill.py --free <crewmate>` checks its pointer and every registered project's Tasks table before a dispatch (SKILL.md step 5.2). `fc_fill.py --all` prints the one crew with fill, age, and the project and task each holds (`-` free, `?` pointer not checked).
-6. Landing follows the project's own `config.md` ([landing.md](landing.md)); a merge in one project never lands another's work.
+5. A crewmate has one open task at a time across all projects: its pointer file under `~/.claude/firstclaude/crew/` holds one project's folder, and `fc_pointer.py set` and `fc_launch.py spawn` refuse a second task ([compaction.md](compaction.md)). It gets the next task, in any project, once its task is `reported` or has ended (laptop.md step 6.8); a ship that only waits for the merge holds nobody: `fc_fill.py --free <crewmate>` checks its pointer and every registered project's Tasks table before a dispatch (laptop.md step 5.2). `fc_fill.py --all` prints the one crew with fill, age, and the project and task each holds (`-` free, `?` pointer not checked).
+6. Landing follows the project's own `config.md` ([laptop-landing.md](laptop-landing.md)); a merge in one project never lands another's work.
 
 ## Step 4: One view over all projects
 
@@ -88,7 +88,7 @@ The board, the backlog, the decisions, a restart and `/stow` each read every pro
 - The board ([ahoy.md](ahoy.md) step 2) and `/bearings` are one board, built from `fc_board.py` plus the worktree and pull request reads, with the project named on every line once two or more projects are registered.
 - The Backlog view is one list over all projects' Backlog tables; the crew-busy check ([crew-busy.md](crew-busy.md)) gives an idle crewmate the top ready item of any project.
 - The decision walk ([ahoy.md](ahoy.md) step 4) takes the open decisions of every project's `decisions.md` and picks across them.
-- A restart (SKILL.md step 8) runs its steps for each project in turn, and `/stow` writes each line to the files of the project it belongs to.
+- A restart (laptop.md step 8) runs its steps for each project in turn, and `/stow` writes each line to the files of the project it belongs to.
 
 ## Step 5: Removing a project
 
