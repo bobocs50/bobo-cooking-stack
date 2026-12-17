@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """run_fc_tests.py - every test_fc_* of the firstclaude part of firstboat in one run. Exit 0 when all pass.
-run_tests.py runs the test_fb_* files and then this runner, so one command runs all.
+run_tests.py runs these jobs and the test_fb_* tests in one pool (with run_job of this file), so one command runs all.
 
   python run_fc_tests.py              all test_fc_*.py beside this file, several at once
   python run_fc_tests.py clean task   only test_fc_clean.py and test_fc_task.py
@@ -123,12 +123,13 @@ def kill_tree(proc):
         pass
 
 
-def run_job(job):
-    """Run one job in its own process group and its own temp folder; return (label, ok, seconds, output)."""
+def run_job(job, extra_env=None):
+    """Run one job in its own process group and its own temp folder; return (label, ok, seconds, output).
+    extra_env(temp folder) gives more environment for the job, e.g. a home inside its temp folder."""
     label, command = job
     started = time.time()
     temp = tempfile.mkdtemp(prefix="fc-run-")   # whatever the job leaves in its temp folder goes with it
-    env = dict(os.environ, TMPDIR=temp, TEMP=temp, TMP=temp, PYTHONUNBUFFERED="1")
+    env = dict(os.environ, TMPDIR=temp, TEMP=temp, TMP=temp, PYTHONUNBUFFERED="1", **(extra_env(temp) if extra_env else {}))
     extra = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" else {"start_new_session": True}
     proc = subprocess.Popen(command, cwd=TEST_DIR, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                             encoding="utf-8", errors="replace", **extra)
