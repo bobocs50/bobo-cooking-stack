@@ -8,7 +8,7 @@
 
 <br>
 
-<p align="center"><img src="../../assets/firstboat-flow.svg" width="100%" alt="A laptop on a pier gets one order with a maximum of three. Three boats sail in, boat-1 to boat-3. Each gets a task and runs Claude Code, the work comes back to the laptop, the tests run on each boat, the version that passed is merged, and the boats sail off, deleted."></p>
+<p align="center"><img src="../../assets/firstboat-flow.svg" width="100%" alt="A laptop gets one order with a maximum of three. One task goes to a terminal on the laptop, two boats sail in for the others, boat-1 and boat-2. Each runs its task in Claude Code, the tests run there (on the boat for a boat), the work comes back to the laptop, the version that passed is merged, and the finished boats sail off, deleted."></p>
 
 ## What it is
 

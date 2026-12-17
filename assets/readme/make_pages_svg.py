@@ -206,34 +206,40 @@ def wb():
 
 def fb():
     p = Pic(410)
-    # laptop on the left, three boats on the right, a status bar under both
+    # laptop on the left; one order, its tasks go to a terminal on the laptop and to two boats; a status bar under both
     p.add(f'<g class="{p.anim(0.3)}">' + card(p, 30, 30, 250, 250, "") +
           f'<rect x="76" y="70" width="158" height="104" rx="12" fill="{NAVY}" stroke="{FOAM}" stroke-width="3.4"/>'
           f'<path d="M96 100l22 18-22 18M134 138h44" fill="none" stroke="{SUN}" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>'
           f'<path d="M58 186H252L242 204H68Z" fill="{FOAM}"/>' + w("your laptop", 24, 155, 232, F_NAME, INK, anchor=.5) + "</g>")
     p.add(f'<g class="{p.anim(0.9)}">' + w("max 3", 22, 155, 266, F_BODY, SUN, anchor=.5) + "</g>")
-    boats = [(330, 30), (330, 110), (330, 190)]
+    rows = [(330, 30), (330, 110), (330, 190)]
     GONE = 7.6
-    for k, (bx, by) in enumerate(boats):
+    for k, (bx, by) in enumerate(rows):
         t = 1.6 + k * 0.4
-        inn = p.anim(t, GONE + k * 0.3, dy=14)
-        p.add(arrow(284, 155, bx - 4, by + 38, p.anim(t - 0.3, GONE + k * 0.3, dy=0)))
-        p.add(f'<g class="{inn}"><rect x="{bx}" y="{by}" width="540" height="76" rx="18" {GLASSFILL}/>'
-              f'<g transform="translate({bx+10} {by+4}) scale(.82)"><use href="#tugi" class="bob" style="animation-delay:-{k*1.1:.1f}s"/></g>'
-              + w(f"boat-{k+1}", 26, bx + 112, by + 33, F_NAME, INK) + w("task + Claude Code", 22, bx + 112, by + 62, F_BODY, FOAM)
-              + check(bx + 500, by + 38, 17, p.anim(4.6 + k * 0.3, GONE + k * 0.3, dy=0)) + "</g>")
-        p.add(f'<g class="{p.anim(5.0 + k * 0.3, GONE + k * 0.3, dy=0)}"><rect x="{bx+360}" y="{by+22}" width="26" height="32" rx="5" fill="{INK}"/><path d="M{bx+366} {by+32}h14M{bx+366} {by+38}h14M{bx+366} {by+44}h8" stroke="{NAVY}" stroke-width="2.6" stroke-linecap="round"/></g>')
+        out = None if k == 0 else GONE + k * 0.3      # the terminal stays on the laptop, the boats go
+        inn = p.anim(t, out, dy=14)
+        p.add(arrow(284, 155, bx - 4, by + 38, p.anim(t - 0.3, out, dy=0)))
+        if k == 0:
+            who = (f'<rect x="{bx+22}" y="{by+16}" width="66" height="44" rx="9" fill="none" stroke="{FOAM}" stroke-width="3"/>'
+                   f'<path d="M{bx+34} {by+29}l10 9-10 9M{bx+52} {by+48}h20" fill="none" stroke="{SUN}" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>'
+                   + w("laptop terminal", 26, bx + 112, by + 33, F_NAME, INK) + w("task + Claude Code", 22, bx + 112, by + 62, F_BODY, FOAM))
+        else:
+            who = (f'<g transform="translate({bx+10} {by+4}) scale(.82)"><use href="#tugi" class="bob" style="animation-delay:-{k*1.1:.1f}s"/></g>'
+                   + w(f"boat-{k}", 26, bx + 112, by + 33, F_NAME, INK) + w("task + Claude Code", 22, bx + 112, by + 62, F_BODY, FOAM))
+        p.add(f'<g class="{inn}"><rect x="{bx}" y="{by}" width="540" height="76" rx="18" {GLASSFILL}/>' + who
+              + check(bx + 500, by + 38, 17, p.anim(4.6 + k * 0.3, out, dy=0)) + "</g>")
+        p.add(f'<g class="{p.anim(5.0 + k * 0.3, out, dy=0)}"><rect x="{bx+360}" y="{by+22}" width="26" height="32" rx="5" fill="{INK}"/><path d="M{bx+366} {by+32}h14M{bx+366} {by+38}h14M{bx+366} {by+44}h8" stroke="{NAVY}" stroke-width="2.6" stroke-linecap="round"/></g>')
     # the steps, told one after the other in one line, with the boat count
-    caps = [(0.3, "You give one order and a maximum"), (1.6, "One boat starts per task"), (3.2, "Each boat gets its task and runs Claude Code"),
-            (4.6, "The work comes back; checked, merged when you say yes"), (GONE + 0.2, "The boats are deleted")]
+    caps = [(0.3, "You give one order and a maximum"), (1.6, "Each task goes to a boat or a terminal"), (3.2, "Each runs its task and its tests in Claude Code"),
+            (4.6, "The work comes back; checked, merged when you say yes"), (GONE + 0.2, "The finished boats are deleted")]
     for k, (t, s) in enumerate(caps):
         t_out = caps[k + 1][0] if k < 4 else 11.0
         p.add(f'<g class="{p.anim(t, t_out - 0.1 if k < 4 else None, dy=6)}"><rect x="30" y="306" width="840" height="56" rx="16" {GLASSFILL}/>' + w(s, 26, 56, 342, F_NAME, INK) + "</g>")
-    counts = [(0.3, "0 boats running"), (1.6, "1 boat running"), (2.0, "2 boats running"), (2.4, "3 boats running"), (GONE + 0.3, "2 boats running"), (GONE + 0.6, "1 boat running"), (GONE + 0.9, "0 boats running")]
+    counts = [(0.3, "0 boats running"), (2.0, "1 boat running"), (2.4, "2 boats running"), (GONE + 0.6, "1 boat running"), (GONE + 0.9, "0 boats running")]
     for k, (t, s) in enumerate(counts):
         t_out = counts[k + 1][0] if k < len(counts) - 1 else 11.0
         p.add(f'<g class="{p.anim(t, t_out - 0.05 if k < len(counts) - 1 else None, dy=0, dur=0.15)}">' + w(s, 22, 850, 389, F_BODY, SUN, anchor=1) + "</g>")
-    return p.svg("firstboat-flow", "One order on your laptop with a maximum of three starts one boat per task, boat-1 to boat-3. Each boat gets its task and runs Claude Code, the work comes back to the laptop, the tests run on each boat, the version that passed is merged when you say yes, and the boats are deleted. A counter shows 0, 1, 2, 3 boats running, then back to 0.")
+    return p.svg("firstboat-flow", "One order on your laptop with a maximum of three. One task goes to a terminal on the laptop, two go to boats, boat-1 and boat-2, one boat per task. Each runs its task in Claude Code, the tests run there, the work comes back to the laptop, the version that passed is merged when you say yes, and the finished boats are deleted. A counter shows 0, 1, 2 boats running, then back to 0.")
 
 OUT.mkdir(parents=True, exist_ok=True)
 for n in SKILLS:
