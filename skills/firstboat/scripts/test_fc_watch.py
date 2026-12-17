@@ -348,7 +348,7 @@ def case_long_running():
 def case_slow_task():
     print("\n[slow task] stalled, long-running and timeout say what a slow task is judged by, and the skill says what to do (2026-12-15)")
     here = os.path.dirname(HERE)
-    skill, watch, talk = (open(os.path.join(here, name), encoding="utf-8").read() for name in ("SKILL.md", "watch.md", "talk.md"))
+    skill, watch, talk = (open(os.path.join(here, name), encoding="utf-8").read() for name in ("laptop.md", "laptop-watch.md", "laptop-talk.md"))
     step6 = skill.split("## Step 6", 1)[-1].split("## Step 7", 1)[0]
     rule = watch.split("## A slow task", 1)[-1].split("\n## ", 1)[0] if "## A slow task" in watch else ""
     check("SKILL.md step 6: a slow task is the first mate's to make faster, unasked, and a restart is not an answer",
@@ -469,7 +469,7 @@ def case_low_memory():
     check("a damaged memory entry counts as not low", fc_watch.low_memory({"_memory": "x"}, 1.0, 4.0) is not None)
     free, total = fc_watch.free_memory_gb()
     check("the real reading: free is more than 0 and less than the total (Windows and Linux)", sys.platform == "darwin" or 0 < (free or 0) < (total or 0), (free, total))
-    with open(os.path.join(os.path.dirname(HERE), "watch.md"), encoding="utf-8") as fh:
+    with open(os.path.join(os.path.dirname(HERE), "laptop-watch.md"), encoding="utf-8") as fh:
         rows = [line for line in fh.read().splitlines() if line.startswith("| `low-memory` |")]
     check("watch.md's event table has the row, pointing to SKILL.md step 6.10", len(rows) == 1 and "step 6.10" in rows[0] and "Once per drop" in rows[0], rows)
 
