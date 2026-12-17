@@ -251,6 +251,43 @@ def main():
         expect(res.returncode == 0 and res.stderr == "" and res.stdout == "crew-a | Model X | shop | ctx 12%", "fill: an unwritable folder leaves the line and exit code unchanged")
         os.remove(os.path.join(fill_home, ".claude", "firstclaude"))
 
+        # the terminal's own label, before the model
+        label_home = os.path.join(tmp, "labelhome")
+        label_sessions = os.path.join(label_home, ".claude", "sessions")
+        os.makedirs(label_sessions)
+
+        def terminal(pid, session_id, cwd="C:\\x\\my-shop", **more):
+            record = {"pid": pid, "procStart": "9", "sessionId": session_id, "cwd": cwd, "name": "t%d" % pid, "nameSource": "auto"}
+            write(label_sessions, "%d.json" % pid, json.dumps(dict(record, **more)))
+
+        def line_starts(session_id, want, label):
+            res = status(label_home, session_id=session_id, cwd=nogit)
+            good = res.returncode == 0 and res.stderr == "" and res.stdout.startswith(want + " | Model X | ")
+            expect(good, "%s (got %r)" % (label, res.stdout))
+
+        terminal(1, "s1")
+        terminal(2, "s2")
+        line_starts("s1", "t1 | shop-1", "label: the last word of the start folder and the number 1, before the model")
+        line_starts("s2", "t2 | shop-2", "label: the second terminal gets the next number")
+        line_starts("s1", "t1 | shop-1", "label: the same on the next refresh")
+        terminal(2, "s2-cleared", name="new title")
+        line_starts("s2-cleared", "new title | shop-2", "label: /clear and a new automatic title keep it")
+        os.remove(os.path.join(label_sessions, "1.json"))
+        write(label_sessions, "8.json", "{ half")
+        terminal(3, "s3")
+        line_starts("s3", "t3 | shop-3", "label: an unreadable session file frees no number and hides no label")
+        os.remove(os.path.join(label_sessions, "8.json"))
+        line_starts("s3", "t3 | shop-3", "label: a terminal keeps its number when a lower one is free")
+        terminal(4, "s4")
+        line_starts("s4", "t4 | shop-1", "label: a closed terminal's number goes to the next new one")
+        terminal(5, "s5", "/home/x/api")
+        line_starts("s5", "t5 | api-1", "label: another folder counts from 1")
+        terminal(4, "s4", name="captain", nameSource="user")
+        line_starts("s4", "captain", "label: a name given with /rename stands alone")
+        terminal(5, "s5", "/home/x/api", name="shop-1", nameSource="user")
+        terminal(6, "s6")
+        line_starts("s6", "t6 | shop-4", "label: never the name of a live session")
+
         print("all %d checks passed" % checks)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)

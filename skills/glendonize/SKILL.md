@@ -313,7 +313,7 @@ protected-folder guard (L.26), for agents in worktrees the worktree setup (L.27)
 UI the optional `ui-compare` screenshots (L.8). With the pipeline the gate before a commit is
 the change's own minimum check; CI runs the whole list. Review depth follows L.16.
 
-For a Claude Code repo, Full or Yolo, also offer the status line that shows the session's name
+For a Claude Code repo, Full or Yolo, also offer the status line that shows the session's name and terminal label
 (L.18): one question, and only when the user's `~/.claude/settings.json` has no `statusLine`.
 
 Four more steps a production repo earned (Shapes L), each optional, each proposed with its
@@ -1118,7 +1118,7 @@ other people or cloud sessions must get them too.
 | Worktree setup: link gitignored caches, copy `.env` (L.27) | `hooks/worktree_setup.py`, `tests/drill_worktree_setup.py` | repo | agents run in worktrees and a run needs gitignored caches or `.env` |
 | Per-commit test rule over a pushed range (L.28) | `tests/commit_range.py`, `tests/drill_commit_range.py` | repo | CI and the boundary checks share it; the spine-needs-a-test rule |
 | Before/after screenshots of a UI change, one joined image per view, the agent checking its own screenshots before it reports, and test browsers headless and muted (L.8) | `ui-compare/{SKILL.md,ui_compare.py,test_ui_compare.py}` copied to `~/.claude/skills/ui-compare` when missing; a `.ui-compare.json` and a screenshot spec on invented data in the repo | user + repo | the repo has a UI |
-| Status line with the session's name, so several terminals in one folder can be told apart (L.18) | `statusline/{statusline.py,test_statusline.py}`; `statusline.py` copied to `~/.claude/statusline.py` and `statusLine` set in `~/.claude/settings.json`, only after a yes and only when both are missing | user | Claude Code, and the user's settings have no `statusLine` |
+| Status line with the session's name and a fixed label per terminal (`shop-1`), so several terminals in one folder can be told apart (L.18) | `statusline/{statusline.py,test_statusline.py}`; `statusline.py` copied to `~/.claude/statusline.py` and `statusLine` set in `~/.claude/settings.json`, only after a yes and only when both are missing | user | Claude Code, and the user's settings have no `statusLine` |
 | Push pipeline: reviewer, verifier, fixer, document pass, trunk report (L.8) (Full only) | `hooks/ship.py`, `hooks/ship_briefs/{review,verify,fix,document}.md`, `tests/drill_ship.py`, `THIRD_PARTY_NOTICES.md` | repo | code pushed by agents |
 | Revert-and-rerun check (L.13) (Full only) | `hooks/mutation_check.py`, `tests/drill_mutation_check.py` | repo | the pipeline is carried and its tests run in a second worktree |
 | Issue proof template (L.14) | `github/ISSUE_TEMPLATE/task.yml`, `config.yml` | repo | GitHub remote and the repo tracks issues |
@@ -1418,11 +1418,15 @@ that writes into the summary (`PreCompact` cannot), keeping the summary rules in
 does not survive a compaction; `CLAUDE.md` is re-read from disk).
 
 **The status line** is `templates/statusline/statusline.py` (test `test_statusline.py` beside it;
-run it once before offering). It prints the session's name, the model, the folder, the branch and
-the context fill as a plain `ctx N%`, for example `api | Opus | shop | main | ctx 50%`. It gives
+run it once before offering). It prints the session's name, the terminal's own label, the model, the folder, the
+branch and the context fill as a plain `ctx N%`, for example `api | shop-1 | Opus | shop | main | ctx 50%`. It gives
 no advice, because nobody has to clear or compact by hand: Claude Code compacts a session by itself
 near the full window, and from 90% the line adds `compacts by itself soon`. With several terminals open in one folder the
-name is the only part that differs, and it is the name `ListAgents` shows. Its percentage counts toward the
+name and the label are the parts that differ. The name is the one `ListAgents` shows, and Claude Code
+can retitle it by itself; the label (`shop-1`, `shop-2`) stays with the terminal through `/clear` and a
+new title until it closes, then its number is free again. A terminal named with `/rename` shows that
+name alone. The label is for the user's eyes: a session cannot be messaged by it. The script keeps it
+in `~/.claude/terminals`. Its percentage counts toward the
 auto-compact window, so it shows `ctx 73% · 219k of ~300k`: tokens, and the derived compaction point. It also records the fill
 in `~/.claude/firstclaude/fill/<name>.json`, so a firstclaude first mate can send the next task to
 the emptier of two free crewmates and show the fill in its start-up digest; nobody is asked for a
@@ -1439,8 +1443,8 @@ Claude Code only:
 
 Never overwrite a file or a setting; a newer template does not replace an installed copy. The
 limit: the name comes from the `*.json` files in `~/.claude/sessions`, of which the script reads
-only `sessionId` and `name`. That folder is not a documented location; if it moves, the line shows
-without the name, or with the documented `session_name` when the user named the session.
+only `sessionId`, `name`, `nameSource`, `pid`, `procStart` and `cwd`. That folder is not a documented location; if it moves, the line shows
+without the label and the name, or with the documented `session_name` when the user named the session.
 
 ### L.19 Commit with a pathspec in a shared checkout
 

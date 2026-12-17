@@ -1,7 +1,7 @@
-"""Claude Code status line: session name, model, folder, branch and context fill.
+"""Claude Code status line: session name, terminal label, model, folder, branch and context fill.
 
 Reads the status-line JSON on stdin and prints one line, for example
-"api | Opus | shop | main | ctx 73% to compact · 219k of 1M". No advice and no
+"api | shop-1 | Opus | shop | main | ctx 73% to compact · 219k of 1M". No advice and no
 capitals, because nobody has to act on it.
 
 What the percentage means (code.claude.com/docs/en/statusline, context_window):
@@ -23,6 +23,13 @@ Without both fields, or before the first answer (0 tokens), it is the plain
 see; it is found by matching session_id against the "sessionId" field of the *.json
 files in <config dir>/sessions, an undocumented location: if it moves, the line is
 printed without the name. The documented field session_name is the fallback.
+Before the model comes the terminal's own label, "shop-1": the last word of the folder
+it started in and the lowest free number. One file per label in <config dir>/terminals
+holds the owning process, so the label survives /clear and a new title, and is free
+again once that process has no file in <config dir>/sessions (never while one of those
+files is unreadable: it may be the owner's). It is for the user's
+eyes: ListAgents does not know it. A terminal the user named with /rename shows that
+name alone and holds no label, and a label never repeats the name of a live session.
 
 After printing, it records the fill for firstclaude's first mate in
 <config dir>/firstclaude/fill/<name>.json (name, session_id, used_percentage, time,
@@ -75,6 +82,62 @@ def session_name(data):
         except Exception:
             continue
     return fallback
+
+
+def terminal_label(data):
+    """This terminal's label, such as "shop-1", claimed on first use; "" when unknown."""
+    session_id = text(data.get("session_id"))
+    if not session_id:
+        return ""
+    try:
+        sessions = os.path.join(config_dir(), "sessions")
+        live, names, mine, cwd, named, all_read = set(), set(), "", "", False, True
+        for file_name in os.listdir(sessions):
+            if not file_name.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(sessions, file_name), encoding="utf-8") as handle:
+                    record = json.load(handle)
+            except Exception:
+                all_read = False
+                continue
+            if not isinstance(record, dict) or not record.get("pid") or not record.get("procStart"):
+                continue
+            owner = "%s:%s" % (record["pid"], record["procStart"])
+            live.add(owner)
+            names.add(text(record.get("name")))
+            if record.get("sessionId") == session_id:
+                mine, cwd = owner, text(record.get("cwd"))
+                named = record.get("nameSource") == "user" and bool(text(record.get("name")))
+        if not mine:
+            return ""
+        folder = os.path.join(config_dir(), "terminals")
+        os.makedirs(folder, exist_ok=True)
+        for label in os.listdir(folder):
+            path = os.path.join(folder, label)
+            with open(path, encoding="utf-8") as handle:
+                owner = handle.read().strip()
+            if owner == mine and not named and label not in names:
+                return label
+            if owner == mine or (all_read and owner and owner not in live):
+                os.remove(path)
+        if named:
+            return ""
+        base = re.split(r"[\\/]", cwd.rstrip("/\\"))[-1]
+        prefix = re.sub(r"[^A-Za-z0-9._]", "", base.split("-")[-1]) or "terminal"
+        for number in range(1, 100):
+            label = "%s-%d" % (prefix, number)
+            if label in names:
+                continue
+            try:
+                with open(os.path.join(folder, label), "x", encoding="utf-8") as handle:
+                    handle.write(mine)
+                return label
+            except FileExistsError:
+                continue
+    except Exception:
+        pass
+    return ""
 
 
 def branch_of(cwd):
@@ -218,7 +281,7 @@ def line(data, name=None):
     cwd = text(workspace.get("current_dir")) if isinstance(workspace, dict) else ""
     cwd = cwd or text(data.get("cwd"))
     folder = os.path.basename(cwd.rstrip("/\\")) if cwd else ""
-    parts = [session_name(data) if name is None else name, model or "?", folder or "?"]
+    parts = [session_name(data) if name is None else name, terminal_label(data), model or "?", folder or "?"]
     if cwd:
         parts.append(branch_of(cwd))
     parts.append(context_text(data))
