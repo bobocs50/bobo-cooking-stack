@@ -31,6 +31,10 @@ needs_bash = unittest.skipUnless(HAS_BASH, "the fake boat needs bash to run comm
 needs_tmux = unittest.skipIf(fb_fake_boat.NO_TMUX, fb_fake_boat.NO_TMUX)
 
 
+# after a tmux line on a boat: wait (at most 10 s) until this text stands in the pane of boat-1
+SHOWN = "; for i in $(seq 500); do tmux capture-pane -p -t =boat-1: 2>/dev/null | grep -q '%s' && break; sleep 0.02; done"
+
+
 class Case(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="fb-test-")
@@ -891,8 +895,8 @@ class Work(OnBoat):
         self.fetched()
         client = fb_boat.Client()
         # the crewmate writes something at the moment its session ends
-        client.exec(self.boat["id"], "tmux new-session -d -s boat-1 \"trap 'echo x > /home/user/work/p/late.txt; exit' HUP TERM; while :; do sleep 0.05; done\"")
-        time.sleep(0.3)
+        client.exec(self.boat["id"], "tmux new-session -d -s boat-1 \"trap 'echo x > /home/user/work/p/late.txt; exit' HUP TERM; echo trap set; "
+                                     "while :; do sleep 0.05; done\"" + SHOWN % "trap set")
         real = fb_boat.probe
 
         def slow(*args):
@@ -1383,8 +1387,7 @@ class Clean(OnBoat):
     def test_a_claude_at_work_is_not_ended(self):
         self.fetched()
         self.task_is("landed")
-        fb_boat.Client().exec(self.boat["id"], "tmux new-session -d -s boat-1 'echo esc to interrupt; sleep 50'")
-        time.sleep(0.3)
+        fb_boat.Client().exec(self.boat["id"], "tmux new-session -d -s boat-1 'echo esc to interrupt; sleep 50'" + SHOWN % "esc to interrupt")
         self.stays("working", "at work")
         self.assertEqual("alive", fb_boat.probe(fb_boat.Client(), self.row())["session"])
 

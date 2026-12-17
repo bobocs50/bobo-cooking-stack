@@ -29,7 +29,7 @@ import test_fb_crew  # noqa: E402
 class Night(test_fb_crew.Case):
     def setUp(self):
         super().setUp()
-        os.environ["FIRSTBOAT_NIGHT_INTERVAL"] = "1"
+        os.environ["FIRSTBOAT_NIGHT_INTERVAL"] = "0.2"
         self.addCleanup(lambda: os.environ.pop("FIRSTBOAT_NIGHT_INTERVAL", None))
         self.add_task("second")
         with fb_common.change() as state:
@@ -589,7 +589,9 @@ class LongProof(unittest.TestCase):
         with unittest.mock.patch.object(fb_crew, "prove_in_clean_copy", hold_on):
             fb_night.run_proof(None, self.BOAT, self.JOB, "c" * 40, "x")
             fb_night.run_proof(None, self.BOAT, self.JOB, "d" * 40, "x")
-            time.sleep(0.3)
+            end = time.time() + 10
+            while len(commits) < 2 and time.time() < end:   # both proofs have begun; then they may end
+                time.sleep(0.01)
             gate.set()
         self.assertEqual(sorted(commits), ["c" * 40, "d" * 40])
 
