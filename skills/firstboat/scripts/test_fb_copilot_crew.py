@@ -264,5 +264,42 @@ class Talk(Case):
         self.assertEqual(self.watch()[0], 18)
 
 
+class End(Case):
+    def test_a_scout_ends_in_a_report_of_states_counts_and_file_names_checked_by_the_script(self):
+        notes = self.notes()
+        self.task("reader", "scout", "write %s/summary.md %s quoted\nsay read it all" % (notes, SECRET), "--write", notes,
+                  "--promise", "summary.md", "--promise", "table.csv")
+        code, record, out = self.wait("reader")
+        self.assertEqual((code, record["event"]), (10, "done"), out)
+        self.assertEqual(([one["file"] for one in record["files"]], record["missing"], record["complete"]),
+                         ([os.path.join(notes, "summary.md")], [os.path.join(notes, "table.csv")], False), "the script looks, not Copilot")
+        code, report, out = self.cli("report", "reader")
+        self.assertEqual(code, 0, out)
+        self.assertEqual(report["report"], os.path.join(self.repo, ".firstclaude", "reports", "reader.md"))
+        with open(report["report"], encoding="utf-8") as handle:
+            text = handle.read()
+        for part in ("Crewmate: copilot reader (opus)", "ended: done", "prompts 1", os.path.join(notes, "summary.md"),
+                     os.path.join(notes, "table.csv")):
+            self.assertIn(part, text)
+        for where in (text, out):
+            self.assertNotIn(SECRET, where)
+            self.assertNotIn("STATUS", where)
+
+    def test_a_ship_commits_on_its_branch_and_waits_for_the_first_mates_check(self):
+        open(os.path.join(self.fake, "exec"), "w").close()
+        worktree = os.path.join(self.root, "proj-fc-fixer")
+        steps = ["write %s/fix.txt fixed" % worktree, "run git add fix.txt", "run git commit -q -m fix"]
+        self.task("fixer", "ship", "\n".join(steps), "--promise", "fix.txt")
+        code, record, out = self.wait("fixer")
+        self.assertEqual((code, record["event"], record["commits"], record["uncommitted"], record["complete"]), (10, "done", 1, 0, True), out)
+        self.assertEqual([one["code"] for one in self.fake_log() if one["event"] == "ran"], [0, 0])
+        code, report, out = self.cli("report", "fixer")
+        self.assertEqual((code, report["commits"], "report" in report), (0, 1, False), out)
+        done = subprocess.run(["git", "-C", self.repo, "log", "--oneline", "main..fc/fixer"], capture_output=True, encoding="utf-8")
+        self.assertEqual(len(done.stdout.splitlines()), 1, "the commit is on its branch, main is not moved")
+        self.assertEqual(self.crew()["fixer"]["state"], "working", "reported only after the first mate's proof, as every laptop ship")
+        self.assertIn("never push", [one["text"] for one in self.fake_log() if one["event"] == "prompt"][0])
+
+
 if __name__ == "__main__":
     unittest.main()

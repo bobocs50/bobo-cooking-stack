@@ -11,7 +11,8 @@ Its memory is $FAKE_COPILOT_DIR (default ~/.fake_copilot): sessions/<id>.json an
 {"event": "start", "argv", "pid", "cwd"}, "init", "new", "load", "prompt" (with its text), "steer" (with its text),
 "permission" (kind, paths, the option chosen), "elicitation" (the reply), "child" (pid), "done" (stop reason).
 Files in that folder change it: no-login (session/new and session/load answer "Authentication required"),
-no-steering (initialize does not offer steering), no-load (no loadSession), no-models (no "models" in the answers).
+no-steering (initialize does not offer steering), no-load (no loadSession), no-models (no "models" in the answers),
+exec (an allowed "run" command is really run in Copilot's folder, as Copilot does; logged as "ran" with its exit code).
 
 Models, as ACP has them: session/new answers with models {currentModelId, availableModels}; the current one is the --model of the
 command line (else "auto"). A session keeps its model: session/load answers with the model it had, whatever --model says now;
@@ -220,6 +221,10 @@ def run_turn(session, text, ident):
                 say(session, "The command %s was denied by a rule; going on without it.\n" % rest.split()[0])
             else:
                 allowed = permission(session, "execute", rest, (), {"command": rest, "description": "run it"})
+                if allowed and flag("exec"):
+                    import shlex
+                    done = subprocess.run(shlex.split(rest), stdin=subprocess.DEVNULL, capture_output=True)
+                    log(event="ran", command=rest, code=done.returncode)
         elif word == "fetch":
             allowed = permission(session, "fetch", "Fetch " + rest, (), {"url": rest})
         elif word == "steer-wait":

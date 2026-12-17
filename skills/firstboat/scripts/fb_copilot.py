@@ -22,6 +22,9 @@ gives the task, is woken when Copilot is done or asks, answers, adds a message, 
   python fb_copilot.py read NAME [--full]             the STATUS line of Copilot's last text; --full: the whole last text
   python fb_copilot.py stop NAME                      ends the processes this script started for NAME, with their children
   python fb_copilot.py list                           every Copilot with its state
+  python fb_copilot.py report NAME                    the end of a crew task, from the script: state, counts, the promised files
+                                                      there or missing (names, sizes), a ship's commits; a scout's goes to
+                                                      <repo>/.firstclaude/reports/<slug>.md. Never Copilot's text
 
 One background process per name ("serve", started by start or by a tell that wakes it) runs `copilot --acp` and holds the
 ACP connection: JSON-RPC over Copilot's stdin and stdout. The short calls reach it over a 127.0.0.1 socket with a secret key
@@ -1007,7 +1010,7 @@ class Line:
                                    reason="the turn ended on a refusal %d times; the task is not done" % (self.followups + 1))
                 else:
                     self.ended = "error" if found.get("stop") == "error" else "done"
-                    self.add_event("done", followups=self.followups, **found)
+                    self.add_event("done", followups=self.followups, **dict(found, **task_check(self.setup)))
                 if self.queue and self.prompt is None and self.state != "died":
                     self.send_prompt(self.queue.pop(0) + STATUS_NOTE)
         with self.cond:
@@ -1372,6 +1375,25 @@ def start_copilot(args, task=None):
             "folder": folder, "reads": setup["reads"], "writes": setup["writes"], "shells": setup["shells"], "credits": setup["credits"]}
 
 
+def task_check(setup):
+    """What the script itself sees at the end of a crew task, never Copilot's word: the promised files there or missing (names and
+    sizes only), and for a ship the commits on its branch since the start and the files not committed. {} for a plain start."""
+    task = setup.get("task") or {}
+    if not task:
+        return {}
+    present = [{"file": path, "bytes": os.path.getsize(path)} for path in task.get("promises") or [] if os.path.isfile(path)]
+    missing = [path for path in task.get("promises") or [] if not os.path.isfile(path)]
+    found = {"files": present, "missing": missing}
+    if task.get("kind") == "ship":
+        folder = setup["folder"]
+        count = git_out(folder, "rev-list", "--count", "%s..HEAD" % task["base"]) if task.get("base") else None
+        status = git_out(folder, "status", "--porcelain")
+        found.update(commits=int(count) if count and count.isdigit() else None,
+                     uncommitted=len(status.splitlines()) if status is not None else None)
+    found["complete"] = not missing and (task.get("kind") != "ship" or bool(found.get("commits")) and found.get("uncommitted") == 0)
+    return found
+
+
 def git_out(folder, *argv):
     done = subprocess.run(["git", "-C", folder] + list(argv), capture_output=True, encoding="utf-8", errors="replace",
                           stdin=subprocess.DEVNULL, timeout=60)
@@ -1651,6 +1673,60 @@ def cmd_wait(args):
     return EXIT["nothing"]
 
 
+REPORT = """# Report: {slug}
+
+Kind: {kind}
+Crewmate: copilot {name} ({model})
+Written: {time}, by fb_copilot.py report (the script's own check; nothing of Copilot's text and nothing of a document)
+
+State: {state}; ended: {ended}
+Counts: {counts}
+AI credits used: {credits}
+Refused requests: {refused}
+
+Promised files there:
+{present}
+
+Promised files missing:
+{missing}
+"""
+
+
+def cmd_report(args):
+    """The end of a crew task, from the script: state, counts and file names, no document content. A scout's report file goes to
+    <repo>/.firstclaude/reports/<slug>.md; a ship's lines are printed only (its diff and proof are the first mate's check)."""
+    name = check_name(args.name)
+    setup = load_setup(name)
+    task = setup.get("task")
+    if not task:
+        raise FirstboatError(BAD_INPUT, "%s was started without a task of the crew (fb_copilot.py task); look shows its state" % name)
+    try:
+        look = call(name, "look", timeout=10)
+    except FirstboatError as error:
+        if error.code != UNREACHABLE:
+            raise
+        look = {"state": "stopped" if setup.get("stopped") else "not running", "counts": None, "ended": None, "credits_used": None,
+                "refused": None}
+    check = task_check(setup)
+    record = {"ok": True, "name": name, "task": task["slug"], "kind": task["kind"], "model": model_alias(setup.get("model") or ""),
+              "state": look["state"], "ended": look.get("ended"), "counts": look.get("counts"), "credits_used": look.get("credits_used"),
+              "refused": look.get("refused"), **check}
+    if task["kind"] == "scout":
+        path = os.path.join(task["repo"], ".firstclaude", "reports", task["slug"] + ".md")
+        counts = look.get("counts") or {}
+        text = REPORT.format(
+            slug=task["slug"], kind=task["kind"], name=name, model=record["model"], time=fb_common.stamp(), state=record["state"],
+            ended=record["ended"] or "-", counts=", ".join("%s %s" % (key, counts[key]) for key in ("prompts", "turns", "tools", "questions", "refused")
+                                                            if key in counts) or "not known (the Copilot does not run)",
+            credits=record["credits_used"] or "-", refused=record["refused"] if record["refused"] is not None else "-",
+            present="\n".join("- %s (%d bytes)" % (one["file"], one["bytes"]) for one in check["files"]) or "- none",
+            missing="\n".join("- " + one for one in check["missing"]) or "- none")
+        fb_common.write_text(path, text)
+        record["report"] = path
+    fb_common.emit(record)
+    return OK
+
+
 def crew_word(name):
     """For the board: "Copilot <state>, <model>" of the Copilot of a crew.md row. Asks its background process (it reads only), else
     its setup: stopped, paused (the laptop slept or was off: /ahoy wakes it) or died."""
@@ -1806,6 +1882,7 @@ def parser():
     one.add_argument("name")
     one.add_argument("--full", action="store_true")
     sub.add_parser("list")
+    sub.add_parser("report").add_argument("name")
     one = sub.add_parser("serve")
     one.add_argument("name")
     one.add_argument("--wake", action="store_true")
@@ -1819,7 +1896,8 @@ def main(argv=None):
         return BAD_INPUT if leaving.code else OK
     if getattr(args, "all", False):
         args.names = []
-    return {"start": cmd_start, "task": cmd_task, "tell": cmd_tell, "answer": cmd_answer, "wait": cmd_wait, "look": cmd_look, "read": cmd_read,
+    return {"start": cmd_start, "task": cmd_task, "tell": cmd_tell, "answer": cmd_answer, "wait": cmd_wait, "look": cmd_look,
+            "read": cmd_read, "report": cmd_report,
             "stop": cmd_stop, "list": cmd_list, "serve": cmd_serve}[args.command](args)
 
 
