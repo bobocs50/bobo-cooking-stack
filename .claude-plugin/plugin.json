@@ -1,7 +1,7 @@
 {
   "name": "bobo-cooking-stack",
-  "version": "2.0.0",
-  "description": "bobocs50's skills: firstboat (one session runs a crew of Claude Code sessions, in terminals on your laptop and on rented Boat VMs, and puts each task where it fits; /firstclaude is its old name; with its commands /ahoy, /bearings, /afk, /quiet and /stow; works with Boat's $20 plan; /firstboat-view shows the boats live in one window; /firstboat cost shows what they cost and /firstboat help the commands; /night-boat keeps the crew working while the laptop is off), glendonize (the only harness you need: drills for every function, a verifying push pipeline, screenshot proof, a decision log; Full or Yolo), grilling (outcome first, research, a grilling on every decision with a recommendation, what good looks like), and whiteboard (a hand-drawn Excalidraw board the agent reads).",
+  "version": "3.0.0",
+  "description": "bobocs50's skills: firstboat (one session runs a crew of Claude Code sessions, in terminals on your laptop and on rented Boat VMs, and puts each task where it fits; with its commands /ahoy, /bearings, /afk, /quiet and /stow; works with Boat's $20 plan; /firstboat-view shows the boats live in one window; /firstboat cost shows what they cost and /firstboat help the commands; /night-boat keeps the crew working while the laptop is off), glendonize (the only harness you need: drills for every function, a verifying push pipeline, screenshot proof, a decision log; Full or Yolo), grilling (outcome first, research, a grilling on every decision with a recommendation, what good looks like), and whiteboard (a hand-drawn Excalidraw board the agent reads).",
   "author": {
     "name": "bobocs50",
     "url": "https://github.com/bobocs50"
@@ -22,7 +22,6 @@
     "./skills/bearings",
     "./skills/firstboat",
     "./skills/firstboat-view",
-    "./skills/firstclaude",
     "./skills/glendonize",
     "./skills/grilling",
     "./skills/night-boat",

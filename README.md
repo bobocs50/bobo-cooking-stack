@@ -50,7 +50,7 @@ Four Claude Code skills for building real software with AI agents.
 - `/glendonize`: gives a repo its rules, checks and decision log
 - `/grilling`: grills you on a plan, decision by decision
 - `/whiteboard`: opens a hand-drawn board that Claude reads back
-- `/firstboat <order>`: firstboat splits the order and picks laptop or boats for each task; add `on the laptop` or `on boats` to decide for all, or name the split in your words (`/firstclaude <order>` still works in 2.x: it means `on the laptop`)
+- `/firstboat <order>`: firstboat splits the order and picks laptop or boats for each task; add `on the laptop` or `on boats` to decide for all, or name the split in your words
 - `/ahoy` and `/bearings`: where the crew stands, as a catch-up or a fresh board; one board over the laptop and boats
 - `/afk` and `/quiet`: away mode, and fewer routine updates
 - `/stow`: saves what is only in the chat before a reset

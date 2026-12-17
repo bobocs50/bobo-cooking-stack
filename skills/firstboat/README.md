@@ -26,7 +26,7 @@ One Claude Code session, firstboat, leads a crew. The crew works in your other C
 | Command | What it does |
 |---|---|
 | `/firstboat make the template` | Once, before the first order: firstboat makes the template, the boat that every other boat is copied from ([boats.md](boats.md)) |
-| `/firstboat <order>` | Starts the crew; firstboat picks the place of each task (see below). `/firstclaude` is the old name and still works in 2.x |
+| `/firstboat <order>` | Starts the crew; firstboat picks the place of each task (see below). |
 | `/firstboat max 5 boats: <order>` | At most 5 boats at once (without a number 3; the old `max 5:` still works). Add a time ("for the night, 10 hours") or a spending limit in dollars if you want one |
 | `/ahoy` (`/firstboat ahoy` works too) | For laptop and boats: where every task stands, then the open questions one by one |
 | `/night-boat [hours]` | Hands the crew to the night boat (default 10 hours); `/ahoy` takes the night back in the morning; `/night-boat help` explains it |

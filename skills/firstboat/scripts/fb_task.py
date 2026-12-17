@@ -29,7 +29,7 @@ the night boat is on duty, starts and changes nothing and never asks Boat. Exit 
 4 a file or the state is damaged, 6 the lock is busy.
 
 For the other scripts: brief_path, set_state (inside their own change() block), NEXT, is_over, free_places.
-The shape of the brief and the crew rules follow fc_brief.py of ../../firstclaude. Python 3, standard library only.
+The shape of the brief and the crew rules follow fc_brief.py. Python 3, standard library only.
 """
 
 import argparse

@@ -87,7 +87,6 @@ def main():
         for name in sorted(os.listdir(HERE)):
             if name.startswith("fc_") and name.endswith(".py"):
                 shutil.copyfile(os.path.join(HERE, name), os.path.join(src, "skills", "firstboat", "scripts", name))
-        write(os.path.join(src, "skills", "firstclaude", "SKILL.md"), "# the stub\n")
         write(os.path.join(src, "skills", "ahoy", "SKILL.md"), "# ahoy\n")
         g(src, "add", "-A")
         g(src, "commit", "-q", "-m", "first")
@@ -101,7 +100,7 @@ def main():
         check("exit 0, one JSON line naming the commit and the target", code == 0 and err == "" and data.get("commit") == first and os.path.normcase(data.get("target", "")) == os.path.normcase(skills), "exit %d %s %s" % (code, out[:200], err))
         committed = {name[len("skills/"):]: None for name in g(src, "ls-tree", "-r", "--name-only", first, "skills").splitlines()}
         got = tree(skills)
-        check("every committed file under skills/ is there, and nothing from outside skills/", set(got) - {"firstboat/VERSION", "firstclaude/VERSION", "ahoy/VERSION"} == set(committed) and "README.md" not in got, sorted(set(got) ^ set(committed))[:6])
+        check("every committed file under skills/ is there, and nothing from outside skills/", set(got) - {"firstboat/VERSION", "ahoy/VERSION"} == set(committed) and "README.md" not in got, sorted(set(got) ^ set(committed))[:6])
         check("the files are the commit's, not the checkout's uncommitted edits", got["firstboat/SKILL.md"] == b"# firstboat, first version\n" and "firstboat/untracked.md" not in got)
         check("a script is byte for byte the committed one", got["firstboat/scripts/fc_digest.py"] == open(os.path.join(HERE, "fc_digest.py"), "rb").read())
         version = read(os.path.join(skills, "firstboat", "VERSION"))
