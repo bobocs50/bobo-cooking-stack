@@ -2072,7 +2072,7 @@ class Desktop(Case):
         code, text = self.in_process("view", "--boat", "boat-1", browser=lambda url: opened.append(url) or True)
         self.assertEqual((0, 1), (code, len(opened)), text)
         self.assertIn(DESKTOP_SECRET, opened[0])
-        self.assertIn("tmux attach-session -r -f ignore-size -t =$S", self.calls("exec")[-1][-1])    # Claude, read only (test_fb_desktop.py)
+        self.assertIn("tmux attach-session -r -f ignore-size -t $mine", self.calls("exec")[-1][-1])    # Claude, read only (test_fb_desktop.py)
         self.assertIn('"desktop": "no desktop"', text)                                                  # the fake boat has none here
         with fb_common.change() as state:      # the template boat gets a terminal to log in; the fake boat's has no display
             state["boats"][0]["kind"] = "template"

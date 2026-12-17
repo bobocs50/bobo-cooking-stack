@@ -292,10 +292,11 @@ def look_in_script(name):
 # ---------------------------------------------------------------- the boat's desktop: what the livestream shows
 
 # ~/firstboat/desktop.sh on the boat: one terminal, maximised and in front, that shows a tmux session and only looks (read only, and
-# ignore-size with a fixed window size, so its window never changes the session's width). Opened again when it was closed, never
+# ignore-size with a fixed window size, so its window never changes the session's width; through a session desktop-<S> of the same
+# group, without a status row and with a blank fill). Opened again when it was closed, never
 # two (a lock, and a window of that title counts as open); it ends with the session. Arguments: session, terminal program, title.
 DESKTOP_LOOP = r"""#!/bin/bash
-S=$1; T=$2; NAME=$3
+S=$1; T=$2; NAME=$3; G="desktop-$1"
 exec 9>>"$HOME/firstboat/desktop.lock"
 flock -n 9 || exit 0
 export XAUTHORITY="${XAUTHORITY:-$HOME/.Xauthority}"
@@ -310,8 +311,15 @@ front() {
 }
 while tmux has-session -t "=$S" 2>/dev/null; do
   if open; then sleep 3; continue; fi
-  tmux set-option -w -t "=$S:" window-size manual >/dev/null 2>&1
-  look="tmux attach-session -r -f ignore-size -t =$S"
+  # its own session in the group of S: the same window, without the status row there; other viewers keep theirs. A blank fill
+  # beside and below a window smaller than the terminal (the window's size is the live view's or launch's; this never sets it).
+  id=$(tmux display-message -p -t "=$S:" '#{session_id}'); [ -n "$id" ] || { sleep 1; continue; }
+  tmux set-option -w -t "=$S:" window-size manual \; set-option -w -t "=$S:" fill-character ' ' >/dev/null 2>&1
+  # tmux 3.4 does not find a session of a group by its =name: it is named by its id
+  ! tmux list-sessions -F '#{session_name}' 2>/dev/null | grep -qxF "$G" || tmux kill-session -t "$G" 2>/dev/null
+  mine=$(tmux new-session -d -P -F '#{session_id}' -t "$id" -s "$G" 2>/dev/null) && tmux set-option -t "$mine" status off >/dev/null 2>&1 \
+    || { sleep 8; continue; }
+  look="tmux attach-session -r -f ignore-size -t $mine"
   case $T in
     ghostty) ghostty --gtk-single-instance=false --title="$NAME" --font-size=10 --window-padding-x=0 --window-padding-y=0 \
                --confirm-close-surface=false --keybind=clear -e $look 9>&- & ;;
@@ -320,6 +328,9 @@ while tmux has-session -t "=$S" 2>/dev/null; do
   esac
   pid=$!; began=$SECONDS
   front
+  # S ended (also a kill-session for the next task): its group must not keep the window, and with it the old Claude, alive
+  while kill -0 $pid 2>/dev/null && tmux has-session -t "$id" 2>/dev/null; do sleep 0.5; done
+  tmux kill-session -t "$mine" 2>/dev/null
   wait $pid
   if [ $((SECONDS - began)) -lt 3 ]; then sleep 8; else sleep 1; fi    # a terminal that cannot start is not tried in a hurry
 done

@@ -211,7 +211,7 @@ class Night(test_fb_crew.Case):
         fb_fake_boat.install_desktop(home)
         self.assertEqual("ghostty on :0", fb_night.show_page(client, row))
         self.until(lambda: "Boats that run" in client.exec(row["id"], "tmux -L desk capture-pane -p -t =term:")[1], "the desktop shows it")
-        self.assertIn("read-only", client.exec(row["id"], "tmux list-clients -t =page -F '#{client_flags}'")[1])
+        self.assertIn("read-only", client.exec(row["id"], "tmux list-clients -t desktop-page -F '#{client_flags}'")[1])
         self.assertEqual("ghostty on :0", fb_night.show_page(client, row))   # again: still one page, one terminal
         self.assertEqual("1", client.exec(row["id"], "tmux ls | grep -c '^page:'")[1].strip())
         with mock.patch.object(fb_boat.webbrowser, "open", lambda url: True):

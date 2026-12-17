@@ -16,7 +16,7 @@ import fb_fake_boat  # noqa: E402
 import run_tests  # noqa: E402
 from test_fb_crew import Case  # noqa: E402
 
-LOOK = "-e tmux attach-session -r -f ignore-size -t =boat-1"
+LOOK = "-e tmux attach-session -r -f ignore-size -t $"
 
 
 class Desktop(Case):
@@ -76,8 +76,8 @@ class Desktop(Case):
     def test_a_key_typed_on_the_desktop_changes_nothing(self):
         self.start()
         self.wait_open(1)
-        self.until(lambda: self.on_boat("tmux list-clients -t =boat-1 -F '#{client_flags}'").strip(), "the terminal is attached")
-        flags = self.on_boat("tmux list-clients -t =boat-1 -F '#{client_flags}'")
+        self.until(lambda: self.on_boat("tmux list-clients -t desktop-boat-1 -F '#{client_flags}'").strip(), "the terminal is attached")
+        flags = self.on_boat("tmux list-clients -t desktop-boat-1 -F '#{client_flags}'")
         self.assertIn("read-only", flags)
         self.assertIn("ignore-size", flags)
         size = lambda: self.on_boat("tmux display-message -p -t =boat-1: '#{window_width}x#{window_height}'").strip()
@@ -89,6 +89,35 @@ class Desktop(Case):
         self.assertEqual("alive", fb_boat.probe(fb_boat.Client(), self.boat())["session"])
         self.assertEqual("%dx%d" % fb_crew.SIZE, size())
         self.assertEqual(1, len(self.opened()))
+
+    def test_no_dots_and_no_status_row_beside_a_small_window_and_no_fight_about_its_size(self):
+        self.start()
+        self.wait_open(1)
+        self.until(lambda: "Claude" in self.desk("capture-pane -p -t =term:"), "the window shows Claude's screen")
+        # the live view gives the window the size of its pane (view/boat.py), here the least one, 46 x 20
+        self.on_boat("tmux set-option -w -t =boat-1: window-size manual \\; resize-window -t =boat-1: -x 46 -y 20")
+        time.sleep(1.5)
+        seen = self.desk("capture-pane -p -t =term:").split("\n")
+        self.assertIn("auto mode", "\n".join(seen[:20]))
+        edge = "\u2502\u2500\u2518 "     # tmux's thin line at the window's edge stays; dots and the status row do not
+        self.assertEqual([], [line for line in seen[20:] if line.strip(edge)], "nothing below the window: no dots, no status row")
+        self.assertEqual([], [line for line in seen if line[46:].strip(edge)], "nothing beside the window")
+        self.assertEqual("46x20", self.on_boat("tmux display-message -p -t =boat-1: '#{window_width}x#{window_height}'").strip())
+        self.assertEqual("on", self.on_boat("tmux show-options -v -t =boat-1 status").strip() or "on")   # the session keeps its own
+        self.desk("kill-session -t =term")                 # opened again: it still leaves the size alone
+        self.wait_open(2)
+        time.sleep(1)
+        self.assertEqual("46x20", self.on_boat("tmux display-message -p -t =boat-1: '#{window_width}x#{window_height}'").strip())
+
+    def test_the_desktops_session_never_keeps_a_killed_claude_alive(self):
+        self.start()
+        self.wait_open(1)
+        self.until(lambda: self.on_boat("tmux list-clients -t desktop-boat-1").strip(), "the terminal is attached")
+        pid = self.log("start")[-1]["pid"]
+        self.on_boat("tmux kill-session -t =boat-1")    # as fb_crew.reuse does before the next task
+        self.until(lambda: self.on_boat("tmux ls 2>/dev/null").strip() == "", "no session is left")
+        self.until(lambda: not os.path.exists("/proc/%d" % pid) or open("/proc/%d/stat" % pid).read().split()[2] == "Z", "the old Claude ended")
+        self.until(lambda: self.loops() == 0, "the loop ended with the session")
 
     def test_a_closed_terminal_opens_again_and_there_are_never_two(self):
         self.start()
