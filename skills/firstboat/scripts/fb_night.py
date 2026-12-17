@@ -881,7 +881,7 @@ def hold(client, slug, boat, why, tail=""):
         fb_boat.stop_boat(boat["name"], client)
 
 
-def send_fix(client, task, boat, text, code, tail):
+def send_fix(client, task, boat, text, code, tail, why=None):
     """Tell the crewmate first; only a told fix moves the task to fixing and counts as a try. A fix that could not be told stays
     pending, with its text: the next look tells it again (the task is still `reported`, so the next look comes here)."""
     slug = task["slug"]
@@ -892,7 +892,7 @@ def send_fix(client, task, boat, text, code, tail):
         return "fix not told: " + clean_error(error)[:120]
     tries = (task.get("night") or {}).get("tries", 0) + 1
     phase(slug, tries=tries, phase="fixing", tail=tail, pending="", why="")
-    move_task(slug, "working", "the proof failed (exit %s) at night" % code)
+    move_task(slug, "working", why or "the proof failed (exit %s) at night" % code)
     return "back to the crewmate"
 
 
@@ -915,6 +915,7 @@ def process_report(client, state, task, boat):
     _, looks = fb_land.changes(repo, tip, commit)
     if looks:
         hold(client, slug, boat, "a file that runs by itself or steers Claude changed: " + ", ".join(one["path"] for one in looks[:6]))
+        read_work(fb_common.find_task(fb_common.load(), slug), repo, tip, commit)    # it stays held, and is read for the morning
         return "held"
     job = boat["work"]
     pending = (task.get("night") or {}).get("pending")
@@ -935,6 +936,9 @@ def process_report(client, state, task, boat):
         text = ("The proof failed on your last commit (exit %s). The last lines:\n%s\nFix it, run the proof, commit, and write a new full report as the last step."
                 % (code, tail[-500:]))
         return send_fix(client, task, boat, text, code, tail)
+    judged = judge(client, task, boat, repo, tip, commit, tail)    # only after a passed proof: it never replaces it
+    if judged:
+        return judged
     move_night(repo, state["night"]["date"], tip, commit)
     with fb_common.change() as change:
         mine = fb_common.find_task(change, slug)
@@ -1050,6 +1054,52 @@ def ask_claude(ask, parts, what):
             if "limit" in error.lower():
                 count["off"] = "it hit its limit at %s: %s" % (fb_common.stamp(), clean_error(error)[:200])
     return found
+
+
+def task_text(path, limit=NOTE_MAX):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            return handle.read()[:limit]
+    except OSError:
+        return ""
+
+
+def read_work(task, repo, tip, commit):
+    """The night boat's Claude reads the brief, the report and the diff: {"verdict": "fine"} or {"verdict": "send back", "mistake"},
+    written into the task's night marks (night.read) for the morning page; None when it gave no valid answer."""
+    slug = task["slug"]
+    diff = git(repo, "diff", "--no-ext-diff", "--no-textconv", tip, commit, check=False).stdout
+    cut = "\n[the diff is cut here: %d more characters]" % (len(diff) - DIFF_MAX) if len(diff) > DIFF_MAX else ""
+    said = ask_claude(REVIEW_ASK, [("BRIEF", task_text(fb_task.brief_path(slug))),
+                                   ("REPORT", task_text(os.path.join(fb_common.folder("reports"), slug + ".md"))),
+                                   ("DIFF", diff[:DIFF_MAX] + cut)], slug)
+    mistake = said and str(said.get("mistake") or "").strip()
+    if said and said.get("verdict") == "fine":
+        row = {"verdict": "fine"}
+    elif said and said.get("verdict") == "send back" and mistake:
+        row = {"verdict": "send back", "mistake": fb_common.scrub(mistake)[:600]}
+    else:
+        row = {"verdict": None, "why": (fb_common.load()["night"].get("claude") or {}).get("off") or "it gave no valid answer"}
+    row.update(commit=commit, at=fb_common.stamp())
+    phase(slug, read=((task.get("night") or {}).get("read") or []) + [row])
+    return row if row["verdict"] else None
+
+
+def judge(client, task, boat, repo, tip, commit, tail):
+    """After a passed proof: None when the work may be merged (fine, or no valid answer: the night goes on as without Claude), else
+    what was done. A mistake goes back to the crewmate on send_fix's route, with its tries; when those are used up the task is held."""
+    said = read_work(task, repo, tip, commit)
+    if not said or said["verdict"] == "fine":
+        return None
+    told = (task.get("night") or {}).get("tries", 0)
+    if told >= FIX_TRIES:
+        phase(task["slug"], tries=told + 1)
+        hold(client, task["slug"], boat, "the proof passed, but the night boat's Claude still finds a mistake, and the %d fixes are used: %s"
+             % (told, said["mistake"]), tail)
+        return "held"
+    text = ("Your proof passed, but a reading of your diff against the brief found this mistake: %s\nIf it is right, fix it, run the proof, "
+            "commit, and write a new full report as the last step. If it is wrong, say why in the report." % said["mistake"])
+    return send_fix(client, task, boat, text, "-", tail, why="sent back by the night boat's Claude: " + said["mistake"][:200])
 
 
 def can_still_run(rows, task, seen=()):

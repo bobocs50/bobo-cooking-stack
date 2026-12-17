@@ -763,6 +763,95 @@ class NightClaude(StubClaude):
         self.assertIn("no answer in 1 s", self.counted()["last_error"])
 
 
+class Reading(StubClaude):
+    """After a passed proof the night boat's Claude reads brief, report and diff: fine merges, a mistake goes back on send_fix's route."""
+    DATE = "2026-12-17"
+
+    def setUp(self):
+        super().setUp()
+        self.tip = self.git("rev-parse", "HEAD")
+        self.git("branch", "night/" + self.DATE)
+        self.git("checkout", "-q", "-b", "fb/fix")
+        self.work_commit = self.commit("new.txt", "the new line\n")
+        self.git("checkout", "-q", "main")
+        with fb_common.change() as state:
+            state["tasks"][0].update(state="reported", commit=self.work_commit, proof="test -f new.txt")
+        fb_common.write_text(os.path.join(fb_common.folder("reports"), "fix.md"), "Outcome: new.txt is there\n")
+        self.told, self.stopped, self.passed = [], [], True
+
+    def look(self, steering=()):
+        state = fb_common.load()
+        task = state["tasks"][0]
+        boat = {"name": "boat-1", "id": "bx_1", "task": "fix", "work": {"dir": "/work"}}
+        record = {"passed": self.passed, "exit": 0 if self.passed else 1, "last_lines": ["ok"], "why": ""}
+        with mock.patch.object(fb_crew, "tell", lambda name, text, client=None: self.told.append(text)), \
+                mock.patch.object(fb_crew, "fetch", lambda *a, **k: {}), \
+                mock.patch.object(fb_land, "changes", lambda *a: ([], [{"path": path, "why": "steers"} for path in steering])), \
+                mock.patch.object(fb_night, "run_proof", lambda *a: ("done", record)), \
+                mock.patch.object(fb_boat, "stop_boat", lambda name, client=None: self.stopped.append(name)):
+            return fb_night.process_report(None, state, task, boat)
+
+    def night(self):
+        return self.git("rev-parse", "night/" + self.DATE)
+
+    def marks(self):
+        return fb_common.load()["tasks"][0].get("night") or {}
+
+    def test_fine_merges_and_the_claude_read_brief_report_and_diff_but_never_the_key(self):
+        self.assertEqual("merged", self.look())
+        self.assertEqual(self.work_commit, self.night())
+        (seen,) = self.seen()
+        for part in ("the brief of fix", "Outcome: new.txt is there", "+the new line"):
+            self.assertIn(part, seen["prompt"])
+        self.assertNotIn(self.KEY, json.dumps(seen))
+        self.assertEqual("fine", self.marks()["read"][0]["verdict"])
+        self.assertEqual([], self.told)
+
+    def test_a_failed_proof_is_not_read(self):
+        self.passed = False
+        self.assertEqual("back to the crewmate", self.look())
+        self.assertEqual([], self.seen(), "the reading comes only after a passed proof: it never replaces it")
+
+    def test_sent_back_with_the_concrete_mistake_on_the_route_of_a_fix(self):
+        self.answers({"verdict": "send back", "mistake": "new.txt holds 'the new line', the brief asks for two lines"})
+        self.assertEqual("back to the crewmate", self.look())
+        self.assertEqual(self.tip, self.night(), "nothing merged")
+        (text,) = self.told
+        self.assertIn("the brief asks for two lines", text)
+        task = fb_common.load()["tasks"][0]
+        self.assertEqual(("working", "fixing", 1), (task["state"], task["night"]["phase"], task["night"]["tries"]))
+        self.assertIn("sent back by the night boat's Claude", task["history"][-1]["note"] if isinstance(task["history"][-1], dict) else task["history"][-1])
+
+    def test_sent_back_too_often_is_held_and_not_sent_again(self):
+        self.answers({"verdict": "send back", "mistake": "still one line"})
+        with fb_common.change() as state:
+            state["tasks"][0]["night"] = {"tries": fb_night.FIX_TRIES}
+        self.assertEqual("held", self.look())
+        self.assertEqual([], self.told)
+        self.assertEqual(["boat-1"], self.stopped)
+        self.assertEqual(self.tip, self.night())
+        self.assertEqual("held", self.marks()["phase"])
+        self.assertIn("still one line", self.marks()["why"])
+
+    def test_a_task_held_for_files_that_steer_claude_stays_held_and_is_read(self):
+        self.assertEqual("held", self.look(steering=[".claude/settings.json"]))
+        self.assertEqual(1, len(self.seen()))
+        self.assertEqual(("held", "fine"), (self.marks()["phase"], self.marks()["read"][0]["verdict"]))
+        self.assertEqual((self.tip, []), (self.night(), self.told), "a fine reading never lets it through")
+
+    def test_a_claude_that_fails_leaves_the_night_as_without_it(self):
+        self.answers({"exit": 1, "out": ""})
+        self.assertEqual("merged", self.look())
+        self.assertEqual(self.work_commit, self.night())
+        self.assertIsNone(self.marks()["read"][0]["verdict"])
+        self.answers({"out": json.dumps({"result": '{"verdict": "send back"}'})})    # a send back without a mistake is no valid answer
+        with fb_common.change() as state:
+            state["tasks"][0].update(state="reported", commit=self.work_commit)
+            state["tasks"][0]["night"] = {}
+        self.git("update-ref", "refs/heads/night/" + self.DATE, self.tip)
+        self.assertEqual("merged", self.look())
+
+
 class Narrow(test_fb_crew.Case):
     """The night boat's look at the screens measured from 46 to 140 columns (screens_fixture.py): a turn whose clock runs on is
     silence, never a restart or a used-up model; a screen with new words is a change."""
