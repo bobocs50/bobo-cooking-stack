@@ -781,7 +781,8 @@ def _plan_size(error, size):
 
 def _start(kind, slug, client, wait, pick, said):
     """pick: {"size", "way"} of this try (filled in from the settings when missing); said: plain sentences for the output."""
-    template = kind in ("template", "captain")   # both are copies of no snapshot, for no task
+    template = kind in ("template", "captain")   # both are boats for no task
+    copied = kind != "template"    # a crew boat, and the night boat's boat for the Claude login of the template, are copies of it
 
     def check(state):
         return None if template else _check_task(state, slug)
@@ -789,9 +790,9 @@ def _start(kind, slug, client, wait, pick, said):
     check(fb_common.load())
     client = client or Client()
     pick.setdefault("size", fb_common.load()["settings"]["size"])
-    if not template:
+    if copied:
         pick.setdefault("way", _choose_way(fb_common.load()))
-    source = _fork_source(client, said) if pick.get("way") == "boat" and not template else None
+    source = _fork_source(client, said) if pick.get("way") == "boat" and copied else None
     taken = {live["name"] for live in client.list()}
     token = secrets.token_hex(16)
     with fb_common.change() as state:
@@ -808,7 +809,7 @@ def _start(kind, slug, client, wait, pick, said):
             name = "boat-%d" % number
         price(pick["size"])
         now, size, ttl = now_epoch(), pick["size"], settings["ttl"]
-        origin = None if template else ("the template boat %s (boat fork)" % source["name"] if source else "the saved snapshot %s" % settings["template"])
+        origin = None if not copied else ("the template boat %s (boat fork)" % source["name"] if source else "the saved snapshot %s" % settings["template"])
         state["boats"].append({
             "name": name, "number": number, "id": None, "token": token, "kind": kind, "state": "starting", "size": size,
             "task": slug, "project": task.get("project") if task else None, "runs": [_new_run(now, ttl)],
@@ -818,7 +819,7 @@ def _start(kind, slug, client, wait, pick, said):
     if source:
         send = lambda: client.fork(source["id"], size, ttl, token)
     else:
-        send = lambda: client.new(name, token, size, ttl, None if template else settings["template"])
+        send = lambda: client.new(name, token, size, ttl, settings["template"] if copied else None)
     try:
         found = _launch(client, token, send, lambda rows: rows, wait)
     except (RateLimited, Declined) as error:
@@ -849,7 +850,7 @@ def _begin(kind, slug, client, wait, size=None):
                 said.append("Boat refused the size %s (it needs the $100 plan or higher): this boat is size default instead, at $%.3f an hour."
                             % (pick["size"], PRICES["default"]))
                 pick["size"] = "default"
-            elif (tries < 4 and kind == "crew" and pick.get("way") == "snapshot" and fb_common.load()["settings"]["from"] == "auto"
+            elif (tries < 4 and kind in ("crew", "captain") and pick.get("way") == "snapshot" and fb_common.load()["settings"]["from"] == "auto"
                   and _template_row(fb_common.load())):
                 said.append("The saved snapshot %s cannot be used (%s). This boat is copied from the template boat instead (boat fork)."
                             % (fb_common.load()["settings"]["template"], short(str(error), 150)))
@@ -865,8 +866,9 @@ def _begin(kind, slug, client, wait, size=None):
 
 
 def start_captain(client=None, wait=DEFAULT_WAIT):
-    """The night boat's boat: size small, no template (so no Claude login, no GitHub login), on top of the maximum. Its row has
-    no task. The money check counts it."""
+    """The night boat's boat: size small, a copy of the template like a crew boat (so it has the template's Claude login, for the
+    night boat's Claude; fb_night.py refuses it with a GitHub login), on top of the maximum. Its row has no task. The money check
+    counts it."""
     client = client or Client()
     return _begin("captain", None, client, wait, size="small")
 

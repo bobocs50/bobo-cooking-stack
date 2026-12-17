@@ -310,15 +310,38 @@ class Night(test_fb_crew.Case):
                      "delete_boat", "start_boat", "start_captain", "dispatch(", '"push"', "push_command", "make_key", "revoke_key"):
             self.assertNotIn(word, captain, word)
 
-    def test_the_captain_has_no_claude_and_no_github_login_and_the_boat_has_no_remote(self):
+    def test_the_night_boat_has_the_templates_claude_login_no_github_login_and_no_remote(self):
         self.give()
         home = os.path.join(self.captain_box(), "..")
-        self.assertFalse(os.path.exists(os.path.join(home, ".claude", ".credentials.json")))
+        self.assertTrue(os.path.exists(os.path.join(home, ".claude", ".credentials.json")), "a copy of the template, for its Claude")
+        self.assertIn("claude", os.listdir(os.path.join(home, "bin")))
         self.assertFalse(os.path.exists(os.path.join(home, ".config", "gh")))
-        self.assertNotIn("claude", os.listdir(os.path.join(home, "bin")) if os.path.isdir(os.path.join(home, "bin")) else [])
+        self.assertEqual("firstboat", next(box for box in self.boats().values() if box["name"] == fb_boat.CAPTAIN_BOAT)["from"])
+        self.assertNotIn("off", self.captain_state()["night"]["claude"])
         repo = os.path.join(self.captain_box(), "projects", "demo")
         self.assertEqual(self.git("remote", cwd=repo), "")
         self.assertEqual(fb_common.load()["boats"][-1]["size"], "small")
+
+    def night_boat_seen(self, **seen):
+        """fb_boat.probe, with these fields changed for the night boat's boat only."""
+        probe = fb_boat.probe
+        return mock.patch.object(fb_boat, "probe", lambda client, boat: dict(probe(client, boat), **(seen if boat["kind"] == "captain" else {})))
+
+    def test_a_night_boat_with_a_github_login_is_refused(self):
+        with self.night_boat_seen(github=True), self.assertRaises(fb_common.FirstboatError) as refused:
+            self.give()
+        self.assertIn("GitHub login", str(refused.exception))
+        self.assertIsNone(fb_common.night_row())
+        self.assertTrue(all(rec["revoked"] for rec in self.keys()) if os.path.exists(os.path.join(self.fake, "keys.json")) else True)
+
+    def test_a_night_boat_without_a_claude_login_goes_on_without_its_claude(self):
+        with self.night_boat_seen(claude_login=False):
+            self.give()
+        self.assertIn("no Claude login", self.captain_state()["night"]["claude"]["off"])
+        self.crew_say("boat-1", "commit new.txt", "write-report Outcome: A")
+        self.until_status(self.merged(), "A merged on its proof, as without Claude")
+        taken = fb_night.take(wait=30)
+        self.assertIn("Not asked again after the night boat's boat has no Claude login", taken["morning"])
 
     def test_the_night_branch_moves_only_forward_and_only_it(self):
         self.give()

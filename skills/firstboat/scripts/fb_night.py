@@ -255,9 +255,12 @@ def hand_over(client, date, number, hours, ttl, wait):
         change["night"]["captain"] = captain["name"]
         change["night"]["end"] = end
         change["night"]["copy"] = {"tasks": json.loads(json.dumps(tasks)), "boats": json.loads(json.dumps(rows))}
-    no_claude(client, captain)
+    claude_login = night_boat_logins(client, captain)
     ids = [row["id"] for row in rows] + [captain["id"]]
     package = build_captain_state(state, night_copy(state, tasks), json.loads(json.dumps(rows)), date, end, number, captain["id"])
+    package["night"]["claude"] = {"calls": 0, "failed": 0, "cost_usd": 0.0}
+    if not claude_login:     # the night goes on as without its Claude, and the morning page says why
+        package["night"]["claude"]["off"] = "the night boat's boat has no Claude login (the template has none?)"
     with tempfile.TemporaryDirectory(prefix="night") as box:
         stage_scripts(box)
         os.makedirs(os.path.join(box, "home", "briefs"))
@@ -401,12 +404,14 @@ def page(every=None, rounds=None):
     return 0
 
 
-def no_claude(client, boat):
-    """The night boat holds no Claude and no GitHub login. Refused, not repaired, if the copy has one."""
-    out = fb_crew.run(client, boat, "[ ! -e ~/.claude/.credentials.json ] && [ ! -e ~/.config/gh/hosts.yml ] "
-                      "&& [ -z \"${CLAUDE_CODE_OAUTH_TOKEN:-}${ANTHROPIC_API_KEY:-}${GH_TOKEN:-}${GITHUB_TOKEN:-}\" ] && echo clean", "looking for logins")
-    if out.strip() != "clean":
-        raise FirstboatError(REFUSED, "the night boat's boat has a Claude or GitHub login; it must have none, so nothing is handed over")
+def night_boat_logins(client, boat):
+    """The night boat's boat is a copy of the template: it has the template's Claude login, for the night boat's Claude, and no
+    GitHub login. Refused, not repaired, if the copy has a GitHub login. Looks only whether the files are there, never into them.
+    Returns whether Claude is logged in (without it the night goes on as without its Claude)."""
+    seen = fb_boat.probe(client, boat)
+    if seen["github"]:
+        raise FirstboatError(REFUSED, "the night boat's boat has a GitHub login; it must have none, so nothing is handed over")
+    return bool(seen["claude_login"])
 
 
 def first_look(client, captain, wait):
