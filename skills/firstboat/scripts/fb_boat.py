@@ -45,6 +45,7 @@ import time
 import webbrowser
 
 import fb_common
+import fb_task
 from fb_common import (BAD_INPUT, LIMIT_REACHED, MAX_REACHED, RATE_LIMITED, REFUSED, UNREACHABLE,
                        FirstboatError, find_boat, find_task)
 
@@ -1322,18 +1323,80 @@ def _sweep_one(client, row):
     return _delete_now(client, row, "%stask %s is %s, %s" % (SWEPT, task["slug"], task["state"], holds), swept=True)
 
 
+def _in_base(state, row):
+    """The base branch the task's boat was sent from, when it holds the commit fetched from the boat on the laptop: the work reached the
+    base by another way (merged by hand, a bundle). None when it does not, or when the fetch brought no commit of the task's own."""
+    task, work = _task_of(state, row), row.get("work") or {}
+    if (not task or task["kind"] != "ship" or task["state"] not in ("reported", "checked") or task.get("night_merged")
+            or not work.get("fetched_at") or not work.get("fetched_head") or not work.get("base")):
+        return None
+    if work["fetched_head"] == work.get("base_commit"):   # no commit of its own: that is no proof of anything
+        return None
+    repo = (state["projects"].get(task.get("project")) or {}).get("path")
+    if not repo or not os.path.isdir(repo):
+        return None
+    try:
+        done = fb_common.git(repo, "merge-base", "--is-ancestor", work["fetched_head"], "refs/heads/" + work["base"], check=False)
+    except FirstboatError:
+        return None
+    return work["base"] if done.returncode == 0 else None
+
+
+def _nothing_new(client, row):
+    """True when the boat holds nothing that was not fetched: a stopped one by its proof, a running one by a look (that ends nothing)."""
+    if row["state"] == "stopped":
+        return not fb_common.unfetched(row)
+    if row["state"] != "running":
+        return False
+    work = row["work"]
+    try:
+        seen = probe(client, row)
+    except Unreachable:
+        return False
+    return (seen["head"] == work["fetched_head"] and seen["dirty"] == 0 and seen["elsewhere"] == 0
+            and seen["report"] == work.get("fetched_report"))
+
+
+def land_from_base(client, only=None):
+    """A ship task that is reported or checked, whose fetched commit is in its base branch on the laptop already, counts as landed, when
+    its boat holds nothing that was not fetched. Its boat then goes as after a landing. Returns [{task, base, boat}]."""
+    landed = []
+    state = fb_common.load()
+    for row in [row for row in state["boats"] if row["state"] not in OVER and row["kind"] == "crew"]:
+        if only is not None and row["token"] not in only:
+            continue
+        base = _in_base(state, row)
+        if not base or not _nothing_new(client, row):
+            continue
+        note = "its commits are in %s already" % base
+        with fb_common.change() as now:
+            again, task = _row(now, row["token"]), _task_of(now, row)
+            if again["work"] != row["work"] or again["state"] != row["state"] or _in_base(now, again) != base:
+                continue   # changed meanwhile: the next clean looks again
+            if task["state"] == "reported":
+                fb_task.set_state(now, task, "checked", note)
+            fb_task.set_state(now, task, "landed", note)
+        fb_common.log_event({"event": "landed", "task": task["slug"], "boat": row["name"], "why": note})
+        landed.append({"task": task["slug"], "base": base, "boat": row["name"]})
+    return landed
+
+
 def clean(client=None, look=False):
-    """Compare, delete what is left over and holds nothing (not with look), and sort every boat of the account."""
+    """Compare, count as landed what is in its base already, delete what is left over and holds nothing (not with look), and sort every
+    boat of the account."""
     client = client or Client()
     lost = [row["lost_work"] for row in sync(client) if row.get("lost_work")]
+    landed = [] if look else land_from_base(client)
     deleted, stay = ([], {}) if look else sweep(client)
-    result = {"deleted": [{"boat": row["name"], "task": row["task"], "why": row["note"]} for row in deleted], "lost_work": lost}
+    result = {"deleted": [{"boat": row["name"], "task": row["task"], "why": row["note"]} for row in deleted], "lost_work": lost,
+              "landed": landed}
     try:
         lives = client.list()
     except BoatError as error:
         raise FirstboatError(error.code, "the boats cannot be listed after the cleaning: %s" % error, **result)
     result["boats"] = survey(fb_common.load(), lives, stay)
-    result["lines"] = ["deleted: %s, %s" % (row["boat"], row["why"]) for row in result["deleted"]] + [
+    result["lines"] = ["landed: task %s, %s, so %s goes as after a landing" % (row["task"], "its commits are in %s already" % row["base"], row["boat"])
+                       for row in landed] + ["deleted: %s, %s" % (row["boat"], row["why"]) for row in result["deleted"]] + [
         "%s: %s (%s, %s), holds %s, costs %s. %s" % tuple(row[key] for key in ("group", "boat", "state", "age", "holds", "costs", "why"))
         for row in result["boats"]]
     return result

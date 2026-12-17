@@ -1487,6 +1487,143 @@ class Clean(OnBoat):
         self.assertIn("never fetched", fb_boat.clean()["lost_work"][0])
 
 
+# ---------------------------------------------------------------- the stopped boats of 2026-12-17
+
+@needs_bash
+class Today(Case):
+    """The real cases of 2026-12-17 as fixtures of the state. The project p is a git repository on main; a boat's work folder is a clone
+    of it on fb/<task>, and a fetch by hand puts the boat's branch into the project as fb/<task>, as fb_crew.py fetch does.
+    (a) boat-2, boat-6, boat-7: reported, their commits merged into main by hand (a bundle) and not landed through firstboat.
+    (b) boat-5: its task was dropped, and it stopped without a proof that its work was fetched.
+    (c) boat-1: a boat of the account that is not in the ledger.
+    (d) boat-7 also stopped by itself, without a proof of a clean stop."""
+
+    def setUp(self):
+        super().setUp()
+        self.git(self.project, "init", "-q", "-b", "main")
+        self.write(os.path.join(self.project, "README"), "p")
+        self.git(self.project, "add", "README")
+        self.git(self.project, "commit", "-q", "-m", "start")
+        self.start = self.git(self.project, "rev-parse", "main")
+
+    def git(self, repo, *args):
+        return fb_common.git(repo, "-c", "user.name=t", "-c", "user.email=t@t", *args)
+
+    def boat_for(self, slug, **fields):
+        """A boat for a new ship task, with the project sent to it. Returns (row, work folder, box home)."""
+        self.add_tasks(slug, **fields)
+        row = fb_boat.start_boat(slug)
+        home = os.path.join(self.fake, "boxes", row["id"], "home")
+        work = os.path.join(home, "work", "p")
+        subprocess.run(["git", "clone", "-q", self.project, work], check=True, capture_output=True)
+        self.git(work, "checkout", "-q", "-b", "fb/" + slug)
+        self.edit(row["name"], work={"dir": "/home/user/work/p", "base": "main", "base_commit": self.start, "branch": "fb/" + slug,
+                                     "fetched_head": None, "fetched_report": None, "fetched_at": None})
+        with fb_common.change() as state:
+            fb_common.find_task(state, slug)["state"] = "working"
+        return self.row(row["name"]), work, home
+
+    def commit_on(self, work, name):
+        self.write(os.path.join(work, name), name)
+        self.git(work, "add", name)
+        self.git(work, "commit", "-q", "-m", name)
+        return self.git(work, "rev-parse", "HEAD")
+
+    def fetch_by_hand(self, row, work, home, report="Outcome: done"):
+        """The report and the branch come home, the task is reported."""
+        slug = row["task"]
+        self.write(os.path.join(home, "firstboat", "report.md"), report)
+        head = self.git(work, "rev-parse", "HEAD")
+        self.git(self.project, "fetch", "-q", work, "+refs/heads/fb/%s:refs/heads/fb/%s" % (slug, slug))
+        with fb_common.change() as state:
+            boat = [boat for boat in state["boats"] if boat["token"] == row["token"]][0]
+            boat["work"].update(fetched_head=head, fetched_at=int(time.time()), fetched_report=hashlib.sha256(report.encode("utf-8")).hexdigest())
+            task = fb_common.find_task(state, slug)
+            task.update(state="reported", commit=head)
+        return head
+
+    def merge_by_hand(self, *slugs):
+        for slug in slugs:
+            self.git(self.project, "merge", "-q", "--no-edit", "fb/" + slug)
+
+    def stop_by_itself(self, row):
+        subprocess.run([sys.executable, FAKE, "stop", row["id"], "--json"], stdout=subprocess.DEVNULL, check=True)
+        fb_boat.sync()
+
+    def reported(self, slug, commit=True, merged=True, proof=True):
+        """A boat whose task is reported; merged by hand into main, stopped with (proof) or without a proof of a clean stop."""
+        row, work, home = self.boat_for(slug)
+        if commit:
+            self.commit_on(work, slug + ".txt")
+        self.fetch_by_hand(row, work, home)
+        if merged:
+            self.merge_by_hand(slug)
+        if proof:
+            fb_boat.stop_boat(row["name"])
+        else:
+            self.stop_by_itself(row)
+        return self.row(row["name"])
+
+    def task(self, slug):
+        return fb_common.find_task(fb_common.load(), slug)
+
+    def test_a_task_merged_by_hand_counts_as_landed_and_its_boat_goes(self):
+        two, six = self.reported("two"), self.reported("six")
+        self.assertEqual(("stopped", False, "reported"), (two["state"], fb_common.unfetched(two), self.task("two")["state"]))
+        out = fb_boat.clean()
+        self.assertEqual([("two", "main", two["name"]), ("six", "main", six["name"])], [(row["task"], row["base"], row["boat"]) for row in out["landed"]])
+        self.assertEqual({two["name"], six["name"]}, {row["boat"] for row in out["deleted"]})
+        for slug in ("two", "six"):
+            self.assertEqual("landed", self.task(slug)["state"])
+            self.assertIn("checked -> landed; its commits are in main already", " | ".join(self.task(slug)["history"]))
+        self.assertIn("landed: task two, its commits are in main already", out["lines"][0])
+        self.assertEqual([], self.live())
+        self.assertEqual([], fb_boat.clean()["landed"])
+
+    def test_a_checked_task_in_its_base_lands_too(self):
+        row = self.reported("seven")
+        with fb_common.change() as state:
+            fb_boat.fb_task.set_state(state, "seven", "checked", "proven")
+        self.assertEqual(["seven"], [one["task"] for one in fb_boat.clean()["landed"]])
+        self.assertEqual("deleted", self.row(row["name"])["state"])
+
+    def test_what_is_not_in_the_base_is_not_landed(self):
+        rows = [self.reported("open", merged=False), self.reported("empty", commit=False, merged=False)]
+        out = fb_boat.clean()
+        self.assertEqual(([], []), (out["landed"], out["deleted"]))
+        self.assertEqual(["reported", "reported"], [self.task(slug)["state"] for slug in ("open", "empty")])
+        self.assertEqual(2, len(self.live()))
+        self.assertEqual(2, len([row for row in rows if self.row(row["name"])["state"] == "stopped"]))
+
+    def test_no_commit_of_its_own_is_no_proof(self):
+        """The task's fetched commit is the one it started from: main holds it, but that says nothing."""
+        self.reported("empty", commit=False, merged=False)
+        self.assertEqual([], fb_boat.clean()["landed"])
+        self.assertEqual("reported", self.task("empty")["state"])
+
+    def test_a_boat_with_unfetched_work_keeps_its_task_reported(self):
+        row, work, home = self.boat_for("more")
+        self.commit_on(work, "a.txt")
+        self.fetch_by_hand(row, work, home)
+        self.merge_by_hand("more")
+        self.commit_on(work, "b.txt")   # after the fetch: it would be lost with the boat
+        out = fb_boat.clean()
+        self.assertEqual(([], []), (out["landed"], out["deleted"]))
+        self.assertEqual("reported", self.task("more")["state"])
+        os.remove(os.path.join(work, "b.txt"))
+        self.git(work, "reset", "-q", "--hard", "HEAD~1")
+        self.write(os.path.join(work, "loose.txt"), "x")   # a file that is not committed
+        self.assertEqual([], fb_boat.clean()["landed"])
+        os.remove(os.path.join(work, "loose.txt"))
+        out = fb_boat.clean()   # a running boat that holds nothing new: landed, and it goes as after a landing
+        self.assertEqual((["more"], [row["name"]]), ([one["task"] for one in out["landed"]], [one["boat"] for one in out["deleted"]]))
+
+    def test_a_look_changes_nothing(self):
+        self.reported("two")
+        out = fb_boat.clean(look=True)
+        self.assertEqual(([], [], "reported"), (out["landed"], out["deleted"], self.task("two")["state"]))
+
+
 # ---------------------------------------------------------------- the desktop and the template
 
 @needs_bash
