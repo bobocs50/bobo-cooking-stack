@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest import mock
 
@@ -22,6 +23,7 @@ import fb_view
 import board   # fb_view has put ../view on the path
 import boat
 import glass
+import line as inputline
 import plain
 import text
 import screens_fixture as screens
@@ -982,14 +984,140 @@ class OwnScreen(Folder):
             while b"finished or switched off" not in seen and time.time() < end:
                 if select.select([ours], [], [], 0.2)[0]:
                     seen += os.read(ours, 65536)
+            os.write(ours, b"\r")   # Enter: the input line of a boat that is gone does not open, and says why
+            while b"boat-2 is switched off, so nothing was sent" not in seen and time.time() < end:
+                if select.select([ours], [], [], 0.2)[0]:
+                    seen += os.read(ours, 65536)
+            self.assertIn(b"boat-2 is switched off, so nothing was sent", seen)
             child.send_signal(leave)
             self.assertEqual(child.wait(20), 0, leave)
             while select.select([ours], [], [], 0.2)[0]:
                 seen += os.read(ours, 65536)
             self.assertTrue(seen.startswith(b"\x1b[?1049h"), seen[:40])
             self.assertTrue(seen.endswith(b"\x1b[?1049l"), (leave, seen[-40:]))
+            self.assertLess(seen.index(b"\x1b[?2004h"), seen.rindex(b"\x1b[?2004l"), "pastes are marked while the pane runs, and no longer after")
             os.close(ours)
             os.close(theirs)
+
+
+class Writing(Folder):
+    """The input line in the Python view, on the board and in a WezTerm pane. The sending is a stand-in here; test_fb_crew.py
+    FromThePane sends through the fake boat."""
+
+    put = Plain.put
+
+    def setUp(self):
+        super().setUp()
+        import threading
+        self.sent, self.gate, self.failing = [], threading.Event(), ""
+        self.gate.set()
+
+    def send(self, name, value):
+        self.gate.wait(10)
+        if self.failing:
+            raise fb_common.FirstboatError(fb_common.UNREACHABLE, self.failing, told=False)
+        self.sent.append((name, value))
+        return {"told": True}
+
+    def until_sent(self, count):
+        end = time.time() + 10
+        while len(self.sent) < count and not self.failing and time.time() < end:
+            time.sleep(0.01)
+        time.sleep(0.05)
+        return ""
+
+    def run_talking(self, terminal):
+        looks = iter(range(100000))
+        clock = iter(range(int(time.time()), int(time.time()) + 100000))
+        screens = plain.Screens()
+
+        def follow(state):
+            names = [boat_["name"] for boat_ in boat.crew(state)]
+            screens.watches = {name: screens.watches.get(name) or seen_watch(name, []) for name in names}
+            for name in names:
+                screens.watches[name].seen["lines"] = ["screen of %s, look %d" % (name, next(looks))]
+        screens.follow = follow
+        with mock.patch.object(plain, "time", mock.Mock(time=lambda: next(clock))):
+            plain.run(terminal, screens, send=self.send)
+        return terminal.pictures
+
+    def test_the_python_view(self):
+        self.put("boat-2", "boat-3")
+        self.gate.clear()
+        pictures = self.run_talking(FakeTerminal(
+            "", "\r", "2", "\r", "Hallo ", "\x1b[200~Welt\nzwei\x1b[201~", "", "", "\r", "", "", self.gate.set, lambda: self.until_sent(1), "", "",
+            "\r", "Fehler", "", lambda: setattr(self, "failing", "the message was not seen on the screen of boat-2 after Enter"), "\r",
+            lambda: time.sleep(0.3), "", "", "\x1b", "", "q", size=(120, 30)))
+        self.assertIn("show one boat first (2 shows boat-2 large), then Enter", pictures[2])
+        typing = [picture for picture in pictures if "› Hallo Welt↵zwei" in picture]
+        self.assertGreater(len(typing), 2)
+        self.assertGreater(len({re.search(r"look \d+", picture).group() for picture in typing}), 1, "the picture goes on while somebody types")
+        self.assertTrue(all(line_of(picture, "› ").startswith("› ") for picture in typing), "the line is the pane's last row")
+        self.assertTrue(any("sending to boat-2" in picture for picture in pictures))
+        self.assertTrue(any("arrived on boat-2 at" in picture for picture in pictures))
+        self.assertEqual(self.sent, [("boat-2", "Hallo Welt\nzwei")])
+        failed = [picture for picture in pictures if "not arrived on boat-2: the message was not seen" in picture]
+        self.assertTrue(failed and "› Fehler" in failed[-1], "a text that did not arrive stays in the line")
+        self.assertEqual(len(self.sent), 1)
+        self.assertNotIn("› Fehler", pictures[-1], "Esc leaves")
+
+    def test_the_line_refuses_at_once(self):
+        self.put("boat-2", night={"status": "on", "since": "now", "date": "today"})
+        pictures = self.run_talking(FakeTerminal("", "\r", "", "a", "", "q", size=(120, 30)))
+        self.assertNotIn("the night boat is on duty: nothing", pictures[0])
+        self.assertTrue(any(picture.count("the night boat is on duty: nothing goes to a boat") == 2 for picture in pictures), "Enter, then A")
+        self.assertFalse(any(" › " in picture for picture in pictures), "no line opened")
+        self.put("boat-2")
+        pictures = self.run_talking(FakeTerminal("", "\r", "/clear", "\r", "", "\x1b", "q", size=(120, 30)))
+        self.assertTrue(any("a command of Claude Code, not a message" in picture for picture in pictures))
+        self.assertEqual(self.sent, [])
+
+    def board_turns(self, talk, *chunks, width=110, height=9):
+        keys, painter, out, typed = inputline.Keys(), text.Painter(io.StringIO()), [], list(chunks)
+
+        def read(wait):
+            return typed.pop(0) if typed else ""
+        with mock.patch.object(text, "size", lambda: (width, height)):
+            while typed:
+                board.show(lambda w, h: ["the board"], 0, painter, read, keys, talk)
+                if talk.mode == "sending":
+                    talk.thread.join(10)
+                    board.show(lambda w, h: ["the board"], 0, painter, read, keys, talk)
+                out.append("\n".join(text.bare(row) for row in painter.last))
+        return out
+
+    def test_the_board_writes_to_all_working_boats_after_one_question(self):
+        state = state_of("boat-2", "boat-3", "boat-4", "boat-5")
+        state["boats"][3]["state"] = "stopped"
+        current = {"state": state, "names": ["boat-2", "boat-3", "boat-4"], "said": {"boat-4": boat.FINISHED}}
+        talk = board.talk_to_all(current, self.send)
+        seen = self.board_turns(talk, "A", "Alle: bitte committen", "\r", "n", "\r", "y", "")
+        self.assertIn("to all working boats: boat-2, boat-3 · Enter sends", seen[0])
+        self.assertIn("› Alle: bitte committen", seen[1])
+        self.assertIn("send this to boat-2, boat-3? Enter or y sends", seen[2])
+        self.assertIn("to all working boats", seen[3], "n goes back to the text")
+        self.assertEqual(self.sent, [("boat-2", "Alle: bitte committen"), ("boat-3", "Alle: bitte committen")])
+        self.assertIn("arrived on boat-2, boat-3 at", seen[-1])
+        self.assertTrue(all(picture.startswith("the board") for picture in seen), "the board stays above the line")
+        current["state"] = state_of("boat-2", night={"status": "on", "since": "now", "date": "today"})
+        self.assertIn("the night boat is on duty", self.board_turns(talk, "a")[0])
+
+    def test_a_wezterm_pane_that_cannot_be_written_to_says_why(self):
+        follower = types.SimpleNamespace(state=state_of("boat-2"))
+        follower.state["boats"][0]["state"] = "stopped"
+        talk = boat.talk_to("boat-2", follower, self.send)
+        talk.start()
+        self.assertFalse(talk.open)
+        self.assertIn("boat-2 is switched off", text.bare(talk.rows(80)[0]))
+        follower.state["boats"][0]["state"] = "running"
+        talk.start()
+        self.assertTrue(talk.open)
+
+
+def line_of(picture, start):
+    """The row of the picture that holds `start`, from there on."""
+    found = [row for row in picture.split("\n") if start in row]
+    return found[-1][found[-1].index(start):] if found else ""
 
 
 class Captured(unittest.TestCase):

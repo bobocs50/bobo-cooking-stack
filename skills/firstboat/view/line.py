@@ -221,8 +221,9 @@ class Talk:
     targets() gives the boats the line may write to right now; send(name, text) is fb_crew.from_owner; refuse(name, text) the
     quick check before it (fb_crew.owner_refusal against the state), '' when the text may go."""
 
-    def __init__(self, targets, send, refuse=lambda name, value: "", all_boats=False, clock=time.time):
+    def __init__(self, targets, send, refuse=lambda name, value: "", all_boats=False, clock=time.time, why_not=None):
         self.targets, self.send, self.refuse, self.all_boats, self.clock = targets, send, refuse, all_boats, clock
+        self.why_not = why_not   # why_not(): why no boat can be written to now, when targets() is empty
         self.line, self.mode, self.names, self.note, self.tone, self.said_at = None, "closed", [], "", text.DIM, 0.0
         self.results, self.thread = {}, None
 
@@ -233,7 +234,9 @@ class Talk:
     def start(self):
         names = self.targets()
         if not names:
-            return self.say("no boat works now: there is nobody to write to" if self.all_boats else "this boat cannot be written to now", text.ROSE)
+            why = (self.why_not and self.why_not()) or ("no boat works now: there is nobody to write to" if self.all_boats
+                                                        else "this boat cannot be written to now")
+            return self.say(why, text.ROSE)
         self.line, self.mode, self.names = Line(), "typing", names
         self.say(self.hint(), text.DIM)
 

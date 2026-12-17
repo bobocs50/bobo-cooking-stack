@@ -11,6 +11,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import types
 import unittest
@@ -947,6 +948,69 @@ class Owner(Case):
     def test_claude_that_does_not_run_is_refused(self):
         fb_boat.Client().exec(self.boat()["id"], "tmux kill-server; true")
         self.refusal("say hello", "Claude does not run on boat-1")
+
+
+class FromThePane(Case):
+    """Done when: with the fake boat a message typed into a boat's pane of the live view reaches Claude's input, and the first mate
+    sees it in the state, on the board, from the watcher and in the brief."""
+
+    def test_typed_in_the_wezterm_pane_and_in_the_python_view(self):
+        sys.path.insert(0, os.path.join(os.path.dirname(HERE), "view"))
+        import boat as pane
+        import fb_watch
+        import plain
+        self.start()
+        typed = ["", "\r", "say Hallo aus dem Fenster: äöü ß € 漢字", "\x1b[D\x1b[C", "\x1b[200~ und\r\nweiter\x1b[201~", "\r"]
+        pictures = []
+
+        def read(wait):
+            time.sleep(min(wait, 0.05))
+            return typed.pop(0) if typed else ""
+        painted = []
+        with mock.patch.object(pane.text, "size", lambda: (90, 30)), mock.patch.object(pane.text.Painter, "paint",
+                                                                                     lambda painter, rows, height: painted.append(rows)), \
+                mock.patch.object(pane, "front", lambda: True):
+            watch, last, stop = pane.Watch("boat-1"), {}, threading.Event()
+            end = time.time() + 60
+            follow = threading.Thread(target=pane.follow, args=("boat-1", watch, last, read), kwargs={"stop": stop}, daemon=True)
+            follow.start()
+            while time.time() < end and not any("arrived on boat-1" in text_of(rows) for rows in painted[-3:]):
+                time.sleep(0.2)
+            stop.set()
+            follow.join(10)
+            pictures = [text_of(rows) for rows in painted]
+        self.assertEqual(self.log("line")[-1]["text"], "say Hallo aus dem Fenster: äöü ß € 漢字 und weiter")
+        self.assertTrue(any("› say Hallo" in picture for picture in pictures), "the line showed the text")
+        self.assertTrue(any("sending to boat-1" in picture for picture in pictures))
+        self.assertTrue(any("arrived on boat-1 at" in picture for picture in pictures))
+        row = fb_common.load()["told"][0]
+        self.assertEqual((row["boat"], row["task"], row["text"]), ("boat-1", "fix", "say Hallo aus dem Fenster: äöü ß € 漢字 und\nweiter"))
+        self.assertIn("boat-1  fix", "\n".join(fb_task.board_lines(fb_common.load(), time.time())))
+        self.assertIn("## " + fb_task.TOLD_HEADING, fb_common.read_text(fb_task.brief_path("fix")))
+        events, _ = fb_watch.Watcher(30, 15).sample()
+        self.assertEqual(events["told"]["boat-1"]["messages"][0]["id"], "M1")
+        # the same from the Python view: 0 then Enter writes to the only boat shown
+        terminal = types.SimpleNamespace(size=lambda: (120, 40), draw=lambda rows, height: None, front=True)
+        turns = ["", "\r", "say zweite Nachricht", "\r"]
+
+        def keys(wait):
+            time.sleep(wait)
+            if turns:
+                return turns.pop(0)
+            return "q" if len(fb_common.load().get("told", [])) == 2 or time.time() > end else ""
+        end = time.time() + 60
+        terminal.keys = keys
+        screens = plain.Screens()
+        try:
+            plain.run(terminal, screens)
+        finally:
+            pane.give_back([(one, screens.wanted.get(name)) for name, one in list(screens.watches.items())])
+        self.assertEqual(self.log("line")[-1]["text"], "say zweite Nachricht")
+        self.assertEqual([row["id"] for row in fb_common.load()["told"]], ["M1", "M2"])
+
+
+def text_of(rows):
+    return "\n".join(re.sub(r"\x1b\[[0-9;:]*m", "", row) for row in rows)
 
 
 class Answer(Case):
