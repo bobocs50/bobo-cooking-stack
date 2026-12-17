@@ -21,7 +21,7 @@ One Claude Code session on your laptop hands tasks to Claude Code agents on rent
 - Finished boats are deleted by themselves; a stopped boat costs nothing.
 - Boats keep working if the laptop sleeps, for an hour or the hours you name.
 - `/night-boat` works while the laptop is off.
-- Nothing is pushed for you.
+- Nothing is pushed unasked.
 
 ## Commands
 
@@ -34,6 +34,7 @@ One Claude Code session on your laptop hands tasks to Claude Code agents on rent
 | `/bearings` | Shows the board fresh: boats, open questions, running and waiting tasks, the money |
 | `/firstboat-view` | Opens the live window with one pane per running boat |
 | `/firstboat cost` | What the boats cost: the last 24 hours against the limit, what runs, this order per task, 30 days, the night; beside Boat's own count |
+| `/firstboat max 3 as pull requests: <order>` | Each task lands as a pull request on GitHub that you merge there, pushed from your laptop; "pull requests on for <project>" makes it that project's way ([landing.md](landing.md)) |
 | `/firstboat help` | One short page: the commands, what runs and what waits for you right now, and the next step (`/firstboat` alone shows it too) |
 
 ## Start in three steps
