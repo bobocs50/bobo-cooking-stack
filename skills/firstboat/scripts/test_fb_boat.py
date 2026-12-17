@@ -150,6 +150,9 @@ class Case(unittest.TestCase):
 
 # ---------------------------------------------------------------- without the need for bash on the boat
 
+TEMPLATE_NAME = "firstboat-template"
+
+
 class Pure(Case):
     def test_settings_are_checked(self):
         good = [("max", "30", 30), ("limit", "100", 100.0), ("ttl", "600", 600), ("size", "small", "small"),
@@ -208,6 +211,20 @@ class Pure(Case):
             state["night"] = {"status": "on", "number": 1, "since": "x", "date": "x"}
         self.assertEqual(0, self.cli("ready")[0], "ready reads only, also while the night boat has the crew")
         self.assertFalse(os.path.exists(os.path.join(self.fake, "calls.jsonl")))
+
+    def test_ready_knows_the_template_from_a_crew_boat_that_was_started(self):
+        """A state from before the template row: a crew boat that was really started (also a deleted one) proves the snapshot; a
+        template boat that was never saved, or a crew boat whose start made nothing, does not."""
+        self.ledger({"kind": "template", "name": TEMPLATE_NAME, "state": "stopped"}, {"kind": "crew", "id": None, "state": "gone"},
+                    {"kind": "captain", "state": "stopped"})
+        out = fb_boat.ready()
+        self.assertEqual((False, False), (out["ready"], out["template"]))
+        self.assertIn("make the template", out["why"])
+        self.ledger({"kind": "crew", "state": "deleted"})
+        self.assertNotIn("template", fb_common.load())
+        out = fb_boat.ready()
+        self.assertEqual((True, True), (out["ready"], out["template"]), out)
+        self.assertNotIn("template", fb_common.load(), "ready reads only")
 
     def test_hours_belong_to_one_order(self):
         for words, hours in ((["--hours", "10"], 10), ([], 1), (["--hours", "0.5"], 0.5)):

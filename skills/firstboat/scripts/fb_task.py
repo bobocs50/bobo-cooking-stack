@@ -704,13 +704,19 @@ def right_now(state, now):
         about = "blocked"
     elif crew:
         about = "working"
-    elif not state.get("template"):
+    elif not template_known(state):
         about = "template"
     elif open_tasks:
         about = "open"
     else:
         about = "order"
     return lines, about, {"question": questions[0]["id"] if questions else "", "yes": yes[0] if yes else ""}
+
+
+def template_known(state):
+    """fb_boat.template_known (fb_boat imports this module, so it is imported here when asked)."""
+    import fb_boat
+    return fb_boat.template_known(state)
 
 
 NEXT_STEP = {

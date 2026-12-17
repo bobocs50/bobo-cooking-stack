@@ -216,10 +216,19 @@ def program_found():
         return None, str(error)
 
 
+def template_known(state):
+    """Is there a template to copy boats from? Its row says so; a state from before that row (it came later) knows it by a crew
+    boat that was really started (one with an id, also a deleted one): that boat was copied from it. A template boat that was
+    never saved proves nothing."""
+    if (state.get("template") or {}).get("way"):
+        return True
+    return any(row.get("kind") == "crew" and row.get("id") for row in state.get("boats", []))
+
+
 def ready():
     """Can firstboat order a boat on this laptop? The boat program is found and a template is known. Reads only."""
     program, why = program_found()
-    template = bool((fb_common.load().get("template") or {}).get("way"))
+    template = template_known(fb_common.load())
     if program and not template:
         why = "there is no template yet: /firstboat make the template, once, before the first order"
     return {"ready": bool(program and template), "boat": program, "template": template, "why": why or "the boat program and a template are there"}

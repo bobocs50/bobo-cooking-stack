@@ -725,6 +725,17 @@ class Help(Case):
         self.assertIn("Money: $0.00 used of the $5.00 limit", page)
         self.assertIn("There is no template yet: type /firstboat make the template", page)
 
+    def test_a_crew_boat_that_was_started_proves_the_template(self):
+        """No template row (a state from before it): a deleted crew boat proves the snapshot; an unsaved template boat does not."""
+        tpl = dict(boat(9, "stopped"), name="firstboat-template", kind="template")
+        self.put_boats(tpl)
+        self.assertIn("There is no template yet", self.page())
+        self.put_boats(tpl, boat(1, "deleted", task=None))
+        page = self.page()
+        self.assertNotIn("There is no template yet", page)
+        self.assertIn("Ready for work", page)
+        self.assertNotIn("template", fb_common.load(), "help reads only")
+
     def next_step(self, page):
         return page.split("Next step\n", 1)[1].strip()
 
