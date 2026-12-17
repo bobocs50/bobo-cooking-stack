@@ -4,10 +4,13 @@
 Laptop (the user's /night-boat and /ahoy):
   python fb_night.py give --hours H [--wait S]   start the crew boats for the tasks that can start, start the night boat's boat, hand over
                                                  tonight's tasks, boats, briefs and projects, make the limited key, lock this laptop, end its
-                                                 watcher; say "you can close the laptop" only after the night boat's first full look
+                                                 watcher; say "you can close the laptop" only after the night boat's first full look.
+                                                 Before that: the laptop's .firstclaude tasks in sent or working (stops_with_laptop)
+                                                 and the boat tasks that wait on a laptop task (waits_for_laptop), named in say
   python fb_night.py take                        revoke the key, stop the night boat, bring back tasks, boats, reports and ALL task branches
                                                  (held ones too), stop the night boat's boat, unlock; writes the morning page
-  python fb_night.py status                      the night as it stands (the night boat's own report when it can be read)
+  python fb_night.py status                      the night as it stands (the night boat's own report when it can be read), and the
+                                                 laptop's tasks that stop with it (stops_with_laptop, waits_for_laptop)
   python fb_night.py keytest --boat B            real try 1: a limited key on one boat; the five rights work, create, wake, extend and delete
                                                  are refused, a revoked key is refused. Use a throwaway boat: a refused delete that is not
                                                  refused deletes it.
@@ -79,18 +82,42 @@ def stage_scripts(target):
 
 
 def tonight(state):
-    """The tasks that go to the night boat: begun on a boat, or waiting with everything they wait on in the night too."""
+    """The tasks that go to the night boat: begun on a boat, or waiting with everything they wait on in the night too.
+    A laptop task (laptop:<slug>) is never in the night: a task waiting on one that is not landed (or reported, a scout) stays."""
     rows = {task["slug"]: task for task in state["tasks"]}
     mine = {task["slug"] for task in state["tasks"] if task["state"] in ("sent", "working") and fb_common.task_boat(state, task["slug"])}
     mine |= {task["slug"] for task in state["tasks"] if task["state"] == "waiting"}
+    cache = {}
     changed = True
     while changed:    # a waiting task whose dependency is not in the night (and not over) cannot start tonight
         changed = False
         for slug in sorted(mine):
-            if any(dep not in mine and not fb_task.satisfied(rows[dep]) for dep in rows[slug].get("waits_on") or []):
+            if any(dep not in mine and fb_task.dep_status(state, rows[slug], dep, cache) != "done" for dep in rows[slug].get("waits_on") or []):
                 mine.discard(slug)
                 changed = True
     return [rows[slug] for slug in rows if slug in mine]
+
+
+def laptop_part(state):
+    """What the laptop's own crew does when the laptop goes off: (stops_with_laptop, waits_for_laptop, the words for say).
+    stops_with_laptop: every .firstclaude row in sent or working; waits_for_laptop: the boat tasks waiting on a laptop task that is
+    not done, which do not start tonight. Nothing on the laptop is moved to a boat."""
+    stops = [{"task": row["slug"], "crewmate": row["crewmate"], "project": row["project"]}
+             for row in fb_task.laptop_rows(state) if row.get("state") in fb_task.LAPTOP_LIVE]
+    cache, waits = {}, []
+    for task in state["tasks"]:
+        on = [dep for dep in task.get("waits_on") or [] if fb_task.laptop_slug(dep) is not None and not fb_task.is_over(task)
+              and fb_task.dep_status(state, task, dep, cache) != "done"]
+        if on:
+            waits.append({"task": task["slug"], "on": on})
+    words = []
+    if stops:
+        words.append("On the laptop these stop until you open it again: %s."
+                     % ", ".join("%s (%s)" % (row["task"], row["crewmate"]) for row in stops))
+    if waits:
+        words.append("%s for them: %s." % ("These boat tasks wait" if stops else "These boat tasks wait for laptop tasks and do not start tonight; they wait",
+                                           ", ".join(row["task"] for row in waits)))
+    return stops, waits, " ".join(words)
 
 
 def end_laptop_watcher():
@@ -131,6 +158,7 @@ def put_text(client, boat, text, remote, mode=None):
 
 
 def give(hours, wait=180.0, client=None):
+    stops, waits, laptop_words = laptop_part(fb_common.load())   # before anything else: what stops when the laptop goes off
     client = client or fb_boat.Client()
     state = fb_common.load()
     if fb_common.night_row(state):
@@ -140,7 +168,8 @@ def give(hours, wait=180.0, client=None):
     state = fb_common.load()
     tasks = tonight(state)
     if not tasks:
-        raise FirstboatError(REFUSED, "there is no task for the night: nothing waits or works that could be handed over")
+        raise FirstboatError(REFUSED, ("there is no task for the night: nothing waits or works that could be handed over. " + laptop_words).strip(),
+                             stops_with_laptop=stops, waits_for_laptop=waits)
     for task in tasks:
         fb_crew.checked_project(state, task["project"])
     number, date = 1 + int(state.get("night_count", 0)), today()
@@ -156,6 +185,9 @@ def give(hours, wait=180.0, client=None):
         undo(client, "the night could not be given")
         raise
     handed["crew_started"] = started
+    handed["stops_with_laptop"], handed["waits_for_laptop"] = stops, waits
+    if laptop_words:   # "You can close the laptop" stays where hand_over put it: after the first full look
+        handed["say"] = laptop_words + " " + handed["say"]
     return handed
 
 
@@ -548,6 +580,9 @@ def status(client=None):
     night = state.get("night") or {}
     result = {"night": {key: night.get(key) for key in ("status", "number", "date", "since", "hours", "captain", "tasks")}}
     result["night"]["night_boat"] = result["night"].pop("captain")
+    stops, waits, words = laptop_part(state)
+    if stops or waits:
+        result.update(stops_with_laptop=stops, waits_for_laptop=waits, laptop_note=words)
     if fb_common.night_row(state):
         word, since, sentence, says = night_boat_word(state, night, client or fb_boat.Client())
         if says is not None:
@@ -807,7 +842,9 @@ def can_still_run(rows, task, seen=()):
     if task["state"] != "waiting":
         return False
     for dep in task.get("waits_on") or []:
-        other = rows[dep]
+        other = rows.get(dep)    # a laptop task (laptop:<slug>) is never on the night boat: it cannot be waited for here
+        if other is None:
+            return False
         if not (fb_task.satisfied(other) or (dep not in seen and can_still_run(rows, other, seen + (task["slug"],)))):
             return False
     return True
@@ -901,7 +938,7 @@ def reuse_boats(client, state, rows, result):
     """A boat whose task is merged takes the next task that waits and has everything it waits on merged; an idle one with
     nothing left to take is stopped."""
     waiting = [task for task in state["tasks"] if task["state"] == "waiting" and not fb_common.task_boat(state, task["slug"])
-               and all(fb_task.satisfied(rows[dep]) for dep in task.get("waits_on") or [])]
+               and all(dep in rows and fb_task.satisfied(rows[dep]) for dep in task.get("waits_on") or [])]
     free = [boat for boat in state["boats"] if boat["state"] == "running" and boat.get("kind") == "crew" and boat.get("task") in rows
             and fb_task.satisfied(rows[boat["task"]]) and (boat.get("work") or {}).get("fetched_at")]
     for task in waiting:
