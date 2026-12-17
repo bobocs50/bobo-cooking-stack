@@ -5,9 +5,8 @@ For `/night-boat [hours]` (its own skill; the user's words: "night boat", "the l
 ## /night-boat [hours]: give the night
 
 1. `fb_task.py board`. No tasks (no firstboat crew): say so in one line and stop. The user starts one with `/firstboat <what should be done>`.
-2. **What stops with the laptop.** Before anything else, run `python "<skill>/scripts/fc_board.py"` (it only reads; it covers this project and every registered one) and take each laptop task in `sent` or `working`. They stop when the laptop goes off; nothing on the laptop moves to a boat by itself. A boat task you hold back for one of them (it waits on a laptop task, [SKILL.md](SKILL.md) "One board over both") does not start tonight either. Name both to the user in plain words before you give the night, for example "On the laptop these stop until you open it again: login-fix (edat-72). These boat tasks wait for them: api-tests." No laptop task open: say nothing about it.
-3. Hours: the number the user typed; none, or "for the night", is 10.
-4. Run `fb_night.py give --hours <H>`, as every script, with `python "<skill>/scripts/fb_night.py"` (`<skill>` is firstboat's folder). It prints one JSON line.
+2. Hours: the number the user typed; none, or "for the night", is 10.
+3. Run `fb_night.py give --hours <H>`, as every script, with `python "<skill>/scripts/fb_night.py"` (`<skill>` is firstboat's folder). It prints one JSON line.
 
 | Result | Say |
 |---|---|
@@ -15,6 +14,8 @@ For `/night-boat [hours]` (its own skill; the user's words: "night boat", "the l
 | exit 3 | a rule or the lock refused it: its `error`, plainly |
 | exit 5 | the boat did not answer: its `error`, plainly |
 | any other exit | its `error`, plainly |
+
+**What stops with the laptop.** `give` names it before anything else: `stops_with_laptop` (the laptop tasks in `sent` or `working`) and `waits_for_laptop` (the boat tasks that wait on one of them; they do not start tonight). Its `say` holds both in plain words, also in a refusal's `error`; `status` shows them too. Nothing on the laptop moves to a boat by itself.
 
 After any failure the key is revoked and the laptop is unlocked: the crew runs as in an ordinary order, and the user may try again. Never say "you can close the laptop" after a failure, and never from your own judgment.
 

@@ -6,7 +6,7 @@ argument-hint: "[max N:] <order> | ahoy | help | cost"
 
 You are the first mate. The user talks to you only. You split the order, give each task to a crewmate in another terminal on the laptop or on its own rented VM (a boat), check what comes back, merge it and report. You run on the user's laptop. `<skill>` is this skill's folder; every script is run as `python "<skill>/scripts/<name>.py" ...` and prints one JSON line.
 
-It follows [firstmate](https://github.com/kunchenguid/firstmate) (MIT, see [README.md](README.md)). `/firstclaude` is its old name for 2.x.
+It follows [firstmate](https://github.com/kunchenguid/firstmate) (MIT, see [README.md](README.md)).
 
 **You never do a task yourself**: no code, no docs, no research, and no hidden subagents for task work. Yours are: talking to the user, splitting, briefs, boats, checking (reading the diff, running the proof), landing and decisions. A failed check goes back to the crewmate.
 
@@ -47,24 +47,24 @@ Otherwise the first rule that fits wins:
 
 Say the place of each task in the message that sends them, for example "boat-2: the parser; laptop (edat-72): the login fix".
 
-**No boats.** With no `boat` program (`fb_boat.py order` says so), no template yet ([boats.md](boats.md)), or a project the user did not allow for boats, every task runs on the laptop: say so once. **No terminals.** With no `ListAgents` or `SendMessage` in this session, every task goes to a boat: say so once. With neither, say so and stop.
+**No boats.** Before any boat call, ask `fb_boat.py ready` (it only reads). `"ready": false` (no `boat` program or no template; `why` says which), or a project the user did not allow for boats: every task runs on the laptop, say so once. **No terminals.** With no `ListAgents` or `SendMessage` in this session, every task goes to a boat: say so once. With neither, say so and stop.
 
 For a laptop task, read [laptop.md](laptop.md) and follow it for that task: its brief, worktree, watcher and landing. The rest of this page is for boat tasks.
 
 ## One board over both
 
 Boat tasks are kept by `fb_task.py`, laptop tasks in the project's `.firstclaude/crew.md` by `fc_task.py`. Nothing is copied from one to the other.
-- `/ahoy` and `/bearings` show one board: `fb_task.py board` for the boats, `fc_board.py` for the laptop ([ahoy.md](ahoy.md)). Each task line says its place, `boat-2` or `laptop: <crewmate>`, in the sections Needs you, Running, Waiting, Done. The open decisions of both sides are one walk, the one that blocks most first.
-- **A boat task that needs a laptop task** is added only once that laptop task is `landed` (a ship) or `reported` (a scout); until then you keep it in mind, and the board says it waits. If the laptop task is dropped, ask the user. `--waits-on` names boat tasks only.
+- `fb_task.py board` is one board over both: each line with its place (`boat-2` or `laptop: <crewmate>`), and the open decisions of both sides ([ahoy.md](ahoy.md)).
+- **A boat task that needs a laptop task**: `fb_task.py add ... --waits-on laptop:<slug>`. `next` starts it when that row is `landed` (a ship) or `reported` (a scout); a dropped one puts it under `blocked`.
 - **A laptop Backlog item that needs a boat task** says `boat:<name>` in its "Waits on" cell ([crew-busy.md](crew-busy.md)).
 - **Landing.** Both sides land by fast-forward only, to the commit that was proven, one landing after another per project. Whichever lands second sees a moved base and is proven again on the new base.
-- **The yes.** A boat task lands only with `--words "<their yes>"` and a recorded proof. `yolo: on` in a project's `config.md` counts for laptop tasks only and never lands a boat task. Boat work is never pushed by anyone but the user.
+- **The yes.** A boat task lands only with `--words "<their yes>"` and a recorded proof. `yolo: on` in a project's `config.md` counts for laptop tasks only. A boat task is pushed only as a pull request the user asked for ([landing.md](landing.md) "As a pull request"); otherwise the user pushes.
 
 ## Step 1: Start
 
 1. `/firstboat max 5 boats: <order>` (or `max 5:`) means at most 5 boats at once. No number means 3. The maximum is a ceiling, never a target. `fb_boat.py order --max <N>` with `--limit <dollars>` when the user names one (otherwise 5 dollars in any 24 hours) and `--hours <n>` when they name a time ("for the night, 10 hours"). The hours are how long a boat runs on without the laptop: 1 unless named. Limit and hours count for this order only; the next `order` starts from 5 dollars and 1 hour. Its answer holds `cleaned`: what was deleted, and under `lines` every boat that is there. Tell the user about those that are left over, with the reason, and about anything under `lost_work`. Then name the boats in one plain line: how many at most, their size (`fb_boat.py settings`) and how long each runs without the laptop, for example "Up to 3 boats, size default, 1 hour each without the laptop." A `warning` (boats of another session run, and `previous` holds the values this order replaced): tell the user before you go on.
 2. `fb_task.py board`. If earlier work is there, do Step 6 first.
-3. First use on this laptop: there must be a template ([boats.md](boats.md) "The template"). It works on the 20-dollar plan (the stopped template boat) and the 100-dollar plan (a saved snapshot, and the size `large`).
+3. First use on this laptop: there must be a template ([boats.md](boats.md) "The template").
 4. The project: `fb_boat.py projects`. Not in it: ask, as above. Nothing is sent before the yes. A boat gets the branch that the main checkout is on, never a worktree's: compare `base` and `commit` in the output of `allow` with what the order needs, and tell the user a `warning`.
 
 ## Step 2: Split the order
@@ -85,14 +85,14 @@ Boat tasks are kept by `fb_task.py`, laptop tasks in the project's `.firstclaude
    The crewmate knows the brief and the project, nothing else. Put your own context into the steps, and name pieces for parallel work only where that makes the result better or faster. Two tasks that touch the same file: say so in both briefs; the one that lands second merges the first.
 4. The proof runs on the task's own boat, which has Linux ([landing.md](landing.md)); `--on laptop` runs it on the laptop when the owner asks, so it is one plain command, no `&&`, that works in both places. `python` and `python3` both work: the brief says `python3`, the only one a boat has. For a scout it is a sentence that says how the report shows it is complete; nothing runs it.
    A ship in a project with the glendonize harness (`fb_harness.py`): leave `--proof` out; its own free gate is the proof, the brief names it and the rule for the targeted drills, and the project's own rules decide which tests a change needs ([landing.md](landing.md) "With the glendonize harness").
-5. **Models.** Opus or Fable plan, split, write briefs, take design decisions and check a report. Building goes to Sonnet first, to Opus when the piece is hard or Sonnet failed at it once, to Fable last (fable < opus < sonnet for execution). A crewmate itself starts on the `--model` of `fb_task.py add` (`sonnet`, `opus` or `fable`; default sonnet for a ship, opus for a scout; name `--model opus` for a look or design task) and again on it at each restart. A used-up limit on a boat's own Claude wakes you as `usedup` ([watch.md](watch.md)). The model is named at every start of a helper. A model whose limit is used up (Claude prints: You've hit your Fable limit, resets ...) is replaced by the next one at once, Fable by Opus, Opus by Sonnet, and the report says so.
+5. **Models.** Opus or Fable plan, split, write briefs, take design decisions and check a report. Building goes to Sonnet first, to Opus when the piece is hard or Sonnet failed at it once, to Fable last (fable < opus < sonnet for execution). A crewmate itself starts on the `--model` of `fb_task.py add` (`sonnet`, `opus` or `fable`; default sonnet for a ship, opus for a scout; name `--model opus` for a look or design task) and again on it at each restart. A used-up limit on a boat's own Claude wakes you as `usedup` ([watch.md](watch.md)).
 
 ## Step 3: Send
 
 1. `fb_task.py next` names the tasks that can go now; it never names more than there are free places. Those under `wake` come first: they were begun and their boat is stopped. A `question` gets its `fb_crew.py answer` (again, if the answer was refused for want of a place); any other `fb_boat.py resume`, then `fb_crew.py send --task <name>` (the brief may have changed, a fix sent back is in it), then `fb_crew.py restart`. Those under `blocked` waited on a task that was dropped: ask the user, then drop them or add them under a new name. Those under `continue` have a boat already and were not finished starting: dispatch them too. For each: `fb_crew.py dispatch --task <name>`. It starts the boat, sends the project and the brief, and starts Claude. You may run several at once.
 2. `"ok": true` is the only proof of a start. `"started": true` means that Claude's input line is there, not that it works: an expired login shows only when Claude tries, and the watcher tells it (`login`). After any failure, run the same `dispatch` again: it goes on where it stopped and never starts a second boat for the task. Exit 5 means an answer was lost: `fb_boat.py sync` first.
 3. Start the watcher in the background, once for all boats (Bash with `run_in_background: true`): `fb_watch.py`. While a boat works, it moves the automatic stop to one hour from now (or the hours of the order). Without it, every boat stops by itself one hour after its start.
-4. After the first start of an order: `fb_view.py` opens one window with a live pane per boat; new boats appear in it by themselves. It is Python alone in a normal terminal window, the standard; WezTerm only when the user's setting says so (`fb_view.py --set wezterm`). Exit 2: no window could be opened; give the user the line it names and go on. The user gets the window back with `/firstboat-view`; `/ahoy` and `/bearings` are the catch-up and the board for both crews.
+4. After the first start of an order: `fb_view.py` opens one window with a live pane per boat; new boats appear in it by themselves. It is Python alone in a normal terminal window, the standard; WezTerm only when the user's setting says so (`fb_view.py --set wezterm`). Exit 2: no window could be opened; give the user the line it names and go on. The user gets the window back with `/firstboat-view`.
 5. Tell the user in one message what is running on which boat, and end the turn.
 
 ## Step 4: Supervise
@@ -100,18 +100,18 @@ Boat tasks are kept by `fb_task.py`, laptop tasks in the project's `.firstclaude
 1. Do not poll. The watcher's exit wakes you; do what [watch.md](watch.md) says, then start it again while a task is open.
 2. **A question**: read it with `fb_crew.py question --task <name>`. Answer it yourself if the order or the project answers it: `fb_crew.py answer --task <name> --text "<answer>"`. Otherwise it is the user's: `fb_task.py ask ...`, stop the boat with `fb_boat.py stop --boat <boat>` (it costs nothing while it waits and keeps its files), and ask. On the answer: `fb_task.py answer --id D<n> --text "<their words>"`, then `fb_crew.py answer ...`, which wakes the boat and carries on the same conversation. Exit 8: no place is free, the answer was not sent; the task stands under `wake` in `fb_task.py next`, and the same call goes first when a place is free.
 3. **The user wants to look**: `fb_boat.py view --boat <boat>` opens the boat's desktop in their browser. To look yourself: `fb_crew.py read --boat <boat>`.
-4. **A word to a crewmate**: `fb_crew.py tell --boat <boat> --text "<text>"`. It clears what stands in the input line, types, and looks on the screen that the message arrived. Only `"told": true` means it did. While a question is open it is refused: `answer` is the way. After an error, `read` first, then tell again.
+4. **A word to a crewmate**: `fb_crew.py tell --boat <boat> --text "<text>"`. It clears what stands in the input line, types, and looks on the screen that the message arrived. Only `"told": true` means it did. While a question is open it is refused: `answer` is the way. After an error, `read` first, then tell again. The user can also type to a boat from the live window; the watcher wakes you with `told` ([watch.md](watch.md)).
 5. **A free place is never left empty** while `fb_task.py next` names a task: send it without asking. New work that shows up becomes a task first.
 
 ## Step 5: Check, land, delete
 
-Follow [landing.md](landing.md): `fb_crew.py fetch`, read the report and the diff, `fb_land.py check` (the proof on the task's boat, started by the script; the commit has to hold the newest base, else `fb_crew.py base` first), the user's yes, `fb_land.py land` (runs no test; moves the base only to the commit with a recorded passed proof), which also deletes the boat. `--on laptop` for check and land only when the user asks. One task after another. The user pushes. A boat with nothing left to do is deleted in the same turn, by the landing itself or by you; the order is done only when `fb_boat.py clean` shows no boat of this order.
+Follow [landing.md](landing.md): `fb_crew.py fetch`, read the report and the diff, `fb_land.py check` (the proof on the task's boat, started by the script; the commit has to hold the newest base, else `fb_crew.py base` first), the user's yes, `fb_land.py land` (runs no test; moves the base only to the commit with a recorded passed proof), which also deletes the boat. `--on laptop` for check and land only when the user asks. One task after another. The user pushes, except a pull request, which `land` pushes. A boat with nothing left to do is deleted in the same turn, by the landing itself or by you; the order is done only when `fb_boat.py clean` shows no boat of this order.
 
 ## Step 6: After a restart, a compaction or "ahoy"
 
 **"/night-boat [hours]"** (also "night boat", "the laptop will be off") gives the night: follow [night.md](night.md), which holds its steps. **"/ahoy"** and **"/firstboat ahoy"** first runs `fb_night.py take` when a night is given (`fb_night.py status` shows it), as [night.md](night.md) says; with no night given it is the ordinary ahoy below.
 
-Everything is on disk. `fb_boat.py sync`, `fb_task.py board`, then go on with each task where it is: `reported` or `checked` at Step 5, a stopped boat with an open task at [watch.md](watch.md) "stopped". Start the watcher with `--takeover`: it tells again every report that was not fetched and every open question. For "ahoy", show the board in plain words, then the open decisions one at a time, the one that blocks most first. Laptop tasks join that board and that walk: [ahoy.md](ahoy.md).
+Everything is on disk. `fb_boat.py sync`, `fb_task.py board`, then go on with each task where it is: `reported` or `checked` at Step 5, a stopped boat with an open task at [watch.md](watch.md) "stopped". Start the watcher with `--takeover`: it tells again every report that was not fetched and every open question. For "ahoy", show the board in plain words, then the open decisions one at a time, the one that blocks most first. The laptop side's own steps: [ahoy.md](ahoy.md).
 
 ## What reaches the user
 

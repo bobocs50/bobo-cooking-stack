@@ -48,8 +48,8 @@ Boat's docs, quoted: "`large` needs the $100 plan or higher." (pricing, limits).
 
 Made once, by the user's hand where a login is needed:
 
-1. `fb_boat.py template-make` starts an empty boat and opens its desktop.
-2. The user opens a terminal there, runs `claude`, logs in with `/login`, and installs what their projects need. They do not log in to GitHub there.
+1. `fb_boat.py template-make` starts an empty boat and opens its desktop, with a terminal open on it.
+2. In that terminal the user runs `claude`, logs in with `/login`, and installs what their projects need. They do not log in to GitHub there.
 3. `fb_boat.py template-save` checks that a Claude login is present and no GitHub login is. Then, on the $100 plan, it saves the snapshot `firstboat` and deletes the template boat (one that was named as kept is stopped). On the $20 plan, where Boat refuses the snapshot, it names the boat as kept and stops it: this boat, `firstboat-template`, is the template. `set from boat` does that on any plan.
 
 The template boat is firstboat's own, never `boat-1` or another boat of the user. While boats are copied from it, the cleaner and `delete` leave it alone (`delete` needs `--discard` with the owner's words). A stopped boat costs nothing, but Boat keeps its data only for at least 14 days. So when it was not switched on for 10 days, the next start says so (`said`), switches it on and off again (about a cent) and goes on.
