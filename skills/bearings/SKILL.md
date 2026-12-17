@@ -9,12 +9,11 @@ A full picture of the crew right now, read from `.firstclaude/`, the worktrees a
 
 ## Which crew
 
-One board. A first mate can have tasks on the laptop (terminals on this machine, `.firstclaude/`) and on boats (rented machines), and the board shows both under one heading, "On the laptop" and "On boats". Look only at what is installed: `${CLAUDE_SKILL_DIR}/../firstboat` holds both.
+One board, one call: `python "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_task.py" board` shows the boat tasks and, for every project with a `.firstclaude/`, the laptop's tasks and open decisions, each line with its place (`boat-2` or `laptop: <crewmate>`). It needs no boat program. Show it under the sections of [ahoy.md](../firstboat/ahoy.md) step 2: Needs you, Recently landed, Running, Waiting.
 
-- **On the laptop** has a crew when `.firstclaude/crew.md` lists a crewmate or has a `Launch up to` line above `0`, or the one crew of several projects does (`python ${CLAUDE_SKILL_DIR}/../firstboat/scripts/fc_crew.py list`; it reads `~/.claude/firstclaude/crew.md`; a project set up with `--crew global` has no Crew table of its own). Build its board as below.
-- **firstboat** (on boats) has a crew when `python "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_task.py" board` shows a boat, a task or an open question. Run `python "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_boat.py" sync`, then `fb_task.py board`, and show it in plain words ([talk.md](../firstboat/talk.md)): boats and when each stops, what needs the captain, what runs, what waits, what is done, the money. It changes nothing: no merge, no answer, no boat started or deleted. `file` and `include PRs` are the laptop's.
-- **Both:** one board, "On the laptop" and "On boats" under the one heading.
-- **Neither runs:** say in one line that no crew runs yet and that `/firstboat <what the crew should do>` starts one. Stop there. `/bearings` starts no crew itself.
+- When the board lists a boat, run `python "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_boat.py" sync` first, then the board, and show it in plain words ([talk.md](../firstboat/talk.md)): boats and when each stops, what needs the captain, what runs, what waits, what is done, the money. It changes nothing: no merge, no answer, no boat started or deleted.
+- For the laptop's lines, add what only the laptop can see as below. `file` and `include PRs` are the laptop's.
+- **Neither runs:** the board shows no task and no open question: say in one line that no crew runs yet and that `/firstboat <what the crew should do>` starts one. Stop there. `/bearings` starts no crew itself.
 
 ## Plain `/bearings`
 

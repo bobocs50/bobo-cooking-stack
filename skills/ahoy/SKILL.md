@@ -9,12 +9,11 @@ The user is back at the first mate and wants to know what happened and what wait
 
 ## Which crew
 
-One board, one walk. A first mate can have tasks on the laptop (terminals on this machine, `.firstclaude/`) and on boats (rented machines), and the board shows both under one heading, "On the laptop" and "On boats". Look only at what is installed: the folder `${CLAUDE_SKILL_DIR}/../firstboat` holds both.
+One board, one call: `python "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_task.py" board` shows the boat tasks and, for every project with a `.firstclaude/`, the laptop's tasks and open decisions, each line with its place (`boat-2` or `laptop: <crewmate>`). It needs no boat program. Run it first; it decides what runs. Show it under the sections of [ahoy.md](../firstboat/ahoy.md) step 2: Needs you, Recently landed, Running, Waiting.
 
-- **On the laptop** has a crew when `.firstclaude/crew.md` lists a crewmate or has a `Launch up to` line above `0`, or the one crew of several projects does (`python ${CLAUDE_SKILL_DIR}/../firstboat/scripts/fc_crew.py list`; it reads `~/.claude/firstclaude/crew.md`; a project set up with `--crew global` has no Crew table of its own). Do "What to do" below.
-- **firstboat** (on boats) has a crew when `python "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_task.py" board` shows a boat, a task or an open question. If `status` of `fb_night.py` (same folder) says a night is on, run `take` and show the morning page as [night.md](../firstboat/night.md) says. Run `python "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_boat.py" sync`, then the board; handle a report, a stopped boat or a watcher that does not run as [watch.md](../firstboat/watch.md) and [landing.md](../firstboat/landing.md) say; talk as [talk.md](../firstboat/talk.md) says (open with "Ahoy, captain.").
-- **Both:** one board with "On the laptop" and "On boats" under it, and the decisions of both in one walk, the weightiest first.
-- **Neither runs:** say in one line that no crew runs yet and that `/firstboat <what the crew should do>` starts one. Stop there. `/ahoy` starts no crew itself.
+- **firstboat** (boats) has a crew when the board shows a boat, a task or an open question. If `status` of `fb_night.py` (same folder) says a night is on, run `take` and show the morning page as [night.md](../firstboat/night.md) says. Run `python "${CLAUDE_SKILL_DIR}/../firstboat/scripts/fb_boat.py" sync` first when a boat is listed. Handle a report, a stopped boat or a watcher that does not run as [watch.md](../firstboat/watch.md) and [landing.md](../firstboat/landing.md) say; talk as [talk.md](../firstboat/talk.md) says (open with "Ahoy, captain.").
+- **The laptop** has a crew when the board shows a `laptop:` line. The laptop's own facts (who is still there, each worktree's git state, pull requests, the recap) are in [ahoy.md](../firstboat/ahoy.md).
+- **Neither runs:** the board shows no task and no open question: say in one line that no crew runs yet and that `/firstboat <what the crew should do>` starts one. Stop there. `/ahoy` starts no crew itself.
 
 ## What to do
 

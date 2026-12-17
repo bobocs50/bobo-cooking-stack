@@ -61,7 +61,9 @@ Opens a hand-drawn board in your browser. You draw the structure, Claude reads i
 - `/firstboat cost`: what the boats cost, this order and the last 24 hours
 - `/firstboat help`: the commands, what runs now and the next step
 - `/night-boat [hours]`: the crew works on while the laptop is off; `/ahoy` takes the night back
-- `/firstboat-view`: all running boats live in one window
+- `/firstboat-view`: all running boats live in one window; Enter in a boat's pane opens a line, and what you type goes to that boat's Claude
+- Pull requests: only when you ask for them (`/firstboat ... as pull requests: <order>`); nothing is pushed unasked
+- Each boat's desktop shows its Claude live in a terminal that only looks
 
 ## Install
 

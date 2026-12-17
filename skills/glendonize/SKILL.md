@@ -1426,7 +1426,7 @@ name is the only part that differs, and it is the name `ListAgents` shows. Its p
 auto-compact window, so it shows `ctx 73% · 219k of ~300k`: tokens, and the derived compaction point. It also records the fill
 in `~/.claude/firstclaude/fill/<name>.json`, so a firstclaude first mate can send the next task to
 the emptier of two free crewmates and show the fill in its start-up digest; nobody is asked for a
-/clear ([compaction.md](../firstclaude/compaction.md)). Phase 6 offers it, for
+/clear ([compaction.md](../firstboat/compaction.md)). Phase 6 offers it, for
 Claude Code only:
 
 1. Read the user's `~/.claude/settings.json`. If it has a `statusLine`, change nothing, in the
