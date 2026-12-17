@@ -9,6 +9,8 @@ Usage: the setting "boat" (or BOAT_BIN) names this file; FAKE_BOAT_DIR names its
   clock          seconds added to the real clock (for the automatic stop)
   snapshots.json saved names -> the folder copied into a new boat
   keys.json      the limited API keys made by `keys create` (a sha256 of each key, never the key)
+  usage.json     {id: weighted seconds} that `usage <id>` answers (also for a deleted boat; 0 when not named) and
+                 `billing status` sums up as limits.last24hUsageSeconds, with "others": the seconds of boats that are not firstboat's
   plan           a file holding 20: the $20 plan, which refuses `snapshot` (403 plan_required) and the sizes large and xlarge
                  (403 machine_class_plan_required); without it the $100 plan
   boxes/<id>/    the boat's disk: /home/user on the boat is boxes/<id>/home
@@ -351,7 +353,7 @@ def api_key(rest, opts):
 
 
 def main(argv):
-    value_flags = ("--type", "--ttl", "--name", "--from", "--label", "--timeout", "--filter", "--hours", "--cwd", "--org", "-e", "--env",
+    value_flags = ("--since", "--type", "--ttl", "--name", "--from", "--label", "--timeout", "--filter", "--hours", "--cwd", "--org", "-e", "--env",
                    "--sandbox", "--actions", "--preset")
     with lock():
         with open(path("calls.jsonl"), "a", encoding="utf-8") as handle:
@@ -413,8 +415,21 @@ def main(argv):
                 and (want or "--all" in opts or box["state"] == "ready")
                 and (key is None or not key["boats"] or box["id"] in key["boats"])]
         done({"sandboxes": rows})
+    if command == "billing" and rest[:1] == ["status"]:
+        counted = read("usage.json", {})
+        done({"account": {"email": "owner@mail.example.invalid", "id": "acct_fake"}, "plan": {"dollars": 20},
+              "limits": {"last24hUsageSeconds": sum(counted.values()), "creditBalanceHours": 512.5, "maxSandboxes": 5}})
     if command in ("limits", "billing"):
         done({"plan": {"dollars": 100}, "wallet": {"balanceDollars": 0}})
+    if command == "usage":
+        ident = rest[0] if rest else ""
+        if ident not in boats and "deleted-" + ident not in boats:
+            fail(404, "sandbox_not_found", "no such sandbox")
+        box = boats.get(ident) or boats["deleted-" + ident]
+        seconds = read("usage.json", {}).get(ident, 0)
+        done({"billingMultiplier": {"small": 0.5, "large": 2}.get(box["size"], 1), "dollars": round(seconds / 100000.0, 6), "running": box["state"] == "ready",
+              "sandboxId": ident, "sandboxType": box["size"], "seconds": seconds, "secondsPerDollar": 100000,
+              "since": opts.get("--since", [None])[0], "until": iso(now())})
 
     box = get_box(boats, rest[0] if rest else "")
 

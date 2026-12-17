@@ -9,6 +9,7 @@ for a size whose price is not known.
 
   pieces(state, now)        [(row, task or None, from, until)] of every run, a boat that held two tasks split by time
   page(state, now, boat)    the lines of /firstboat cost; boat: what Boat itself says (fb_boat.boat_numbers), or None
+  boat_numbers(state, now)  the lines with what Boat itself counts (fb_boat.Client.usage and .account), beside our own sum
   order_cost(state, now)    {"dollars", "hours", "tasks", "text"} of the newest order; "text" alone when it is not known
 
 Python 3, standard library only.
@@ -172,6 +173,39 @@ def page(state, now=None, boat=None):
     lines += night_lines(state, parts, now)
     if boat is not None:
         lines += [""] + boat
+    return lines
+
+
+def apart(one, other):
+    """More than 10 percent and more than 5 cents apart."""
+    gap = abs(one - other)
+    return gap > 0.05 and gap > 0.10 * max(one, other)
+
+
+def boat_numbers(state, now=None, client=None):
+    """What Boat itself says about the last 24 hours, beside our own sum. No answer: ours stand, and that is said."""
+    now = time.time() if now is None else now
+    ours, _hours, missing = total(pieces(state, now), now - DAY, now)
+    since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - DAY))
+    ids = list(dict.fromkeys(row["id"] for row in state["boats"] if row.get("id") and any(
+        run["until"] is None or run["until"] > now - DAY for run in row["runs"])))
+    lines = ["Boat's own numbers"]
+    try:
+        client = client or fb_boat.Client()
+        counted = [client.usage(ident, since) for ident in ids]
+        account = client.account()
+    except FirstboatError as error:
+        return lines + ["  Boat did not answer (%s); the numbers above are firstboat's own." % fb_boat.short(str(error), 120)]
+    theirs = sum(item["dollars"] for item in counted)
+    per_dollar = counted[0]["per_dollar"] if counted else fb_boat.SECONDS_PER_DOLLAR
+    everything = account["last24h_seconds"] / per_dollar
+    lines.append("  firstboat's boats in the last 24 hours: $%.2f by Boat's count, %s by ours" % (theirs, money(ours, missing)))
+    if not missing and apart(theirs, ours):
+        lines.append("  These two differ by more than 10 percent: Boat's count is the one that is billed.")
+    lines.append("  All boats of your account in the last 24 hours: $%.2f (this also counts boats that firstboat did not start)" % everything)
+    if not missing and apart(everything, ours):
+        lines.append("  That is $%.2f apart from firstboat's own sum; boats that firstboat did not start count there too." % abs(everything - ours))
+    lines.append("  Left in your Boat plan: %.1f hours" % account["credit_hours"])
     return lines
 
 

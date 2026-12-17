@@ -14,6 +14,7 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import fb_boat  # noqa: E402
 import fb_common  # noqa: E402
 import fb_money  # noqa: E402
 
@@ -140,6 +141,68 @@ class CommandLine(Case):
     def test_spend_stays_as_it_is(self):
         done = self.cli("spend")
         self.assertEqual({"ok", "spent", "committed", "limit", "window_hours"}, set(json.loads(done.stdout)))
+
+
+class BoatsOwnNumbers(Case):
+    """Boat's own count beside ours, through the one client of fb_boat.py, from the fake boat."""
+
+    def setUp(self):
+        super().setUp()
+        self.put(boats=[row("boat-1", "one", [run(-4, -1)])])   # ours: 3 h of default, $0.108
+        with open(os.path.join(self.fake, "boats.json"), "w", encoding="utf-8") as handle:
+            json.dump({"deleted-bx_boat1": {"id": "bx_boat1", "name": "(deleted)", "state": "deleted", "size": "default", "labels": {}, "deadline": 0}}, handle)
+
+    def counted(self, **seconds):
+        with open(os.path.join(self.fake, "usage.json"), "w", encoding="utf-8") as handle:
+            json.dump(seconds, handle)
+
+    def numbers(self):
+        return "\n".join(fb_money.boat_numbers(fb_common.load(), NOW, fb_boat.Client()))
+
+    def calls(self):
+        with open(os.path.join(self.fake, "calls.jsonl"), encoding="utf-8") as handle:
+            return [json.loads(line) for line in handle]
+
+    def test_the_same_count_and_only_two_fields_of_the_account(self):
+        self.counted(bx_boat1=10800)
+        said = self.numbers()
+        self.assertIn("firstboat's boats in the last 24 hours: $0.11 by Boat's count, $0.11 by ours", said)
+        self.assertNotIn("differ", said)
+        self.assertIn("All boats of your account in the last 24 hours: $0.11 (this also counts boats that firstboat did not start)", said)
+        self.assertIn("Left in your Boat plan: 512.5 hours", said)
+        for private in ("owner@", "acct_fake", "maxSandboxes", "5 boats"):
+            self.assertNotIn(private, said)
+        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(NOW - 24 * H))
+        self.assertIn(["usage", "bx_boat1", "--json", "--since", since], self.calls(), "a deleted boat is asked too, for the last 24 hours")
+        self.assertIn(["billing", "status", "--json"], self.calls())
+
+    def test_a_difference_of_more_than_10_percent_and_5_cents_is_said(self):
+        self.counted(bx_boat1=50000, others=100000)
+        said = self.numbers()
+        self.assertIn("$0.50 by Boat's count, $0.11 by ours", said)
+        self.assertIn("These two differ by more than 10 percent: Boat's count is the one that is billed.", said)
+        self.assertIn("All boats of your account in the last 24 hours: $1.50", said)
+        self.assertIn("That is $1.39 apart from firstboat's own sum; boats that firstboat did not start count there too.", said)
+
+    def test_a_small_difference_is_not_said(self):
+        self.counted(bx_boat1=14000)     # $0.14 against $0.108: 30 percent, but under 5 cents
+        self.assertNotIn("differ", self.numbers())
+
+    def test_no_answer_from_boat_leaves_ours(self):
+        with open(os.path.join(self.fake, "faults.json"), "w", encoding="utf-8") as handle:
+            json.dump([{"on": "usage", "kind": "cut", "times": 1}], handle)
+        said = self.numbers()
+        self.assertIn("Boat did not answer (", said)
+        self.assertIn("the numbers above are firstboat's own", said)
+        with mock.patch.dict(os.environ, BOAT_BIN=os.path.join(self.root, "nowhere")):
+            self.assertIn("Boat did not answer", "\n".join(fb_money.boat_numbers(fb_common.load(), NOW)))
+
+    def test_the_cost_page_carries_them(self):
+        self.counted(bx_boat1=10800)
+        done = self.cli("cost")
+        self.assertEqual(0, done.returncode, done.stdout)
+        self.assertIn("Boat's own numbers", done.stdout)
+        self.assertIn("Left in your Boat plan: 512.5 hours", done.stdout)
 
 
 if __name__ == "__main__":
