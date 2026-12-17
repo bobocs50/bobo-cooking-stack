@@ -297,8 +297,8 @@ def global_crew():
 
 def reread_line():
     """Claude Code keeps only the first part of a long skill when it compacts a session."""
-    return ("After a compaction only the first part of the skill is left in your context: read %s again, the whole file, before you act."
-            % os.path.join(os.path.dirname(HERE), "SKILL.md"))
+    return ("After a compaction only the first part of the skill is left in your context: read %s and %s again, the whole files, before you act."
+            % (os.path.join(os.path.dirname(HERE), "SKILL.md"), os.path.join(os.path.dirname(HERE), "laptop.md")))
 
 
 def crew_of(lines):
@@ -466,7 +466,7 @@ def message(event, now=None):
     if me and fc_text.is_name(me) and os.path.isfile(os.path.join(config_dir(), "firstclaude", "crew", fc_text.name_stem(me) + ".json")):
         return None
     return ("firstclaude: this repo has a crew whose first mate is %s. If you are taking over as its first mate, "
-            "type /firstclaude ahoy; SKILL.md step 8 then re-announces you to the crew." % first_mate)
+            "type /firstboat ahoy; SKILL.md step 8 then re-announces you to the crew." % first_mate)
 
 
 def main():

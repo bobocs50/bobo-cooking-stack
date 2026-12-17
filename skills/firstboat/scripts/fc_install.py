@@ -31,7 +31,7 @@ written over and is not counted under "left". A --keep for a skill this run
 does not install, or a path with "..", is refused before anything is written.
 
 version prints the VERSION of the skill folder this script sits in (or
---skill-dir) as one line, "firstclaude <hash> of <date>, installed <time>". The
+--skill-dir) as one line, "firstboat <hash> of <date>, installed <time>". The
 start-up digest (fc_digest.py) names the same hash in its first line. A folder
 without a VERSION file is a working copy or a hand copy: exit 1.
 
@@ -39,7 +39,7 @@ Each file is written to a temp file beside it and renamed over the old one, so
 a failed write leaves the old file whole, never a cut one; the temp file is
 removed. A failure stops the install with exit 4: skills before it are done.
 
-Installing firstclaude also registers scripts/fc_watch_guard.py as a Stop hook in
+Installing firstboat (and firstclaude, which pulls it in) also registers scripts/fc_watch_guard.py as a Stop hook in
 <config dir>/settings.json ("guard": "added", "updated" when an entry named an
 older path, "present", "skipped" with "guard_reason", or "off" with --no-guard).
 Other keys and hooks are kept; a backup settings.json.fc-backup-<time> is written
@@ -182,14 +182,35 @@ def python_word():
     return "python3" if not shutil.which("python") and shutil.which("python3") else "python"
 
 
-def add_guard(target):
-    """Merge the Stop hook for fc_watch_guard.py into the config dir's settings.json: (state, reason)."""
+# A hook that the user wrote by hand from compaction.md or watch.md, with the old place of the script: the path ends in
+# skills/firstclaude/scripts/fc_<name>.py and a quote. / or \\ (or a doubled one) between the parts, as on Windows.
+OLD_HOOK = re.compile(r'(skills[\\/]+)firstclaude([\\/]+scripts[\\/]+fc_(?:after_compact|digest|dialog)\.py")$')
+
+
+def rewrite_old_hooks(hooks):
+    """Point every hand-written firstclaude hook command at firstboat, in place: the number of commands changed. Any other entry stays."""
+    changed = 0
+    if not isinstance(hooks, dict):
+        return 0
+    for items in hooks.values():
+        for item in items if isinstance(items, list) else []:
+            for hook in item.get("hooks", []) if isinstance(item, dict) and isinstance(item.get("hooks"), list) else []:
+                command = hook.get("command") if isinstance(hook, dict) else None
+                if isinstance(command, str) and OLD_HOOK.search(command):
+                    hook["command"] = OLD_HOOK.sub(r"\1firstboat\2", command)
+                    changed += 1
+    return changed
+
+
+def sync_settings(target, guard=True):
+    """Merge the Stop hook for fc_watch_guard.py into the config dir's settings.json and rewrite the old hand-written hooks:
+    (state, reason, hooks rewritten). With guard False the guard is left alone (state "off")."""
     try:
         config = config_dir()
         if os.path.normcase(os.path.realpath(os.path.dirname(target))) != os.path.normcase(os.path.realpath(config)):
-            return "skipped", "%s is not <config dir>/skills, so its settings.json is not known" % target
+            return "skipped", "%s is not <config dir>/skills, so its settings.json is not known" % target, 0
         path = os.path.join(config, "settings.json")
-        command = python_word() + ' "%s"' % os.path.join(target, "firstclaude", "scripts", "fc_watch_guard.py")
+        command = python_word() + ' "%s"' % os.path.join(target, "firstboat", "scripts", "fc_watch_guard.py")
         settings = {}
         if os.path.exists(path):
             with open(path, encoding="utf-8") as handle:
@@ -197,26 +218,34 @@ def add_guard(target):
         hooks = settings.get("hooks", {}) if isinstance(settings, dict) else None
         stops = hooks.get("Stop", []) if isinstance(hooks, dict) else None
         if not isinstance(stops, list) or any(not isinstance(item, dict) or not isinstance(item.get("hooks", []), list) or any(not isinstance(hook, dict) for hook in item.get("hooks", [])) for item in stops):
-            return "skipped", "%s has no hooks/Stop list of the usual shape" % path
-        state = "added"
-        for item in stops:
-            for hook in item.get("hooks", []):
-                if "fc_watch_guard.py" in str(hook.get("command", "")):
-                    state = "present" if hook["command"] == command else "updated"
-                    hook["command"] = command
-        if state == "present":
-            return state, ""
+            return "skipped", "%s has no hooks/Stop list of the usual shape" % path, 0
+        rewritten = rewrite_old_hooks(hooks)
+        state = "added" if guard else "off"
+        if guard:
+            for item in stops:
+                for hook in item.get("hooks", []):
+                    if "fc_watch_guard.py" in str(hook.get("command", "")):
+                        state = "present" if hook["command"] == command else "updated"
+                        hook["command"] = command
+        if state in ("present", "off") and not rewritten:
+            return state, "", 0
         if state == "added":
             stops.append({"hooks": [{"type": "command", "command": command, "timeout": 10}]})
             settings.setdefault("hooks", {})["Stop"] = stops
         if os.path.exists(path):
             shutil.copyfile(path, "%s.fc-backup-%s" % (path, time.strftime("%Y%m%d-%H%M%S")))
         write_file(path, (json.dumps(settings, indent=2) + "\n").encode("utf-8"))
-        return state, ""
+        return state, "", rewritten
     except InstallError as error:
-        return "skipped", error.message
+        return "skipped", error.message, 0
     except (OSError, ValueError) as error:
-        return "skipped", "settings.json not changed: %s" % error
+        return "skipped", "settings.json not changed: %s" % error, 0
+
+
+def add_guard(target):
+    """The Stop hook for fc_watch_guard.py (and the old hooks rewritten with it): (state, reason)."""
+    state, reason, _ = sync_settings(target, True)
+    return state, reason
 
 
 def install(source, commit="HEAD", target=None, skills=None, keep=None, guard=True):
@@ -238,6 +267,9 @@ def install(source, commit="HEAD", target=None, skills=None, keep=None, guard=Tr
     for name in skills or []:
         if not SKILL_NAME.fullmatch(name if isinstance(name, str) else ""):
             raise InstallError(EXIT_BAD_INPUT, "not a skill name: %r" % name)
+    wanted = list(skills or [])
+    if "firstclaude" in wanted and "firstboat" not in wanted:
+        wanted.append("firstboat")   # the stub of firstclaude is empty without firstboat
     asked = {}
     for entry in keep or []:
         name, relative = split_keep(entry)
@@ -252,7 +284,7 @@ def install(source, commit="HEAD", target=None, skills=None, keep=None, guard=Tr
             parts = member.name.split("/")
             if not member.isfile() or len(parts) < 3 or parts[0] != "skills" or any(part in ("", ".", "..") for part in parts):
                 continue
-            if skills and parts[1] not in skills:
+            if skills and parts[1] not in wanted:
                 continue
             files.setdefault(parts[1], {})["/".join(parts[2:])] = archive.extractfile(member).read()
     missing = [name for name in skills or [] if name not in files]
@@ -318,8 +350,11 @@ def install(source, commit="HEAD", target=None, skills=None, keep=None, guard=Tr
                            "kept": kept, "keep_list": kept_list})
     except OSError as error:
         raise InstallError(EXIT_FAILED, "could not write into %s: %s" % (target, error))
-    state, reason = ("off", "") if not guard else add_guard(target) if "firstclaude" in files else ("skipped", "firstclaude is not among the installed skills")
-    return {"command": "install", "commit": full, "date": date, "source": top, "target": target, "skills": report, "guard": state, "guard_reason": reason,
+    if "firstboat" in files:
+        state, reason, rewritten = sync_settings(target, guard)
+    else:
+        state, reason, rewritten = ("off" if not guard else "skipped"), ("" if not guard else "firstboat is not among the installed skills"), 0
+    return {"command": "install", "commit": full, "date": date, "source": top, "target": target, "skills": report, "guard": state, "guard_reason": reason, "hooks_rewritten": rewritten,
             "note": "copied over, nothing deleted; 'left' counts files in the target that the commit does not hold"}
 
 
