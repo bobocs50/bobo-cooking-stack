@@ -128,6 +128,7 @@ class Screens:
                 self.watches.pop(name, None)
                 return
             watch = self.watches[name]
+            watch.follow_boat(boat)   # a new boat under this name: the old one's picture goes
             if watch.due(self.front, time.time()) <= 0:
                 watch.look(boat)
             time.sleep(0.1)

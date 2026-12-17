@@ -30,6 +30,7 @@ FAST, SLOW, AWAY = 1.0, 5.0, 10.0   # seconds between two looks: in front and ch
 # "/tasks to se…"): fb_common.claude_now then reads the status line above the input box, measured right at every width (scripts/screens/).
 LEAST, MOST = (46, 20), (143, 200)
 STALE = 8        # seconds after which the last picture counts as old and the strip says so
+SAID_FRESH, SAID_AGAIN = 60, 20   # seconds: the board believes said-<name>.json this long; the pane writes it again this often
 
 
 def crew(state):
@@ -123,6 +124,16 @@ class Watch:
         self.seen, self.at, self.good, self.failed, self.still = None, 0.0, 0.0, "", 0
         self.asked = None      # the size this viewer gave the window last
         self.wanted = None     # the size of the pane now
+        self.of = None         # (id, task) of the boat the picture is of: a new boat under the same name starts without one
+
+    def of_boat(self, boat):
+        """The last picture when it is of this boat (its id and its task), else None."""
+        return self.seen if self.seen and boat and self.of == (boat.get("id"), boat.get("task")) else None
+
+    def follow_boat(self, boat):
+        """Another boat under this name (deleted, started again): forget the picture of the old one."""
+        if boat and self.of and self.of != (boat.get("id"), boat.get("task")):
+            self.seen, self.of, self.asked, self.still, self.failed = None, None, None, 0, ""
 
     def due(self, front, now):
         """Seconds until the next look."""
@@ -150,7 +161,7 @@ class Watch:
         if size:
             self.asked = size
         self.still = self.still + 1 if self.seen and seen["lines"] == self.seen["lines"] else 0
-        self.seen, self.failed, self.at = seen, "", now or time.time()
+        self.seen, self.failed, self.at, self.of = seen, "", now or time.time(), (boat.get("id"), boat.get("task"))
         self.good = self.at
         return True
 
@@ -202,6 +213,7 @@ class Rows:
         byname = {boat["name"]: boat for boat in crew(state)}
         self.boats = {name: byname[name] for name in names if name in byname}
         for name in self.boats:
+            self.watches.get(name, Watch(name)).follow_boat(self.boats[name])
             if name not in self.threads or not self.threads[name].is_alive():
                 self.watches.setdefault(name, Watch(name))
                 self.threads[name] = threading.Thread(target=self.run, args=(name,), daemon=True)
@@ -215,8 +227,13 @@ class Rows:
             time.sleep(0.5)
         self.watches.pop(name, None)
 
+    def seen(self):
+        """name -> the last look of each boat without a pane, only when it is of the boat that has the name now."""
+        pairs = [(name, watch.of_boat(self.boats.get(name))) for name, watch in list(self.watches.items())]
+        return {name: seen for name, seen in pairs if seen}
+
     def doing(self):
-        return {name: doing(watch.seen["lines"]) for name, watch in list(self.watches.items()) if watch.seen}
+        return {name: doing(seen["lines"]) for name, seen in self.seen().items()}
 
 
 def strip(name, boat, width, watch=None, key="Alt+%s", state="", now=None):
@@ -291,16 +308,18 @@ def follow(name, watch, last):
             continue
         boat = next((boat for boat in crew(state) if boat["name"] == name), None)
         last["boat"] = boat or last.get("boat")
+        watch.follow_boat(boat)
         task = next((task for task in state["tasks"] if boat and task["slug"] == boat.get("task")), None)
         width, height = text.size()
         watch.wanted = fit(width, height - 1)
         if boat and watch.due(front(), time.time()) <= 0 and watch.look(boat):
             flags = {key: watch.seen.get(key) for key in ("session", "report", "question", "busy")}
-            if flags != told:   # for the board: a finished boat's pane goes
-                fb_common.write_text(os.path.join(fb_common.folder("view"), "said-%s.json" % name), json.dumps(flags) + "\n")
-                told = flags
+            flags.update(id=boat.get("id"), task=boat.get("task"))
+            if not told or flags != told[0] or time.time() - told[1] >= SAID_AGAIN:   # for the board, tied to this very boat
+                fb_common.write_text(os.path.join(fb_common.folder("view"), "said-%s.json" % name), json.dumps(dict(flags, at=time.time())) + "\n")
+                told = flags, time.time()
         live, night = live_states()
-        painter.paint(rows(name, boat, watch, width, height, state=says(boat, watch.seen, task, live.get(name), night)), height)
+        painter.paint(rows(name, boat, watch, width, height, state=says(boat, watch.of_boat(boat), task, live.get(name), night)), height)
         time.sleep(0.2)
 
 
