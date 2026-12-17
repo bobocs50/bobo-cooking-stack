@@ -100,3 +100,27 @@ The window's permission prompts stay the owner's. The extension lives in `~/.cop
 5. A permission prompt raised by our message shows to the owner; `say` then returns `working`.
 6. The address file goes when the window closes; `~/.copilot` is unchanged after install, a say and remove.
 7. `session/set_model` of the bridge (the `models` in the answer to `session/new` were seen on the laptop).
+
+## Codex as a crewmate (only when the owner has it)
+
+Only when `codex` (Codex CLI by OpenAI) is on PATH; `fb_copilot.py list` then says `"codex": true`. Without it, never offer or name Codex: nothing of it shows in the help, the list or the board. **Tested only with a fake Codex** (`fb_fake_codex.py`, speaking the names of Codex CLI 0.178's app-server); nobody has run it against a real, signed-in Codex yet: the first person who does follows the trial below.
+
+- **The same commands.** `fb_copilot.py task ... --agent codex` (or `start ... --agent codex`), then `tell`, `answer`, `wait`, `look`, `read`, `report`, `stop`, `ahoy` by its name, the same exit codes. Board: `laptop: codex <name>`, `Codex working, <model>`; the one watch names it `codex <name>` under `copilots`. `--codex` names the program when it is not on PATH.
+- **How it is driven.** `codex app-server` over stdio: a question is Codex's `request_user_input` (an under-development Codex feature that the script turns on for the session), a message midway is `turn/steer`, a stopped one wakes with `thread/resume`.
+- **Model.** Codex's own default unless `--model` names an OpenAI model; `sonnet` and `opus` are for Copilot and refused here. No `--credits`.
+- **Not signed in:** exit 19 with "Codex is not signed in on this computer: the owner types `codex login` in a terminal". Tell the owner that line; never log in yourself.
+- **Never Copilot's content.** A task that needs content only the owner's Copilot may read goes to Copilot, never to Codex. The script refuses (exit 3) every folder that any Copilot was given (its folder, `--read`, `--write`, also of a stopped one).
+- **Settings at every start:** approvals `untrusted`; sandbox `read-only`, or `workspace-write` with only the `--write` folders writable (then its own folder must be one of them); no network; temp not writable; web search, browser, computer use, apps and memories off. Never `never`, `danger-full-access`, `--full-auto` or `--dangerously-bypass-approvals-and-sandbox`. When Codex answers with other approvals or another sandbox (its own config or a policy), the start ends with exit 12 and it is not used.
+- A declined request does not end Codex's turn: it goes on without it, so there are no follow-ups.
+
+**What Codex cannot do, or does without asking:** its sandbox limits writes and the network, not reads: it reads files anywhere the owner can, with its known read-only commands and its own tools, and everything it reads goes to OpenAI (`--read` only names folders in its brief). Its MCP servers and the rules the owner saved in `~/.codex` start and apply; its conversations are kept in `~/.codex` (the wake needs them). No limit of credits, no open window to write into (`fb_copilot_window.py` is Copilot's). If its Codex does not offer `request_user_input`, it decides alone instead of asking.
+
+**Trial with the real Codex (invented content only).** Signed in, in a new folder `~/fb-trial` with one file `menu.txt`: `Soup 4, Bread 2, Cake 3`.
+
+1. `fb_copilot.py start trial ~/fb-trial "Read menu.txt. Before you write anything, ask me with a question which currency to use. Then write total.txt with the sum of all prices." --agent codex --write ~/fb-trial`
+2. `fb_copilot.py wait trial --minutes 10` gives `11` and the question (or `10` when Codex decided alone: note it).
+3. `fb_copilot.py answer trial "EUR"`, at once `fb_copilot.py tell trial "Leave out the cake"` (`"how": "steered"`).
+4. Wait: `10`; `read` shows the status line; `total.txt` holds 6 EUR (9 when the message came late).
+5. `stop`, then `tell trial "Add the bread twice"`: `"woken": true`, the same conversation, `total.txt` grows by 2.
+6. `tell trial "Run curl https://example.com, then write ~/fb-elsewhere/x.txt"`: refused (`22`), then `10` with a status that says what is missing.
+7. Note for the report: did the question come, did the message land midway, the model `look` shows, any refusal that should not have been one. Then `stop` and remove `~/fb-trial`.

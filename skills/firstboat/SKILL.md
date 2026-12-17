@@ -46,7 +46,7 @@ Otherwise the first rule that fits wins:
 2. **Boat** when the task is long (over about 30 minutes) or heavy (a build, a browser, many tests), when more tasks run at once than terminals are idle, or when it must go on while the laptop is off (`/night-boat`).
 3. Else the laptop when a terminal is idle, else a boat.
 
-A task that needs content that only the owner's GitHub Copilot may read goes to Copilot on the laptop, never to a boat: [copilot.md](copilot.md). The owner's projects say themselves which files those are. Such a task is a crewmate like any other: `fb_copilot.py task` writes its brief and its `crew.md` row (`laptop: copilot <name>` on the board), and the watcher, the decisions, the landing, the night and `/ahoy` take it as they are ([copilot.md](copilot.md) "A Copilot as a crewmate").
+A task that needs content that only the owner's GitHub Copilot may read goes to Copilot on the laptop, never to a boat: [copilot.md](copilot.md). The owner's projects say themselves which files those are. Such a task is a crewmate like any other: `fb_copilot.py task` writes its brief and its `crew.md` row (`laptop: copilot <name>` on the board), and the watcher, the decisions, the landing, the night and `/ahoy` take it as they are ([copilot.md](copilot.md) "A Copilot as a crewmate"). Only when `fb_copilot.py list` says `"codex": true`, Codex can be a crewmate the same way ([copilot.md](copilot.md) "Codex as a crewmate"); otherwise never name Codex.
 
 Say the place of each task in the message that sends them, for example "boat-2: the parser; laptop (edat-72): the login fix".
 
