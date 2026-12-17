@@ -153,7 +153,17 @@ def laptop_rows(state):
         for row in tasks:
             rows.append({"project": project["name"], "path": project["path"], "slug": row.get("task", ""), "kind": row.get("kind", ""),
                          "crewmate": row.get("crewmate", ""), "state": row["state"], "place": "laptop: %s" % (row.get("crewmate") or "-")})
+            name = copilot_name(row.get("crewmate"))
+            if name and row["state"] not in ("landed", "dropped"):
+                import fb_copilot
+                rows[-1]["copilot"] = fb_copilot.crew_word(name)    # "Copilot working, opus": its own state and model
     return rows
+
+
+def copilot_name(crewmate):
+    """A GitHub Copilot crewmate on the laptop (fb_copilot.py task): its name, else None."""
+    import fb_copilot
+    return fb_copilot.copilot_of(crewmate)
 
 
 def laptop_decisions(state):
@@ -620,7 +630,7 @@ def board_lines(state, now):
         if row.get("error"):
             owner.append(["!", "-", "laptop", short(row["error"])])
             continue
-        what = "in " + row["project"]
+        what = "in " + row["project"] + (" (%s)" % row["copilot"] if row.get("copilot") else "")
         if row["state"] in ("landed", "dropped") or (row["kind"] == "scout" and laptop_done(row)):
             done.append([row["slug"], row["place"], row["state"], what])
         elif row["state"] == "reported":

@@ -6,6 +6,14 @@ gives the task, is woken when Copilot is done or asks, answers, adds a message, 
 
   python fb_copilot.py start NAME FOLDER [TASK] [--task-file F] [--read DIR]... [--write DIR]... [--allow-shell CMD]...
                                [--credits N] [--model sonnet|opus] [--copilot PROGRAM]
+  python fb_copilot.py task --repo ROOT --slug S --kind ship|scout (--ask T | --ask-file F) --step T... --done-when T
+                          (--worktree DIR | --folder DIR) [--name N] [--out-of-scope T]... [--promise FILE]... [--read DIR]...
+                          [--write DIR]... [--allow-shell CMD]... [--model sonnet|opus] [--credits N] [--copilot PROGRAM]
+      a task of the crew for a Copilot: its brief in <repo>/.firstclaude/briefs/<slug>.md (the owner's words, the steps, done
+      when, the folders it may read and write, the files it promises), a row in .firstclaude/crew.md with the crewmate
+      "copilot <name>" (the board shows it as "laptop: copilot <name>"), then the start. A ship works in its worktree on its
+      branch (made first, as for every laptop ship) and may commit there; a scout reads and writes only its --write folders.
+      --model: sonnet for a ship, opus for a scout, unless named
   python fb_copilot.py tell NAME TEXT | --file F      a message: steers the running turn, or starts a new one when idle;
                                                       wakes a stopped or ended Copilot with its old conversation
   python fb_copilot.py answer NAME [TEXT] [--field KEY=VALUE]... | --decline     the reply to its open question
@@ -104,6 +112,51 @@ FOLLOW_UP = ("Your last request was refused by the rules of this task: %s. Do no
              "way. Go on with the task without it. If the task cannot be finished without it, say in the STATUS line what is missing.")
 
 
+CREW = "copilot "            # the Crewmate cell of a Copilot's task in crew.md: "copilot <name>"
+SHIP_SHELLS = ("git add", "git commit", "git status", "git diff", "git log", "git rev-parse")   # a ship commits on its own branch
+BRIEF = """# Task: {slug}
+
+Kind: {kind} ({kind_words})
+Project: {project}
+For: GitHub Copilot ({model}), from the first mate
+Your folder: {folder}
+{branch_line}
+## The ask (the owner's words)
+
+{ask}
+
+## Steps
+
+{steps}
+
+## Out of scope
+
+{outside}
+
+## Done when
+
+{done_when}
+
+## Folders
+
+You may read: {reads}
+You may write: {writes}
+Every other path is refused. Do not try to reach it another way.
+
+## Files you leave
+
+{promises}
+
+## Rules
+
+- Do only what the ask and the steps say.
+- When you need a decision, ask it as a question; do not guess and do not end the turn on it.
+- Never push, never send anything out of this computer, never log in.
+{kind_rules}- End your reply with one line that starts with STATUS: and says whether the task is done, what is left, or what you need. Do
+  not quote, summarise or name anything from the content of a document in that line.
+"""
+
+
 # ---------------------------------------------------------------- files
 
 def check_name(name):
@@ -124,6 +177,12 @@ def model_id(model):
 
 def model_alias(ident):
     return next((alias for alias, one in MODELS.items() if one == ident), ident)
+
+
+def copilot_of(crewmate):
+    """The Copilot name of a crew.md Crewmate cell "copilot <name>", or None for a Claude crewmate."""
+    cell = str(crewmate or "").strip()
+    return cell[len(CREW):].strip() if cell.lower().startswith(CREW) and NAME.fullmatch(cell[len(CREW):].strip()) else None
 
 
 def place(name=None):
@@ -1261,13 +1320,18 @@ def refuse_temp(full, given):
 
 
 def cmd_start(args):
+    fb_common.emit(start_copilot(args))
+    return OK
+
+
+def start_copilot(args, task=None):
     name = check_name(args.name)
     folder = real(args.folder, os.getcwd())
     if not os.path.isdir(folder):
         raise FirstboatError(BAD_INPUT, "not a folder: %s" % args.folder)
     refuse_temp(folder, args.folder)
     model_id(args.model or DEFAULT_MODEL)       # refused before anything starts
-    task = own_text(args.task, args.task_file, "the task")
+    text = own_text(args.task, args.task_file, "the task")
     if args.credits is not None and args.credits < MIN_CREDITS:
         raise FirstboatError(BAD_INPUT, "Copilot takes at least %d AI credits as a limit" % MIN_CREDITS)
     for rule in args.allow_shell or []:
@@ -1282,16 +1346,106 @@ def cmd_start(args):
     setup = {"name": name, "folder": folder, "reads": folder_list(args.read, os.getcwd()), "writes": folder_list(args.write, os.getcwd()),
              "shells": [" ".join(rule.split()) for rule in args.allow_shell or []], "credits": args.credits,
              "model": model_id(args.model or DEFAULT_MODEL),
-             "program": find_copilot(args.copilot), "session": None, "created": fb_common.stamp()}
+             "program": find_copilot(args.copilot), "session": None, "created": fb_common.stamp(), "task": task}
     copilot_command(setup)
     os.makedirs(place(name), exist_ok=True)
     change_setup(name, **setup)
     log(name, "start", reads=len(setup["reads"]), writes=len(setup["writes"]), shells=len(setup["shells"]))
     spawn(name, wake=False)
-    told = call(name, "tell", timeout=90, text=task)
-    fb_common.emit({"ok": True, "name": name, "state": "working", "how": told.get("how"), "model": model_alias(setup["model"]),
-                    "folder": folder, "reads": setup["reads"],
-                    "writes": setup["writes"], "shells": setup["shells"], "credits": setup["credits"]})
+    told = call(name, "tell", timeout=90, text=text)
+    return {"ok": True, "name": name, "state": "working", "how": told.get("how"), "model": model_alias(setup["model"]),
+            "folder": folder, "reads": setup["reads"], "writes": setup["writes"], "shells": setup["shells"], "credits": setup["credits"]}
+
+
+def git_out(folder, *argv):
+    done = subprocess.run(["git", "-C", folder] + list(argv), capture_output=True, encoding="utf-8", errors="replace",
+                          stdin=subprocess.DEVNULL, timeout=60)
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def crew_rows(repo):
+    import fc_task
+    try:
+        return fc_task.list_all(repo)["tasks"]
+    except fc_task.TaskError as error:
+        raise FirstboatError(BAD_INPUT, "%s: %s (the laptop crew is set up with fc_init.py first)" % (repo, error.message))
+
+
+def crew_call(function, *argv):
+    import fc_task
+    try:
+        return function(*argv)
+    except fc_task.TaskError as error:
+        raise FirstboatError(REFUSED if error.code == 3 else BAD_INPUT, error.message)
+
+
+def cmd_task(args):
+    """A task of the crew for a Copilot: brief, crew.md row, start. Everything is checked before Copilot starts."""
+    fb_common.refuse_at_night("fb_copilot.py task")
+    import fc_task
+    repo = os.path.abspath(args.repo)
+    slug = crew_call(fc_task.check_slug, args.slug)
+    name = check_name(args.name or slug)
+    model = model_id(args.model or ("opus" if args.kind == "scout" else "sonnet"))
+    if any(row.get("task") == slug for row in crew_rows(repo)):
+        raise FirstboatError(REFUSED, "%s is in %s already; a name is used once" % (slug, os.path.join(repo, ".firstclaude", "crew.md")))
+    brief = os.path.join(repo, ".firstclaude", "briefs", slug + ".md")
+    if os.path.exists(brief):
+        raise FirstboatError(REFUSED, "the brief %s exists already" % brief)
+    branch = "-"
+    if args.kind == "ship":
+        if not args.worktree:
+            raise FirstboatError(BAD_INPUT, "a ship works in its own worktree: git worktree add first, then --worktree")
+        folder = real(args.worktree, os.getcwd())
+        branch = git_out(folder, "branch", "--show-current") or ""
+        if not branch or real(git_out(folder, "rev-parse", "--show-toplevel") or "", folder) != folder:
+            raise FirstboatError(BAD_INPUT, "%s is no worktree of its own on a branch" % args.worktree)
+        if real(folder, os.getcwd()) == real(repo, os.getcwd()):
+            raise FirstboatError(REFUSED, "a ship never works in the main checkout: give it a worktree")
+        writes = [folder] + list(args.write or [])
+        shells = list(SHIP_SHELLS) + list(args.allow_shell or [])
+    else:
+        if not args.folder:
+            raise FirstboatError(BAD_INPUT, "a scout needs --folder: where it starts and keeps its notes")
+        folder = real(args.folder, os.getcwd())
+        writes, shells = list(args.write or []), list(args.allow_shell or [])
+    write_roots = folder_list(writes, os.getcwd()) if writes else []
+    promises = []
+    for one in args.promise or []:
+        path = real(one, folder)
+        if not inside(path, write_roots):
+            raise FirstboatError(BAD_INPUT, "%s is not inside a folder it may write" % one)
+        promises.append(path)
+    ask = own_text(args.ask, args.ask_file, "the ask")
+    steps = [own_text(step, None, "a step") for step in args.step]
+    reads = folder_list(args.read, os.getcwd())
+    text = BRIEF.format(
+        slug=slug, kind=args.kind, kind_words="changes code and ends in commits on its branch" if args.kind == "ship"
+        else "reads and ends in a short report; it changes no code", project=os.path.basename(repo), model=model, folder=folder,
+        branch_line="Your branch: %s (commit your work there)\n" % branch if args.kind == "ship" else "", ask=ask,
+        steps="\n".join("%d. %s" % (number, step) for number, step in enumerate(steps, 1)),
+        outside="\n".join("- " + own_text(item, None, "out of scope") for item in args.out_of_scope or []) or "- Everything the ask does not name.",
+        done_when=own_text(args.done_when, None, "done when"), reads=", ".join([folder] + reads + write_roots),
+        writes=", ".join(write_roots) or "nothing",
+        promises="\n".join("- " + path for path in promises) or "- none named",
+        kind_rules="- Commit your work on your branch with git add and git commit; never push, never change another branch.\n"
+        if args.kind == "ship" else "- Change no code and commit nothing.\n")
+    fb_common.write_text(brief, text)
+    try:
+        start = argparse.Namespace(name=name, folder=folder, task=text, task_file=None, read=reads, write=write_roots, allow_shell=shells,
+                                   credits=args.credits, model=model, copilot=args.copilot, quiet=True)
+        started = start_copilot(start, task={"repo": repo, "slug": slug, "kind": args.kind, "brief": brief, "promises": promises,
+                                             "branch": branch, "base": git_out(folder, "rev-parse", "HEAD") if args.kind == "ship" else None})
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.remove(brief)
+        raise
+    stamp = fc_task.now(None)
+    crew_call(fc_task.add, repo, slug, args.kind, CREW + name, folder if args.kind == "ship" else "-", branch, None, stamp,
+              "Copilot on %s" % model_alias(model))
+    crew_call(fc_task.state, repo, slug, "working", "copilot started", None, None, None, None, None, stamp)
+    fb_common.emit(dict(started, task=slug, brief=brief, crewmate=CREW + name, place="laptop: " + CREW + name, branch=branch,
+                        promises=promises))
     return OK
 
 
@@ -1413,6 +1567,24 @@ def cmd_wait(args):
     return EXIT["nothing"]
 
 
+def crew_word(name):
+    """For the board: "Copilot <state>, <model>" of the Copilot of a crew.md row. Asks its background process (it reads only), else
+    its setup: stopped, paused (the laptop slept or was off: /ahoy wakes it) or died."""
+    try:
+        setup = load_setup(check_name(name))
+    except FirstboatError:
+        return "no Copilot of that name"
+    model = model_alias(setup.get("model") or MODELS[DEFAULT_MODEL])
+    try:
+        look = call(name, "look", timeout=5)
+        state = "question open" if look.get("question") else "done" if look["state"] == "idle" and look.get("ended") == "done" else look["state"]
+        if look["state"] == "idle" and look.get("ended") == "blocked":
+            state = "blocked"
+    except FirstboatError:
+        state = "stopped" if setup.get("stopped") else "paused" if setup.get("session") else "died"
+    return "Copilot %s, %s" % (state, model)
+
+
 def cmd_look(args):
     name = check_name(args.name)
     setup = load_setup(name)
@@ -1509,6 +1681,27 @@ def parser():
     one.add_argument("--credits", type=int)
     one.add_argument("--model")
     one.add_argument("--copilot")
+    one = sub.add_parser("task")
+    one.add_argument("--repo", required=True)
+    one.add_argument("--slug", required=True)
+    one.add_argument("--kind", required=True, choices=("ship", "scout"))
+    one.add_argument("--name")
+    ask = one.add_mutually_exclusive_group(required=True)
+    ask.add_argument("--ask")
+    ask.add_argument("--ask-file")
+    one.add_argument("--step", action="append", required=True)
+    one.add_argument("--out-of-scope", action="append")
+    one.add_argument("--done-when", required=True)
+    one.add_argument("--promise", action="append")
+    place_of = one.add_mutually_exclusive_group(required=True)
+    place_of.add_argument("--worktree")
+    place_of.add_argument("--folder")
+    one.add_argument("--read", action="append", metavar="DIR")
+    one.add_argument("--write", action="append", metavar="DIR")
+    one.add_argument("--allow-shell", action="append", metavar="CMD")
+    one.add_argument("--credits", type=int)
+    one.add_argument("--model")
+    one.add_argument("--copilot")
     one = sub.add_parser("tell")
     one.add_argument("name")
     one.add_argument("text", nargs="?")
@@ -1541,7 +1734,7 @@ def main(argv=None):
         return BAD_INPUT if leaving.code else OK
     if getattr(args, "all", False):
         args.names = []
-    return {"start": cmd_start, "tell": cmd_tell, "answer": cmd_answer, "wait": cmd_wait, "look": cmd_look, "read": cmd_read,
+    return {"start": cmd_start, "task": cmd_task, "tell": cmd_tell, "answer": cmd_answer, "wait": cmd_wait, "look": cmd_look, "read": cmd_read,
             "stop": cmd_stop, "list": cmd_list, "serve": cmd_serve}[args.command](args)
 
 
