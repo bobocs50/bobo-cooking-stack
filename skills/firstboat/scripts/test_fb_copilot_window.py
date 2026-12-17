@@ -208,9 +208,34 @@ class Window(Case):
                 out.write(saved)
         code, record, out = self.cli("list")
         self.assertEqual(code, 5, out)
-        self.assertEqual(record["gone"], [self.session])
-        self.assertTrue(os.path.exists(self.address()), "reported, not deleted")
+        self.assertNotIn("gone", record)
+        self.assertFalse(os.path.exists(self.address()), "its process is dead: the file and its key go")
         self.assertEqual(self.cli("say", self.session, "x")[0], 5)
+
+    def test_a_window_that_does_not_answer_but_whose_process_lives_is_kept(self):
+        os.makedirs(os.path.dirname(self.address()), mode=0o700)
+        with socket.socket() as free:
+            free.bind(("127.0.0.1", 0))
+            port = free.getsockname()[1]
+        fd = os.open(self.address(), os.O_WRONLY | os.O_CREAT, 0o600)
+        with os.fdopen(fd, "w") as out:
+            json.dump({"host": "127.0.0.1", "port": port, "key": "k" * 64, "pid": os.getpid(), "session": self.session}, out)
+        code, record, out = self.cli("say", self.session, "x")
+        self.assertEqual(code, 5, out)
+        self.assertTrue(os.path.exists(self.address()))
+        self.assertEqual(self.cli("list")[1]["gone"], [self.session])
+
+    def test_the_extension_drops_dead_files_of_other_windows_at_its_start(self):
+        folder = os.path.dirname(self.address())
+        os.makedirs(folder, mode=0o700)
+        dead = subprocess.Popen([sys.executable, "-c", "pass"])
+        dead.wait()
+        for name, pid in (("dead-one.json", dead.pid), ("living-one.json", os.getpid())):
+            fd = os.open(os.path.join(folder, name), os.O_WRONLY | os.O_CREAT, 0o600)
+            with os.fdopen(fd, "w") as out:
+                json.dump({"host": "127.0.0.1", "port": 1, "key": "k" * 64, "pid": pid}, out)
+        self.open_window()
+        self.assertEqual(sorted(os.listdir(folder)), sorted(["living-one.json", self.session + ".json"]))
 
 
 class NotOn(Case):
@@ -253,6 +278,55 @@ class Install(Case):
         self.assertFalse(os.path.exists(self.extensions))
         # no Copilot setting anywhere near: install wrote only inside its folder
         self.assertEqual(os.listdir(os.path.join(self.root, "copilot", "extensions")), [])
+
+
+class RealNames(Case):
+    def test_the_import_is_the_one_of_copilot_cli(self):
+        with open(EXTENSION, encoding="utf-8") as handle:
+            text = handle.read()
+        self.assertIn('const SDK_SPECIFIER = "@microsoft/copilot-sdk/extension";', text)
+        self.assertNotIn("@github/copilot-sdk", text)
+        self.assertIn("session.sessionId", text)
+
+    def test_the_extensions_folder_follows_copilot_home(self):
+        env = {key: value for key, value in self.env.items() if key not in ("FB_COPILOT_EXTENSIONS_DIR", "COPILOT_HOME")}
+        code = "import fb_copilot_window as w; print(w.extensions_dir())"
+        def folder(**more):
+            done = subprocess.run([sys.executable, "-c", code], cwd=HERE, env=dict(env, **more), capture_output=True, encoding="utf-8",
+                                  check=True)
+            return done.stdout.strip()
+        self.assertEqual(folder(HOME=self.root), os.path.join(self.root, ".copilot", "extensions", "firstboat"))
+        own = os.path.join(self.root, "chome")
+        self.assertEqual(folder(HOME=self.root, COPILOT_HOME=own), os.path.join(own, "extensions", "firstboat"))
+
+    def test_a_skill_autopilot_or_a_sub_agent_is_not_the_owner_and_their_text_is_not_the_answer(self):
+        self.open_window()
+        self.control(injected=True, subagent=True, delay=0.6, answer="the main answer", own_source="user")
+        code, record, out = self.cli("say", self.session, "count them")
+        self.assertEqual(code, 0, out)
+        self.assertEqual((record["state"], record["text"]), ("done", "the main answer"), out)
+        for word in ("SKILL-TEXT", "SUBAGENT-TEXT", "OWNER-PRIVATE"):
+            self.assertNotIn(word, out)
+
+    def test_an_aborted_turn_says_so(self):
+        self.open_window()
+        self.control(aborted=True, answer="half")
+        code, record, out = self.cli("say", self.session, "count them")
+        self.assertEqual((code, record["state"]), (0, "aborted"), out)
+        self.assertIn("aborted", record["note"])
+
+    def test_the_owner_sees_a_start_line_and_a_failed_join_leaves_one_line_on_stderr(self):
+        self.open_window()
+        deadline = time.time() + 5
+        while not [one for one in self.fake_log() if one["event"] == "session_log"] and time.time() < deadline:
+            time.sleep(0.05)
+        self.assertEqual([one["text"] for one in self.fake_log() if one["event"] == "session_log"],
+                         ["The first mate can write to this window."])
+        done = subprocess.run([NODE, EXTENSION], env=dict(self.env, FAKE_SDK_FAIL="1"), capture_output=True, encoding="utf-8",
+                              timeout=30, stdin=subprocess.DEVNULL)
+        self.assertEqual(done.stdout, "", "nothing on stdout: it is the line to the CLI")
+        self.assertEqual(len(done.stderr.splitlines()), 1, done.stderr)
+        self.assertIn("could not join the session", done.stderr)
 
 
 if __name__ == "__main__":

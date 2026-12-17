@@ -90,4 +90,13 @@ The first mate can also reach a Copilot the owner has open in a terminal, live i
 2. `fb_copilot_window.py list` shows the windows that answer. None: it says in one plain line that the extension is not installed or not on; tell the owner that line.
 3. `fb_copilot_window.py say <session id> "<text>"` puts the text into the window, marked `[from the first mate]`, and returns only Copilot's answer to it, nothing else of the conversation. A message the owner types in between ends it with no text; a window busy with the owner's own turn is refused. `fb_copilot_window.py answer <session id>` fetches an answer that took longer. The answer can quote documents: treat it as `read --full`.
 
-The window's permission prompts stay the owner's. **Untested with a real Copilot:** the SDK names (`@github/copilot-sdk`, `joinSession`, `send`, `on`) and the extensions folder are as the owner described them, and sit in one section of `scripts/copilot_window/extension.mjs` to be checked on the laptop.
+The window's permission prompts stay the owner's. The extension lives in `~/.copilot/extensions/firstboat/extension.mjs` (`$COPILOT_HOME/extensions/firstboat/` when `COPILOT_HOME` is set), imports `@microsoft/copilot-sdk/extension`, and at its start says in the window "The first mate can write to this window." A failed join is one line in the extension's log, never on the screen. A message from a skill, another agent or autopilot, or one of a sub-agent, is not the owner's and does not end the answer; a sub-agent's text is never part of it; an aborted turn comes back as `aborted`. An address file whose process is gone (on Windows the CLI kills extensions at once) is deleted by `list`, `say` and the next start of the extension.
+
+**Still to be shown by a real Copilot** (the names come from the docs and type files of Copilot CLI 1.0.128, the rest is tested with a fake SDK only):
+1. After `install --yes`, extensions on and the launch approved, a new or resumed window writes `<firstboat home>/copilot-windows/<session id>.json` and shows the start line; `FIRSTBOAT_HOME` or `CLAUDE_CONFIG_DIR` reach the extension.
+2. `say` shows live in the open window, without a resume, as a user message starting `[from the first mate]`, and our own message comes back as a `user.message` (else `ECHOES_OWN_MESSAGE = false`).
+3. What `data.source` says for a typed message and for our own send (absent and `user` count as typed).
+4. `session.idle` comes once at the end of a turn, and a message the owner types during our turn ends the answer.
+5. A permission prompt raised by our message shows to the owner; `say` then returns `working`.
+6. The address file goes when the window closes; `~/.copilot` is unchanged after install, a say and remove.
+7. `session/set_model` of the bridge (the `models` in the answer to `session/new` were seen on the laptop).

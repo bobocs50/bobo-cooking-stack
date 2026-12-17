@@ -56,10 +56,13 @@ DEFAULT_WAIT = 120
 
 
 def extensions_dir():
-    """The firstboat folder among Copilot's user-level extensions. CHECK ON THE LAPTOP with `copilot help extensions`:
-    the folder and the file name Copilot loads are taken from the owner's words, not from a real Copilot."""
-    return os.path.abspath(os.environ.get("FB_COPILOT_EXTENSIONS_DIR") or
-                           os.path.join(os.path.expanduser("~"), ".copilot", "extensions", "firstboat"))
+    """The firstboat folder among Copilot's user-level extensions (Copilot CLI 1.0.128): $COPILOT_HOME/extensions/firstboat when
+    COPILOT_HOME is set, else ~/.copilot/extensions/firstboat; Copilot loads extension.mjs from it. FB_COPILOT_EXTENSIONS_DIR
+    (tests) names it outright."""
+    if os.environ.get("FB_COPILOT_EXTENSIONS_DIR"):
+        return os.path.abspath(os.environ["FB_COPILOT_EXTENSIONS_DIR"])
+    base = os.environ.get("COPILOT_HOME") or os.path.join(os.path.expanduser("~"), ".copilot")
+    return os.path.abspath(os.path.join(base, "extensions", "firstboat"))
 
 
 def windows_dir():
@@ -87,6 +90,18 @@ def read_address(path):
     return line
 
 
+def drop_if_dead(path, line):
+    """On Windows the CLI kills an extension at once and its address file (with its key) stays: a file whose port does not answer
+    and whose process is gone is deleted. True when it went."""
+    import fb_copilot
+    pid = line.get("pid") if isinstance(line, dict) else None
+    if isinstance(pid, int) and pid > 0 and not fb_copilot.alive(pid):
+        with contextlib.suppress(OSError):
+            os.remove(path)
+            return True
+    return False
+
+
 def call(session, op, timeout=30, **fields):
     """One request to the extension in the window of session; its answer. UNREACHABLE when no window answers."""
     path = os.path.join(windows_dir(), check_session(session) + ".json")
@@ -105,8 +120,10 @@ def call(session, op, timeout=30, **fields):
                     break
                 raw += piece
     except (OSError, ValueError) as error:
+        dropped = drop_if_dead(path, line)
         raise FirstboatError(UNREACHABLE, "The Copilot window of %s does not answer (%s): it was closed, or Copilot ended the "
-                                          "extension." % (session, type(error).__name__), gone=True)
+                                          "extension%s." % (session, type(error).__name__, "; its address file is deleted" if dropped else ""),
+                             gone=True, dropped=dropped)
     try:
         reply = json.loads(raw.decode("utf-8"))
     except ValueError:
@@ -130,13 +147,14 @@ def do_list(_args):
         except FirstboatError as error:
             if error.code != UNREACHABLE:
                 raise
-            gone.append(session)
+            if not error.extra.get("dropped"):
+                gone.append(session)
     if not windows:
         raise FirstboatError(UNREACHABLE, NOT_ON, gone=gone) if gone else FirstboatError(UNREACHABLE, NOT_ON)
     record = {"ok": True, "windows": windows}
     if gone:
         record["gone"] = gone
-        record["note"] = "gone: an address file whose window does not answer (closed); it is left as it is"
+        record["note"] = "gone: an address file whose window does not answer but whose process still lives; it is left as it is"
     fb_common.emit(record)
     return OK
 

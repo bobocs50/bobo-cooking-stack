@@ -5,7 +5,12 @@
 // property it touches) and for the permission request offered (and "permission_answered" if anything answers it).
 // control.json there is read at each send: {"answer": "text" | ["text", ...], "delay": seconds,
 // "owner_types": true (the owner types a message after ours, before the answer), "noise": true (an assistant message of
-// the owner's earlier turn comes before the echo of ours)}. FAKE_SDK_SESSION_ID: the session id.
+// the owner's earlier turn comes before the echo of ours), "injected": true (a skill's message, data.source "skill-x", and an
+// autopilot continuation come in the middle: neither is the owner), "subagent": true (a sub-agent's user.message, its
+// assistant.message with agentId, one with data.parentToolCallId, and its session.idle come in the middle), "aborted": true
+// (session.idle has data.aborted), "own_source": a data.source for the echo of our own message}.
+// FAKE_SDK_SESSION_ID: the session id (session.sessionId, as the real SDK has it). FAKE_SDK_FAIL=1: joinSession throws.
+// session.log(text) is logged as "session_log".
 //
 // At join the fake plays an earlier turn of the owner (OWNER-PRIVATE text) and offers a permission request: nothing of the
 // first should reach the first mate, the second should stay unanswered.
@@ -14,7 +19,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 const DIR = process.env.FAKE_SDK_DIR || ".";
-const KNOWN = new Set(["id", "sessionId", "on", "send", "then", "constructor", "toJSON"]);
+const KNOWN = new Set(["sessionId", "on", "send", "log", "then", "constructor", "toJSON"]);
 
 function log(event, fields = {}) {
   fs.appendFileSync(path.join(DIR, "sdk.log"), JSON.stringify(Object.assign({ event }, fields)) + "\n");
@@ -30,13 +35,17 @@ function control() {
 
 export async function joinSession(options) {
   log("join", { options: Object.keys(options || {}) });
+  if (process.env.FAKE_SDK_FAIL) throw new Error("not attached to a session");
   const handlers = new Map();
-  const emit = (name, data) => {
-    for (const handler of handlers.get(name) || []) handler({ type: name, data });
+  const emit = (name, data, extra = {}) => {
+    for (const handler of handlers.get(name) || []) handler(Object.assign({ type: name, data }, extra));
   };
   const later = (seconds, action) => setTimeout(action, seconds * 1000);
   const base = {
-    id: process.env.FAKE_SDK_SESSION_ID || "fake-session-1",
+    sessionId: process.env.FAKE_SDK_SESSION_ID || "fake-session-1",
+    async log(text) {
+      log("session_log", { text: String(text) });
+    },
     on(name, handler) {
       log("on", { name: String(name) });
       if (!handlers.has(name)) handlers.set(name, []);
@@ -48,7 +57,9 @@ export async function joinSession(options) {
       log("send", { prompt });
       const plan = control();
       if (plan.noise) emit("assistant.message", { content: "OWNER-PRIVATE tail of the owner's turn" });
-      emit("user.message", { content: prompt });    // at once, before send returns, as a CLI may
+      const own = { content: prompt, messageId: "m-own" };
+      if (plan.own_source !== undefined) own.source = plan.own_source;
+      emit("user.message", own);    // at once, before send returns, as a CLI may
       const answers = Array.isArray(plan.answer) ? plan.answer : [plan.answer || "ANSWER to: " + prompt];
       const delay = Number(plan.delay || 0.05);
       if (plan.owner_types) {
@@ -57,9 +68,23 @@ export async function joinSession(options) {
           emit("assistant.message", { content: "OWNER-PRIVATE answer to the owner" });
         });
       }
+      if (plan.injected) {
+        later(delay / 3, () => {
+          emit("user.message", { content: "SKILL-TEXT injected", source: "skill-review" });
+          emit("user.message", { content: "go on", source: "user", isAutopilotContinuation: true });
+        });
+      }
+      if (plan.subagent) {
+        later(delay / 3, () => {
+          emit("user.message", { content: "SUBAGENT-TEXT task" }, { agentId: "agent-7" });
+          emit("assistant.message", { content: "SUBAGENT-TEXT result" }, { agentId: "agent-7" });
+          emit("assistant.message", { content: "SUBAGENT-TEXT tool child", parentToolCallId: "call-3" });
+          emit("session.idle", { aborted: false }, { agentId: "agent-7" });
+        });
+      }
       later(delay, () => {
         for (const text of answers) emit("assistant.message", { content: text });
-        emit("session.idle", {});
+        emit("session.idle", { aborted: Boolean(plan.aborted) });
       });
       return "message-id-1";
     },
