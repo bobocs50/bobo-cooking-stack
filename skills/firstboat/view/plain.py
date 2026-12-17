@@ -275,5 +275,9 @@ def run(terminal, screens):
 def main():
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         raise fb_common.FirstboatError(fb_common.BAD_INPUT, "--here shows the view in the terminal it is typed into, and this is none")
-    with contextlib.suppress(KeyboardInterrupt), Terminal() as terminal:
-        run(terminal, Screens())
+    screens = Screens()
+    try:
+        with contextlib.suppress(KeyboardInterrupt), Terminal() as terminal:
+            run(terminal, screens)
+    finally:   # the boats' windows get the size without a view again
+        boats.give_back([(watch, screens.wanted.get(name)) for name, watch in list(screens.watches.items())])

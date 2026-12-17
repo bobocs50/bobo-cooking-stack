@@ -446,6 +446,33 @@ class Boats(unittest.TestCase):
         self.assertTrue(boat.parse(run(boat.script("boat-2")))["report"])
         self.assertEqual(boat.parse(run(boat.script("boat-9")))["session"], "none")
 
+    def test_when_the_view_closes_the_window_gets_its_size_without_a_view(self):
+        holder = tempfile.TemporaryDirectory()
+        self.addCleanup(holder.cleanup)
+        env = dict(os.environ, TMUX_TMPDIR=holder.name, HOME=holder.name)
+        env.pop("TMUX", None)
+        run = lambda command: subprocess.run(["bash", "-c", command], env=env, capture_output=True, text=True, timeout=30).stdout.strip()
+        self.addCleanup(run, "tmux kill-session -t =boat-2")   # its own tmux in its own folder (TMUX_TMPDIR)
+        run("tmux new-session -d -s boat-2 -x 80 -y 24 'sleep 60' \\; set-option -w window-size manual")
+        size = lambda: run("tmux display-message -p -t =boat-2: '#{window_width}x#{window_height}'")
+        run(boat.back_script("boat-2", (90, 30)))
+        self.assertEqual(size(), "80x24", "another viewer gave it this size and is still open: it stays")
+        run(boat.back_script("boat-2", (80, 24)))
+        self.assertEqual(size(), "%dx%d" % boat.fb_crew.SIZE)
+        self.assertEqual(run(boat.back_script("boat-9", (80, 24)) + "; echo fine"), "fine")
+
+    def test_giving_back_waits_for_no_slow_boat(self):
+        one = state_of("boat-2")["boats"][0]
+        sent, slow = [], boat.Watch("boat-2", client=mock.Mock(exec=lambda ident, command, timeout: time.sleep(30)))
+        fast = boat.Watch("boat-3", client=mock.Mock(exec=lambda ident, command, timeout: sent.append(command) or (0, "", "")))
+        never = boat.Watch("boat-4", client=mock.Mock(exec=lambda *args: sent.append("never")))
+        slow.asked, fast.asked = (80, 24), (100, 30)
+        started = time.time()
+        boat.give_back([(slow, one), (fast, one), (never, one)], wait=1)
+        self.assertLess(time.time() - started, 3)
+        self.assertEqual(len(sent), 1)
+        self.assertIn("= 100x30 ]", sent[0])   # a viewer that never gave a size gives none back
+
     def test_looks_are_slower_when_nothing_changes_and_seldom_behind(self):
         watch = seen_watch("boat-2", ["a"])
         watch.at, watch.wanted, watch.asked = 100.0, None, None

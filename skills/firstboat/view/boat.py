@@ -6,6 +6,7 @@ AWAY seconds while the window is behind. A look that fails keeps the last pictur
 One look at a time per boat: the look, the size and the flags are one `boat exec`.
 """
 
+import contextlib
 import json
 import os
 import re
@@ -16,6 +17,7 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "scripts"))
 import fb_boat
 import fb_common
+import fb_crew
 import text
 
 EVERY = 3        # seconds between two rounds of the board
@@ -92,6 +94,26 @@ def busy(lines):
     return bool(TURN.search("\n".join(plain[rules[-1] + 1:] if rules else plain[-2:])))
 
 
+def back_script(name, size):
+    """One shell line: the window gets the size of a boat without a view again, but only if it still has `size`, the size this
+    viewer gave it; another viewer that is still open keeps its own."""
+    target = shlex.quote("=%s:" % name)
+    return ("[ \"$(tmux display-message -p -t {t} '#{{window_width}}x#{{window_height}}' 2>/dev/null)\" = {w}x{h} ] && "
+            "tmux resize-window -t {t} -x {x} -y {y}; true").format(t=target, w=size[0], h=size[1], x=fb_crew.SIZE[0], y=fb_crew.SIZE[1])
+
+
+def give_back(pairs, wait=5.0):
+    """When the view closes: each (Watch, boat) puts its boat's window back to the size without a view, all at once, waiting
+    at most `wait` seconds in all; a boat that does not answer in time keeps the size."""
+    import threading
+    threads = [threading.Thread(target=watch.give_back, args=(boat,), daemon=True) for watch, boat in pairs if watch.asked and boat]
+    for thread in threads:
+        thread.start()
+    end = time.time() + wait
+    for thread in threads:
+        thread.join(max(0.0, end - time.time()))
+
+
 class Watch:
     """What one viewer knows of one boat: the last picture, when it was seen, and when to look next."""
 
@@ -107,6 +129,10 @@ class Watch:
             return 0.0
         wait = AWAY if not front else min(SLOW, FAST * (1.5 ** self.still))
         return max(0.0, self.at + wait - now) if not self.failed else max(0.0, self.at + FAST * 2 - now)
+
+    def give_back(self, boat):
+        with contextlib.suppress(Exception):   # closing must not fail on a boat that does not answer
+            (self.client or fb_boat.Client()).exec(boat["id"], back_script(self.name, self.asked), 10)
 
     def look(self, boat, now=None):
         """One look. A failure keeps the last picture."""
@@ -197,7 +223,15 @@ def live_states():
 
 
 def main(name):
-    watch, painter, told = Watch(name), text.Painter(), None
+    watch, last = Watch(name), {}
+    try:
+        follow(name, watch, last)
+    finally:
+        give_back([(watch, last.get("boat"))])
+
+
+def follow(name, watch, last):
+    painter, told = text.Painter(), None
     while True:
         try:
             state = fb_common.load()
@@ -205,6 +239,7 @@ def main(name):
             time.sleep(1)
             continue
         boat = next((boat for boat in crew(state) if boat["name"] == name), None)
+        last["boat"] = boat or last.get("boat")
         task = next((task for task in state["tasks"] if boat and task["slug"] == boat.get("task")), None)
         width, height = text.size()
         watch.wanted = fit(width, height - 1)
