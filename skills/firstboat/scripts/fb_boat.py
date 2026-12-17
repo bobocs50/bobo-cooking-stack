@@ -1309,7 +1309,6 @@ GROUPS = (WORKING, KEPT, LEFT_OVER, TEMPLATE, NOT_OURS)
 NOT_MINE = "not mine, I do not touch it"
 FOR_NEW_BOATS = "needed for new boats"
 SWEPT = "cleaned up: "
-AT_WORK = re.compile(r"(?i)\besc to interrupt\b")
 
 
 def _log_swept(row):
@@ -1400,7 +1399,7 @@ def _sweep_one(client, row):
     if row["work"] is not None:
         if live["state"] == "running":
             seen = probe(client, row)
-            if seen["session"] == "alive" and AT_WORK.search("\n".join(seen["pane"].splitlines()[-5:])):
+            if seen["session"] == "alive" and fb_common.claude_now(seen["pane"].splitlines()) == fb_common.WORKS:
                 raise FirstboatError(REFUSED, "Claude is at work on %s" % row["name"], group=WORKING)
             if seen["question"] and task and task["state"] not in ("landed", "dropped"):
                 raise FirstboatError(REFUSED, "a question on %s waits for an answer" % row["name"], group=KEPT)

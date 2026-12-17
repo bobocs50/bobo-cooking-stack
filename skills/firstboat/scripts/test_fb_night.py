@@ -617,6 +617,39 @@ class FixNotTold(test_fb_crew.Case):
         self.assertEqual((task["night"].get("tries", 0), task["night"]["phase"]), (0, "fix not told"))
 
 
+class Narrow(test_fb_crew.Case):
+    """The night boat's look at the screens measured from 46 to 140 columns (screens_fixture.py): a turn whose clock runs on is
+    silence, never a restart or a used-up model; a screen with new words is a change."""
+
+    def setUp(self):
+        super().setUp()
+        with fb_common.change() as state:
+            state["night"] = {"status": "on", "date": "2026-12-16", "watch": {}, "events": []}
+        self.done = []
+
+    def look(self, pane, now):
+        state = fb_common.load()
+        boat = {"name": "boat-1", "id": "bx_1", "task": state["tasks"][0]["slug"], "claude": {"mode": "auto"}}
+        look = {"session": "alive", "pane": pane, "head": "a" * 40, "dirty": 0}
+        with mock.patch.object(fb_crew, "tell", lambda *a, **k: self.done.append("tell")), \
+                mock.patch.object(fb_crew, "restart", lambda *a, **k: self.done.append("restart")):
+            fb_night.watch_boat(None, state, state["tasks"][0], boat, look, now)
+        night = fb_common.load()["night"]
+        return night["watch"]["bx_1"]["changed"], night["events"]
+
+    def test_every_measured_screen(self):
+        import re
+        import screens_fixture
+        for at, (name, does, width, rows) in enumerate(screens_fixture.measured()):
+            pane = fb_common.plain("\n".join(rows))
+            start = 1000.0 * (at + 1)
+            self.assertEqual((start, []), self.look(pane, start), name)
+            later = re.sub(r"(?m)^[·✢✳✶✻✽*](.*….*)$", lambda m: "✻" + re.sub(r"\d+s\b", "59s", m.group(1)), pane)
+            self.assertEqual((start, []), self.look(later, start + 60), name + ": only the clock moved")
+            self.assertEqual(start + 120, self.look(pane + "\n● new words", start + 120)[0], name)
+        self.assertEqual([], self.done, "nothing was told or restarted within the silence")
+
+
 class LongProof(unittest.TestCase):
     """The proof of the night boat is fb_crew.prove_in_clean_copy, run in a thread: the looks go on while it runs."""
     BOAT = {"name": "boat-1", "id": "bx_1", "task": "t1"}

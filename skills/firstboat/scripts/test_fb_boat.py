@@ -1404,12 +1404,30 @@ class Clean(OnBoat):
 
     @needs_tmux
     def test_a_claude_at_work_is_not_ended(self):
+        """A real screen of 46 columns whose footer is cut ('· 1 shell · esc to interr…'), shown by tmux on the boat."""
+        import screens_fixture
         self.fetched()
         self.task_is("landed")
-        fb_boat.Client().exec(self.boat["id"], "tmux new-session -d -s boat-1 'echo esc to interrupt; sleep 50'")
+        with open(os.path.join(self.box, "screen.ans"), "w", encoding="utf-8") as handle:
+            handle.write("\n".join(screens_fixture.real("work_1shell_46")[:49]))
+        fb_boat.Client().exec(self.boat["id"], "tmux new-session -d -s boat-1 -x 46 -y 50 'cat screen.ans; sleep 50'")
         time.sleep(0.3)
         self.stays("working", "at work")
         self.assertEqual("alive", fb_boat.probe(fb_boat.Client(), self.row())["session"])
+
+    def test_every_measured_screen_at_work_is_not_ended(self):
+        import screens_fixture
+        self.fetched()
+        self.task_is("landed")
+        real = fb_boat.probe
+        for name, does, width, rows in sorted(screens_fixture.measured(), key=lambda one: one[1] != fb_common.WORKS):   # working ones first
+            seen = lambda client, row: dict(real(client, row), session="alive", question=None, pane=fb_common.plain("\n".join(rows)))
+            with mock.patch.object(fb_boat, "probe", seen):
+                if does == fb_common.WORKS:
+                    self.stays("working", "at work")
+                else:
+                    self.assertEqual(["boat-1"], [row["boat"] for row in fb_boat.clean()["deleted"]], name)
+                    break   # it is gone now: one idle screen is enough to see the other side
 
     def test_a_boat_of_the_user_is_never_touched(self):
         self.left_over()

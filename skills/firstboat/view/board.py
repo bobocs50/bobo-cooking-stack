@@ -200,18 +200,22 @@ def rows(state, width, keys=KEYS, small=(), said=None, doing=None):
     return out + [text.DIM + keys]
 
 
-def said_of(state, names, live, folder=None):
-    """name -> what each boat says, from what Boat says and what its pane saw (the pane writes it into said-<name>.txt)."""
-    out = {}
+def said_of(state, names, live, folder=None, looked=None, now=None):
+    """name -> what each boat says, from what Boat says and what was seen on its screen: its pane writes that into said-<name>.json,
+    a boat without a pane has its own looks (looked: name -> the look of Rows). A file counts only for the boat with that id and task,
+    and only while it is fresh: a deleted boat's file never speaks for a new boat with its name."""
+    out, now = {}, now or time.time()
     tasks = {task["slug"]: task for task in state["tasks"]}
     byname = {boat["name"]: boat for boat in state["boats"]}
     for name in names:
         boat = byname.get(name)
-        seen = None
-        if folder:
+        seen = (looked or {}).get(name)
+        if folder and seen is None:
             try:
                 seen = json.loads(fb_common.read_text(os.path.join(folder, "said-%s.json" % name)))
-            except (OSError, ValueError):
+                if not boat or (seen.get("id"), seen.get("task")) != (boat.get("id"), boat.get("task")) or not now - seen["at"] <= boats.SAID_FRESH:
+                    seen = None
+            except (OSError, ValueError, AttributeError, KeyError, TypeError):
                 seen = None
         out[name] = boats.says(boat, seen, tasks.get((boat or {}).get("task")), live.get(name), night_on(state))
     return out
@@ -240,7 +244,7 @@ def main():
             shown = names.now(state, time.time())
             states = live.follow(state, time.time())
             fb_common.write_text(os.path.join(folder, "live.json"), json.dumps({"boats": states, "night": night_on(state)}) + "\n")
-            said = said_of(state, shown, states, folder)
+            said = said_of(state, shown, states, folder, rowed.seen())
             panes, small = arrange(shown, said)
             if layout.follow(panes, min(50, BOARD_PERCENT + 3 * len(small))):
                 tell_keys(layout)

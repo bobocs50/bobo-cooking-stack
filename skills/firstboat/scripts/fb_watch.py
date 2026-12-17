@@ -24,7 +24,8 @@ A new report or question is told when a second look 3 seconds later shows the sa
 It is also the heartbeat of the boats: while Claude works on a boat, its automatic stop is moved to ttl seconds
 from now (setting ttl, 1 hour unless the order named another time), at the latest when 10 minutes of it are used.
 Works means: the task is sent or working, no new report or question is there, and the screen shows a running turn
-("esc to interrupt") or helpers in the background that changed something in the last 30 minutes. A boat that is
+(fb_common.claude_now: "esc to interrupt", or the running clock above the input box when a narrow window cuts the footer)
+or helpers in the background that changed something in the last 30 minutes. A boat that is
 idle, asked, finished or does not answer is never renewed; it stops by itself and keeps its files. The spending
 limit comes first: fb_boat.extend_boat refuses, and that is the event limit.
 
@@ -68,7 +69,7 @@ STATE_TRIES = 3
 
 # ---------------------------------------------------------------- what is on the screen
 
-NOISE_LINE = re.compile(r"(?i)esc to interrupt|\bretrying\b.*\battempt \d+/\d+|^\W*tip:|^\s*[^\w\s]\s*\w+(?:…|\.\.\.)\s*(?:\(.*)?$")
+NOISE_LINE = re.compile(r"(?i)esc to interr|^[·✢✳✶✻✽*]\s+\S[^…\n]*…\s*(?:\(.*)?$|\bretrying\b.*\battempt \d+/\d+|^\W*tip:|^\s*[^\w\s]\s*\w+(?:…|\.\.\.)\s*(?:\(.*)?$")
 NOISE_PART = re.compile(r"(?i)\b\d{1,2}:\d\d(?::\d\d)?(?:\s?[ap]m)?\b|\b(?:\d+[dhm])+\d+[hms]\b|\b\d+(?:\.\d+)?\s?(?:ms|s|sec|m|min|h)\b"
                         r"|\b\d+(?:\.\d+)?k?\s+tokens\b|[⠀-⣿]")
 
@@ -90,7 +91,6 @@ def mark(look):
 
 
 RULE = re.compile("─{20,}")
-TURN = re.compile(r"(?i)\besc to interrupt\b")
 HELPERS = re.compile(r"(?im)[·•]\s*\d+ (?:[a-z]+ )?(?:shells?|agents?|tasks?|monitors?|teammates?|workflows?)\b|^\s*◯")   # ◯: the row of a background agent
 
 
@@ -103,7 +103,7 @@ def works(task, boat, entry, look, now):
     lines = [line for line in (look.get("pane") or "").splitlines() if line.strip()]
     rules = [index for index, line in enumerate(lines) if RULE.search(line)]
     footer = "\n".join(lines[rules[-1] + 1:] if rules else lines[-2:])    # below the input line, never the talk above it
-    return bool(TURN.search(footer) or HELPERS.search(footer) and now - entry["changed"] < BACKGROUND)
+    return fb_common.claude_now(lines) == fb_common.WORKS or bool(HELPERS.search(footer) and now - entry["changed"] < BACKGROUND)
 
 
 SAYS = re.compile(r"^\s*([●⏺⎿∷❯])\s*(.*?)\s*$")
@@ -116,7 +116,7 @@ def refusal(look):
     line ends with the API refusing Claude's account, else None. The count in the first part tells a new refusal from the old one."""
     lines = [line for line in (look.get("pane") or "").splitlines() if line.strip()]
     rules = [index for index, line in enumerate(lines) if RULE.search(line)]
-    if len(rules) < 2 or TURN.search("\n".join(lines[rules[-1] + 1:])):
+    if len(rules) < 2 or fb_common.claude_now(lines) == fb_common.WORKS:
         return None
     said = [found.groups() for found in map(SAYS.match, lines[:rules[-2]]) if found]
     refused = [NO_LOGIN.match(text) if mark != "❯" else None for mark, text in said]
