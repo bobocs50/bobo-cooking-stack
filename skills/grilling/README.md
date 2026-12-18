@@ -45,10 +45,9 @@ A Claude Code skill that questions you about a plan before anything is built. Cl
 |---|---|
 | Outcome | You state the problem and what done looks like; Claude writes the `Done when:` line |
 | Your rough idea | One line from you, or "none", before Claude shows anything |
-| Research | Helper agents look up facts; Claude proposes an approach and lists the open decisions |
+| Research | Helper agents look up facts, and Claude runs the cheapest free test that could prove the idea wrong; then it proposes an approach and lists the open decisions ([why](research.md)) |
 | Grilling | Rounds of up to 4 clickable questions, each recommended; structure decisions start on your [whiteboard](../whiteboard/README.md) sketch |
-| The six lines | Problem, today, good enough, cheapest test, the other option, not included. Nothing is built while one is empty, unless you skip it; filled in, they are the handover ([why](research.md)) |
-| What good looks like | A short note of examples, checked against `Done when:` |
+| What good looks like | A short note of examples, checked against `Done when:`, with a line on what is not included; it is the handover |
 | Close (after the five phases) | You explain the two biggest decisions in your own words |
 
 ## Example

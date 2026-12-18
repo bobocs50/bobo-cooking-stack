@@ -1,4 +1,4 @@
-# Where the six lines come from
+# Where the cheapest test and the not-included line come from
 
 Read on 2026-12-18 by research agents. "Checked" means that a quote, a number or the abstract was also compared with the original page afterwards.
 
@@ -21,4 +21,6 @@ Read on 2026-12-18 by research agents. "Checked" means that a quote, a number or
 
 ## What nobody has shown
 
-No source found tests these six lines as a set, or follows people over years who never write code. The lines are a working rule: drop one that never changes a decision.
+No source found tests the cheapest test and the not-included line together, or follows people over years who never write code. Both are a working rule: drop one that never changes a decision.
+
+On 2026-12-18 a list of six lines to fill in before any build was added and removed the same day. Four of the six asked again for what phases 1 to 4 already collect (the problem, how it works today, done when, the other option); only these two were new.
