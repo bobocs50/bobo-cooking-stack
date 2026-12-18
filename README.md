@@ -10,9 +10,77 @@ Four Claude Code skills for building real software with AI agents.
 
 </div>
 
-<br>
+## In 30 seconds
+
+- **[firstboat](#firstboat-one-session-runs-a-crew)**: one Claude Code session runs a crew, in your other terminals and on rented machines (boats). Each task is tested on its own boat before it is merged.
+- **[The night boat](#the-night-boat-the-crew-works-while-the-laptop-is-closed)**: `/night-boat 2`, close the laptop, the crew works on. Nothing reaches `main` without your yes.
+- **[Housekeeping](#housekeeping-that-never-deletes-unsaved-work)**: finished boats and worktrees go by themselves; unsaved work always stays.
+- **[glendonize](#glendonize-rules-guards-and-a-push-pipeline-for-a-repo)**: gives a repo written rules, guards and a push pipeline, so agents can work in it safely.
+- Plus **grilling** (a plan settled decision by decision) and **whiteboard** (you draw, Claude reads it back).
 
 <img src="assets/readme/skills.svg" width="100%" alt="Four skills in a list, glendonize, grilling, whiteboard and firstboat, beside one stage where their scenes take turns. glendonize: a repo gets its notes (AGENTS.md, decision log), its checks (drills, boundary checks) and its harness (push pipeline, guards), a source file cites decision D-014 from the log, and a shield comes last. grilling: the open nodes of a decision tree are settled one by one. whiteboard: boxes and their arrows are drawn by hand. firstboat: one crew, one laptop sends tasks to a terminal on it and to two boats, the work comes back with a check and the boats are gone.">
+
+## firstboat: one session runs a crew
+
+You talk to one session. It splits your order, gives each task to a terminal on your laptop or to a boat (a rented Linux machine at [Boat](https://boat.dev)), and merges only a version whose tests passed on that task's own boat, after your yes. `/ahoy` gives the report: where each task stands, then the open questions one by one.
+
+<img src="assets/firstboat-flow.svg" width="100%" alt="A laptop gets one order with a maximum of three. One task goes to a terminal on the laptop, two boats sail in for the others, boat-1 and boat-2. Each runs its task in Claude Code, the tests run there, the work comes back to the laptop, the version that passed is merged when you say yes, and the finished boats sail off, deleted.">
+
+A session, shortened:
+
+```
+You:    /firstboat max 3: add rate limiting to the API, and tests for it
+Claude: boat-1 builds the limiter, boat-2 writes the tests.
+You:    /ahoy
+Claude: Both reported, and both passed their tests on their boats. Land them?
+You:    yes
+Claude: Landed, the boats are deleted.
+```
+
+More: [skills/firstboat/README.md](skills/firstboat/README.md)
+
+## The night boat: the crew works while the laptop is closed
+
+`/night-boat 2` hands the crew to one small boat for two hours. A script there runs each task's tests on the task's own boat, its Claude reads what passed, and the work is merged into `night/<date>`, never into `main`. In the morning `/ahoy` takes the night back, and a task lands on your branch only after your yes. If the night boat's Claude has no login, you hear it before you close the laptop, not in the morning.
+
+<img src="assets/night-boat.svg" width="100%" alt="One night with the laptop closed, in five steps: 1 you type /night-boat 2 and close the laptop; 2 the night boat checks its Claude login, and a missing login is said before you close the laptop; 3 each task's tests run on its own crew boat; 4 the night boat's Claude reads what passed and finds it fine or sends it back; 5 what passed is merged into night/<date>, never into main. In the morning /ahoy shows the report, and main moves only after your yes.">
+
+When that login is missing, the answer to `/night-boat` starts with it (the words come from `fb_night.py`):
+
+```
+You:    /night-boat 2
+Claude: The night boat's Claude is not logged in; the night runs without it.
+        You can close the laptop. /ahoy takes the work back at any hour.
+```
+
+More: [skills/firstboat/night.md](skills/firstboat/night.md)
+
+## Housekeeping that never deletes unsaved work
+
+Finished boats are deleted, and after every landing (and with the board) the laptop's finished worktrees are removed. A worktree with unsaved files, an open task or a branch that is not landed stays, and one line says why. A real run on a test repo, three worktrees, two landed, one with an unsaved file (output shortened):
+
+```
+$ python skills/firstboat/scripts/fc_sweep.py --repo . --base main
+{"line": "Worktrees: 2 removed; 1 stay: 1 unsaved files.",
+ "removed": [{"branch": "fc/menu", ...}, {"branch": "fc/prices", ...}],
+ "stays": [{"branch": "fc/search", "why": "unsaved files: notes.txt", ...}], ...}
+```
+
+It uses plain `git worktree remove`, never `--force`, and touches only worktrees this crew made. More: [skills/firstboat/laptop-landing.md](skills/firstboat/laptop-landing.md)
+
+## glendonize: rules, guards and a push pipeline for a repo
+
+`/glendonize` prepares a git repo so several agents can work in it safely: written rules (`AGENTS.md`), a numbered log of every decision, a test beside every source file, guards that block paid scripts and private folders, and a push pipeline (`.claude/hooks/ship.py`) that reviews each push before it leaves. It asks first: Full is everything, Yolo has no push pipeline and no guards.
+
+```
+You:    /glendonize
+Claude: Full or Yolo? (Yolo: no push pipeline, no guards)
+You:    Full
+```
+
+More: [skills/glendonize/README.md](skills/glendonize/README.md)
+
+## All four skills
 
 <table>
 <tr>
