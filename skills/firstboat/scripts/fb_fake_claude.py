@@ -15,8 +15,14 @@ It needs a terminal (tmux). Its memory is $HOME/.fake_claude/:
   busy, shell     the footer of a Claude that works, or that has a program in the background
   hint            the empty input line shows a grey hint, with the cursor on its first letter
   expired         every message is refused ("Login expired"), until /login is typed
+  logged-out      `claude -p` answers "Not logged in · Please run /login" (exit 1), also with a login there
+
+`claude -p` (the night boat's calls) needs no terminal: it reads the prompt on stdin and gives one JSON result, "ok" with a few
+tokens, or "Not logged in · Please run /login" (is_error, exit 1) when it sees no login: neither
+${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json nor CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY in its environment.
 
 $HOME/claude.log gets one JSON line per event: {"event": "start", "argv": [...], "cwd": ..., "pid": n},
+{"event": "print", "argv": [...], "env": {name: value}, "logged_in": bool} for `claude -p`,
 {"event": "dialog", "dialog": "trust"|"bypass"|"other", "answer": ...}, {"event": "line", "text": ...},
 {"event": "done", "text": ...} once that line was handled.
 
@@ -264,7 +270,28 @@ def run(argv):
     return 0
 
 
+NOT_LOGGED_IN = "Not logged in · Please run /login"
+
+
+def print_mode(argv):
+    """`claude -p --output-format json`: the prompt on stdin, one JSON result on stdout."""
+    sys.stdin.read()
+    config = os.environ.get("CLAUDE_CONFIG_DIR") or os.path.join(HOME, ".claude")
+    logged_in = not has("logged-out") and bool(os.path.exists(os.path.join(config, ".credentials.json"))
+                                                or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN") or os.environ.get("ANTHROPIC_API_KEY"))
+    log(event="print", argv=argv, env=dict(os.environ), logged_in=logged_in)
+    if not logged_in:
+        sys.stdout.write(json.dumps({"type": "result", "is_error": True, "result": NOT_LOGGED_IN, "usage": {}, "total_cost_usd": 0}))
+        return 1
+    sys.stdout.write(json.dumps({"type": "result", "is_error": False, "result": "ok", "total_cost_usd": 0.0001,
+                                 "usage": {"input_tokens": 9, "output_tokens": 1, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0}}))
+    return 0
+
+
 def main(argv):
+    if "-p" in argv:
+        os.makedirs(MEMORY, exist_ok=True)
+        return print_mode(argv)
     if not os.isatty(0):
         print("the fake claude needs a terminal", file=sys.stderr)
         return 1

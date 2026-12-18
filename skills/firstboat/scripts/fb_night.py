@@ -22,7 +22,8 @@ delete a boat. The night boat merges only into night/<date> and only a commit wh
 of exactly that commit. It holds no GitHub login and never pushes. Its boat is a copy of the template, for the template's Claude login:
 the night boat's Claude (claude -p, no tools, no key in its environment) reads each proven commit's brief, report and diff (fine, or
 send back with the mistake on send_fix's route) and answers a boat's question only from the brief or the project's notes. The script
-acts; when that Claude fails, the night goes on as without it. Python 3, standard library only.
+acts; when that Claude fails, the night goes on as without it. Before its first look one cheap real call shows whether it is logged in;
+when not, give says so before "You can close the laptop" and it is off for the night. Python 3, standard library only.
 """
 
 import argparse
@@ -307,8 +308,8 @@ def hand_over(client, date, number, hours, ttl, wait):
         change["night"]["status"] = "on"
     return {"night": number, "date": date, "night_boat": captain["name"], "tasks": slugs, "boats": [row["name"] for row in rows],
             "ends": fb_common.stamp(end), "renewed": renewed, "locked": True, "watcher_ended": watcher_gone, "first_look": look,
-            "desktop": desktop,
-            "say": "You can close the laptop. /ahoy takes the work back at any hour."}
+            "desktop": desktop, "claude_on": bool((look.get("claude") or {}).get("ok")),
+            "say": " ".join(part for part in (claude_words(look.get("claude")), "You can close the laptop. /ahoy takes the work back at any hour.") if part)}
 
 
 def night_copy(state, tasks):
@@ -425,7 +426,7 @@ def first_look(client, captain, wait):
     while True:
         seen = read_status(client, captain)
         if seen and seen.get("looks", 0) >= 1 and seen.get("ok"):
-            return {"looks": seen["looks"], "tasks": seen.get("tasks")}
+            return {"looks": seen["looks"], "tasks": seen.get("tasks"), "claude": seen.get("claude")}
         if time.time() >= deadline:
             return None
         time.sleep(max(0.05, 2 * factor))
@@ -792,8 +793,8 @@ While the laptop is off
   Goes on: tasks on rented boats. Stops: tasks in the laptop's terminals.
   Work that passed its test is merged into a branch of its own, night/<date>,
   never into main. Nothing lands without your yes.
-  A Claude there reads that work against its brief and may send it back.
-  It answers questions only from the brief or notes; the rest wait for /ahoy.
+  A Claude there reads that work against its brief, may send it back and
+  answers only from the brief or notes (if not logged in: off, and said so).
 
 Close the laptop only when the answer says "You can close the laptop".
 
@@ -1109,8 +1110,9 @@ def claude_prompt(ask, parts):
     return text
 
 
-def claude_said(out):
-    """(the JSON object Claude gave, usage, cost, error) from the output of `claude -p --output-format json`."""
+def claude_said(out, want_object=True):
+    """(the JSON object Claude gave, usage, cost, error) from the output of `claude -p --output-format json`; with want_object
+    False its plain text instead of the object."""
     try:
         data = json.loads(out)
     except ValueError:
@@ -1122,6 +1124,8 @@ def claude_said(out):
     text = str(data.get("result") or "")
     if data.get("is_error"):
         return None, usage, cost, text or "the claude CLI said is_error"
+    if not want_object:
+        return text, usage, cost, None
     try:
         found = json.loads(text[text.index("{"):text.rindex("}") + 1])
     except ValueError:
@@ -1134,14 +1138,19 @@ def ask_claude(ask, parts, what):
     there, and after a limit it is not asked again tonight. Never raises."""
     if (fb_common.load()["night"].get("claude") or {}).get("off"):
         return None
+    return call_claude(claude_prompt(ask, parts), what)[0]
+
+
+def call_claude(prompt, what, want_object=True):
+    """One `claude -p` call: (what it said, error). Counts it in night.claude like every call. Never raises."""
     argv = shlex.split(os.environ.get("FIRSTBOAT_NIGHT_CLAUDE") or "claude") + [
         "-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence"]
     found, usage, cost, error = None, {}, 0.0, None
     with tempfile.TemporaryDirectory(prefix="nightclaude") as box:     # an empty folder: no project, no CLAUDE.md, no settings of one
         try:
-            done = subprocess.run(argv, input=claude_prompt(ask, parts), cwd=box, env=claude_env(), stdout=subprocess.PIPE,
+            done = subprocess.run(argv, input=prompt, cwd=box, env=claude_env(), stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, encoding="utf-8", errors="replace", timeout=CLAUDE_TIMEOUT)
-            found, usage, cost, error = claude_said(done.stdout)
+            found, usage, cost, error = claude_said(done.stdout, want_object)
             if done.returncode != 0 and not error:
                 found, error = None, "exit %d" % done.returncode
             if error and done.returncode != 0:
@@ -1161,7 +1170,41 @@ def ask_claude(ask, parts, what):
             count["last_error"] = "%s: %s" % (what, clean_error(error)[:200])
             if "limit" in error.lower():
                 count["off"] = "it hit its limit at %s: %s" % (fb_common.stamp(), clean_error(error)[:200])
-    return found
+    return found, error
+
+
+LOGIN_ASK = "Answer with the one word: ok"
+LOGGED_OUT = "The night boat's Claude is not logged in; the night runs without it."
+
+
+def login_check():
+    """Once a night, before the first look: one real, cheap call in ask_claude's environment shows whether the night boat's Claude
+    is logged in (the probe sees only that login files are there). When it fails, its Claude is off for the night; the night goes on.
+    Returns night.claude.check: {"ok", "logged_out", "why"}. Never raises."""
+    count = fb_common.load()["night"].get("claude") or {}
+    if count.get("check"):
+        return count["check"]
+    if count.get("off"):     # give found no login on the boat: no call
+        check = {"ok": False, "logged_out": True, "why": count["off"]}
+    else:
+        _, error = call_claude(LOGIN_ASK, "login check", want_object=False)
+        why = clean_error(error or "").strip()[:200]
+        check = {"ok": error is None, "logged_out": error is not None and ("logged in" in why.lower() or "/login" in why), "why": why}
+    with fb_common.change() as change:
+        count = change["night"].setdefault("claude", {"calls": 0, "failed": 0, "cost_usd": 0.0})
+        count["check"] = check
+        if not check["ok"] and not count.get("off"):
+            count["off"] = "%s at give: %s" % ("it was not logged in" if check["logged_out"] else "its first call failed", check["why"])
+    return check
+
+
+def claude_words(check):
+    """The sentence of give about the night boat's Claude: none while it answers."""
+    if not check or check.get("ok"):
+        return ""
+    if check.get("logged_out"):
+        return LOGGED_OUT
+    return "The night boat's Claude failed its first call (%s); the night runs without it." % check.get("why")
 
 
 def task_text(path, limit=NOTE_MAX):
@@ -1391,6 +1434,7 @@ def stop_all(client, state, result):
 def write_status(result, looks):
     state = fb_common.load()
     record = dict(result, looks=looks, ok=result.get("network", True) and "error" not in result,
+                  claude=(state["night"].get("claude") or {}).get("check"),
                   boats={boat["name"]: boat["state"] for boat in state["boats"] if boat.get("kind") == "crew" and boat["state"] != "gone"},
                   events=state["night"].get("events", []))
     fb_common.write_text(os.path.join(night_dir(), "status.json"), json.dumps(record, indent=1) + "\n")
@@ -1401,6 +1445,7 @@ def captain(interval=INTERVAL, steps=None):
     os.environ.setdefault("FIRSTBOAT_HOME", os.path.join(night_dir(), "home"))
     looks = 0
     fb_common.write_text(os.path.join(night_dir(), "pid"), "%d\n" % os.getpid())
+    login_check()     # before the first look, so give can say it before "You can close the laptop"
     while True:
         if os.path.exists(os.path.join(night_dir(), "stop")):
             return 0

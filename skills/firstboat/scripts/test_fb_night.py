@@ -92,9 +92,9 @@ class Night(test_fb_crew.Case):
         taken = fb_night.take(wait=30)
         self.assertTrue(taken["unlocked"])
         self.assertEqual((taken["problems"], taken["from"]), ([], "the night boat's own copy"))
-        # the fake claude of the template needs a terminal and fails: both tasks merged on their proofs, as without Claude
+        # the fake claude -p is logged in but answers only "ok": both tasks merged on their proofs, as without Claude
         self.assertIn("- fix at %s: it gave no valid answer; the night went on as without Claude" % self.git("rev-parse", "fb/fix")[:12], taken["morning"])
-        self.assertIn("2 calls (2 failed)", taken["morning"])
+        self.assertIn("3 calls (2 failed)", taken["morning"], "the login check at give is counted like the others")
         self.assertEqual(self.git("rev-parse", "main"), self.git("rev-parse", "main"))
         date = fb_common.load()["night"]["date"]
         night, one, two = (self.git("rev-parse", "night/" + date), self.git("rev-parse", "fb/fix"), self.git("rev-parse", "fb/second"))
@@ -312,13 +312,18 @@ class Night(test_fb_crew.Case):
             self.assertNotIn(word, captain, word)
 
     def test_the_night_boat_has_the_templates_claude_login_no_github_login_and_no_remote(self):
-        self.give()
+        given = self.give()
+        self.assertTrue(given["claude_on"])
+        self.assertNotIn("not logged in", given["say"])
+        self.assertTrue(given["say"].startswith("You can close the laptop"))
         home = os.path.join(self.captain_box(), "..")
         self.assertTrue(os.path.exists(os.path.join(home, ".claude", ".credentials.json")), "a copy of the template, for its Claude")
         self.assertIn("claude", os.listdir(os.path.join(home, "bin")))
         self.assertFalse(os.path.exists(os.path.join(home, ".config", "gh")))
         self.assertEqual("firstboat", next(box for box in self.boats().values() if box["name"] == fb_boat.CAPTAIN_BOAT)["from"])
         self.assertNotIn("off", self.captain_state()["night"]["claude"])
+        self.assertEqual({"ok": True, "logged_out": False, "why": ""}, self.captain_state()["night"]["claude"]["check"])
+        self.assertEqual((1, 0), (self.captain_state()["night"]["claude"]["calls"], self.captain_state()["night"]["claude"]["failed"]))
         repo = os.path.join(self.captain_box(), "projects", "demo")
         self.assertEqual(self.git("remote", cwd=repo), "")
         self.assertEqual(fb_common.load()["boats"][-1]["size"], "small")
@@ -337,12 +342,49 @@ class Night(test_fb_crew.Case):
 
     def test_a_night_boat_without_a_claude_login_goes_on_without_its_claude(self):
         with self.night_boat_seen(claude_login=False):
-            self.give()
+            given = self.give()
+        self.assertIn(fb_night.LOGGED_OUT + " You can close the laptop", given["say"])
         self.assertIn("no Claude login", self.captain_state()["night"]["claude"]["off"])
+        self.assertEqual(0, self.captain_state()["night"]["claude"]["calls"], "no login files: no call")
         self.crew_say("boat-1", "commit new.txt", "write-report Outcome: A")
         self.until_status(self.merged(), "A merged on its proof, as without Claude")
         taken = fb_night.take(wait=30)
         self.assertIn("Not asked again after the night boat's boat has no Claude login", taken["morning"])
+
+    def night_boat_prints(self):
+        """What the fake claude -p of the night boat's boat got: one record per call."""
+        with open(os.path.join(self.captain_box(), "..", "claude.log"), encoding="utf-8") as handle:
+            return [row for row in map(json.loads, handle) if row["event"] == "print"]
+
+    def test_a_night_boat_with_login_files_but_not_logged_in_says_so_at_give_and_runs_without_its_claude(self):
+        # night 5 (2026-12-17): the files were there, every claude -p call said "Not logged in · Please run /login"
+        os.makedirs(os.path.join(self.root, "template", ".fake_claude"))
+        self.put(os.path.join(self.root, "template", ".fake_claude", "logged-out"), "")
+        given = self.give()
+        self.assertIn("The night boat's Claude is not logged in; the night runs without it. You can close the laptop", given["say"])
+        self.assertFalse(given["claude_on"])
+        self.assertEqual("on", fb_common.night_row()["status"], "the night is not stopped for it")
+        count = self.captain_state()["night"]["claude"]
+        self.assertTrue(count["check"]["logged_out"])
+        self.assertIn("Not logged in", count["off"])
+        self.assertEqual((1, 1), (count["calls"], count["failed"]), "its one call is counted like the others")
+        self.crew_say("boat-1", "commit new.txt", "write-report Outcome: A")
+        self.until_status(self.merged(), "A merged on its proof, as without Claude")
+        self.assertEqual(1, len(self.night_boat_prints()), "not asked again tonight")
+        taken = fb_night.take(wait=30)
+        self.assertIn("Not asked again after it was not logged in at give: Not logged in", taken["morning"])
+
+    def test_the_login_check_sees_no_key_and_no_github_login(self):
+        with mock.patch.dict(os.environ, GH_TOKEN="ghp_" + "y" * 36, GITHUB_TOKEN="ghp_" + "z" * 36):
+            self.give()
+        key = open(os.path.join(self.captain_box(), "key"), encoding="utf-8").read().strip()
+        (check,) = self.night_boat_prints()
+        self.assertTrue(check["logged_in"])
+        for name in ("BOAT_API_KEY", "GH_TOKEN", "GITHUB_TOKEN"):
+            self.assertNotIn(name, check["env"])
+        self.assertNotIn(key, json.dumps(check))
+        self.assertNotIn("ghp_", json.dumps(check))
+
 
     def test_the_night_branch_moves_only_forward_and_only_it(self):
         self.give()
@@ -697,7 +739,6 @@ class FixNotTold(test_fb_crew.Case):
         task = fb_common.load()["tasks"][0]
         self.assertEqual((task["night"].get("tries", 0), task["night"]["phase"]), (0, "fix not told"))
 
-
 STUB_CLAUDE = r'''
 import json, os, sys, time
 here = sys.argv[1]
@@ -783,6 +824,29 @@ class NightClaude(StubClaude):
         self.assertIn("hit its limit", self.counted()["off"])
         self.assertIsNone(fb_night.ask_claude(fb_night.REVIEW_ASK, [], "fix"))
         self.assertEqual(4, len(self.seen()), "after its limit it is not called again tonight")
+
+    def test_the_login_check_is_one_counted_call_without_the_key_and_turns_claude_off_when_logged_out(self):
+        self.answers({"exit": 1, "out": json.dumps({"type": "result", "is_error": True, "result": "Not logged in · Please run /login"})})
+        check = fb_night.login_check()
+        self.assertEqual({"ok": False, "logged_out": True, "why": "Not logged in · Please run /login (exit 1)"}, check)
+        (seen,) = self.seen()
+        self.assertNotIn("BOAT_API_KEY", seen["env"])
+        self.assertNotIn("GH_TOKEN", seen["env"])
+        self.assertNotIn(self.KEY, json.dumps(seen))
+        self.assertEqual(["-p", "--output-format", "json", "--tools", "", "--strict-mcp-config", "--no-session-persistence"], seen["argv"])
+        self.assertEqual((1, 1), (self.counted()["calls"], self.counted()["failed"]))
+        self.assertIn("not logged in", self.counted()["off"])
+        self.assertEqual(check, fb_night.login_check(), "once a night")
+        self.assertIsNone(fb_night.ask_claude(fb_night.REVIEW_ASK, [], "fix"))
+        self.assertEqual(1, len(self.seen()))
+        self.assertEqual(fb_night.LOGGED_OUT, fb_night.claude_words(check))
+
+    def test_a_logged_in_login_check_keeps_claude_on(self):
+        self.answers({"out": json.dumps({"type": "result", "is_error": False, "result": "ok", "usage": {"input_tokens": 9, "output_tokens": 1}})})
+        self.assertEqual({"ok": True, "logged_out": False, "why": ""}, fb_night.login_check())
+        self.assertNotIn("off", self.counted())
+        self.assertEqual((1, 0, 9), (self.counted()["calls"], self.counted()["failed"], self.counted()["input_tokens"]))
+        self.assertEqual("", fb_night.claude_words(self.counted()["check"]))
 
     def test_a_claude_that_gives_no_answer_in_time_is_ended(self):
         self.answers({"sleep": 30, "out": ""})
