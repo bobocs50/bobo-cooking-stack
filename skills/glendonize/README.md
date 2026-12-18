@@ -19,6 +19,7 @@ glendonize prepares a git repo so several AI agents can work in it safely. It ad
 ## What it does for you
 
 - Each agent change comes with proof you can check: a test, a verdict, a screenshot, a number.
+- In Full, a change can arrive as a pull request written for you: what goes in, what came out before, what comes out now.
 - Every decision is written down with its reason, so no agent undoes a rule by accident.
 - Mistakes are caught before each commit, not after.
 - In Full, for a repo with a UI, you get before and after screenshots of a UI change.
@@ -28,7 +29,7 @@ glendonize prepares a git repo so several AI agents can work in it safely. It ad
 
 | Command | What it does |
 |---|---|
-| `/glendonize` | Gives the repo its structure: rules, decision log, checks. Asks first: Full is everything, Yolo has no push pipeline and no guards |
+| `/glendonize` | Gives the repo its structure: rules, decision log, checks. Asks first: Full is everything, Yolo has no push pipeline and no guards. In Full it also asks who reviews your pull requests |
 | "glendonize this", "make this repo agent-ready" | The same, in your words |
 
 ## Start in three steps
@@ -45,6 +46,9 @@ glendonize prepares a git repo so several AI agents can work in it safely. It ad
 | Drills | A test beside every source file; where the repo has a test runner, a new file cannot land without one |
 | Boundary checks | Read the source as text and fail when a module crosses a line |
 | Push pipeline | Full only: a background review of each commit; a reviewer checks the change, a verifier confirms, tests rerun with the change reverted |
+| Pull requests | Full only: `ship.py --pr` opens one instead of pushing to main. The page says what to read and why, and shows Before and Now for inputs that really ran |
+| Trying it out | Full only, for a pull request that changes Python product code: up to 12 invented inputs run in a sandbox against the old and the new code |
+| Reviewer of your choice | Full only, for pull requests: Claude, Codex, Copilot or none. Claude checks every finding, and takes over when the chosen one cannot run |
 | Guards | Full only: block paid scripts and private folders |
 
 ## Example
@@ -53,6 +57,8 @@ glendonize prepares a git repo so several AI agents can work in it safely. It ad
 You:    /glendonize
 Claude: Full or Yolo? (Yolo: no push pipeline, no guards)
 You:    Full
+Claude: Who reviews your pull requests? (Claude, Codex, Copilot, off)
+You:    Claude
 Claude: Survey done. Only AGENT_READY.md was written.
         Phase 1 is next. Go?
 You:    go
@@ -62,6 +68,8 @@ You:    go
 
 - A git repo and Claude Code.
 - The checks it installs are free.
+- Review by Claude uses your Claude plan. Codex and Copilot need their own program, login and plan, and run only if you choose them.
+- The Codex reviewer has been tested against a stand-in only, not yet with the real program.
 - Yolo has no guards against paid scripts; watch your API costs.
 - A Yolo repo can be upgraded to Full by running it again.
 
@@ -71,7 +79,7 @@ You:    go
 npx skills@latest add bobocs50/bobo-cooking-stack --skill glendonize
 ```
 
-More in [details.md](details.md) (the layers, the decision log, Full or Yolo, the status line).
+More in [details.md](details.md) (the layers, pull requests and who reviews them, the decision log, Full or Yolo, the status line).
 
 MIT License ([LICENSE](../../LICENSE)).
 

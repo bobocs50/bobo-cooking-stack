@@ -8,10 +8,10 @@ documentation gap. Fix that one problem in the files of this worktree.
 
 Rules:
 - Make the smallest correct root-cause fix. Do not refactor beyond what that fix needs.
-- Never edit anything under main/. main/ is changed only by the user's session (D-011, D-085); the pipeline
-  undoes any main/ change you make and asks the user. If the fix needs main/, change nothing, set
-  "needs_main" to true and say what main/ needs in "not_a_defect".
-- Never open anything under documents/ and never open the private data folders AGENTS.md names.
+- Never edit anything under src/. src/ is changed only by the user's session; the pipeline
+  undoes any src/ change you make and asks the user. If the fix needs src/, change nothing, set
+  "needs_main" to true and say what src/ needs in "not_a_defect".
+- Never open the private data folders AGENTS.md names.
 - Never weaken a check to make it pass: do not delete an expect( call, loosen a drill's condition, raise a
   baseline or add an exception entry, unless the finding itself is that the check is wrong.
 - For a failing drill: reproduce the specific failure from the output given, identify the root cause, and

@@ -2,7 +2,7 @@
 #   COORDINATION  the gitignored coordination file of the repo (Shapes J); without one, point it at
 #                 nothing and the context says "(no COORDINATION.md ...)".
 #   TAIL_LINES    how many of its last non-blank lines go in (12).
-#   GIT_TIMEOUT   seconds per git call; three calls must end inside the hook timeout set in
+#   GIT_TIMEOUT   seconds per git call; both calls and the one in the hook command must end inside the hook timeout set in
 #                 .claude/settings.json (tests/drill_after_compact.py checks it).
 #   the reminder  the closing line of build_context names the gates of this repo.
 #   the register  cite the repo's own ids for the coordination log and the failure rule.
@@ -16,7 +16,9 @@ last commits and the working-tree status of the folder the session runs in
 Claude Code passes the event as JSON on stdin and reads the printed JSON back;
 "additionalContext" is added to the compacted context. A session that runs in a
 git worktree still gets the main checkout's COORDINATION.md: the file is
-gitignored, so it lives beside the common git dir, not in the worktree.
+gitignored, so it lives beside the common git dir, not in the worktree. That
+folder is read from the .git files, not asked of git: on a busy machine the git
+call ran out of time and the session was told there was no COORDINATION.md.
 
 Anything but a compact source or an unreadable input prints nothing; a failure
 while building the context (git missing, a file unreadable, a crash) is printed
@@ -36,9 +38,10 @@ COORDINATION = Path(".claude") / "orchestration" / "COORDINATION.md"
 TAIL_LINES = 12
 LINE_CAP = 600
 STATUS_LINES = 30
-# Three git calls per run (status, rev-parse, log); their sum must stay under the
-# hook timeout in .claude/settings.json, or a slow git kills the hook before it
-# prints its note.
+# Three git calls share the hook timeout in .claude/settings.json: the rev-parse in
+# the hook's command there, which runs before Python and has no limit of its own,
+# then status and log here. Three times GIT_TIMEOUT must stay under that timeout, or
+# a slow git gets the hook killed before it prints anything, the HOLD lines included.
 GIT_TIMEOUT = 4
 
 
@@ -61,15 +64,31 @@ def _git(root, args):
 
 def main_checkout(root):
     """The folder holding the gitignored orchestration notes: the parent of the
-    common git dir, which is the main checkout even when root is a worktree."""
-    common = _git(root, ["rev-parse", "--git-common-dir"])
-    if common.startswith("(git failed"):
-        return Path(root)
-    return (Path(root) / common).resolve().parent
+    common git dir, which is the main checkout even when root is a worktree or a
+    subfolder. A folder outside any repo is returned as it is; a .git file that
+    cannot be followed raises OSError or ValueError."""
+    start = Path(root).resolve()
+    for folder in [start, *start.parents]:
+        mark = folder / ".git"
+        if mark.is_dir():
+            return folder
+        if mark.is_file():
+            kind, _, target = mark.read_text(encoding="utf-8").partition(":")
+            if kind != "gitdir" or not (folder / target.strip()).is_dir():
+                raise ValueError("no git dir behind " + str(mark))
+            git_dir = (folder / target.strip()).resolve()
+            common = git_dir / "commondir"
+            if not common.is_file():
+                return folder
+            return (git_dir / common.read_text(encoding="utf-8").strip()).resolve().parent
+    return start
 
 
 def coordination_tail(root):
-    path = main_checkout(root) / COORDINATION
+    try:
+        path = main_checkout(root) / COORDINATION
+    except (OSError, ValueError) as exc:
+        return "(COORDINATION.md not looked up, main checkout not found: %s)" % exc
     if not path.is_file():
         return "(no COORDINATION.md in %s)" % path.parent
     try:

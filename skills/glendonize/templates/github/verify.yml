@@ -23,7 +23,7 @@ concurrency:
 jobs:
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       PYTHONIOENCODING: utf-8
     steps:
@@ -36,15 +36,25 @@ jobs:
           cache: pip
           cache-dependency-path: .github/workflows/verify.yml
       - run: pip install requests ruff==0.17.0 pyright==1.1.414
-      - name: Every src/ change carries a drill
+      # On main the range is what the push added. On a branch it is the whole branch: the first
+      # push of a branch has no "before", and a pull request event has none or only the last push.
+      - name: Base of the range
         env:
           BEFORE: ${{ github.event.before }}
-          HEAD_SHA: ${{ github.sha }}
-        run: python tests/commit_range.py "$BEFORE" "$HEAD_SHA"
-      - name: Boundary checks and failure drills
+          ON_MAIN: ${{ github.ref == 'refs/heads/main' }}
+        run: |
+          if [ "$ON_MAIN" = "true" ]; then base="$BEFORE"; else base="$(git merge-base origin/main HEAD)"; fi
+          echo "RANGE_BASE=$base" >> "$GITHUB_ENV"
+      - name: Every src/ change carries a drill
         env:
-          PROJECT_RATCHET_BASE: ${{ github.event.before }}
-        run: python tests/run_drills.py
+          HEAD_SHA: ${{ github.sha }}
+        run: python tests/commit_range.py "$RANGE_BASE" "$HEAD_SHA"
+      - name: Boundary checks and failure drills
+        run: PROJECT_RATCHET_BASE="$RANGE_BASE" python tests/run_drills.py
+      # ship.py makes this check itself for a push to main; with --pr it is made here.
+      - name: A src/ change undone turns a drill red
+        if: github.ref != 'refs/heads/main'
+        run: python .claude/hooks/ship.py --revert-check "$RANGE_BASE"
   frontend:
     runs-on: ubuntu-latest
     timeout-minutes: 20

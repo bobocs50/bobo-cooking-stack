@@ -50,14 +50,22 @@ def drill_plan_and_apply():
     base = Path(tempfile.mkdtemp(prefix="wsdrill"))
     try:
         main, worktree = make_repo(base)
-        ok &= expect("the main checkout is found from git", worktree_setup.main_checkout(worktree)
-                     is not None
-                     and worktree_setup.main_checkout(worktree).resolve() == main.resolve())
+        ok &= expect(
+            "the main checkout is found from git",
+            worktree_setup.main_checkout(worktree) is not None
+            and worktree_setup.main_checkout(worktree).resolve() == main.resolve(),
+        )
         steps = worktree_setup.plan(main, worktree)
-        ok &= expect("the plan holds one link and one copy", [s[0] for s in steps] == ["link", "copy"])
+        ok &= expect(
+            "the plan holds one link and one copy", [s[0] for s in steps] == ["link", "copy"]
+        )
         done = subprocess.run(
-            [sys.executable, str(REPO_ROOT / ".claude" / "hooks" / "worktree_setup.py"),
-             str(worktree), "--dry-run"],
+            [
+                sys.executable,
+                str(REPO_ROOT / ".claude" / "hooks" / "worktree_setup.py"),
+                str(worktree),
+                "--dry-run",
+            ],
             capture_output=True,
             text=True,
         )
@@ -69,8 +77,11 @@ def drill_plan_and_apply():
             and not (worktree / worktree_setup.COPIED[0]).exists(),
         )
         done = subprocess.run(
-            [sys.executable, str(REPO_ROOT / ".claude" / "hooks" / "worktree_setup.py"),
-             str(worktree)],
+            [
+                sys.executable,
+                str(REPO_ROOT / ".claude" / "hooks" / "worktree_setup.py"),
+                str(worktree),
+            ],
             capture_output=True,
             text=True,
         )
@@ -81,9 +92,12 @@ def drill_plan_and_apply():
             (worktree / folder / "cached.json").is_file(),
         )
         ok &= expect(
-            "the copied file is there", (worktree / worktree_setup.COPIED[0]).read_text() == "KEY=1\n"
+            "the copied file is there",
+            (worktree / worktree_setup.COPIED[0]).read_text() == "KEY=1\n",
         )
-        ok &= expect("a second pass finds nothing missing", worktree_setup.plan(main, worktree) == [])
+        ok &= expect(
+            "a second pass finds nothing missing", worktree_setup.plan(main, worktree) == []
+        )
     finally:
         link = base / "wt" / Path(*worktree_setup.LINKED[0].split("/"))
         if link.exists():
@@ -126,8 +140,10 @@ def drill_refuses_a_non_worktree():
         done = subprocess.run([sys.executable, hook, str(plain)], capture_output=True, text=True)
         ok &= expect("no .git entry: exit 2", done.returncode == 2)
         done = subprocess.run([sys.executable, hook, str(main)], capture_output=True, text=True)
-        ok &= expect("the main checkout: exit 0 and nothing to do", done.returncode == 0
-                     and "nothing to do" in done.stdout)
+        ok &= expect(
+            "the main checkout: exit 0 and nothing to do",
+            done.returncode == 0 and "nothing to do" in done.stdout,
+        )
     finally:
         shutil.rmtree(base, ignore_errors=True)
     return ok

@@ -95,9 +95,11 @@ DENY_FIXED = [
     "paid_script.py",
 ]
 
-ID = re.compile(r"(?<![A-Za-z0-9_-])(R\d{1,2}|D-\d{3}|Q-\d{3})(?![A-Za-z0-9_-])")
+# An R number right after a quote is data, not a citation: the push pipeline numbers its
+# findings that way, and its drills name them.
+ID = re.compile(r"(?<![A-Za-z0-9_-])((?<![\"'])R\d{1,2}|D-\d{3}|Q-\d{3})(?![A-Za-z0-9_-])")
 DOC_PATH = re.compile(r"(?<![\w/])(" + DOCS_DIR + r"/[A-Za-z_]+\.md)")
-# A citation may name a section: `docs/X.md 3.1`.
+# A citation may name a section: `<docs dir>/<NAME>.md 3.1`.
 DOC_SECTION = re.compile(r"(?<![\w/])(" + DOCS_DIR + r"/[A-Za-z_]+\.md) (\d+(?:\.\d+)*)")
 
 
@@ -290,7 +292,9 @@ def main():
         len(spine) >= len(SPINE),
     )
     missing = sorted(SPINE - names)
-    guard &= expect("every load-bearing file of " + SPINE_DIR + "/ is present", missing == [], missing)
+    guard &= expect(
+        "every load-bearing file of " + SPINE_DIR + "/ is present", missing == [], missing
+    )
     if not guard:
         print("")
         print("SELF-GUARD TRIPPED - nothing below is meaningful")
@@ -306,7 +310,9 @@ def main():
             if module.split(".")[0] in periphery:
                 offending.append(rel(path) + ": " + module)
     passed &= expect(
-        SPINE_DIR + "/ imports nothing from " + " or ".join(PERIPHERY_DIRS), offending == [], offending
+        SPINE_DIR + "/ imports nothing from " + " or ".join(PERIPHERY_DIRS),
+        offending == [],
+        offending,
     )
 
     # 2. One chokepoint for every upstream call, and one for the vendor SDK.
@@ -418,9 +424,7 @@ def main():
 
     # 5. A register nothing can reach is a register that rots.
     known = register_ids()
-    sources = files(
-        SPINE_DIR, COST_DIR, "tests", DOCS_DIR, suffixes={".py", ".ts", ".tsx", ".md"}
-    )
+    sources = files(SPINE_DIR, COST_DIR, "tests", DOCS_DIR, suffixes={".py", ".ts", ".tsx", ".md"})
     for root_doc in ("AGENTS.md", "CLAUDE.md"):
         sources.append(ROOT / root_doc)
     hook_sources = harness_sources(ROOT)

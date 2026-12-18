@@ -76,7 +76,25 @@ is a ruling: `Setup: Full | Yolo` is written to `AGENT_READY.md` and as a dated 
 | L.27 worktree setup, L.28 `commit_range.py` (CI and the boundary checks use it, not only the pipeline) | yes | yes |
 | L.5 paid-run guard, L.26 protected-folder guard, L.8 push pipeline, L.13 revert-and-rerun | yes | no |
 | Templates installed | all in `templates/` | `claude/*`, `github/*`, `notes/PLANS.md`, `statusline/*`, `hooks/{after_compact,housekeeping,worktree_setup}.py`, `tests/{_drill,run_drills,commit_range,drill_boundaries,drill_run_drills,drill_commit_range,drill_after_compact,drill_housekeeping,drill_worktree_setup}.py` |
-| Templates not installed | none | `hooks/{ship,mutation_check,guard_paid_run,guard_private_paths}.py`, `hooks/ship_briefs/*`, `tests/{drill_ship,drill_mutation_check,drill_guard_paid_run,drill_guard_private_paths}.py`, `THIRD_PARTY_NOTICES.md` |
+| Templates not installed | none | `hooks/{ship,pr_text,second_review,try_sandbox,mutation_check,guard_paid_run,guard_private_paths}.py`, `hooks/ship_briefs/*`, `github/greptile.json`, `tests/{drill_ship,drill_ship_pr,drill_ship_second,drill_ship_try,drill_pr_text,drill_second_review,drill_mutation_check,drill_guard_paid_run,drill_guard_private_paths}.py`, `tests/{fake_codex,fake_copilot}.py`, `THIRD_PARTY_NOTICES.md` |
+
+### Full only: who reviews a pull request
+
+After "Full", one more AskUserQuestion, with what each choice needs. Nothing is started, installed
+or bought for the owner: a tool that costs money runs only because the owner named it here.
+
+| Choice | What it needs, in one sentence |
+|---|---|
+| `claude` (default) | Nothing more: a fresh Claude session on the Claude plan the owner already has |
+| `codex` | OpenAI's Codex CLI installed and signed in (`codex login`), billed by OpenAI to the owner's plan or key |
+| `copilot` | GitHub's Copilot CLI installed and signed in, with a Copilot licence, whose credits it uses |
+| `off` | Nothing: no AI reviews a pull request, and its page says so |
+
+The answer goes into one place, the gitignored `.claude/ship.local.json` of the main checkout:
+`{"reviewer": "codex"}`, with an optional `"model"` for codex or copilot. Without the file it is
+`claude`. The ruling is also written as a dated `D-`. The choice is per computer on purpose: a
+clone never starts a paid tool that this computer's owner did not choose. Never write a key or a
+login into the file. How the review runs: L.8 "Pull request mode".
 
 What Yolo changes in what it writes:
 
@@ -89,6 +107,7 @@ What Yolo changes in what it writes:
   housekeeping and the `SessionStart` `compact` after_compact entries; drop the `PreToolUse`
   `Bash|PowerShell` guard entry, any `Read|Grep|Glob` guard_private_paths entry and the
   `SessionStart` `startup|resume` `ship.py --status` entry. No file is written for it.
+- **`verify.yml`**: drop the step "A src/ change undone turns a drill red"; it runs `ship.py`.
 - **`drill_boundaries.py`**: cut the checks that read `guard_paid_run.py`, the three-list deny-list
   agreement and `ship_briefs` (they fail on a missing file); keep citations, cost labels, the
   AGENTS.md cap, the drill-count ratchet.
@@ -125,7 +144,7 @@ stayed red for a week, across dozens of pushes, and nobody noticed).
 | `AGENTS.md` | the working agreement, ≤ 8 KiB — Shapes A |
 | `CLAUDE.md` | imports `@AGENTS.md` — Shapes B |
 | `README.md` | outward-facing; links the docs index, never copies it; ends in the Harness matrix — Shapes N |
-| `.gitignore` | includes `.claude/worktrees/` |
+| `.gitignore` | includes `.claude/worktrees/`; with the push pipeline also `.claude/orchestration/` and `.claude/ship.local.json` |
 | `.env.example` | one line per secret, no values, a comment saying which steps need none |
 | `docs/README.md` + fixed docs | the owner index and its rows — Shapes C |
 | `docs/REQUIREMENTS.md`, `DECISIONS.md`, `OPEN_QUESTIONS.md` | `R1`…, `D-001`…, `Q-001`… — Shapes D |
@@ -1084,6 +1103,9 @@ is carried, the hook also denies a recursive `grep`, `rg`, `findstr` or
 `Get-ChildItem -Recurse | Select-String` that can reach a protected folder of the repo, and imports
 its `reaches_protected`.
 
+Since 2026-12-18 it also reads a quoted script path with a space in it and follows a literal `cd` in
+front of the command, so neither hides a paid script or a protected folder.
+
 ### L.6 Budget ledger
 
 A fixed docs row when a deny-list exists: before each paid run, the script's own estimate and
@@ -1100,7 +1122,7 @@ checker today.
 ## M. Templates and the mechanisms added 2026-10-19
 
 `templates/` beside this file holds working copies of every row of L.11, taken from the
-production repo on 2026-10-19 (commits 6ce92bf to 1069187; the push pipeline from 55f27e7, 2026-10-21; the housekeeping and after-compaction hooks from origin/main d5bf177, 2026-10-23; refreshed from origin/main on 2026-11-26: the paid-run guard, revert-and-rerun, drill runner, boundary checks, CI workflow, `commit_range.py`, and the new `guard_private_paths.py` and `worktree_setup.py`; `ship.py`, `drill_ship.py` and `settings.json` the same day, after the ui-compare step landed). They carry that repo's names: the `PROJECT_` env
+production repo on 2026-10-19 (commits 6ce92bf to 1069187; the push pipeline from 55f27e7, 2026-10-21; the housekeeping and after-compaction hooks from origin/main d5bf177, 2026-10-23; refreshed from origin/main on 2026-11-26: the paid-run guard, revert-and-rerun, drill runner, boundary checks, CI workflow, `commit_range.py`, and the new `guard_private_paths.py` and `worktree_setup.py`; `ship.py`, `drill_ship.py` and `settings.json` the same day, after the ui-compare step landed; on 2026-12-18 the push pipeline with pull request mode, the choice of the reviewer and the try step, and both guards). They carry that repo's names: the `PROJECT_` env
 prefix, its `SCOPE` and `HIGH_RISK` dirs, its D-ids and its paid scripts. Copy, then rename
 every one of those from the Phase 0 survey; never install them unchanged. `ship_briefs/review.md`
 names that repo's rules and is rewritten from the target's own `AGENTS.md`.
@@ -1119,7 +1141,11 @@ other people or cloud sessions must get them too.
 | Per-commit test rule over a pushed range (L.28) | `tests/commit_range.py`, `tests/drill_commit_range.py` | repo | CI and the boundary checks share it; the spine-needs-a-test rule |
 | Before/after screenshots of a UI change, one joined image per view, the agent checking its own screenshots before it reports, and test browsers headless and muted (L.8) | `ui-compare/{SKILL.md,ui_compare.py,test_ui_compare.py}` copied to `~/.claude/skills/ui-compare` when missing; a `.ui-compare.json` and a screenshot spec on invented data in the repo | user + repo | the repo has a UI |
 | Status line with the session's name and a fixed label per terminal (`shop-1`), so several terminals in one folder can be told apart (L.18) | `statusline/{statusline.py,test_statusline.py}`; `statusline.py` copied to `~/.claude/statusline.py` and `statusLine` set in `~/.claude/settings.json`, only after a yes and only when both are missing | user | Claude Code, and the user's settings have no `statusLine` |
-| Push pipeline: reviewer, verifier, fixer, document pass, trunk report (L.8) (Full only) | `hooks/ship.py`, `hooks/ship_briefs/{review,verify,fix,document}.md`, `tests/drill_ship.py`, `THIRD_PARTY_NOTICES.md` | repo | code pushed by agents |
+| Push pipeline: reviewer, verifier, fixer, document pass (L.8) (Full only) | `hooks/ship.py`, `hooks/ship_briefs/{review,verify,fix,document}.md`, `tests/drill_ship.py`, `THIRD_PARTY_NOTICES.md` | repo | code pushed by agents |
+| Pull request mode: `ship.py --pr`, the page the owner reads, its must-read list (L.8) (Full only) | `hooks/pr_text.py`, `hooks/ship_briefs/{pull_request,pull_request_check}.md`, `tests/{drill_pr_text,drill_ship_pr}.py` | repo | the pipeline is carried (`ship.py` imports it) |
+| The reviewer of a pull request: claude, codex, copilot or off (L.8) (Full only) | `hooks/second_review.py`, `tests/{drill_second_review,drill_ship_second}.py`, the stubs `tests/{fake_codex,fake_copilot}.py` | repo; the choice per computer | the pipeline is carried |
+| Try step: invented inputs run against the change in a sandbox (L.8) (Full only) | `hooks/try_sandbox.py`, `hooks/ship_briefs/try.md`, `tests/drill_ship_try.py` | repo | the pipeline is carried and the spine is Python |
+| Greptile reviews only when asked (L.8) (Full only) | `github/greptile.json` -> `greptile.json` in the root | repo | the owner uses Greptile, a paid review service; never proposed as needed |
 | Revert-and-rerun check (L.13) (Full only) | `hooks/mutation_check.py`, `tests/drill_mutation_check.py` | repo | the pipeline is carried and its tests run in a second worktree |
 | Issue proof template (L.14) | `github/ISSUE_TEMPLATE/task.yml`, `config.yml` | repo | GitHub remote and the repo tracks issues |
 | Launch phase (Shapes O) | none; a `Q-` entry and a plan | repo | parked until real users |
@@ -1213,6 +1239,49 @@ verifier because a person rules every finding; here agents fix leaf findings alo
 gates them, and on the spine it never filters, since a wrong refutation would hide a real defect.
 
 The pipeline does not replace the human's reading of the spine diff; it is a second reader.
+
+**Pull request mode** (`ship.py --pr`, added 2026-12-18). For a change the owner wants to read on
+GitHub first, run from a branch. Nothing reaches the default branch: the run pushes the branch,
+opens the pull request (or updates the open one the pipeline made, and never one a person wrote)
+and the owner merges it. A branch on GitHub with commits this one lacks is never overwritten. These
+steps differ from a push to main:
+
+| Step | What it does with `--pr` |
+|---|---|
+| review | a change to the spine is read by the reviewer the owner chose; other files by Claude |
+| verify | a fresh Claude checks every finding, whoever made it |
+| try | one Claude writes at most 12 invented inputs, one or two of them everyday ones; `try_sandbox.py` runs each against the new code and against the old one. Network, processes, private folders, paid scripts and writing are refused. A crash or a wrong value becomes a finding |
+| ci | GitHub runs the gate on the branch, the revert-and-rerun included (`ship.py --revert-check`, the last step of `verify.yml`). When GitHub starts no run, the same checks are made on the laptop and the page says so |
+| pull_request | one Claude writes the sentences, a second checks them against the code, and `pr_text.py` builds the page |
+
+The page is written for the owner, in plain words: what changes and why, a table **What goes in /
+Before / Now** with inputs that really ran, the pieces to read and why, the proof, the risk and who
+reviewed. Every number, check result and code line comes from the script, never from a model. The
+default is "read nothing": `pr_text.py` puts a piece on the list by rule (the spine, hooks, CI, a
+file that can weaken the gate, the rule files), takes off what a failing test already proves, and a
+model may add a piece but never remove one. A check that did not run stands under Risk, never
+under Proof. The number of open findings is on the page; what they say is not, so the owner judges
+first.
+
+**The reviewer** (`second_review.py`). One setting, asked in the setup: `claude`, `codex`,
+`copilot` or `off`.
+
+- All of them give findings in the same shape, and a fresh Claude checks each one.
+- When the chosen program is missing, not signed in, out of credits or too slow, or its answer
+  cannot be read, a fresh Claude reviews instead. The page says who reviewed and why.
+- An unknown value is refused with one sentence before the run starts.
+- `off` means no AI reads the pull request; the page says so under Risk. A push to main without
+  `--pr` is still reviewed by Claude.
+- Both programs get the diff in the prompt and start in an empty folder. Copilot has no tool.
+  Codex runs `codex exec` read-only with commands, apps and web search switched off. A change to a
+  file in a protected folder (L.26) goes to neither.
+- The Codex flags come from OpenAI's docs, read 2026-12-18
+  (`learn.chatgpt.com/docs/non-interactive-mode`, `/docs/developer-commands`,
+  `/docs/config-file/config-reference`). They were tested against a stub, never against the real
+  program: when the owner picks Codex, run it once on a small change and look at the page.
+
+`greptile.json` is an option for owners who already pay for Greptile: it stops the automatic
+review, so Greptile reads a pull request only when somebody asks it to.
 
 For a repo with a UI, glendonize installs `ui-compare` from `templates/ui-compare/` into
 `~/.claude/skills/ui-compare` (only when it is missing; run `python test_ui_compare.py` there once)
@@ -1573,6 +1642,11 @@ protected folder names anywhere in a path, so `ls -R` and `grep` over `~/.claude
 denied because a folder there was called like a protected one. The repo-bounded rule fixes that,
 and both drills pin the outside-the-repo case, the file-tool one and the shell one.
 
+Since 2026-12-18 the hook also covers the same folder in another worktree of the repo, a protected
+folder that is a link to elsewhere, other Windows spellings of a path, braces and `..` in a glob,
+and a `Grep` glob that could match inside a protected folder. The deny reason names a search that
+would pass. The template ships with one placeholder folder, `private_data`, and no file type.
+
 ### L.27 Worktree setup (added 2026-11-26)
 
 `hooks/worktree_setup.py` (drill `tests/drill_worktree_setup.py`): an agent worktree starts without
@@ -1607,7 +1681,7 @@ in the left column, one short plain sentence in the right. Rules for it:
   `CLAUDE.md`), **Register** (REQUIREMENTS, DECISIONS, OPEN_QUESTIONS, PLATFORM_CONSTRAINTS,
   the budget ledger), **Checks** (boundary checks, the test ratchet and its list, the drill or
   test runner), **Gate** (the CI workflow or the local gate script), **Hooks** (the paid-run
-  guard, the protected-folder guard, the push pipeline and its briefs, the worktree-setup,
+  guard, the protected-folder guard, the push pipeline with its page, reviewer, sandbox and briefs, the worktree-setup,
   housekeeping and after-compaction hooks, the settings file that wires them), **Docs** (the docs index,
   WORKFLOW, PLANS).
 - One row per file, one line per row. The description says what the file stops going wrong, in

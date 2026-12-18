@@ -209,7 +209,7 @@ def drill_git_help_blocked():
     for command in (
         "git rebase -q origin/main && git log -1",
         "git rebase -h",
-        "grep -n help docs/README.md",
+        "grep -n help README.md",
         "python tests/run_drills.py --help",
         "git -C wt_A log --oneline -1",
         "(git status)",
@@ -290,6 +290,9 @@ def drill_private_search_blocked():
             "findstr /s token private_data\\*",
             "Get-ChildItem -Recurse private_data | Select-String token",
             "Get-ChildItem -Recurse | Select-String token",
+            'grep -r token "private_data/P1 (old)"',
+            "cd private_data && grep -r token sub",
+            "cd src; cd ../private_data; grep -r token sub",
         ):
             ok &= expect(f"blocked: {command}", blocked(command))
         outside = tempfile.gettempdir().replace("\\", "/")
@@ -300,7 +303,10 @@ def drill_private_search_blocked():
             "grep -r token " + outside + "/private_data",
             "rg token " + outside + "/private_data",
             "Get-ChildItem -Recurse " + outside + " | Select-String token",
+            "Get-ChildItem -Recurse /tmp/elsewhere | Select-String token",
+            "grep -rn token tests --include=*.py",
             "grep -rn token src --include=*.py",
+            "cd src && grep -r token app",
             "grep -rn token src/app.py",
             "grep -c token private_data/one.json",
             "git grep -n token",

@@ -6,7 +6,6 @@ PASSED. Free and offline.
 
 import os
 import tempfile
-import time
 from pathlib import Path
 
 import run_drills
@@ -22,9 +21,7 @@ def drill_empty_glob():
             main(Path(tmp))
         except SystemExit as exit_:
             code = exit_.code
-    return expect(
-        "an empty drill directory exits non-zero instead of ALL PASSED", code == 1
-    )
+    return expect("an empty drill directory exits non-zero instead of ALL PASSED", code == 1)
 
 
 SPAN_DRILL = (
@@ -41,8 +38,8 @@ def drill_alone_runs_after_the_pool():
     ok = True
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        log = folder / "spans.log"
         for name in ("drill_a.py", "drill_b.py", "drill_c_alone.py"):
+            log = folder / (name + ".log")
             text = SPAN_DRILL.format(log=str(log), name=name)
             (folder / name).write_text(text, encoding="utf-8")
         saved = (run_drills.ALONE, run_drills.ROOT, os.environ.get("PROJECT_DRILL_WORKERS"))
@@ -63,10 +60,13 @@ def drill_alone_runs_after_the_pool():
             else:
                 os.environ["PROJECT_DRILL_WORKERS"] = saved[2]
         spans = {}
-        for line in log.read_text(encoding="utf-8").splitlines():
-            name, began, ended = line.split()
-            spans[name] = (float(began), float(ended))
+        for log in folder.glob("*.log"):
+            for line in log.read_text(encoding="utf-8").splitlines():
+                name, began, ended = line.split()
+                spans[name] = (float(began), float(ended))
         ok &= expect("all three drills ran and the run passed", code is None and len(spans) == 3)
+        if len(spans) != 3:
+            return False
         ok &= expect(
             "the pooled drills overlap each other",
             spans["drill_a.py"][0] < spans["drill_b.py"][1]
@@ -80,8 +80,23 @@ def drill_alone_runs_after_the_pool():
     return ok
 
 
+def drill_failure_is_reported():
+    print("run_drills.main with one red drill among green ones")
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        for name, code in (("drill_a.py", 0), ("drill_b.py", 1), ("drill_c.py", 0)):
+            (folder / name).write_text(f"raise SystemExit({code})\n", encoding="utf-8")
+        code = None
+        try:
+            main(folder)
+        except SystemExit as exit_:
+            code = exit_.code
+    return expect("a red drill makes the run exit non-zero", code == 1)
+
+
 def main_drill():
     passed = drill_empty_glob()
+    passed &= drill_failure_is_reported()
     passed &= drill_alone_runs_after_the_pool()
     print("")
     print("ALL PASSED" if passed else "SOME FAILED")

@@ -11,13 +11,17 @@ the cases run in parallel to stay under 10 s.
 """
 
 import concurrent.futures
+import contextlib
+import io
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -27,7 +31,8 @@ sys.path.insert(0, str(SHIP.parent))
 import ship
 from _drill import expect
 
-GREEN = [{"status": "completed", "conclusion": "success", "databaseId": 2}]
+RUN_URL = "https://example.invalid/actions/runs/2"
+GREEN = [{"status": "completed", "conclusion": "success", "databaseId": 2, "url": RUN_URL}]
 RED = [{"status": "completed", "conclusion": "failure", "databaseId": 1}]
 BROKEN = [{"status": "completed", "conclusion": "startup_failure", "databaseId": 1}]
 LEAF = "tools/tool.py"
@@ -76,6 +81,12 @@ HOLDER = (
     "        except OSError:\n"
     "            pass\n"
     "    time.sleep(0.1)\n"
+)
+STUCK = (
+    "import pathlib, subprocess, sys, time\n"
+    "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(600)'])\n"
+    "pathlib.Path('child.pid').write_text(str(child.pid))\n"
+    "time.sleep(600)\n"
 )
 MOVER = (
     "import os, pathlib, subprocess\n"
@@ -129,6 +140,15 @@ UI_COMPARES = {
     "ui_slow": "import time\ntime.sleep(60)\n",
 }
 FAILED_AT_PUSH = {}
+CASE_SECONDS = 300
+AGAIN = "again"
+HELPERS = {}
+
+
+class OverLimit(Exception):
+    """A ship run of a case did not end within CASE_SECONDS; its processes are ended."""
+
+
 FRONT_CHECK = (
     "import os, sys; "
     "sys.exit(1 if os.path.exists('bad.txt') and open('bad.txt').read() == 'red' else 0)"
@@ -183,7 +203,7 @@ def make_case(root, origin, name, change):
     return case
 
 
-def run_ship(case, claude, gh, *args, slots=None):
+def run_ship(case, claude, gh, *args, slots=None, more=None):
     (case / "stub.json").write_text(json.dumps(claude), encoding="utf-8")
     free = case / "free.txt"
     if not free.exists():
@@ -211,16 +231,39 @@ def run_ship(case, claude, gh, *args, slots=None):
     env.pop("PROJECT_SHIP_SLOTS", None)
     if slots:
         env["PROJECT_SHIP_SLOTS"] = str(slots)
-    done = subprocess.run(
+    env.update(more or {})
+    running = subprocess.Popen(
         [sys.executable, str(SHIP), *args],
         cwd=case / "repo",
         env=env,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
         encoding="utf-8",
-        timeout=300,
+        start_new_session=True,
     )
-    return done.returncode, done.stdout + done.stderr
+    try:
+        stdout, stderr = running.communicate(timeout=CASE_SECONDS)
+    except subprocess.TimeoutExpired:
+        end_tree(running)
+        for helper in HELPERS.get(case, []):
+            helper.kill()
+        raise OverLimit("case " + case.name + " ran over " + str(CASE_SECONDS) + " s") from None
+    return running.returncode, stdout + stderr
+
+
+def end_tree(process):
+    """Ends the process and everything it started: a ship run left half alive keeps its git and
+    python children on the machine, which slows the cases still running and the rerun."""
+    if sys.platform == "win32":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True)
+    else:
+        os.killpg(process.pid, signal.SIGKILL)
+    process.kill()
+    try:
+        process.communicate(timeout=30)
+    except subprocess.TimeoutExpired:
+        pass
 
 
 def watch(case, wanted, *write):
@@ -228,6 +271,7 @@ def watch(case, wanted, *write):
         [sys.executable, "-c", HOLDER, str(case / "state" / "ship_runs"), wanted, *write]
     )
     threading.Thread(target=holder.wait, daemon=True).start()
+    HELPERS.setdefault(case, []).append(holder)
     return holder
 
 
@@ -509,10 +553,22 @@ CASES = {
         },
         {"run list": [GREEN]},
     ),
-    "ui_ok": ({"frontend/x.txt": "ok", ".ui-compare.json": "{}\n"}, UI_CLAUDE, {"run list": [GREEN]}),
+    "ui_ok": (
+        {"frontend/x.txt": "ok", ".ui-compare.json": "{}\n"},
+        UI_CLAUDE,
+        {"run list": [GREEN]},
+    ),
     "ui_missing": ({"frontend/x.txt": "ok"}, UI_CLAUDE, {"run list": [GREEN]}),
-    "ui_fail": ({"frontend/x.txt": "ok", ".ui-compare.json": "{}\n"}, UI_CLAUDE, {"run list": [GREEN]}),
-    "ui_slow": ({"frontend/x.txt": "ok", ".ui-compare.json": "{}\n"}, UI_CLAUDE, {"run list": [GREEN]}),
+    "ui_fail": (
+        {"frontend/x.txt": "ok", ".ui-compare.json": "{}\n"},
+        UI_CLAUDE,
+        {"run list": [GREEN]},
+    ),
+    "ui_slow": (
+        {"frontend/x.txt": "ok", ".ui-compare.json": "{}\n"},
+        UI_CLAUDE,
+        {"run list": [GREEN]},
+    ),
     "ui_leaf": (LEAF_CHANGE, UI_CLAUDE, {"run list": [GREEN]}),
     "range_red": (
         {LEAF: "VALUE = 2\n", "tools/range.txt": "red"},
@@ -683,14 +739,45 @@ def run_case(root, origin, name):
     return case, code, output, None
 
 
-def drill_pipeline(root, origin):
-    with concurrent.futures.ThreadPoolExecutor(max_workers=len(CASES)) as pool:
+def run_cases(names, run, root):
+    """Every case at once; a case over its limit runs once more, alone, in a fresh folder. The
+    result per case, and the cases that ran over the limit both times."""
+    done = {}
+    late = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(names)) as pool:
         futures = {}
-        for name in CASES:
-            futures[name] = pool.submit(run_case, root, origin, name)
-        done = {}
+        for name in names:
+            futures[name] = pool.submit(run, root, name)
         for name, future in futures.items():
-            done[name] = future.result()
+            try:
+                done[name] = future.result()
+            except OverLimit as over:
+                print("  --   " + str(over) + " beside the others, running it once more alone")
+                late.append(name)
+    twice = []
+    for name in late:
+        (root / AGAIN).mkdir(exist_ok=True)
+        try:
+            done[name] = run(root / AGAIN, name)
+        except OverLimit as over:
+            expect(str(over) + ", also alone", False)
+            twice.append(name)
+    return done, twice
+
+
+def case_folder(root, name):
+    again = root / AGAIN / name
+    return again if again.is_dir() else root / name
+
+
+def drill_pipeline(root, origin):
+    def one_case(folder, name):
+        return run_case(folder, origin, name)
+
+    done, twice = run_cases(list(CASES), one_case, root)
+    if twice:
+        print("FAILED: over the limit twice: " + ", ".join(twice))
+        sys.exit(1)
     ok = True
 
     print("1. a confirmed leaf defect is fixed by the fixer, rechecked and lands")
@@ -783,9 +870,7 @@ def drill_pipeline(root, origin):
         and not ship.leaf_answer("needs C:/project/src/pipeline.py"),
     )
 
-    print(
-        "6c. a documentation gap the fixer calls not a defect passes on to lint and lands"
-    )
+    print("6c. a documentation gap the fixer calls not a defect passes on to lint and lands")
     case, code, output, _ = done["doc_not_a_defect"]
     ok &= exits(code, 0, output)
     ok &= expect("the change landed", origin_file(case, LEAF) == "VALUE = 2")
@@ -1533,6 +1618,32 @@ def drill_selection(root):
     names = ship.select_drills(str(tree), [(LEAF, "")])
     ok = expect("drill_tool.py is selected (it names tool)", "drill_tool.py" in names)
     ok &= expect("drill_other.py is not selected", "drill_other.py" not in names)
+    opens = "NOTE = ROOT / '%s' / '%s'\n" % ("docs", "DECISIONS.md")
+    write(
+        tree,
+        {
+            "tests/drill_opens_note.py": opens,
+            "tests/drill_says_note.py": "write(repo, {'docs/DECISIONS.md': 'DECISIONS'})\n",
+            "tests/drill_boundaries.py": "",
+        },
+    )
+    note = ("docs/DECISIONS.md", "")
+    names = ship.select_drills(str(tree), [note])
+    ok &= expect(
+        "a changed note selects the note check and the drill that opens it",
+        "drill_boundaries.py" in names and "drill_opens_note.py" in names,
+    )
+    ok &= expect(
+        "a drill that only holds the note's name is not selected", "drill_says_note.py" not in names
+    )
+    names = ship.select_drills(str(tree), [note, (LEAF, "")])
+    ok &= expect("a file changed beside the note still selects its drill", "drill_tool.py" in names)
+    for name in ("DECISIONS.md", "OPEN_QUESTIONS.md"):
+        names = ship.select_drills(str(REPO_ROOT), [("docs/" + name, "")])
+        ok &= expect(
+            "in this repo a push of docs/" + name + " does not run drill_ship.py",
+            "drill_ship.py" not in names and "drill_boundaries.py" in names,
+        )
     return ok
 
 
@@ -1892,6 +2003,82 @@ def drill_push_race():
     return ok
 
 
+def drill_case_over_limit(root):
+    print("28. a case over its limit is named, its processes end, and it runs once more alone")
+    global CASE_SECONDS, SHIP
+    ok = True
+    case = root / "stuck"
+    (case / "repo").mkdir(parents=True)
+    slow = root / "stuck_ship.py"
+    slow.write_text(STUCK, encoding="utf-8")
+    saved = (CASE_SECONDS, SHIP)
+    CASE_SECONDS, SHIP = 10, slow
+    helper = watch(case, "never in a record")
+    said = ""
+    try:
+        run_ship(case, {}, {})
+    except OverLimit as over:
+        said = str(over)
+    finally:
+        CASE_SECONDS, SHIP = saved
+    ok &= expect("the case and its limit are named", said == "case stuck ran over 10 s")
+    child = int((case / "repo" / "child.pid").read_text(encoding="utf-8"))
+    alive = [child, helper.pid]
+    for _ in range(100):
+        if not ship.pid_alive(child) and helper.poll() is not None:
+            alive = []
+            break
+        time.sleep(0.1)
+    ok &= expect("the child of the stopped ship run and the case's helper are gone", not alive)
+
+    running = []
+    calls = []
+    together = threading.Barrier(3, timeout=60)
+
+    def run(folder, name):
+        running.append(name)
+        calls.append((name, folder.name, len(running)))
+        try:
+            if folder.name != AGAIN:
+                together.wait()
+            if name == "slow_twice" or (name == "slow_once" and folder.name != AGAIN):
+                raise OverLimit("case " + name + " ran over 1 s")
+            return name + " done"
+        finally:
+            running.remove(name)
+
+    folder = root / "limit"
+    folder.mkdir()
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        done, twice = run_cases(["fine", "slow_once", "slow_twice"], run, folder)
+    ok &= expect(
+        "a case slow once counts with its second run",
+        done == {"fine": "fine done", "slow_once": "slow_once done"},
+    )
+    ok &= expect(
+        "a case slow twice is red, and its FAIL line names it",
+        twice == ["slow_twice"]
+        and "  FAIL case slow_twice ran over 1 s, also alone" in said.getvalue()
+        and "FAIL case slow_once" not in said.getvalue(),
+    )
+    again = []
+    for name, where, beside in calls:
+        if where == AGAIN:
+            again.append((name, beside))
+    ok &= expect(
+        "only the slow cases run again, once and alone",
+        again == [("slow_once", 1), ("slow_twice", 1)],
+    )
+    (folder / AGAIN / "slow_once").mkdir(parents=True)
+    ok &= expect(
+        "later drills read the folder of the run that counted",
+        case_folder(folder, "slow_once") == folder / AGAIN / "slow_once"
+        and case_folder(folder, "fine") == folder / "fine",
+    )
+    return ok
+
+
 def main():
     root = Path(tempfile.mkdtemp(prefix="project-drill-ship-"))
     try:
@@ -1900,12 +2087,12 @@ def main():
         ok &= drill_retry_review(root, origin)
         ok &= drill_retry_unproven(root, origin)
         ok &= drill_retry_open_finding(root, origin)
-        ok &= drill_sweep(root, root / "confirmed")
+        ok &= drill_sweep(root, case_folder(root, "confirmed"))
         ok &= drill_network_retry()
         ok &= drill_selection(root)
-        ok &= drill_push_refusal(root / "exhausted")
-        ok &= drill_restore_only_fixer_edits(root / "confirmed")
-        ok &= drill_needs_main(root / "not_a_defect")
+        ok &= drill_push_refusal(case_folder(root, "exhausted"))
+        ok &= drill_restore_only_fixer_edits(case_folder(root, "confirmed"))
+        ok &= drill_needs_main(case_folder(root, "not_a_defect"))
         ok &= drill_no_drill_message()
         ok &= drill_unpinned_trunk_only()
         ok &= drill_reviewer_paths()
@@ -1917,6 +2104,7 @@ def main():
         ok &= drill_resume_running(root)
         ok &= drill_id_collision(root)
         ok &= drill_push_race()
+        ok &= drill_case_over_limit(root)
     finally:
         shutil.rmtree(root, ignore_errors=True)
     print("ALL PASSED" if ok else "FAILED")

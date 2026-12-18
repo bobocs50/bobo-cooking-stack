@@ -34,11 +34,18 @@ It denies a `git stash` with no `--` pathspec (`git stash`, `push`, `save`, with
 
 It denies a recursive search (`grep -r`, PowerShell's `Get-ChildItem -Recurse | Select-String`,
 `findstr /s`, `rg --no-ignore`) that can reach a folder in guard_private_paths.py's
-PROTECTED_FOLDERS, because a plain `grep -r` ignores .gitignore. A path outside the repo is
-never denied (an earlier allow-list version blocked `ls -R` and `grep` on ~/.claude/skills,
+PROTECTED_FOLDERS, because a plain `grep -r` ignores .gitignore. A path outside the repo is never denied (an earlier allow-list version blocked `ls -R` and `grep` on ~/.claude/skills,
 2026-11-26), and a count in one named file passes. It catches the usual ways an agent
 searches, not every one: a shell has more spellings of a search than a list can hold, so it is
 a guard on a habit, not a sandbox.
+
+The search check reads a quoted path as one word, also when it holds ( ) & or ; or is quoted in
+pieces, joins a blank escaped with a backslash in Bash (not in PowerShell, where the backslash
+ends a Windows folder), and judges a relative path also against the folder a literal cd, pushd or
+Set-Location earlier in the command left, a chain of them included. A message that only mentions
+a path is not a path and passes. Not caught: a folder handed to a script, a path with an escaped
+character other than a blank (`\\(`, `\\;`), a cd whose target holds `$` or is `-`, and a popd,
+after which the folder of the cd before the pushd is still assumed.
 
 A command that names a paid file and pipes into anything but a reader is denied whole:
 each segment is judged alone, so `git show HEAD:<paid> | python`, `cat <paid> | python` and
@@ -51,6 +58,7 @@ probe importing the paid module) is not caught here; the spend point stops it.
 """
 
 import json
+import os
 import re
 import shlex
 import sys
@@ -77,6 +85,7 @@ CONTINUATION = re.compile(r"[\\`]\r?\n")
 SEPARATOR = re.compile(r"&&|\|\||[;&|\n]")
 HEREDOC = re.compile(r"<<-?\s*['\"]?(\w+)['\"]?([^\n]*)\n.*?\n\1[ \t]*(?=\r?\n|$)", re.DOTALL)
 QUOTED = re.compile(r"\"[^\"]*\"|'[^']*'", re.DOTALL)
+HELD = re.compile(r"\x00(\d+)\x00")
 HERE_STRING = re.compile(r"@(['\"])[ \t]*\r?\n(.*?)\r?\n\1@", re.DOTALL)
 EXPANDS = re.compile(r"\$\(|(?<!\\)`")
 BESIDE_A_HERE_STRING = ("set-content", "add-content", "out-file", "cd")
@@ -848,8 +857,10 @@ RG_OPTION_WITH_VALUE = (
 )
 
 
-def grep_may_search(path):
-    return not reaches_protected(path)
+def grep_may_search(path, folder):
+    if reaches_protected(path):
+        return False
+    return folder is None or not reaches_protected(os.path.join(folder, path))
 
 
 def includes_only_code(arguments):
@@ -914,7 +925,7 @@ def recursive_flag(arguments):
 
 def powershell_search_in(token_lists, piped):
     searching = piped
-    for tokens in token_lists:
+    for folder, tokens in token_lists:
         program = program_name(tokens[0])
         arguments = tokens[1:]
         paths = []
@@ -926,8 +937,11 @@ def powershell_search_in(token_lists, piped):
             if token.lower() in ("-filter", "-include", "-exclude", "-pattern", "-depth"):
                 skip_value = True
                 continue
-            if not token.startswith(("-", "/")):
-                paths.append(token)
+            if token.startswith("-"):
+                continue
+            if program == "findstr" and token.startswith("/"):
+                continue
+            paths.append(token)
         if program in ("get-childitem", "gci", "dir", "ls") and searching:
             recursive = False
             for token in arguments:
@@ -937,7 +951,7 @@ def powershell_search_in(token_lists, piped):
                 if not paths:
                     return tokens[0] + " -Recurse"
                 for path in paths:
-                    if not grep_may_search(path):
+                    if not grep_may_search(path, folder):
                         return tokens[0] + " -Recurse " + path
         if program == "findstr":
             folders = False
@@ -951,7 +965,7 @@ def powershell_search_in(token_lists, piped):
             if not pattern_given:
                 paths = paths[1:]
             for path in paths:
-                if (folders or "*" in path) and not grep_may_search(path):
+                if (folders or "*" in path) and not grep_may_search(path, folder):
                     return "findstr " + path
         if program in ("select-string", "sls"):
             pattern_given = "-pattern" in [token.lower() for token in arguments]
@@ -976,25 +990,24 @@ def powershell_search_in(token_lists, piped):
                 else:
                     paths.append(token)
             for path in paths:
-                if "*" in path and not grep_may_search(path):
+                if "*" in path and not grep_may_search(path, folder):
                     return "Select-String " + path
     return None
 
 
-def private_search_in(command):
+def private_search_in(command, shell):
     token_lists = []
     text = without_message_text(command)
     piped = re.search(r"(?<!\|)\|(?!\|)", text) is not None
     if NESTED.search(QUOTED.sub("", command)):
         piped = True
-    for segment in segments(text):
-        tokens = without_assignments(words(segment))
+    for folder, tokens in path_words(command, shell):
         if tokens:
-            token_lists.append(tokens)
+            token_lists.append((folder, tokens))
     found = powershell_search_in(token_lists, piped)
     if found:
         return found
-    for tokens in token_lists:
+    for folder, tokens in token_lists:
         program = program_name(tokens[0])
         arguments = tokens[1:]
         if program in GREP_PROGRAMS and recursive_flag(arguments):
@@ -1004,11 +1017,11 @@ def private_search_in(command):
             if not paths:
                 paths = ["."]
             for path in paths:
-                if not grep_may_search(path):
+                if not grep_may_search(path, folder):
                     return "grep -r " + path
         elif program in GREP_PROGRAMS:
             for path in search_paths(arguments, GREP_OPTION_WITH_VALUE):
-                if "*" in path and not grep_may_search(path):
+                if "*" in path and not grep_may_search(path, folder):
                     return "grep " + path
         if program == "rg":
             position = 0
@@ -1032,8 +1045,47 @@ def private_search_in(command):
                 if token.startswith("-") and not token.startswith("--") and "u" in token[1:]:
                     return "rg " + token
             for path in search_paths(arguments, RG_OPTION_WITH_VALUE):
-                if not grep_may_search(path):
+                if not grep_may_search(path, folder):
                     return "rg " + path
+    return None
+
+
+CHANGES_FOLDER = ("cd", "pushd", "set-location", "sl", "chdir")
+
+
+def path_words(command, shell):
+    stripped = CONTINUATION.sub(" ", HEREDOC.sub(lambda match: " " + match.group(2) + " ", command))
+    held = []
+
+    def hold(match):
+        held.append(match.group(0)[1:-1])
+        return "\x00" + str(len(held) - 1) + "\x00"
+
+    text = QUOTED.sub(hold, stripped)
+    if shell == "sh":
+        text = text.replace("\\ ", "\x01")
+    token_lists = []
+    folder = None
+    for segment in segments(without_message_text(text)):
+        tokens = []
+        for token in without_assignments(words(segment)):
+            token = HELD.sub(lambda match: held[int(match.group(1))], token)
+            tokens.append(token.replace("\x01", " "))
+        token_lists.append((folder, tokens))
+        if tokens and program_name(tokens[0]) in CHANGES_FOLDER:
+            folder = folder_after(tokens[1:], folder)
+    return token_lists
+
+
+def folder_after(arguments, folder):
+    for token in arguments:
+        if token == "-" or "$" in token:
+            return None
+        if token.startswith("-"):
+            continue
+        if folder is None or token.startswith("~"):
+            return token
+        return os.path.join(folder, token)
     return None
 
 
@@ -1101,8 +1153,7 @@ def decision(command, shell="sh"):
     if git_push_in(command):
         return (
             "deny",
-            "push through the pipeline: run `python .claude/hooks/ship.py` as a "
-            "background job.",
+            "push through the pipeline: run `python .claude/hooks/ship.py` as a background job.",
         )
     if git_bare_stash_in(command):
         return (
@@ -1111,7 +1162,7 @@ def decision(command, shell="sh"):
             "other sessions in the shared checkout; stash only your own with "
             "`git stash push -- <paths>`.",
         )
-    search = private_search_in(command)
+    search = private_search_in(command, shell)
     if search is not None:
         return (
             "deny",

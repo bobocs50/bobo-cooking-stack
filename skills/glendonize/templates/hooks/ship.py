@@ -3,10 +3,15 @@
 #   TRUNK         the path prefix whose changes reach the user instead of the fixer ("src/");
 #                 leaf_answer() matches it anywhere in a path, so a UI folder holding its own
 #                 src/ makes every answer naming it ask: pick a prefix no other folder uses.
+#   DOCS          the folder of the numbered documents ("docs/"): its DECISIONS.md and
+#                 OPEN_QUESTIONS.md hold the ids, and a change there selects only the drills that
+#                 open it.
 #   FRONTEND      the repo's UI folder: a range touching it runs the npm gate and the optional
 #                 ui-compare step; set it to a folder that never exists when the repo has no UI.
 #   the branch    "main" is written out in fetch(), the ls-remote of step_push (refs/heads/main)
-#                 and its git push target (head + ":refs/heads/main"); origin/main in messages.
+#                 and its git push target (head + ":refs/heads/main"); origin/main in messages. For --pr also in
+#                 open_pull_request() (--base main), the gh pr create of step_pull_request() and
+#                 the refusal in branch_for_pull_request().
 #   MEMORY_FILES  the agent memory files that select drill_boundaries (AGENTS.md, CLAUDE.md).
 #   RUFF          the linter the lint step runs and tests/drill_ruff.py checks; drop the lint
 #                 step's ruff calls if the repo has another linter.
@@ -21,15 +26,20 @@
 #                 ~/.claude/skills/ui-compare/ui_compare.py and prints its one-line result; it is
 #                 skipped when that skill or the repo's .ui-compare.json is missing, and never
 #                 blocks a push.
-#   ship_briefs/  review.md, verify.md, fix.md and document.md name the repo's paths and rules;
-#                 rewrite them from the target's own AGENTS.md.
+#   ship_briefs/  review.md, verify.md, fix.md, document.md, pull_request.md and
+#                 pull_request_check.md name the repo's paths and rules; rewrite them from the
+#                 target's own AGENTS.md.
+#   second_review.py  who reviews a --pr run that touches TRUNK: claude (also without a setting),
+#                 codex, copilot or off, named in .claude/ship.local.json (gitignore it); its
+#                 private folders come from the repo's guard_private_paths.py.
 #   state folder  .claude/orchestration/ship_runs and ship_log.jsonl in the main checkout (gitignore it).
 # Keep the no-mistakes notice below and THIRD_PARTY_NOTICES.md (MIT, Kun Chen).
 """The push pipeline: an agent runs this in the background instead of `git push`.
 
-    python .claude/hooks/ship.py [--intent TEXT | --intent-file F]
+    python .claude/hooks/ship.py [--pr] [--intent TEXT | --intent-file F]
     python .claude/hooks/ship.py --resume <run id> --answer "<finding id>: fix|drop|not a defect because ..."
     python .claude/hooks/ship.py --status
+    python .claude/hooks/ship.py --revert-check BASE     (the CI step: undo src/, a drill must fail)
 
 Portions ported from no-mistakes, Copyright (c) 2026 Kun Chen, MIT License (the step order of
 AllSteps, the fix-and-rerun loop of executeStep, the protected-path refusal, the review-approved
@@ -55,7 +65,7 @@ the git hooks active. The steps run in this fixed order:
              rechecked, at most 3 tries; a refuted one is dropped and logged. A src/ defect is
              asked with the verdict and evidence attached as advice, never hidden.
 5. test      the targeted drills (changed drills, the drills mutation_check.drills_naming
-             selects for a changed file, 
+             selects for a changed file, for a docs/*.md only the drills that open it,
              drill_ruff, drill_pyright when a .py changed, drill_boundaries when a .md, AGENTS.md
              or CLAUDE.md changed), then the rest of the gate before anything is pushed: the
              per-commit rule "every src/ change carries a drill" (python tests/commit_range.py,
@@ -70,6 +80,28 @@ the git hooks active. The steps run in this fixed order:
              src/ file and any commit_range finding (only a new commit can repair a commit's
              shape). The fixer and the ask get the drill's name, every line of its whole output
              that holds FAIL, then the tail, so a long log no longer cuts the failing expect off.
+5a. try      --pr runs that change src/ .py code only (not comments only): one fresh read-only
+             child (ship_briefs/try.md, the limits of every child, the guards on) gets the intent and
+             the diff and writes at most TRY_MOST_CASES (12) snippets of invented input no drill
+             covers. Each runs once in try_sandbox.py (python -I -B, src/ first on sys.path, no
+             credential in its environment), which refuses the network, new processes, the paid
+             scripts, the private folders and any write; a refused case is printed, not
+             counted. A case has PROJECT_SHIP_TRY_CASE_SECONDS (20), the step PROJECT_SHIP_TRY_SECONDS
+             (300); there is no second round. The cases the last earlier run of the branch saw fail
+             run first, except one answered "not a defect because ...", each with what it gave
+             then (earlier); a dismissed one is not run again and stays in run["tried"] as that
+             run recorded it, marked carried (earlier_dismissed), so it never drops off the page. Every case that was compared and went as wanted runs once more, in
+             the same sandbox and time limit, against src/ of the base version (git archive into
+             a temp folder): before is what came back, "not possible, new" when that run finds the file or name
+             is not there, or before_why when it could not run. run["tried"] keeps
+             [{case, result, ok, checked, now, normal, earlier, before, before_ok, before_why}];
+             checked is true only when the sandbox counted an assert that can fail as run, or the
+             wanted exception came; now is the value alone; normal marks an ordinary input. A crash, a wrong value (AssertionError) or a missing refusal is a
+             defect finding TRY<n> on the src/ route: verified; confirmed, it asks (kind try_defect),
+             and "fix" or "drop" hands the change back with no pull request and says why in the run
+             (no_pr); not confirmed, it stays open and is counted. The fix is the session's, with a
+             drill case; its new run tries the case again, and CI runs the tests and the
+             revert-and-rerun on the fixed branch.
 6. document  one read-only child names the owner note of each stale fact; a leaf gap goes to the
              fixer once, anything else is logged. A gap under .claude/, which the fixer cannot
              edit, and a gap the fixer left unchanged print "not applied: <file>" and are
@@ -106,10 +138,52 @@ ask and no ship_log line, except in the document step, where the run goes on to 
 answer with needs_main set or naming src/ still asks. Fix commits are normal commits, subject
 `ship: <step> fix - <summary>`.
 
+With --pr the run ends in a pull request of the caller's branch and nothing in it writes to
+origin/main; it never merges. It refuses to start on main or on a detached HEAD. What differs:
+- rebase: the branch is never rewritten, so a later push of it stays a fast-forward. The base is the
+  merge base with origin/main; a conflict with origin/main, or a branch on GitHub that holds commits
+  this one lacks, fails the run before any review is paid for.
+- review: a range that touches src/ is reviewed by the program the owner chose in
+  .claude/ship.local.json of the main checkout (second_review.py): claude, codex, copilot or off;
+  without the file a fresh Claude. A value it does not know is refused before the run starts. A
+  chosen program that is missing, not signed in or fails is replaced by a fresh Claude; the run goes
+  on and the pull request says who reviewed and why ("Reviewed src/: Claude, because <reason>"). The
+  prompt holds the whole range; "Reviewed the files outside src/" names who read those in each round
+  when that was not the same. off: no AI reads a --pr range and the page says so under Risk; a push
+  to main without --pr is still reviewed by Claude.
+- verify: a src/ finding the verifier did not confirm does not ask; it stays open and is counted.
+- try: only here (step 5a).
+- test: no drill runs here. verify.yml runs the full suite, commit_range.py and --revert-check for
+  the pushed branch. When GitHub starts no run, the ci step makes all three here.
+- push: to the caller's branch, never forced. The text of its open pull request gets a warning on
+  top that it is out of date, until the checks are green and the text is written anew.
+- ci: red CI opens no pull request, whatever the answer to its ask is.
+- pull_request: one read-only child writes the sentences and graphs (ship_briefs/pull_request.md), a
+  second one checks them against the code; pr_text.py sets the page and holds the
+  must-read rule. The open pull request of the branch is reused: its title and text are
+  replaced, what people wrote below the mark stays, a text ship.py did not write is left alone. The
+  number of open findings stands in the text, what they say does not. Proof holds only what ran:
+  first a table of at most three tried cases (table_rows: a normal input, one that gives no value
+  or is refused, one that was wrong before and is right now; columns What goes in, Before, Now),
+  then four lines ship.py picks (proof_headline), then a fold of every row; a check that failed is
+  counted above the fold, one that did not run, a Before included, stands under Risk. Unusual
+  inputs counts only the compared ones ("10 checked, all correct") and names a normal input that
+  did not go as wanted, which then rules out "all correct"; one that ran with no right
+  answer given is counted in the fold's title, and the writer may ask about at most two of them
+  under You decide, each checked against the recorded case and output (pr_text.questions). A bug the writing child names
+  stops the run before the pull request opens, and a resume or a new run on that commit is refused
+  (earlier_writer_bugs). The text is kept as
+  ship_runs/<run id>.pr.md.
+The run ends as pr_open (exit 0) or, with CI left red, as pr_ci_red (exit 3), never as landed.
+
 Every git fetch is tried 3 times, with a growing pause (PROJECT_SHIP_RETRY_PAUSE, 5 s), when it
 fails on DNS or a connection, not on authentication; the push is tried 3 times when the server
 fails it ("remote: fatal error", "remote rejected" without "non-fast-forward"). A run that failed
-at the push keeps its tree, and --resume <run id> with no answer restarts it at the push step.
+at the push, or at the pull request step, keeps its tree, and --resume <run id> with no answer
+restarts it at that step, except a run stopped by a bug the writer of the page found: the run
+keeps the bugs in run["writer_bugs"] with the commit they were found in, and a resume on that
+commit, or a new run of the branch that pushed the same commit, is refused, so only a fixed
+commit, in a new run, opens the pull request.
 
 Exit 0: landed and CI green (or nothing to push). Exit 2: asks the user in
 .claude/orchestration/ship_runs/<run id>.ask.md, worktree kept, continue with --resume. Exit 3:
@@ -127,10 +201,12 @@ A run cut off with its session is not resumed; --status prints one line per such
 removes the ship tree of every run that is no longer running (one that ended with its tree left,
 one whose process is gone); an asking or failed run keeps its tree.
 
-PROJECT_SHIP_STUB=<json file> {"review": [...], "verify": [...], "fix": [...], "document": [...]}
+PROJECT_SHIP_STUB=<json file> {"review": [...], "verify": [...], "fix": [...], "document": [...], "try": [...],
+"pull_request": [...], "pull_request_check": [...]}
 replaces every claude child with the next answer of its role (a fix answer may carry
 "write": {path: text}, written into the worktree); PROJECT_SHIP_GH_STUB=<json file>
-{"run list": [...], "run view": [...], "issue view": [...]} replaces gh, the last answer of a
+{"run list": [...], "run view": [...], "issue view": [...], "pr list": [...], "pr create": [...],
+"pr edit": [...]} replaces gh, the last answer of a
 key repeating. PROJECT_SHIP_REMOTE, PROJECT_SHIP_STATE, PROJECT_SHIP_CI_POLL, PROJECT_SHIP_CI_TIMEOUT,
 PROJECT_SHIP_TRIES, PROJECT_SHIP_LOCK_POLL, PROJECT_SHIP_FREE_GB_FILE and PROJECT_SHIP_MODEL move the remote,
 the record and slot folder and the limits for the drill (tests/drill_ship.py); PROJECT_SHIP_FRONTEND, a JSON list of
@@ -142,12 +218,14 @@ PROJECT_SHIP_UI_COMPARE_TIMEOUT replace the ui-compare skill script and its time
 import argparse
 import ast
 import concurrent.futures
+import io
 import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import time
 import uuid
@@ -158,12 +236,17 @@ HOOK_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOOK_DIR))
 
 import mutation_check
+import pr_text
+import second_review
+from guard_private_paths import PROTECTED_FOLDERS
 
 BRIEFS = HOOK_DIR / "ship_briefs"
 RUFF = [sys.executable, "-m", "ruff"]
 REMOTE = "https://github.com/OWNER/REPO.git"
-STEPS = ("intent", "rebase", "review", "verify", "test", "document", "lint", "push", "ci")
+STEPS = ("intent", "rebase", "review", "verify", "test", "try", "document", "lint", "push", "ci")
+PULL_REQUEST = "pull_request"
 TRUNK = "src/"
+DOCS = "docs/"
 MEMORY_FILES = ("AGENTS.md", "CLAUDE.md")
 READ_TOOLS = "Read,Grep,Glob"
 READ_DENIED = "Bash,PowerShell,Edit,Write,NotebookEdit,WebFetch,WebSearch"
@@ -172,7 +255,7 @@ FIX_DENIED = "Bash,PowerShell,NotebookEdit,WebFetch,WebSearch"
 OUTPUT_TAIL = 6000
 LONG_LINE = 2000
 LONG_LINE_KEPT = 200
-FINISHED = ("landed", "empty", "dropped", "handed_back", "landed_ci_red")
+FINISHED = ("landed", "empty", "dropped", "handed_back", "landed_ci_red", "pr_open", "pr_ci_red")
 EXIT_CODES = {
     "landed": 0,
     "empty": 0,
@@ -181,7 +264,10 @@ EXIT_CODES = {
     "dropped": 3,
     "handed_back": 3,
     "landed_ci_red": 3,
+    "pr_open": 0,
+    "pr_ci_red": 3,
 }
+EARLIER_REVIEW = "an earlier run without --pr reviewed it"
 SHA = re.compile(r"[0-9a-f]{40}")
 ANSWER = re.compile(r"^\s*([A-Z]+\d+)\s*:\s*(.+?)\s*$", re.DOTALL)
 CI_FAIL = re.compile(r"FAIL\s+(drill_\w+\.py)")
@@ -206,13 +292,16 @@ NODE_DIR = r"C:\Program Files\nodejs"
 FRONTEND = "frontend/"
 GATE_SECONDS = 1800
 UI_COMPARE_SECONDS = 600
-HEAVY = ("review", "verify", "test")
+HEAVY = ("review", "verify", "test", "try")
 SLOTS_DIR = "ship_slots"
 SLOTS = 3
 MIN_FREE_GB = 6.0
 LOCK: dict[str, str | None] = {"path": None, "run": None}
 MAIN_MOVES = 3
 PUSH_RACES = 1
+TRY_MOST_CASES = 12
+TRY_CASE_SECONDS = 20
+TRY_SECONDS = 300
 STUBS: dict[str, dict | None] = {"claude": None, "gh": None}
 
 
@@ -350,6 +439,8 @@ def range_diff(run, work, binary=False, start=None):
 
 
 def changed_paths(run, work):
+    if run.get("pr_branch"):
+        return branch_paths(run, work)
     return lines(out(work, "diff", "--name-only", run["base"], "HEAD"))
 
 
@@ -427,7 +518,7 @@ def call_child(role, prompt, work):
         exe,
         "-p",
         "--model",
-        os.environ.get("PROJECT_SHIP_MODEL") or "opus",
+        claude_model(),
         "--output-format",
         "json",
         "--allowedTools",
@@ -541,11 +632,15 @@ def with_fails(fails, shown, name):
     return text + "\n\nEnd of its output:\n" + shown
 
 
+def main_checkout(caller):
+    common = out(caller, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(common).parent
+
+
 def state_dir(caller):
     if os.environ.get("PROJECT_SHIP_STATE"):
         return Path(os.environ["PROJECT_SHIP_STATE"])
-    common = out(caller, "rev-parse", "--path-format=absolute", "--git-common-dir")
-    return Path(common).parent / ".claude" / "orchestration"
+    return main_checkout(caller) / ".claude" / "orchestration"
 
 
 def runs_dir(run):
@@ -808,19 +903,23 @@ KIND_WORDS = {
     "lint_main": "ruff fails on a changed src/ file",
     "ci_red": "CI is red and the cause may be in src/",
     "commit_range": "a commit breaks the per-commit drill rule",
+    "try_defect": "the try step ran the changed src/ code and it crashed or broke the intent",
 }
 
 
-def option_lines(ask):
+def option_lines(ask, branch=None):
     if ask["step"] == "rebase":
         return (
             "  - any answer: the run hands the change back; nothing can be pushed from this HEAD\n"
         )
+    if ask["kind"] == "try_defect":
+        return try_option_lines()
     if ask["step"] == "ci":
-        lines = "  - fix: the run ends handed back; the commit is already on origin/main with CI "
+        place = "on the branch " + branch if branch else "already on origin/main"
+        lines = "  - fix: the run ends handed back; the commit is " + place + " with CI "
         lines += "red, the session fixes it and ships a new commit\n"
-        lines += "  - not a defect because ... / drop: the run ends; the commit is already on "
-        lines += "origin/main and stays as it is\n"
+        lines += "  - not a defect because ... / drop: the run ends; the commit is " + place + " "
+        lines += "and stays as it is" + (", without a pull request\n" if branch else "\n")
         return lines
     if leaf_ask(ask):
         fix = "the pipeline's fixer repairs it (up to 3 tries); if all 3 fail or the fixer "
@@ -850,7 +949,7 @@ def write_ask(run):
             text += "- verifier verdict: " + ask["verdict"] + "\n"
         if ask.get("evidence"):
             text += "- evidence: " + str(ask["evidence"]) + "\n"
-        text += "- options:\n" + option_lines(ask) + "\n"
+        text += "- options:\n" + option_lines(ask, run.get("pr_branch")) + "\n"
     text += "Answer with:\n\n    python .claude/hooks/ship.py --resume " + run["id"]
     text += ' --answer "<id>: fix|drop|not a defect because ..."\n'
     path = runs_dir(run) / (run["id"] + ".ask.md")
@@ -871,8 +970,12 @@ def remove_worktree(run):
     shutil.rmtree(Path(work).parent, ignore_errors=True)
 
 
+def pushed_head(run):
+    return run.get("landed") or run.get("pr_head")
+
+
 def fixer_commits(run):
-    since = run.get("landed") or run.get("base")
+    since = pushed_head(run) or run.get("base")
     if not since or not run.get("worktree"):
         return []
     try:
@@ -953,6 +1056,8 @@ def finish(run, status, logged=True):
         "steps": [],
         "error": run.get("error"),
     }
+    if run.get("pr_branch"):
+        entry["pr"] = run.get("pr_url")
     for step in run["steps"]:
         entry["steps"].append([step["step"], step["status"], step["attempts"]])
     if logged:
@@ -1104,7 +1209,7 @@ def step_intent(run, work):
             text += "\n" + str(shown.get("body") or "")[:2000]
         except (ShipError, ValueError, AttributeError, OSError, subprocess.SubprocessError):
             continue
-    register = Path(work) / "notes" / "DECISIONS.md"
+    register = Path(work) / DOCS / "DECISIONS.md"
     if decisions and register.is_file():
         for line in register.read_text(encoding="utf-8").splitlines():
             for found in decisions:
@@ -1125,7 +1230,7 @@ def conflict_markers(work, paths):
     return False
 
 
-ID_FILES = ("docs/DECISIONS.md", "docs/OPEN_QUESTIONS.md")
+ID_FILES = (DOCS + "DECISIONS.md", DOCS + "OPEN_QUESTIONS.md")
 
 
 def heading_ids(text):
@@ -1137,14 +1242,14 @@ def heading_ids(text):
     return found
 
 
-def id_collisions(work, base):
+def id_collisions(work, base, fork=None):
     found = []
     for path in ID_FILES:
         before = git(work, "show", base + ":" + path, check=False)
         if before.returncode != 0:
             continue
         old = heading_ids(before.stdout)
-        added = out(work, "diff", "-U0", base + "..HEAD", "--", path)
+        added = out(work, "diff", "-U0", (fork or base) + "..HEAD", "--", path)
         for line in added.splitlines():
             if not line.startswith("+##"):
                 continue
@@ -1162,6 +1267,8 @@ def earlier_review(run, work):
         except (OSError, ValueError):
             continue
         if not isinstance(entry, dict) or entry.get("id") == run["id"]:
+            continue
+        if (entry.get("second") or {}).get("by") == "off":
             continue
         closed = False
         for step in entry.get("steps") or []:
@@ -1200,7 +1307,49 @@ def prove_earlier_review(run, work):
         run["since"] = twin
 
 
+def tip_on_github(run, work):
+    listed = out(work, "ls-remote", remote(), "refs/heads/" + run["pr_branch"]).split()
+    return listed[0] if listed else None
+
+
+def remote_branch_tip(run, work):
+    tip = tip_on_github(run, work)
+    if tip and not is_ancestor(work, tip, "HEAD"):
+        raise ShipError(
+            "the branch "
+            + run["pr_branch"]
+            + " on GitHub holds commits this one lacks; nothing is overwritten. Merge it into "
+            + "your branch and ship again"
+        )
+    return tip
+
+
+def branch_base(run, work):
+    started = time.monotonic()
+    trunk = fetch(work)
+    remote_branch_tip(run, work)
+    if run.get("reviewed") is None and "prior" not in run:
+        run["base"] = out(work, "merge-base", trunk, "HEAD")
+        run["prior"] = earlier_review(run, work)
+        prove_earlier_review(run, work)
+    merged = git(work, "merge-tree", "--write-tree", "--name-only", trunk, "HEAD", check=False)
+    if merged.returncode != 0:
+        raise ShipError(
+            "the branch conflicts with origin/main: merge origin/main into it and ship again. "
+            + " ".join((merged.stdout or merged.stderr).split())[:300]
+        )
+    collisions = id_collisions(work, trunk, run["base"])
+    if collisions:
+        path, ident, old, new = collisions[0]
+        said = ident + " is already on origin/main as [" + old + "] and this change adds [" + new
+        ask = new_ask(run, "B", "rebase", "id_collision", path, 0, said + "]; renumber it")
+        return outcome("rebase", "ask", started, asks=[ask])
+    return outcome("rebase", "pass", started, rewritten=False)
+
+
 def step_rebase(run, work):
+    if run.get("pr_branch"):
+        return branch_base(run, work)
     started = time.monotonic()
     first = run.get("reviewed") is None and "prior" not in run
     base = fetch(work)
@@ -1270,12 +1419,11 @@ def step_rebase(run, work):
     return outcome("rebase", "fixed" if attempts else "pass", started, attempts=attempts)
 
 
-def step_review(run, work):
-    started = time.monotonic()
-    since = run.get("since")
-    if since and since == out(work, "rev-parse", "HEAD"):
-        run["findings"] = []
-        return outcome("review", "skip", started, since=since, nothing_new=True)
+def claude_model():
+    return os.environ.get("PROJECT_SHIP_MODEL") or "opus"
+
+
+def claude_review(run, work, since):
     answer = call_child("review", brief("review.md") + context(run, work, start=since), work)
     raw = answer.get("findings")
     if not isinstance(raw, list):
@@ -1300,6 +1448,52 @@ def step_review(run, work):
                 "bloat": item.get("bloat") is True,
             }
         )
+    return findings
+
+
+def chosen_review(run, work, since):
+    """The chosen reviewer's answer on the part of a --pr range this run reads, None when src/ is
+    not in it. With the review switched off nobody reads a --pr range, whatever it touches."""
+    if not run.get("pr_branch"):
+        return None
+    found = second_review.settings(main_checkout(run["caller"]))
+    by = found.get("reviewer")
+    if by == "off":
+        said = "the review is switched off in " + second_review.SETTINGS
+        return second_review.outcome("off", None, said)
+    changed = branch_paths({"base": since or run["base"]}, work)
+    if not touches_trunk(changed):
+        return None
+    if by == "claude":
+        findings = claude_review(run, work, since)
+        return second_review.outcome("claude", claude_model(), findings=findings)
+    prompt = brief("review.md") + context(run, work, start=since)
+    try:
+        return second_review.review(prompt, changed, work, found)
+    except Exception as error:
+        reason = "the call of " + second_review.NAMES.get(by, "the reviewer") + " broke ("
+        reason += " ".join(str(error).split())[:160] + ")"
+        return second_review.outcome(by, found.get("model"), reason)
+
+
+def step_review(run, work):
+    started = time.monotonic()
+    since = run.get("since")
+    run["second"] = None
+    if since and since == out(work, "rev-parse", "HEAD"):
+        run["findings"] = []
+        return outcome("review", "skip", started, since=since, nothing_new=True)
+    run["review_paths"] = branch_paths({"base": since or run["base"]}, work)
+    second = chosen_review(run, work, since)
+    if second and second["reviewed"]:
+        findings = second.pop("findings")
+    elif second and second["by"] == "off":
+        findings = []
+    else:
+        findings = claude_review(run, work, since)
+    if second:
+        run["second"] = second
+        print("ship: src/ is reviewed by " + second_review.who_reviewed(second))
     run["findings"] = findings
     return outcome("review", "pass", started, findings=findings, since=since)
 
@@ -1365,10 +1559,14 @@ def step_verify(run, work):
             continue
         finding["verdict"] = verify_finding(run, work, finding, recheck=False)
         if is_trunk(finding["file"]):
+            if run.get("pr_branch") and not finding["verdict"]["confirmed"]:
+                finding["outcome"] = "open"
+                continue
             asks.append(finding_ask(finding, "main_defect"))
             continue
         if not finding["verdict"]["confirmed"]:
-            finding["outcome"] = "refuted"
+            unsure = run.get("pr_branch") and finding["verdict"]["said"] is True
+            finding["outcome"] = "open" if unsure else "refuted"
             continue
         if not fixer_can_edit(finding["file"]):
             asks.append(finding_ask(finding, "hook_defect"))
@@ -1398,19 +1596,45 @@ def step_verify(run, work):
     )
 
 
+def drills_opening(notes, tests):
+    folder = re.escape(DOCS.rstrip("/"))
+    patterns = []
+    for name in notes:
+        patterns.append(
+            re.compile(
+                r"""["']""" + folder + r"""["']\s*/\s*["']""" + re.escape(name) + r"""["']"""
+            )
+        )
+    names = []
+    for drill in sorted(Path(tests).glob("drill_*.py")):
+        text = drill.read_text(encoding="utf-8", errors="replace")
+        for pattern in patterns:
+            if pattern.search(text):
+                names.append(drill.name)
+                break
+    return names
+
+
 def select_drills(work, sections):
+    """The drills in the diff, the drills naming a changed file, and the standing checks. A note
+    selects only the drills that open it ("docs" / "<name>.md"): its name is also a plain word,
+    and drill_ship.py's invented DECISIONS.md made every push of a decision run all its cases."""
     tests = os.path.join(work, "tests")
     names = mutation_check.drills_in_diff(sections)
     stems = []
+    notes = []
     python = False
     prose = False
     for path, _text in sections:
-        stems.append(Path(path).stem)
+        if path.startswith(DOCS) and path.endswith(".md"):
+            notes.append(path[len(DOCS) :])
+        else:
+            stems.append(Path(path).stem)
         if path.endswith(".py"):
             python = True
         if path.endswith(".md") or path in MEMORY_FILES:
             prose = True
-    for name in mutation_check.drills_naming(stems, tests):
+    for name in mutation_check.drills_naming(stems, tests) + drills_opening(notes, tests):
         if name not in names:
             names.append(name)
     extra = ["drill_ruff.py"]
@@ -1499,11 +1723,13 @@ def no_drill_message(commits):
     return said[0] if said else ""
 
 
-def unpinned_trunk(revert):
+def unpinned_trunk(revert, exempt=()):
     if revert.get("status") == "error":
         return "the revert-and-rerun could not run: " + str(revert.get("detail"))
     found = []
     for entry in revert.get("files") or []:
+        if entry.get("path") in exempt:
+            continue
         if is_trunk(entry.get("path", "")) and entry.get("status") != "pinned":
             found.append(entry["path"] + " (" + str(entry.get("status")) + ")")
     if found:
@@ -1580,6 +1806,52 @@ def mutation(run, work, quiet=()):
     finally:
         git(work, "worktree", "remove", "--force", base_tree, check=False)
         shutil.rmtree(holder, ignore_errors=True)
+
+
+def branch_paths(run, work):
+    """Every changed path, a moved file as both its names, non-ASCII names unquoted."""
+    args = ["-c", "core.quotepath=off", "diff", "--no-renames", "--name-only", run["base"], "HEAD"]
+    return lines(out(work, *args))
+
+
+def trunk_python(run, work):
+    """(changed src/ .py files, those among them that change comments only)"""
+    found = []
+    for path in branch_paths(run, work):
+        if is_trunk(path) and path.endswith(".py"):
+            found.append(path)
+    return found, comment_only_paths(run, work, found)
+
+
+def exempt_files(run, work, paths):
+    """The files that only commits saying `no drill:` touch; commit_range.py lets those pass."""
+    found = []
+    for path in paths:
+        args = ["log", "--no-merges", "--full-history", "--format=%s", run["base"] + "..HEAD"]
+        said = lines(out(work, *args, "--", path))
+        if said and all(mutation_check.no_drill_subject(subject) for subject in said):
+            found.append(path)
+    return found
+
+
+def revert_check(base):
+    work = out(os.getcwd(), "rev-parse", "--show-toplevel")
+    run = {"base": out(work, "rev-parse", base + "^{commit}")}
+    changed, quiet = trunk_python(run, work)
+    exempt = exempt_files(run, work, changed)
+    for path in exempt:
+        print("no drill is asked for, its commits say no drill: " + path)
+    if len(set(quiet) | set(exempt)) == len(changed):
+        print("ok: no src/ code to undo")
+        return 0
+    revert = mutation(run, work, quiet)
+    problem = unpinned_trunk(revert, exempt)
+    if problem:
+        print("FAIL  revert-and-rerun: " + problem)
+        print("Add a drill, or say why none is possible in the commit's subject: no drill: <why>")
+        return 1
+    print("ok: revert-and-rerun " + str(revert.get("status")) + ": " + str(revert.get("detail")))
+    return 0
 
 
 def gate_env(work, base):
@@ -1696,6 +1968,24 @@ def full_drills(run, work):
     )
 
 
+def branch_checks(run, work):
+    """What verify.yml runs for a branch, made here when GitHub starts no run."""
+    result = full_drills(run, work)
+    if not result["ok"]:
+        return result
+    hook = str(Path(__file__).resolve())
+    ranged = [os.path.join(work, "tests", "commit_range.py"), run["base"], "HEAD"]
+    for label, command in (
+        ("commit_range.py", ranged),
+        ("revert-and-rerun", [hook, "--revert-check", run["base"]]),
+    ):
+        env = gate_env(work, run["base"])
+        checked = run_gate_command(work, label, [sys.executable, *command], env)
+        if not checked["ok"]:
+            return checked
+    return result
+
+
 def full_gate(run, work, paths):
     env = gate_env(work, run["base"])
     found = {}
@@ -1724,6 +2014,8 @@ def full_gate(run, work, paths):
 
 def step_test(run, work):
     started = time.monotonic()
+    if run.get("pr_branch"):
+        return outcome("test", "skip", started, reason="GitHub Actions runs it for the branch")
     attempts = 0
     while True:
         sections = mutation_check.split_sections(range_diff(run, work))
@@ -2024,7 +2316,572 @@ def nested(step, inner, started):
     )
 
 
+def open_pull_request(run, work):
+    asked = ["pr", "list", "--head", run["pr_branch"], "--base", "main", "--state", "open"]
+    listed = json.loads(gh(asked + ["--json", "url,body"], work))
+    return listed[0] if listed else None
+
+
+def mark_outdated(run, work, commit):
+    found = open_pull_request(run, work)
+    text = pr_text.outdated(found.get("body") or "", commit[:12]) if found else None
+    if text:
+        path = runs_dir(run) / (run["id"] + ".outdated.md")
+        path.write_text(text, encoding="utf-8", newline="\n")
+        gh(["pr", "edit", found["url"], "--body-file", str(path)], work)
+
+
+def push_branch(run, work):
+    started = time.monotonic()
+    head = assert_reviewed(work, run["reviewed"])
+    before = remote_branch_tip(run, work)
+    target = head + ":refs/heads/" + run["pr_branch"]
+    git_retrying(work, "push", remote(), target, again=server_rejected, timeout=3600)
+    run["pr_head"] = head
+    if before:
+        mark_outdated(run, work, head)
+    return outcome("push", "pass", started, branch=run["pr_branch"])
+
+
+def open_review(run, tries=True):
+    """Open questions, src/ findings the verifier did not confirm and findings dropped without a
+    reason, with those of the earlier run whose commits this run did not read again. The try step
+    runs the earlier run's failed cases again, so only this run's try findings count."""
+    count = 0
+    for finding in run["findings"]:
+        if not tries and finding.get("by") == "try":
+            continue
+        if finding["kind"] == "question" or finding.get("outcome") == "open":
+            count += 1
+    for given in run["answers"]:
+        if not tries and given["ask"].get("kind") == "try_defect":
+            continue
+        if given["ask"]["step"] == "verify" and given["answer"]["action"] == "drop":
+            count += 1
+    if run.get("since"):
+        path = runs_dir(run) / (run["prior"]["run"] + ".json")
+        count += open_review(json.loads(path.read_text(encoding="utf-8")), tries=False)
+    return count
+
+
+def open_findings(run):
+    """How many findings of the AI review nobody settled. The document step reads the whole range
+    each time, so only its last result counts."""
+    step = last_step(run, "document")
+    gaps = step.get("findings", [])
+    for given in run["answers"]:
+        if given["ask"]["step"] == "document" and given["answer"]["action"] == "drop":
+            return open_review(run) + len(gaps)
+    count = open_review(run)
+    for gap in gaps:
+        path = repo_path(run["worktree"], gap.get("file") or "") if isinstance(gap, dict) else ""
+        if not path or is_trunk(path) or path in MEMORY_FILES or path in step["not_applied"]:
+            count += 1
+    return count
+
+
+UNDONE = "The change undone, a test must fail"
+
+
+def revert_proof(run, work):
+    """(src/ files whose undoing turned a drill red, its proof rows, the checks that did not run)"""
+    changed, quiet = trunk_python(run, work)
+    exempt = exempt_files(run, work, changed)
+    pinned = []
+    others = []
+    for path in branch_paths(run, work):
+        if not is_trunk(path) or path in quiet:
+            continue
+        if path in exempt:
+            others.append("`" + path + "` (its commit says no drill:)")
+        elif path in changed and file_at(work, "HEAD", path) is not None:
+            pinned.append(path)
+        else:
+            others.append("`" + path + "`")
+    skipped = [(UNDONE, "not undone: " + ", ".join(others))] if others else []
+    if not pinned:
+        return [], [], skipped or [(UNDONE, "not needed: no code or data in src/ changed")]
+    flow = file_at(work, "HEAD", ".github/workflows/verify.yml") or ""
+    if last_step(run, "ci").get("gate") == "ci" and "--revert-check" not in flow:
+        said = "not run: the branch's verify.yml has no such step"
+        return [], [], [(UNDONE, said)] + skipped
+    rows = []
+    for path in pinned:
+        if file_at(work, run["base"], path) is None:
+            said = "a new file: it was removed and a test failed. That does not show the test "
+            rows.append((UNDONE, "`" + path + "`", said + "checks what the file does"))
+        else:
+            rows.append((UNDONE, "`" + path + "`", "undone, and a test failed"))
+    return pinned, rows, skipped
+
+
+def last_step(run, name):
+    found = {}
+    for step in run["steps"]:
+        if step["step"] == name:
+            found = step
+    return found
+
+
+SHOWN = "The test that shows it works"
+
+
+def no_value(item):
+    """A case that must give no value or be refused, and did."""
+    return bool(item.get("now", "").startswith("refused (") or item.get("now") == "None")
+
+
+def wrong_before(item):
+    return bool(item.get("earlier")) or item.get("before_ok") is False
+
+
+def first(picks, usable, normal, fits):
+    """Adds the first usable case not yet picked whose normal mark is normal and that fits."""
+    for item in usable:
+        if item not in picks and (item.get("normal") is True) == normal and fits(item):
+            picks.append(item)
+            return True
+    return False
+
+
+def table_rows(run):
+    """(rows of what goes in, before and now; (check, why) for a before that did not run) for at
+    most three tried cases, chosen here in a fixed order and never by the writer: a normal input,
+    one that gives no value or is refused (one that was right before first, so a case wrong before
+    is left for the third row), one that was wrong before and is right now. Only a case that was
+    compared and went as wanted stands; its before is the earlier run's record, else the run
+    against the base version, else "not run", named under Risk."""
+    usable = []
+    for item in run.get("tried") or []:
+        if item.get("ok") is True and item.get("checked") is True and "now" in item:
+            usable.append(item)
+    picks = []
+    first(picks, usable, True, lambda _item: True)
+    if not first(picks, usable, False, lambda item: no_value(item) and not wrong_before(item)):
+        first(picks, usable, False, no_value)
+    first(picks, usable, False, wrong_before)
+    rows = []
+    skipped = []
+    for item in picks:
+        before = item.get("earlier") or item.get("before")
+        if not before:
+            before = "not run"
+            why = "not run against the base version: " + str(item.get("before_why") or "no record")
+            skipped.append(("Before, for " + pr_text.one_line(item["case"]), why))
+        rows.append((item["case"], before, item["now"]))
+    return rows, skipped
+
+
+def undone_line(undone):
+    """The undo line of Proof; None when nothing was undone, since a check that did not run
+    stands under Risk and never under Proof."""
+    if not undone[1]:
+        return None
+    fresh = 0
+    for _check, _given, result in undone[1]:
+        fresh += result.startswith("a new file")
+    text = (
+        pr_text.count_of(len(undone[1]), "src/ file")
+        + " undone one at a time: a test failed each time"
+    )
+    if fresh:
+        text += "; " + str(fresh) + " of them new, which shows only that a test needs it, "
+        text += "not that a test checks what it does"
+    if undone[2]:
+        text += "; the src/ files not undone are named under Risk"
+    return text
+
+
+def review_line(second):
+    sums = {}
+    said = []
+    for item in second:
+        who = second_review.who_reviewed(item["result"])
+        if item["result"].get("reviewed"):
+            counts = sums.setdefault(who, [0, 0, 0])
+            counts[0] += item["result"].get("count") or 0
+            counts[1] += item["confirmed"]
+            counts[2] += item["fixed"]
+        elif who not in said:
+            said.append(who)
+    named = []
+    for who, (found, confirmed, fixed) in sums.items():
+        text = who + ": " + pr_text.count_of(found, "finding") + ", "
+        text += str(confirmed) + " confirmed by a fresh Claude, " + str(fixed) + " fixed"
+        named.append(text)
+    return "; ".join(named + said) or None
+
+
+def proof_headline(run, undone, second):
+    """At most four lines below the table of examples and above the folded table, in a fixed order,
+    chosen here and never by the writer: all tests, the change undone, the review of src/, the
+    unusual inputs. Their size does not grow with the number of checks."""
+    found = []
+    ci = last_step(run, "ci")
+    if ci.get("gate") == "ci":
+        tests = "green on GitHub"
+        if ci.get("urls"):
+            tests += ", " + ci["urls"][0]
+    else:
+        tests = "green on the laptop; " + str(ci.get("reason"))
+    found.append(("All tests", tests))
+    undo = undone_line(undone)
+    if undo:
+        found.append(("The change undone", undo))
+    review = review_line(second)
+    if review:
+        found.append(("The review of src/", review))
+    if run.get("tried") is not None:
+        said = pr_text.unusual_line(run["tried"])
+        refused = last_step(run, "try").get("refused") or []
+        if refused:
+            said += "; " + str(len(refused)) + " not run, named under Risk"
+        found.append(("Unusual inputs", said))
+    return found
+
+
+def proof_rows(run, work, answer, undone):
+    """(rows of check, input and result for what ran, (check, why) for what did not, the headline
+    lines above the fold, the table of examples above them)"""
+    ci = last_step(run, "ci")
+    short = "commit " + run["pr_head"][:12]
+    if ci.get("gate") == "ci":
+        rows = [("All tests", short, "green on GitHub")]
+    else:
+        rows = [("All tests", short, "green on the laptop; " + str(ci.get("reason")))]
+    skipped = []
+    named = repo_path(work, answer.get("shown_by") or "")
+    if re.fullmatch(r"tests/drill_\w+\.py", named) and Path(work, named).is_file():
+        rows.append((SHOWN, "`" + named + "`", "green in that run"))
+    else:
+        skipped.append((SHOWN, "no test was named"))
+    rows += undone[1]
+    skipped += undone[2]
+    for path in changed_paths(run, work):
+        if path.startswith(FRONTEND):
+            skipped.append(("The checks of " + FRONTEND, "not run: --pr does not run them"))
+            break
+    failed = last_step(run, "document").get("error")
+    if failed:
+        skipped.append(("The notes still match the code", "not checked: " + str(failed)[:200]))
+    second = second_lines(run, work)
+    for said in second:
+        if said["proof"] is None:
+            skipped.append(("The AI review", str(said["result"].get("reason"))))
+            continue
+        check, result = said["proof"]
+        rows.append((check, "the src/ changes", result))
+    rows += pr_text.tried_rows(run.get("tried"))
+    refused = last_step(run, "try").get("refused") or []
+    if refused:
+        said = pr_text.count_of(len(refused), "input") + " not run: " + "; ".join(refused)
+        skipped.append(("Tried", " ".join(said.split())[:600]))
+    table, unrun = table_rows(run)
+    skipped += unrun
+    return rows, skipped, proof_headline(run, undone, second), table
+
+
+def co_authors(run, work):
+    trailers = "--format=%(trailers:key=Co-Authored-By,valueonly)"
+    names = []
+    for line in lines(out(work, "log", trailers, run["base"] + "..HEAD")):
+        name = line.split("<")[0].strip()
+        if name and name not in names:
+            names.append(name)
+    return ", ".join(names) or "the commits name no model"
+
+
+def piece_list(found):
+    text = "\n\nPieces the owner must read:\n"
+    for piece in found:
+        text += "- " + piece["id"] + ": " + pr_text.piece_place(piece) + ", " + piece["why"] + "\n"
+    return text if found else text + "(none)\n"
+
+
+def unanswered_list(run):
+    """The tried cases with no right answer given, case and output as the record holds them: all
+    the writer may ask about under questions."""
+    text = (
+        "\n\nTried cases that ran with no right answer given (the only ones questions may name):\n"
+    )
+    count = 0
+    for item in run.get("tried") or []:
+        if item.get("ok") is True and item.get("checked") is not True:
+            output = pr_text.one_line(item.get("now") or item.get("result"))
+            said = {"case": pr_text.one_line(item["case"]), "output": output}
+            text += "- " + json.dumps(said, ensure_ascii=False) + "\n"
+            count += 1
+    return text if count else text + "(none)\n"
+
+
+def changed_pieces(run, work):
+    command = ["git", "-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff"]
+    command += ["--no-textconv", "--no-renames", "-U0", "--inter-hunk-context=0"]
+    command += ["--src-prefix=a/", "--dst-prefix=b/", run["base"], "HEAD"]
+    done = subprocess.run(command, cwd=work, capture_output=True, timeout=600)
+    if done.returncode != 0:
+        raise ShipError("git diff failed: " + done.stderr.decode("utf-8", "replace")[:400])
+    found = pr_text.pieces(done.stdout.decode("utf-8", "replace"))
+    shown = {piece["path"] for piece in found}
+    if shown != set(branch_paths(run, work)):
+        raise ShipError("the pull request text would miss a changed file; no text is written")
+    return found
+
+
+def review_rounds(run):
+    """This run and the earlier ones whose review it builds on, oldest first."""
+    rounds = [run]
+    while rounds[0].get("since"):
+        path = runs_dir(run) / (rounds[0]["prior"]["run"] + ".json")
+        rounds.insert(0, json.loads(path.read_text(encoding="utf-8")))
+    return rounds
+
+
+def second_lines(run, work):
+    """The pull request's lines about who reviewed src/, for each round that read src/; a finding
+    of the try step is no finding of the review. Each is a Proof row, since a round the chosen
+    reviewer could not do, Claude did; only a review switched off stands under Risk instead."""
+    found = []
+    for entry in review_rounds(run):
+        if not entry.get("second"):
+            continue
+        confirmed = 0
+        fixed = 0
+        for finding in entry["findings"]:
+            if finding.get("by") == "try":
+                continue
+            confirmed += (finding.get("verdict") or {}).get("confirmed") is True
+            fixed += finding.get("outcome") == "fixed"
+        said = second_review.pr_lines(entry["second"], confirmed, fixed)
+        found.append(dict(said, result=entry["second"], confirmed=confirmed, fixed=fixed))
+    if not found and touches_trunk(branch_paths(run, work)):
+        result = {"by": "claude", "reviewed": False, "reason": EARLIER_REVIEW}
+        found.append(dict(second_review.pr_lines(result), result=result, confirmed=0, fixed=0))
+    return found
+
+
+def in_rounds(said):
+    """One name when every round had the same, else each round with its own."""
+    names = []
+    rounds = []
+    for number, who in said:
+        rounds.append("round " + str(number) + ": " + who)
+        if who not in names:
+            names.append(who)
+    return names[0] if len(names) == 1 else "; ".join(rounds)
+
+
+def round_reviewer(second, claude):
+    """Who read the files of a round: Claude itself when it was chosen or nobody else was asked."""
+    if not second or (second.get("by") == "claude" and second.get("reviewed")):
+        return claude
+    return second_review.who_reviewed(second)
+
+
+def main_reviewers(run, claude):
+    """Who reviewed src/ in each round that read it."""
+    said = []
+    for number, entry in enumerate(review_rounds(run), 1):
+        if entry.get("second"):
+            said.append((number, round_reviewer(entry["second"], claude)))
+    return in_rounds(said or [(1, "Claude, because " + EARLIER_REVIEW)])
+
+
+def outside_reviewers(run, claude, rest):
+    """(who read the files outside src/ in each round that had such files, whether Claude did in
+    any): the chosen reviewer reads the whole range of a round it reviewed, Claude every other
+    round, nobody a round with the review switched off. A round counts by the paths it reviewed
+    (run["review_paths"]); a record without that field falls back on rest, whether the whole
+    branch has such files."""
+    said = []
+    by_claude = False
+    for number, entry in enumerate(review_rounds(run), 1):
+        paths = entry.get("review_paths")
+        has = rest
+        if isinstance(paths, list):
+            has = False
+            for path in paths:
+                if not is_trunk(path):
+                    has = True
+        if not has:
+            continue
+        second = entry.get("second") or {}
+        who = claude
+        if second.get("reviewed") or second.get("by") == "off":
+            who = round_reviewer(second, claude)
+        by_claude = by_claude or who == claude
+        said.append((number, who))
+    return in_rounds(said) if said else "", by_claude
+
+
+def reviewed_by(run, work):
+    """The agent context's lines on who did which job: the chosen reviewer reads the range and a
+    fresh Claude checks its findings; Claude reviews it when the chosen one could not. A reviewer's
+    prompt holds the whole range, so a line names Claude for the files outside src/ only when it
+    read them and another line names someone else for src/."""
+    claude = "Claude (" + claude_model() + ")"
+    paths = branch_paths(run, work)
+    rest = False
+    for path in paths:
+        if not is_trunk(path):
+            rest = True
+    outside, by_claude = outside_reviewers(run, claude, rest)
+    if not touches_trunk(paths):
+        found = [("Reviewed it", outside + (", read-only" if by_claude else ""))]
+    else:
+        who = main_reviewers(run, claude)
+        if not by_claude or outside == who:
+            found = [("Reviewed it", who)]
+        else:
+            found = [("Reviewed src/", who)]
+        for entry in review_rounds(run):
+            if (entry.get("second") or {}).get("reviewed"):
+                found.append(("Checked its findings", claude + ", a fresh session"))
+                break
+        if by_claude and outside != who:
+            found.append(("Reviewed the files outside src/", outside))
+    later = lines(out(work, "log", "--reverse", "--format=%s", run["reviewed"] + "..HEAD"))
+    if later:
+        found.append(("NOT reviewed, made by the pipeline after the review", "; ".join(later)))
+    return found
+
+
+def pull_request_page(run, work):
+    found = changed_pieces(run, work)
+    quiet = []
+    for path in branch_paths(run, work):
+        if path.endswith(".py"):
+            quiet.append(path)
+    quiet = comment_only_paths(run, work, quiet)
+    undone = revert_proof(run, work)
+    pinned = undone[0]
+    must, proven = pr_text.sort_pieces(found, quiet, pinned)
+    facts = {"open": open_findings(run), "run": run["id"], "wrote": co_authors(run, work)}
+    facts.update(
+        {"reviewed": reviewed_by(run, work), "commits": subjects(run, work), "graph_note": ""}
+    )
+    facts.update({"second": [], "coauthors": []})
+    for said in second_lines(run, work):
+        facts["second"].append(said["agent_context"])
+        if said["coauthor"] and said["coauthor"] not in facts["coauthors"]:
+            facts["coauthors"].append(said["coauthor"])
+    prompt = brief("pull_request.md") + piece_list(must) + unanswered_list(run)
+    prompt += context(run, work)
+    differs = []
+    meanings = []
+    for _attempt in (1, 2):
+        again = pr_text.known_meanings(meanings)
+        if differs:
+            again += "\n\nA check of your last text against the code found, correct it:\n"
+            again += pr_text.bullets(differs)
+        answer = call_child("pull_request", prompt + again, work)
+        pr_text.check_answer(answer)
+        if answer.get("bugs"):
+            bugs = []
+            for bug in answer["bugs"]:
+                bugs.append(pr_text.one_line(bug))
+            run["writer_bugs"] = {"commit": run["pr_head"], "bugs": bugs}
+            save(run)
+            said = "the writer of the pull request text found a bug in the change, so no pull "
+            said += "request opens; fix it and push again: "
+            raise ShipError(said + "; ".join(bugs))
+        pr_text.add_pieces(must, proven, found, answer.get("also_read") or [])
+        answer["new_meanings"] = pr_text.add_meanings(meanings, answer)
+        order = pr_text.reading_order(must, answer.get("reading"))
+        proof = proof_rows(run, work, answer, undone)
+        facts["proof"], facts["skipped"], facts["headline"], facts["table"] = proof
+        facts["questions"] = pr_text.questions(answer, run.get("tried"))
+        facts["unanswered"] = pr_text.unanswered(run.get("tried"))
+        page = pr_text.render(answer, order, proven, found, facts)
+        asked = brief("pull_request_check.md") + "\n\nText:\n" + page + context(run, work)
+        checked = call_child("pull_request_check", asked, work)
+        if not isinstance(checked.get("missing"), list) or not isinstance(
+            checked.get("differs"), list
+        ):
+            raise ShipError("the check of the pull request text lacks missing or differs")
+        pr_text.add_pieces(must, proven, found, checked["missing"])
+        differs = checked["differs"]
+        if not differs:
+            break
+    if differs:
+        facts["open"] += len(differs)
+        facts["graph_note"] = "**Careful:** the check says this text or a graph does not match the "
+        facts["graph_note"] += "code in " + str(len(differs)) + " place(s). Trust the code."
+        run["text_differs"] = differs
+    order = pr_text.reading_order(must, answer.get("reading"))
+    page = pr_text.render(answer, order, proven, found, facts)
+    return pr_text.one_line(answer["title"]), page
+
+
+def overtaken(run, tip):
+    """Another run pushed to the branch: this run's results say nothing about its tip."""
+    said = "the branch on GitHub is at " + str(tip)[:12] + ", this run checked "
+    return ShipError(said + run["pr_head"][:12] + "; the run of the newer commit writes the text")
+
+
+def earlier_writer_bugs(run):
+    """The bugs the writer of the page found in an earlier run of this branch on the commit this
+    run pushed; None when no earlier run holds any. Looked up as earlier_tries looks up its cases."""
+    for path in sorted(runs_dir(run).glob("*.json")):
+        try:
+            entry = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if not isinstance(entry, dict) or entry.get("id") == run["id"]:
+            continue
+        if entry.get("pr_branch") != run.get("pr_branch"):
+            continue
+        found = entry.get("writer_bugs")
+        if isinstance(found, dict) and found.get("commit") == run["pr_head"]:
+            return found["bugs"]
+    return None
+
+
+def step_pull_request(run, work):
+    started = time.monotonic()
+    if not run.get("pr_head"):
+        raise ShipError("no pushed commit recorded, so no pull request")
+    bugs = earlier_writer_bugs(run)
+    if bugs:
+        said = "an earlier run found a bug in commit " + run["pr_head"][:12] + " while writing the "
+        said += "pull request text, so no pull request opens on it: " + "; ".join(bugs)
+        raise ShipError(said + "; fix it and push again")
+    branch = run["pr_branch"]
+    title, page = pull_request_page(run, work)
+    listed = open_pull_request(run, work)
+    if listed:
+        run["pr_url"] = listed["url"]
+        kept = pr_text.keep_below(listed.get("body") or "", page)
+        page = kept or page
+    path = runs_dir(run) / (run["id"] + ".pr.md")
+    path.write_text(page, encoding="utf-8", newline="\n")
+    said = ["--title", title, "--body-file", str(path)]
+    tip = tip_on_github(run, work)
+    if tip != run["pr_head"]:
+        raise overtaken(run, tip)
+    if not listed:
+        command = ["pr", "create", "--base", "main", "--head", branch]
+        run["pr_url"] = gh(command + said, work).strip()
+        print("ship: opened the pull request " + run["pr_url"])
+    elif kept:
+        gh(["pr", "edit", run["pr_url"]] + said, work)
+        print("ship: updated the open pull request " + run["pr_url"])
+    else:
+        print("ship: the text of " + run["pr_url"] + " is not ship.py's, left as it is")
+        print("ship: the new text is in " + str(path))
+    tip = tip_on_github(run, work)
+    if tip != run["pr_head"]:
+        mark_outdated(run, work, str(tip))
+        raise overtaken(run, tip)
+    if run["pr_head"] != run["head"]:
+        print("ship: the branch on GitHub holds fix commits yours lacks; before the next change:")
+        print("  git pull --ff-only " + remote() + " " + branch)
+    return outcome(PULL_REQUEST, "pass", started, url=run["pr_url"], reused=bool(listed))
+
+
 def step_push(run, work):
+    if run.get("pr_branch"):
+        return push_branch(run, work)
     started = time.monotonic()
     races = 0
     while True:
@@ -2117,7 +2974,7 @@ def ci_runs(work, sha):
                 "--workflow",
                 "verify.yml",
                 "--json",
-                "status,conclusion,databaseId",
+                "status,conclusion,databaseId,url",
             ],
             work,
         )
@@ -2151,16 +3008,17 @@ def run_jobs(work, number):
 def step_ci(run, work):
     started = time.monotonic()
     attempts = 0
+    suite = branch_checks if run.get("pr_branch") else full_drills
     while True:
-        sha = run["landed"]
+        sha = pushed_head(run)
         runs = ci_runs(work, sha)
         local = None
         why = NOT_STARTED_REASON
         if runs is None:
             why = TIMED_OUT_REASON
-            local = locked(run, full_drills, work)
+            local = locked(run, suite, work)
         elif not runs:
-            local = locked(run, full_drills, work)
+            local = locked(run, suite, work)
         else:
             run["ci_watched"] = True
             failed = []
@@ -2168,13 +3026,16 @@ def step_ci(run, work):
                 if entry.get("conclusion") != "success":
                     failed.append(entry)
             if not failed:
-                return outcome(
-                    "ci", "fixed" if attempts else "pass", started, attempts=attempts, gate="ci"
-                )
+                urls = []
+                for entry in runs:
+                    if isinstance(entry.get("url"), str) and entry["url"]:
+                        urls.append(entry["url"])
+                status = "fixed" if attempts else "pass"
+                return outcome("ci", status, started, attempts=attempts, gate="ci", urls=urls)
             number = str(failed[0].get("databaseId"))
             broken = failed[0].get("conclusion") == "startup_failure"
             if not broken and not run_jobs(work, number):
-                local = locked(run, full_drills, work)
+                local = locked(run, suite, work)
         if local is not None:
             if local["ok"]:
                 return outcome(
@@ -2204,7 +3065,7 @@ def step_ci(run, work):
             fails = fail_lines(log)
         shown = with_fails(fails, tail(log), "the failing log")
         for name in red:
-            if name not in run["selected"]:
+            if name not in run["selected"] and not run.get("pr_branch"):
                 log_line(
                     run,
                     {
@@ -2260,26 +3121,469 @@ def step_ci(run, work):
                 return nested("ci", again, started)
 
 
+def try_files(run, work):
+    """The changed src/ .py files the try step runs: still there at HEAD, not comments only."""
+    changed, quiet = trunk_python(run, work)
+    found = []
+    for path in changed:
+        if path not in quiet and Path(work, path).is_file():
+            found.append(path)
+    return found
+
+
+def earlier_tries(run):
+    """The cases the last earlier run of this branch saw fail, run again so the record shows the
+    state after the fix, each with what it gave then (earlier, the Before of the Proof table); a
+    case a person answered "not a defect because ..." stays settled (earlier_dismissed)."""
+    latest = latest_try_run(run)
+    if latest is None:
+        return []
+    settled = set()
+    for given in latest.get("answers") or []:
+        if given["answer"]["action"] == "answered":
+            settled.add(given["ask"]["id"])
+    kept = []
+    for case in latest["try_cases"]:
+        if case.get("ok") is False and case.get("finding") not in settled:
+            kept.append(
+                {
+                    "case": case["case"],
+                    "file": case["file"],
+                    "code": case["code"],
+                    "raises": case.get("raises"),
+                    "normal": case.get("normal") is True,
+                    "earlier": first_version(str(case.get("result") or "")),
+                }
+            )
+    return kept
+
+
+def earlier_dismissed(run, kept):
+    """The failed cases the owner dismissed in an earlier run of this branch, as that run recorded
+    them: they are not run again, and still stand on the page, marked as from an earlier run, so a
+    dismissed failure never drops off it at the next push. One this run tried again is left out.
+    Its finding id is dropped: ids start at TRY1 in every run, and a new TRY1 is another case."""
+    latest = latest_try_run(run)
+    found = []
+    for item in (latest or {}).get("tried") or []:
+        if item.get("ok") is True or not pr_text.one_line(item.get("dismissed")):
+            continue
+        again = False
+        for case in kept:
+            again = again or pr_text.one_line(case["case"]) == pr_text.one_line(item.get("case"))
+        if not again:
+            carried = dict(item, carried=True)
+            carried.pop("finding", None)
+            found.append(carried)
+    return found
+
+
+def latest_try_run(run):
+    """The record of the last earlier run of this branch that tried cases; None without one."""
+    latest = None
+    newest = -1
+    for path in runs_dir(run).glob("*.json"):
+        try:
+            entry = json.loads(path.read_text(encoding="utf-8"))
+            written = path.stat().st_mtime_ns
+        except (OSError, ValueError):
+            continue
+        if not isinstance(entry, dict) or entry.get("id") == run["id"]:
+            continue
+        if entry.get("pr_branch") == run["pr_branch"] and entry.get("try_cases"):
+            if written > newest:
+                latest = entry
+                newest = written
+    return latest
+
+
+def first_version(result):
+    """What an earlier run's case gave, from its recorded result: the value alone where the record
+    allows it, else what kind of failure it was."""
+    if result.startswith("crashed: "):
+        return "crash (first version)"
+    if result.startswith("wrong value: "):
+        return "the check failed: " + result[len("wrong value: ") :] + " (first version)"
+    if result.startswith("returned ") and "; the intent wants " in result:
+        return result[len("returned ") :].split("; the intent wants ")[0] + " (first version)"
+    return result + " (first version)"
+
+
+def try_search(run, work, files):
+    prompt = brief("try.md") + "\n\nChanged src/ .py files to try:\n"
+    for path in files:
+        prompt += "- " + path + "\n"
+    answer = call_child("try", prompt + context(run, work), work)
+    raw = answer.get("cases")
+    if not isinstance(raw, list):
+        raise ShipError("the try child's answer has no cases list")
+    cases = []
+    for item in raw[:TRY_MOST_CASES]:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("case"), str)
+            or not isinstance(item.get("code"), str)
+        ):
+            raise ShipError("a try case lacks case or code")
+        path = repo_path(work, str(item.get("file") or ""))
+        wanted = item.get("raises")
+        cases.append(
+            {
+                "case": " ".join(item["case"].split())[:200],
+                "file": path if path in files else files[0],
+                "code": item["code"],
+                "raises": wanted if isinstance(wanted, str) and wanted else None,
+                "normal": item.get("normal") is True,
+            }
+        )
+    return cases
+
+
+def try_case(work, case, temp, seconds):
+    request = json.dumps(
+        {"code": case["code"], "work": str(work), "code_dir": TRUNK.rstrip("/"), "temp": temp}
+    )
+    env = {"PYTHONIOENCODING": "utf-8", "PYTHONDONTWRITEBYTECODE": "1"}
+    for name in ("PATH", "SYSTEMROOT", "LANG"):
+        if os.environ.get(name):
+            env[name] = os.environ[name]
+    for name in ("TMP", "TEMP", "TMPDIR"):
+        env[name] = temp
+    try:
+        done = subprocess.run(
+            [sys.executable, "-I", "-B", str(HOOK_DIR / "try_sandbox.py")],
+            input=request,
+            cwd=os.path.join(work, TRUNK.rstrip("/")),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=seconds,
+        )
+    except subprocess.TimeoutExpired:
+        return {"raised": "timeout", "message": "did not finish in " + str(round(seconds)) + " s"}
+    found = lines(done.stdout)
+    try:
+        return json.loads(found[-1])
+    except (IndexError, ValueError):
+        shown = " ".join((done.stderr or done.stdout).split())[-300:]
+        return {"refused": "not run, the sandbox gave no answer: " + shown}
+
+
+def value_now(case, said):
+    """The value a case gave, alone, for the Now column: what it printed last, or the refusal."""
+    if said.get("raised"):
+        return "refused (" + str(said["raised"]) + ")"
+    return said.get("printed") or "(nothing printed)"
+
+
+def base_copy(run, work, folder):
+    """src/ of the base version unpacked into folder, private folders left out; False when
+    it could not be made."""
+    trunk = TRUNK.rstrip("/")
+    os.makedirs(os.path.join(folder, trunk), exist_ok=True)
+    try:
+        listed = git(work, "ls-tree", "-d", "--name-only", run["base"], trunk, check=False)
+        if listed.returncode != 0:
+            return False
+        if not listed.stdout.strip():
+            return True
+        command = ["git", "archive", "--format=tar", run["base"], trunk]
+        for parts in PROTECTED_FOLDERS:
+            command.append(":(exclude)" + "/".join(parts))
+        done = subprocess.run(command, cwd=work, capture_output=True, timeout=600)
+        if done.returncode != 0:
+            return False
+        with tarfile.open(fileobj=io.BytesIO(done.stdout)) as tar:
+            tar.extractall(folder, filter="data")
+    except (OSError, ShipError, subprocess.TimeoutExpired, tarfile.TarError):
+        return False
+    return True
+
+
+def module_of(path):
+    """The import name of a src/ file, as the sandbox imports it from src/: src/a/b.py is a.b."""
+    name = str(path).replace("\\", "/")
+    if name.startswith(TRUNK):
+        name = name[len(TRUNK) :]
+    if name.endswith(".py"):
+        name = name[: -len(".py")]
+    return name.replace("/", ".")
+
+
+def lacks_name(case, raised, message, changed=(), missing=()):
+    """Whether the base crashed only because a module the branch changed lacks the name the case
+    uses (the case's own module or changed, another changed src/ module), or a module the branch
+    adds is not there (missing); any other AttributeError or ImportError, such as one on None or a
+    module the base cannot import, is a crash of the base."""
+    modules = [module_of(case["file"]), *changed]
+    if raised == "ModuleNotFoundError":
+        for module in missing:
+            for name in (module, module.split(".")[0]):
+                if message == "No module named '" + name + "'":
+                    return True
+        return False
+    for module in modules:
+        if raised == "AttributeError":
+            head = "module '" + module + "' has no attribute '"
+            if message.startswith(head) and message.endswith("'") and len(message) > len(head) + 1:
+                return True
+        if raised == "ImportError":
+            head = "cannot import name '"
+            if not message.startswith(head) or "'" not in message[len(head) :]:
+                return False
+            rest = message[len(head) :].split("'", 1)[1]
+            if rest == " from '" + module + "'" or rest.startswith(" from '" + module + "' ("):
+                return True
+    return False
+
+
+def before_of(case, said, changed=(), missing=()):
+    """(what the base version gave for a case, whether that went as wanted) or (None, why not
+    run). A file or name the base lacks is "not possible, new", and only when the run against the
+    base said so, since the case's file is the child's label; never a guess, and a base that
+    crashed is never new. A failed assert gives the check's own message, said to be that, since
+    the child wrote it and the value itself was never printed."""
+    if said.get("refused"):
+        return None, str(said["refused"])
+    raised = said.get("raised")
+    message = str(said.get("message") or "")
+    if lacks_name(case, raised, message, changed, missing):
+        return "not possible, new", True
+    ok, _result, _checked = try_verdict(case, said)
+    if raised == "AssertionError":
+        return "the check failed" + (": " + message if message else ""), False
+    if raised == "timeout":
+        return "did not finish", False
+    if raised and not ok:
+        return "crash (" + str(raised) + ")", False
+    return value_now(case, said), ok
+
+
+def base_runs(run, work, kept, deadline, each, files=()):
+    """Each compared case that went as wanted runs once more, in the same sandbox, against the base
+    version of src/; its "before" says what came back, or "before_why" why it did not run. files
+    are the changed src/ files: a name or module the branch adds to any of them is new."""
+    wanted = []
+    for case in kept:
+        if case["ok"] and case["checked"]:
+            wanted.append(case)
+    if not wanted:
+        return
+    folder = tempfile.mkdtemp(prefix="project-ship-base-")
+    temp = tempfile.mkdtemp(prefix="project-ship-try-")
+    try:
+        made = base_copy(run, work, folder)
+        changed = []
+        missing = []
+        for path in files:
+            changed.append(module_of(path))
+            if not Path(folder, path).is_file():
+                missing.append(module_of(path))
+        for case in wanted:
+            left = deadline - time.monotonic()
+            if not made:
+                case["before_why"] = "the base version of src/ could not be unpacked"
+                continue
+            if left < 1:
+                case["before_why"] = "the time limit ran out"
+                continue
+            said = try_case(folder, case, temp, min(left, each))
+            if cut_short(said, left, each):
+                case["before_why"] = "the time limit ran out"
+                continue
+            lacking = list(missing)
+            if not Path(folder, case["file"]).is_file():
+                lacking.append(module_of(case["file"]))
+            before, why = before_of(case, said, changed, lacking)
+            if before is None:
+                case["before_why"] = why
+            else:
+                case["before"] = before
+                case["before_ok"] = why
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+        shutil.rmtree(temp, ignore_errors=True)
+
+
+def cut_short(said, seconds, each):
+    """A timeout of a case whose time the step's deadline cut below its own: it did not run, it
+    did not fail."""
+    return said.get("raised") == "timeout" and seconds < each
+
+
+def run_cases(work, cases, deadline, each):
+    """(cases that ran, with ok, result, checked and now; reasons of those that did not run)"""
+    kept = []
+    refused = []
+    temp = tempfile.mkdtemp(prefix="project-ship-try-")
+    try:
+        for case in cases:
+            left = deadline - time.monotonic()
+            if left < 1:
+                refused.append(case["case"] + ": not run, the time limit ran out")
+                continue
+            said = try_case(work, case, temp, min(left, each))
+            if cut_short(said, left, each):
+                refused.append(case["case"] + ": not run, the time limit ran out")
+                continue
+            if said.get("refused"):
+                refused.append(case["case"] + ": " + str(said["refused"]))
+                continue
+            ok, result, checked = try_verdict(case, said)
+            result = " ".join(result.split())[:300]
+            now = " ".join(value_now(case, said).split())[:300]
+            kept.append(dict(case, ok=ok, result=result, checked=checked, now=now))
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+    return kept, refused
+
+
+def try_verdict(case, said):
+    """(ok, the result in plain words, whether it was compared with what the intent wants) for what
+    one case brought back. Only an assert the sandbox counted as run, or the wanted exception, is a
+    comparison; a value that was only printed is not judged, whatever the child said."""
+    raised = said.get("raised")
+    printed = said.get("printed") or ""
+    wanted = case.get("raises")
+    shown = str(raised) + ": " + str(said.get("message") or "")
+    if raised is None and not wanted:
+        checked = isinstance(said.get("checked"), int) and said["checked"] > 0
+        return True, printed or "(nothing printed)", checked
+    ok, result = try_failure(raised, wanted, said, printed, shown)
+    return ok, result, True
+
+
+def try_failure(raised, wanted, said, printed, shown):
+    if raised is None:
+        return False, "returned " + (printed or "without an error") + "; the intent wants " + wanted
+    if raised == wanted or wanted in (said.get("bases") or []):
+        return True, "refused as the intent says: " + shown
+    if raised == "timeout":
+        return False, str(said.get("message"))
+    if raised == "AssertionError":
+        return False, "wrong value: " + str(said.get("message") or "(no message)")
+    return False, "crashed: " + shown
+
+
+def try_finding(case, number):
+    claim = "The try step ran " + case["file"] + " with " + case["case"] + ": " + case["result"]
+    claim += ". Reproduction (run from src/):\n```python\n" + case["code"] + "\n```"
+    return {
+        "id": "TRY" + str(number),
+        "file": case["file"],
+        "line": 0,
+        "claim": claim,
+        "kind": "defect",
+        "bloat": False,
+        "by": "try",
+    }
+
+
+def step_try(run, work):
+    """Runs the changed src/ code with inputs no drill covers, once, in a sandbox (--pr only)."""
+    started = time.monotonic()
+    if not run.get("pr_branch"):
+        return outcome("try", "skip", started, reason="only a --pr run tries src/ code")
+    files = try_files(run, work)
+    if not files:
+        return outcome("try", "skip", started, reason="no src/ .py code changed")
+    before = porcelain(work)
+    cases = earlier_tries(run) + try_search(run, work, files)
+    deadline = time.monotonic() + limit("PROJECT_SHIP_TRY_SECONDS", TRY_SECONDS)
+    each = limit("PROJECT_SHIP_TRY_CASE_SECONDS", TRY_CASE_SECONDS)
+    kept, refused = run_cases(work, cases, deadline, each)
+    base_runs(run, work, kept, deadline, each, files)
+    if porcelain(work) != before:
+        raise ShipError("the try step changed files of the worktree: " + ", ".join(porcelain(work)))
+    for reason in refused:
+        print("ship: try case refused: " + reason)
+    asks = []
+    findings = []
+    for case in kept:
+        if case["ok"]:
+            continue
+        finding = try_finding(case, len(findings) + 1)
+        case["finding"] = finding["id"]
+        finding["verdict"] = verify_finding(run, work, finding, recheck=False)
+        if finding["verdict"]["confirmed"]:
+            asks.append(finding_ask(finding, "try_defect"))
+        else:
+            finding["outcome"] = "open"
+        findings.append(finding)
+        run["findings"].append(finding)
+    run["try_cases"] = kept
+    run["tried"] = []
+    for case in kept:
+        item = {"case": case["case"], "result": case["result"], "ok": case["ok"]}
+        item["checked"] = case["checked"]
+        for name in ("finding", "normal", "now", "earlier", "before", "before_ok", "before_why"):
+            if case.get(name) is not None:
+                item[name] = case[name]
+        run["tried"].append(item)
+    run["tried"] += earlier_dismissed(run, kept)
+    loose = 0
+    for case in kept:
+        loose += case["ok"] and not case["checked"]
+    said = "ship: tried " + str(len(kept)) + " cases, " + str(len(findings)) + " failed, "
+    print(said + str(loose) + " not compared with anything")
+    status = "ask" if asks else "pass"
+    return outcome("try", status, started, findings=findings, asks=asks, refused=refused)
+
+
+def unfixed_try(ask, answer):
+    """A confirmed try finding answered anything but "not a defect because ..." opens no pull
+    request: ship.py cannot fix src/, so the session fixes it and ships again."""
+    return ask.get("kind") == "try_defect" and answer["action"] != "answered"
+
+
+def try_option_lines():
+    text = "  - fix or drop: the run ends handed back and no pull request opens; the session fixes "
+    text += "src/ with a drill case for this input and ships again, which runs the case again\n"
+    text += "  - not a defect because ...: the finding is dismissed with your reason, the run goes "
+    text += "on and later runs of the branch do not try this case again\n"
+    return text
+
+
+def dismiss_try(run, ask, answer):
+    """A confirmed try finding answered "not a defect because ...": its tried case says so."""
+    for item in run.get("tried") or []:
+        if item.get("finding") == ask["id"]:
+            item["dismissed"] = " ".join(answer["text"].split())[:300]
+
+
+def say_no_pull_request(run, ask):
+    why = ask["id"] + " (" + str(ask["file"]) + ") is confirmed and not fixed"
+    run.setdefault("no_pr", []).append(why)
+    print("ship: no pull request: " + why + "; fix it with a drill case and ship again")
+
+
 FUNCTIONS = {
     "intent": step_intent,
     "rebase": step_rebase,
     "review": step_review,
     "verify": step_verify,
     "test": step_test,
+    "try": step_try,
     "document": step_document,
     "lint": step_lint,
     "push": step_push,
     "ci": step_ci,
+    PULL_REQUEST: step_pull_request,
 }
 
 
 def drive(run, first):
     work = run["worktree"]
+    branch = run.get("pr_branch")
+    steps = STEPS + (PULL_REQUEST,) if branch else STEPS
+    ci_red = "pr_ci_red" if branch else "landed_ci_red"
     if first == "done":
-        return finish(run, "landed_ci_red")
-    position = STEPS.index(first)
-    while position < len(STEPS):
-        name = STEPS[position]
+        return finish(run, ci_red)
+    position = steps.index(first)
+    while position < len(steps):
+        name = steps[position]
         run["current"] = name
         save(run)
         if name in HEAVY:
@@ -2292,24 +3596,37 @@ def drive(run, first):
         save(run)
         if result["status"] == "ask":
             run["asks"] = result["asks"]
-            following = STEPS[position + 1] if position + 1 < len(STEPS) else "done"
+            following = steps[position + 1] if name != "ci" else "done"
             run["next_step"] = result.get("resume_at") or following
             return finish(run, "asking")
         if result["status"] == "fail":
-            return finish(run, "landed_ci_red" if run.get("landed") else "dropped")
+            return finish(run, ci_red if pushed_head(run) else "dropped")
         if result["status"] == "drop":
-            if run.get("landed"):
-                return finish(run, "landed_ci_red")
+            if pushed_head(run):
+                return finish(run, ci_red)
             print("ship: the fixer answered not a defect: " + str(result.get("not_a_defect")))
             return finish(run, "dropped", logged=False)
         if result.get("empty"):
             return finish(run, "empty")
         position += 1
-    return finish(run, "landed")
+    return finish(run, "pr_open" if branch else "landed")
 
 
-def start(intent):
+def branch_for_pull_request(caller):
+    name = git(caller, "symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
+    branch = name.removeprefix("refs/heads/")
+    if not branch or branch == "main":
+        raise ShipError("--pr needs a branch of its own, not main or a detached HEAD")
+    return branch
+
+
+def start(intent, pull_request=False):
     caller = out(os.getcwd(), "rev-parse", "--show-toplevel")
+    branch = branch_for_pull_request(caller) if pull_request else None
+    if branch:
+        wrong = second_review.settings(main_checkout(caller)).get("reason")
+        if wrong:
+            raise ShipError(wrong + ". Nothing was started; correct the file and ship again")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     run = {
         "id": stamp + "-" + uuid.uuid4().hex[:6],
@@ -2334,6 +3651,8 @@ def start(intent):
         "current": "start",
         "ci_watched": False,
     }
+    if branch:
+        run.update({"pr_branch": branch, "pr_head": None, "pr_url": None})
     save(run)
     return run
 
@@ -2385,6 +3704,11 @@ def resume(run, texts):
         run["answers"].append({"ask": ask, "answer": answer, "at": now()})
         if ask["step"] == "rebase":
             hand_back = True
+        elif unfixed_try(ask, answer):
+            hand_back = True
+            say_no_pull_request(run, ask)
+        elif ask.get("kind") == "try_defect":
+            dismiss_try(run, ask, answer)
         elif answer["action"] != "fix":
             continue
         elif leaf_ask(ask):
@@ -2427,9 +3751,13 @@ def resume_push(run):
     work = run.get("worktree")
     refusal = None
     if not work or not Path(work).is_dir() or not run.get("reviewed"):
-        refusal = "cannot restart at the push: its tree is gone"
+        refusal = "cannot restart at the " + str(run.get("current")) + ": its tree is gone"
     elif run.get("retest_open"):
         refusal = "failed in the retest after a rebase, so its range is not tested"
+    elif run.get("writer_bugs") and run["writer_bugs"]["commit"] == run.get("pr_head"):
+        refusal = "stopped on a bug the writer of the pull request text found in commit "
+        refusal += str(run.get("pr_head"))[:12] + ", so no pull request opens on it: "
+        refusal += "; ".join(run["writer_bugs"]["bugs"]) + "; fix it and push again"
     if refusal:
         print("ship: run " + run["id"] + " " + refusal, file=sys.stderr)
         return 1
@@ -2438,7 +3766,7 @@ def resume_push(run):
     run["error"] = None
     run["main_moves"] = 0
     save(run)
-    return drive(run, "push")
+    return drive(run, run["current"])
 
 
 def status_lines(folder):
@@ -2449,7 +3777,7 @@ def status_lines(folder):
         except (OSError, ValueError):
             continue
         state = run.get("status")
-        commit = str(run.get("landed") or run.get("head") or "")[:12]
+        commit = str(pushed_head(run) or run.get("head") or "")[:12]
         watched = "CI watched" if run.get("ci_watched") else "CI not watched"
         if state == "running" and run.get("waiting") and pid_alive(run.get("pid")):
             found.append(
@@ -2508,6 +3836,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="the push pipeline")
     parser.add_argument("--intent")
     parser.add_argument("--intent-file")
+    parser.add_argument("--pr", action="store_true")
+    parser.add_argument("--revert-check", metavar="BASE")
     parser.add_argument("--resume")
     parser.add_argument("--answer", action="append", default=[])
     parser.add_argument("--status", action="store_true")
@@ -2519,6 +3849,8 @@ def main(argv=None):
         for line in status_lines(folder):
             print(line)
         return 0
+    if args.revert_check:
+        return revert_check(args.revert_check)
     load_stubs()
     run = None
     try:
@@ -2530,10 +3862,15 @@ def main(argv=None):
                 return 2
             folder = state_dir(out(os.getcwd(), "rev-parse", "--show-toplevel")) / "ship_runs"
             record = json.loads((folder / (args.resume + ".json")).read_text(encoding="utf-8"))
-            failed_push = record.get("status") == "failed" and record.get("current") == "push"
+            failed_at = record.get("current") in ("push", PULL_REQUEST)
+            failed_push = record.get("status") == "failed" and failed_at
             if failed_push and args.answer:
                 print(
-                    "ship: run " + args.resume + " failed at the push; resume it without an answer",
+                    "ship: run "
+                    + args.resume
+                    + " failed at the "
+                    + record["current"]
+                    + "; resume it without an answer",
                     file=sys.stderr,
                 )
                 return 1
@@ -2549,7 +3886,7 @@ def main(argv=None):
         intent = args.intent
         if args.intent_file:
             intent = Path(args.intent_file).read_text(encoding="utf-8")
-        run = start(intent)
+        run = start(intent, args.pr)
         if not prepare(run):
             return finish(run, "empty")
         return drive(run, "intent")

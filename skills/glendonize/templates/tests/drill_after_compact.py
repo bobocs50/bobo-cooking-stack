@@ -15,6 +15,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -26,6 +27,15 @@ sys.path.insert(0, str(HOOK.parent))
 
 import after_compact
 from _drill import expect
+
+# What the context holds is checked with a git that may take its time; the limit the hook
+# really runs with is checked by drill 6, and what a timeout does by drill 8.
+REAL_GIT_TIMEOUT = after_compact.GIT_TIMEOUT
+PATIENT_GIT_TIMEOUT = 60
+PATIENT_HOOK = (
+    "import sys; sys.path.insert(0, sys.argv[1]); import after_compact; "
+    "after_compact.GIT_TIMEOUT = int(sys.argv[2]); after_compact.main()"
+)
 
 
 def make_repo(root, lines):
@@ -42,19 +52,28 @@ def make_repo(root, lines):
     coord.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def run_hook(payload, root, project_dir=None):
+def run_hook(payload, root, project_dir=None, patient=False):
     env = {"CLAUDE_PROJECT_DIR": str(project_dir or root), "PATH": os.environ["PATH"]}
     if "SYSTEMROOT" in os.environ:
         env["SYSTEMROOT"] = os.environ["SYSTEMROOT"]
+    command = [sys.executable, str(HOOK)]
+    if patient:
+        command = [sys.executable, "-c", PATIENT_HOOK, str(HOOK.parent), str(PATIENT_GIT_TIMEOUT)]
     return subprocess.run(
-        [sys.executable, str(HOOK)],
+        command,
         input=json.dumps(payload),
         capture_output=True,
         text=True,
         encoding="utf-8",
         env=env,
-        timeout=30,
+        timeout=3 * PATIENT_GIT_TIMEOUT,
     )
+
+
+def show_git_failures(context):
+    for line in context.splitlines():
+        if "git failed" in line:
+            print("       the hook said: " + line)
 
 
 def drill_context_holds_fresh_facts():
@@ -79,6 +98,7 @@ def drill_context_holds_fresh_facts():
         ok &= expect("last commit subject present", "first commit of the drill repo" in context)
         ok &= expect("untracked file in the status", "dirty.txt" in context)
         ok &= expect("gate reminder present", "still needs the gate" in context)
+        show_git_failures(context)
     return ok
 
 
@@ -104,8 +124,10 @@ def drill_worktree_reads_the_main_checkout():
                 "HOLD written in the main checkout" in context,
             )
             ok &= expect(
-                "status is the worktree's own (clean, no dirty.txt)", "dirty.txt" not in context
+                "status is the worktree's own (clean, no dirty.txt)",
+                "(clean)" in context and "dirty.txt" not in context,
             )
+            show_git_failures(context)
         finally:
             subprocess.run(
                 ["git", "-C", str(root), "worktree", "remove", "--force", str(wt)], check=True
@@ -142,19 +164,40 @@ def drill_crash_becomes_a_note():
 
 
 def drill_git_budget_fits_the_hook_timeout():
-    print("6. three git calls at GIT_TIMEOUT each end before the hook timeout in settings.json")
+    print(
+        "6. the hook's git calls at GIT_TIMEOUT each end before the hook timeout in settings.json"
+    )
+    calls = []
+    saved = after_compact._git
+
+    def counted(root, args):
+        calls.append(args[0])
+        return ""
+
+    after_compact._git = counted
+    try:
+        with tempfile.TemporaryDirectory() as tmp:
+            after_compact.build_context(Path(tmp))
+    finally:
+        after_compact._git = saved
     settings = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text(encoding="utf-8"))
     timeout = None
+    command = ""
     for entry in settings["hooks"]["SessionStart"]:
         for hook in entry["hooks"]:
             if hook["command"].endswith('after_compact.py"'):
                 timeout = hook["timeout"]
+                command = hook["command"]
+    before = re.findall(r"\bgit (?:-\S+ )*([a-z-]+)", command)
+    calls = before + calls
+    longest = len(calls) * REAL_GIT_TIMEOUT
     ok = expect(
         "after_compact.py is wired as a SessionStart hook with a timeout", timeout is not None
     )
     ok &= expect(
-        "3 * GIT_TIMEOUT (%s) < hook timeout (%s)" % (3 * after_compact.GIT_TIMEOUT, timeout),
-        timeout is not None and 3 * after_compact.GIT_TIMEOUT < timeout,
+        "%d calls (%s) at GIT_TIMEOUT take %s s < hook timeout (%s)"
+        % (len(calls), ", ".join(calls), longest, timeout),
+        timeout is not None and len(calls) > 0 and longest < timeout,
     )
     return ok
 
@@ -225,7 +268,9 @@ def drill_session_folder_wins_over_project_dir():
         )
         (wt / "only_in_worktree.txt").write_text("w", encoding="utf-8")
         try:
-            out = run_hook({"source": "compact", "cwd": str(wt)}, root=wt, project_dir=root)
+            out = run_hook(
+                {"source": "compact", "cwd": str(wt)}, root=wt, project_dir=root, patient=True
+            )
             context = json.loads(out.stdout)["hookSpecificOutput"]["additionalContext"]
             ok &= expect("status comes from the worktree", "only_in_worktree.txt" in context)
             ok &= expect("main checkout's dirty file absent", "dirty.txt" not in context)
@@ -234,6 +279,7 @@ def drill_session_folder_wins_over_project_dir():
                 "HOLD line still comes from the main checkout",
                 "HOLD written in the main checkout" in context,
             )
+            show_git_failures(context)
         finally:
             subprocess.run(
                 ["git", "-C", str(root), "worktree", "remove", "--force", str(wt)], check=True
@@ -241,7 +287,63 @@ def drill_session_folder_wins_over_project_dir():
     return ok
 
 
+def drill_timed_out_git_keeps_the_hold_line():
+    print("8. every git call of the hook timing out costs the git facts, never the HOLD line")
+    ok = True
+
+    class TimedOut:
+        @staticmethod
+        def run(command, **_):
+            raise subprocess.TimeoutExpired(command, REAL_GIT_TIMEOUT)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "main"
+        root.mkdir()
+        make_repo(root, ["2026-10-20 (session-x) - HOLD written in the main checkout"])
+        wt = Path(tmp) / "wt"
+        subprocess.run(
+            ["git", "-C", str(root), "worktree", "add", "-q", "--detach", str(wt)], check=True
+        )
+        (root / "sub").mkdir()
+        (wt / "sub" / "deep").mkdir(parents=True)
+        broken = Path(tmp) / "broken"
+        broken.mkdir()
+        (broken / ".git").write_text("gitdir: ../gone\n", encoding="utf-8")
+        contexts = {}
+        after_compact.subprocess = TimedOut
+        try:
+            for name, folder in (
+                ("the main checkout", root),
+                ("a subfolder of it", root / "sub"),
+                ("a worktree", wt),
+                ("a subfolder of a worktree", wt / "sub" / "deep"),
+                ("a broken .git file", broken),
+            ):
+                contexts[name] = after_compact.build_context(folder)
+        finally:
+            after_compact.subprocess = subprocess
+            subprocess.run(
+                ["git", "-C", str(root), "worktree", "remove", "--force", str(wt)], check=True
+            )
+    lost = contexts.pop("a broken .git file")
+    for name, context in contexts.items():
+        ok &= expect(
+            "from " + name + " the HOLD line arrives",
+            "HOLD written in the main checkout" in context,
+        )
+    ok &= expect(
+        "the context says that git timed out",
+        "git failed: TimeoutExpired" in contexts["a worktree"],
+    )
+    ok &= expect(
+        "a .git file that leads nowhere is named, never read as a missing COORDINATION.md",
+        "main checkout not found" in lost and "no COORDINATION.md" not in lost,
+    )
+    return ok
+
+
 if __name__ == "__main__":
+    after_compact.GIT_TIMEOUT = PATIENT_GIT_TIMEOUT
     results = [
         drill_context_holds_fresh_facts(),
         drill_worktree_reads_the_main_checkout(),
@@ -250,5 +352,6 @@ if __name__ == "__main__":
         drill_missing_coordination_is_a_note(),
         drill_hook_protocol(),
         drill_session_folder_wins_over_project_dir(),
+        drill_timed_out_git_keeps_the_hold_line(),
     ]
     sys.exit(0 if all(results) else 1)

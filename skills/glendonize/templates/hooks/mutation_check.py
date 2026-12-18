@@ -116,8 +116,16 @@ def import_pattern(module):
     name = re.escape(module)
     return re.compile(
         r"^[ \t]*(?:import|from)\s+(?:" + re.escape(SPINE_DIR) + r"\.)?(?:\w+\.)*" + name + r"\b"
-        r"|^[ \t]*from\s+(?:" + re.escape(SPINE_DIR) + r"\.)?[\w.]+\s+import\s+[^\n(]*\b" + name + r"\b"
-        r"|^[ \t]*from\s+(?:" + re.escape(SPINE_DIR) + r"\.)?[\w.]+\s+import\s*\([^)]*\b" + name + r"\b",
+        r"|^[ \t]*from\s+(?:"
+        + re.escape(SPINE_DIR)
+        + r"\.)?[\w.]+\s+import\s+[^\n(]*\b"
+        + name
+        + r"\b"
+        r"|^[ \t]*from\s+(?:"
+        + re.escape(SPINE_DIR)
+        + r"\.)?[\w.]+\s+import\s*\([^)]*\b"
+        + name
+        + r"\b",
         re.MULTILINE,
     )
 

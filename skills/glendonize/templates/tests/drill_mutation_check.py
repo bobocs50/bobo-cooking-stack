@@ -189,9 +189,7 @@ with tempfile.TemporaryDirectory() as tmp:
         "no drill names the change: unpinned with that detail",
         got["status"] == "unpinned"
         and got["files"]
-        == [
-            {"path": "src/zzz.py", "status": "no_drill_named", "drills": [], "red_with_change": []}
-        ]
+        == [{"path": "src/zzz.py", "status": "no_drill_named", "drills": [], "red_with_change": []}]
         and "src/zzz.py" in got["detail"],
     )
 
