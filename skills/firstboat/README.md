@@ -16,10 +16,56 @@ One Claude Code session, firstboat, leads a crew. The crew works in your other C
 
 ## What it does for you
 
-- Only a version that passed its tests is merged, after your yes.
-- Finished boats are deleted by themselves.
-- Boats work on while the laptop sleeps, an hour or the hours you name; `/night-boat` while it is off.
-- Nothing is pushed unasked: pull requests only when you ask for them.
+| Feature | What happens |
+|---|---|
+| One session runs a crew | You talk to firstboat only. It splits the order, gives each task to a terminal on the laptop or to a boat, and merges only the version whose tests passed on that task's own boat, after your yes. `/ahoy` gives the report: where each task stands, then the open questions one by one |
+| The night boat | `/night-boat 2`, close the laptop, the boat tasks work on: [one night](#one-night) below. Tasks in laptop terminals stop with the laptop, and boats cost money while they run |
+| Housekeeping | Finished boats are deleted. After every landing, and with the board, the laptop's finished worktrees go by themselves ([below](#housekeeping)); unsaved work always stays |
+| Nothing pushed unasked | Pull requests only when you ask for them |
+
+```
+You:    /firstboat max 3: add rate limiting to the API, and tests for it
+Claude: May I copy this project, with its full git history, to rented VMs at Boat?
+You:    yes
+Claude: Up to 3 boats, size default, 1 hour each without the laptop.
+        boat-1 builds the limiter, boat-2 writes the tests (two boats: the work needs two).
+You:    /ahoy
+Claude: Both reported, and both passed their tests on their boats. Land them?
+You:    yes
+Claude: Landed, the boats are deleted. Push with the line below (you run it).
+```
+
+### One night
+
+| Step | What happens |
+|---|---|
+| 1. `/night-boat 2` | The boat tasks go to the night boat, one small boat of its own, for 2 hours (10 without a number). The crew boats are renewed to the end of the night |
+| 2. Login check | One cheap real call shows whether the night boat's Claude is logged in. If not, you hear it before you close the laptop (below); the night runs without it |
+| 3. Proof | Each result's tests run on its own crew boat, in a clean copy of exactly that commit; a failure goes back to the crewmate |
+| 4. Reading | The night boat's Claude reads what passed: fine, or sent back with the mistake. A task still wrong after two fixes is held |
+| 5. Merge | Into `night/<date>`, never your branch. A change to hooks, settings, skills or CI is held for the morning |
+| 6. `/ahoy` | Takes the night back at any hour: the morning page, then each landing on your branch after your yes |
+
+```
+You:    /night-boat 2
+Claude: The night boat's Claude is not logged in; the night runs without it.
+        You can close the laptop. /ahoy takes the work back at any hour.
+```
+
+### Housekeeping
+
+| Goes by itself | Stays, with its reason in one line |
+|---|---|
+| finished boats; the laptop's worktrees this crew made that are landed and clean | unsaved files, an open task, a branch not landed, a worktree this crew did not make; removed with plain `git worktree remove`, never `--force` |
+
+A real run on a test repo, shortened:
+
+```
+$ python skills/firstboat/scripts/fc_sweep.py --repo . --base main
+{"line": "Worktrees: 2 removed; 1 stay: 1 unsaved files.",
+ "removed": [{"branch": "fc/menu", ...}, {"branch": "fc/prices", ...}],
+ "stays": [{"branch": "fc/search", "why": "unsaved files: notes.txt", ...}], ...}
+```
 
 ## Commands
 
@@ -65,25 +111,11 @@ One Claude Code session, firstboat, leads a crew. The crew works in your other C
 | Boat's desktop | Each boat's desktop (its livestream at Boat) shows Claude live in a terminal that only looks, its font following the window; the night boat's shows a page of the night |
 | Writing to a boat | In the live window, Enter in a boat's pane opens a line: what you type there goes to that boat's Claude (A on the board: to all working boats, after one question). Firstboat sees each message and checks the work against it too |
 | Landing | Boat: tests on its own boat, then merges exactly the version that passed, after your yes; your laptop runs no tests. Laptop: a local merge or a pull request, your way, `yolo` too ([laptop-landing.md](laptop-landing.md)) |
-| Night boat | A script on one small boat, with one Claude that only reads and answers: the script watches the crew, tests each result on its boat, has its Claude read what passed, and merges it into `night/<date>`, never `main`; your laptop is locked until `/ahoy` |
-| Cleaner | Deletes finished boats, never unsaved work; after every landing and with the board it removes the laptop's finished worktrees by itself (`fc_sweep.py`): only landed, clean ones this crew made, and says in one line what stays and why |
+| Night boat | A script on one small boat, with one Claude that only reads and answers ([one night](#one-night)); your laptop is locked until `/ahoy` ([night.md](night.md)) |
+| Cleaner | Deletes finished boats and finished worktrees, never unsaved work ([housekeeping](#housekeeping), `fc_sweep.py`) |
 | Limits | A maximum of boats, a spending limit, and an automatic stop for every boat |
 | Models | Opus or Fable plan and check, Sonnet builds |
 | Copilot | For content only your GitHub Copilot may read, such as internal PDFs: firstboat hands the task to Copilot CLI on your laptop, is woken when it is done or asks, answers, adds messages, and reads only a short status, never the documents. Copilot reads and writes only the folders you name; `git push`, `gh` and everything that sends out is refused. You sign in to Copilot yourself. A Copilot task is a crewmate like the others: on the board, asked and answered, checked, paused for the night and woken by /ahoy ([copilot.md](copilot.md)) |
-
-## Example
-
-```
-You:    /firstboat max 3: add rate limiting to the API, and tests for it
-Claude: May I copy this project, with its full git history, to rented VMs at Boat?
-You:    yes
-Claude: boat-1 builds the limiter, boat-2 writes the tests.
-        (two boats, not three: the work needs two)
-Claude: Both reported, and both passed their tests on their boats.
-        Land them?
-You:    yes
-Claude: Landed, the boats are deleted. Push with the line below (you run it).
-```
 
 ## Needs, cost, limits
 
