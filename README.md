@@ -80,6 +80,16 @@ Claude: Full or Yolo? (Yolo: no push pipeline, no guards)
 You:    Full
 ```
 
+In Full, a change goes from a push to a merge like this:
+
+1. A second reviewer reads it. Which one is the repo owner's choice: a fresh Claude session (the default, nothing extra needed), Codex or GitHub Copilot.
+2. Claude checks each finding, whichever one reviewed.
+3. Unusual inputs are tried before the pull request opens.
+4. The pull request page says in plain words what the change does, with a small table: What goes in, Before, Now.
+5. A person states what the change does and its risk before the merge.
+
+<img src="assets/push-pipeline.svg" width="100%" alt="glendonize's push pipeline, from a push to a merge, in six steps: 1 a second reviewer reads the change, a fresh Claude session, Codex or GitHub Copilot, the repo owner's choice; 2 Claude checks each finding, whoever reviewed; 3 unusual inputs are tried before the pull request opens; 4 the pull request page is written in plain words, with a small table of three columns: What goes in, Before, Now; 5 a person states what the change does and its risk; 6 only then the merge.">
+
 More: [skills/glendonize/README.md](skills/glendonize/README.md)
 
 ## All four skills

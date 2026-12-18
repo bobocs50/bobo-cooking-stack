@@ -1,6 +1,7 @@
 """Writes the feature pictures of the root README, in the banner's family (its sea, tugboat, type):
 
-    ../night-boat.svg   the night: /night-boat, the login check, the proof on each boat, Claude reads, night/<date>, /ahoy
+    ../night-boat.svg     the night: /night-boat, the login check, the proof on each boat, Claude reads, night/<date>, /ahoy
+    ../push-pipeline.svg  glendonize's push pipeline: second reviewer, Claude checks, unusual inputs, the pull request page, your word
 
     python3 make_features_svg.py [<banner.svg> [<out_dir> [freeze_seconds]]]
 
@@ -27,7 +28,7 @@ def cards(p, items, y, hh, x0=24, x1=W - 24, gap=18, first=1, first_t=0.6, step=
             g.append(w(ln, 22, x + 14, ty + j * 28, F_BODY, FOAM))
         assert ty + 28 * (len(wrap(desc, 22, ww - 24, F_BODY)) - 1) < y + hh - 56, (title, "words run into the chip")
         if who:
-            g.append(chip(x + 14, y + hh - 48, who, F_NAME, "", SUN if who == "you" else FOAM)[0])
+            g.append(chip(x + 14, y + hh - 48, who, F_NAME, "", SUN if who in ("you", "your choice") else FOAM)[0])
         p.add(f'<g class="{p.anim(t, dy=12)}">' + "".join(g) + "</g>")
         outs.append((x, ww, t)); x += ww + gap
     for k in range(n - 1):
@@ -60,7 +61,31 @@ def night():
                  "5 what passed is merged into night/<date>, never into main. In the morning /ahoy shows the report, and main moves only after your yes.")
 
 
-PICTURES = {"night-boat": night}
+def pipeline():
+    p = Pic(640)
+    p.add(f'<g class="{p.anim(0.2)}">' + w("glendonize: from a push to a merge", 22, 24, 32, F_NAME, SUN, track=1.2) + "</g>")
+    p.add(f'<path class="{p.anim(0.2, dy=0)}" d="M24 44H876" stroke="{SUN}" stroke-opacity=".55" stroke-width="3" stroke-linecap="round"/>')
+    cards(p, [("Second review", "a fresh Claude session, Codex or Copilot", "your choice"),
+              ("Claude checks", "each finding, whoever reviewed", "Claude"),
+              ("Unusual inputs", "tried before the pull request opens", "pipeline")], 60, 210, first_t=0.5, step=0.6)
+    cards(p, [("Pull request page", "in plain words, with the table below", "pipeline"),
+              ("Your word", "a person states what it does and its risk", "you"),
+              ("Merge", "only after that", "")], 290, 210, first=4, first_t=2.3, step=0.6)
+    # the small table of the pull request page: its three columns, with grey lines for the words
+    y = 522; cols = [("What goes in", 40), ("Before", 330), ("Now", 600)]
+    g = [f'<rect x="24" y="{y}" width="{W-48}" height="96" rx="16" {GLASSFILL}/>', f'<path d="M24 {y+46}H876" stroke="{FOAM}" stroke-opacity=".35" stroke-width="1.5"/>']
+    for k, (name, x) in enumerate(cols):
+        g.append(w(name, 24, x, y + 32, F_NAME, SUN if k == 0 else INK))
+        if k: g.append(f'<path d="M{x-16} {y+10}V{y+86}" stroke="{FOAM}" stroke-opacity=".35" stroke-width="1.5"/>')
+        g.append(f'<rect x="{x}" y="{y+62}" width="{150 if k == 0 else 190}" height="12" rx="6" fill="{FOAM}" fill-opacity=".35"/>')
+    p.add(f'<g class="{p.anim(4.6)}">' + "".join(g) + "</g>")
+    return p.svg("push-pipeline", "glendonize's push pipeline, from a push to a merge, in six steps: 1 a second reviewer reads the change, "
+                 "a fresh Claude session, Codex or GitHub Copilot, the repo owner's choice; 2 Claude checks each finding, whoever reviewed; "
+                 "3 unusual inputs are tried before the pull request opens; 4 the pull request page is written in plain words, with a small table "
+                 "of three columns: What goes in, Before, Now; 5 a person states what the change does and its risk; 6 only then the merge.")
+
+
+PICTURES = {"night-boat": night, "push-pipeline": pipeline}
 
 if __name__ == "__main__":
     for name, make in PICTURES.items():
