@@ -46,8 +46,8 @@ def wrap(s, size, maxw, fc):
 
 class Pic:
     """One picture: collects keyframes. Everything is finished in the plain svg; a class plays it in on the loop."""
-    def __init__(self, h, still=False):
-        self.still = still; self.h = h; self.css = []; self.seen = {}; self.body = []; self.defs = ""
+    def __init__(self, h, still=False, hold=None):
+        self.still = still; self.hold = hold; self.h = h; self.css = []; self.seen = {}; self.body = []; self.defs = ""
     def anim(self, t_in, t_out=None, dy=10, dur=0.5):
         """class: hidden, pops in at t_in, holds, (leaves at t_out), hidden again for the wrap."""
         if self.still: return ""
@@ -69,7 +69,9 @@ class Pic:
         defs_sea = defs_sea.replace('.62', '.3').replace('stop-opacity=".22"', 'stop-opacity=".08"')
         frz = "" if FREEZE is None else f"*{{animation-play-state:paused!important;animation-delay:-{FREEZE}s!important}}"
         style = (sea_css() + bob_css() + f".k{{animation-duration:{LP}s;animation-timing-function:cubic-bezier(.45,0,.25,1);animation-iteration-count:infinite}}.bx{{transform-box:fill-box;transform-origin:center}}"
-                 + "".join(self.css) + frz + "@media (prefers-reduced-motion:reduce){.k,.bob,.sw,.fo{animation:none!important}}")
+                 + "".join(self.css) + frz + "@media (prefers-reduced-motion:reduce){" + (".bob,.sw,.fo{animation:none!important}"
+                    # a picture whose parts leave again stands at one moment (hold, seconds), not with every part on top of each other
+                    + (f".k{{animation-delay:-{self.hold}s!important;animation-play-state:paused!important}}" if self.hold else ".k{animation:none!important}")) + "}")
         if self.still:   # the drawing stands still, only the sea moves (as in the others)
             style = sea_css() + bob_css() + "@media (prefers-reduced-motion:reduce){.bob,.sw,.fo{animation:none!important}}"
             self.body = [x.replace(' class=""', '') for x in self.body]
@@ -205,7 +207,7 @@ def wb():
     return p.svg("whiteboard-flow", "Five steps: Claude writes a Mermaid file, the board opens hand-drawn, you move, rename and write, Send saves a PNG and the scene, Claude reads it and updates the Mermaid, which stays the record. It runs locally on 127.0.0.1, nothing installed.")
 
 def fb():
-    p = Pic(410)
+    p = Pic(410, hold=6.0)   # with reduced motion: both boats, their checks, "merged when you say yes"
     # laptop on the left; one order, its tasks go to a terminal on the laptop and to two boats; a status bar under both
     p.add(f'<g class="{p.anim(0.3)}">' + card(p, 30, 30, 250, 250, "") +
           f'<rect x="76" y="70" width="158" height="104" rx="12" fill="{NAVY}" stroke="{FOAM}" stroke-width="3.4"/>'
@@ -241,10 +243,11 @@ def fb():
         p.add(f'<g class="{p.anim(t, t_out - 0.05 if k < len(counts) - 1 else None, dy=0, dur=0.15)}">' + w(s, 22, 850, 389, F_BODY, SUN, anchor=1) + "</g>")
     return p.svg("firstboat-flow", "One order on your laptop with a maximum of three. One task goes to a terminal on the laptop, two go to boats, boat-1 and boat-2, one boat per task. Each runs its task in Claude Code, the tests run there, the work comes back to the laptop, the version that passed is merged when you say yes, and the finished boats are deleted. A counter shows 0, 1, 2 boats running, then back to 0.")
 
-OUT.mkdir(parents=True, exist_ok=True)
-for n in SKILLS:
-    (OUT / "readme").mkdir(exist_ok=True); (OUT / "readme" / f"page-{n}.svg").write_text(header(n))
-for fn, f in (("trust-pyramid", pyramid), ("grilling-tree", grilling), ("whiteboard-flow", wb), ("firstboat-flow", fb)):
-    (OUT / f"{fn}.svg").write_text(f())
-for fn in list(SKILLS) and [f"page-{n}" for n in SKILLS] + ["trust-pyramid", "grilling-tree", "whiteboard-flow", "firstboat-flow"]:
-    print(fn, (OUT / ("readme/" if fn.startswith("page-") else "") / f"{fn}.svg").stat().st_size)
+if __name__ == "__main__":   # make_features_svg.py imports the helpers above without writing these
+    OUT.mkdir(parents=True, exist_ok=True)
+    for n in SKILLS:
+        (OUT / "readme").mkdir(exist_ok=True); (OUT / "readme" / f"page-{n}.svg").write_text(header(n))
+    for fn, f in (("trust-pyramid", pyramid), ("grilling-tree", grilling), ("whiteboard-flow", wb), ("firstboat-flow", fb)):
+        (OUT / f"{fn}.svg").write_text(f())
+    for fn in list(SKILLS) and [f"page-{n}" for n in SKILLS] + ["trust-pyramid", "grilling-tree", "whiteboard-flow", "firstboat-flow"]:
+        print(fn, (OUT / ("readme/" if fn.startswith("page-") else "") / f"{fn}.svg").stat().st_size)
