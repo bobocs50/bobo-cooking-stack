@@ -60,9 +60,24 @@ Only when a decision about structure comes up — a new layer, step, data shape,
 
 On their ask, open the sketch on `/whiteboard`; the Mermaid in the conversation stays the record.
 
+## The six lines: nothing is built while one is empty
+
+A grilling that ends in work for someone else, a person or an agent, fills these six lines. Keep them in the conversation and show which are still empty after each round. An empty line is the next thing to grill.
+
+1. **Problem**: who has it, and one real example.
+2. **Today**: how the existing system, or the one this connects to, does it now, with the source. Finding it is your job, before any option about an interface, a login or a host is shown. Not found: write "unknown" and what would settle it.
+3. **Good enough**: the number, today's value, the pass mark, and what that number could hide. No number fits: the observable result instead, and why.
+4. **Cheapest test**: the smallest try that would prove the idea wrong, and what result would stop it. When it costs little, it runs before the build.
+5. **The other option**: one real alternative and why it lost. For the decision that carries the most, ask in plain text for theirs before you show your recommendation.
+6. **Not included**: what is left out, and what an agent must not touch or must ask about first.
+
+A new rule for how to work also names the mistake it prevents and when it is dropped if it does not help.
+
+The user may skip a line by saying so; write "skipped by the user" in it, never an invented answer. A small change that is easy to undo needs only lines 1, 3 and 6. Filled in, the six lines are the handover: one page, nothing copied from the chat. Where they come from: [research.md](research.md).
+
 ## Phase 5: what good looks like
 
-When the frontier is empty, write a note of 3–6 lines: the examples of good, theirs first, then the ones research found, each with its link and the 2–3 qualities that make it good for this plan; check it against the `Done when:` line. The `Done when:` line, the facts, the settled decisions and this note are the shared understanding. Confirm it with one click ("Shared understanding: yes / something's off"). Do not act on the plan before that.
+When the frontier is empty, write a note of 3–6 lines: the examples of good, theirs first, then the ones research found, each with its link and the 2–3 qualities that make it good for this plan; check it against the `Done when:` line. The `Done when:` line, the six lines, the facts, the settled decisions and this note are the shared understanding. Confirm it with one click ("Shared understanding: yes / something's off"). Do not act on the plan before that.
 
 ## Closing the session
 
@@ -118,4 +133,4 @@ When an answer comes back with a note attached, or the user picks "Other", treat
 
 Finding _facts_ is your job, never the user's. When a frontier question needs a fact from the environment (filesystem, tools, etc.), dispatch a sub-agent to find it; don't ask the user for anything you could look up yourself. Don't block on it: a running exploration is an unsettled prerequisite, so only the questions downstream of it wait for the sub-agent to report; ask the rest of the frontier now. The _decisions_ are the user's: put each to them and wait.
 
-The grilling is done when the frontier is empty: every branch of the design tree visited, nothing left silently assumed. Then go to Phase 5.
+The grilling is done when the frontier is empty: every branch of the design tree visited, nothing left silently assumed, none of the six lines empty. Then go to Phase 5.
