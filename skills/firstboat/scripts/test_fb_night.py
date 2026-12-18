@@ -374,6 +374,20 @@ class Night(test_fb_crew.Case):
         taken = fb_night.take(wait=30)
         self.assertIn("Not asked again after it was not logged in at give: Not logged in", taken["morning"])
 
+    def test_a_claude_login_set_by_the_boats_profile_reaches_the_night_boats_claude(self):
+        # night 5 (2026-12-17) as it was: no .credentials.json, the login is CLAUDE_CODE_OAUTH_TOKEN that ~/.profile sets. The probe
+        # saw it; the call's environment left it out, and every call said "Not logged in".
+        template = os.path.join(self.root, "template")
+        os.remove(os.path.join(template, ".claude", ".credentials.json"))
+        self.put(os.path.join(template, ".profile"), "export CLAUDE_CODE_OAUTH_TOKEN=fake-login-of-the-template\n")
+        given = self.give()
+        self.assertTrue(given["claude_on"], given["say"])
+        self.assertNotIn("not logged in", given["say"])
+        (check,) = self.night_boat_prints()
+        self.assertTrue(check["logged_in"])
+        self.assertNotIn("BOAT_API_KEY", check["env"])
+        self.assertNotIn("off", self.captain_state()["night"]["claude"])
+
     def test_the_login_check_sees_no_key_and_no_github_login(self):
         with mock.patch.dict(os.environ, GH_TOKEN="ghp_" + "y" * 36, GITHUB_TOKEN="ghp_" + "z" * 36):
             self.give()
@@ -840,6 +854,14 @@ class NightClaude(StubClaude):
         self.assertIsNone(fb_night.ask_claude(fb_night.REVIEW_ASK, [], "fix"))
         self.assertEqual(1, len(self.seen()))
         self.assertEqual(fb_night.LOGGED_OUT, fb_night.claude_words(check))
+
+    def test_claudes_own_login_reaches_it_and_no_other(self):
+        with mock.patch.dict(os.environ, CLAUDE_CODE_OAUTH_TOKEN="fake-claude-login", GITHUB_TOKEN="ghp_" + "q" * 36):
+            fb_night.login_check()
+        (seen,) = self.seen()
+        self.assertEqual("fake-claude-login", seen["env"].get("CLAUDE_CODE_OAUTH_TOKEN"))
+        for name in ("BOAT_API_KEY", "GH_TOKEN", "GITHUB_TOKEN"):
+            self.assertNotIn(name, seen["env"])
 
     def test_a_logged_in_login_check_keeps_claude_on(self):
         self.answers({"out": json.dumps({"type": "result", "is_error": False, "result": "ok", "usage": {"input_tokens": 9, "output_tokens": 1}})})

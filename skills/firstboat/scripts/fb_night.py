@@ -20,7 +20,7 @@ On the night boat's boat (started by give, never typed by hand): serve | init | 
 The key has five rights: look, run, read, write, stop; on named boats; it ends with the night. It cannot create, wake, extend or
 delete a boat. The night boat merges only into night/<date> and only a commit whose proof just passed, on the crew boat, in a clean copy
 of exactly that commit. It holds no GitHub login and never pushes. Its boat is a copy of the template, for the template's Claude login:
-the night boat's Claude (claude -p, no tools, no key in its environment) reads each proven commit's brief, report and diff (fine, or
+the night boat's Claude (claude -p, no tools, no key but its own login in its environment) reads each proven commit's brief, report and diff (fine, or
 send back with the mistake on send_fix's route) and answers a boat's question only from the brief or the project's notes. The script
 acts; when that Claude fails, the night goes on as without it. Before its first look one cheap real call shows whether it is logged in;
 when not, give says so before "You can close the laptop" and it is off for the night. Python 3, standard library only.
@@ -1070,12 +1070,15 @@ def process_question(client, task, boat):
 # ---------------------------------------------------------------- the night boat's Claude: it reads and says, the script acts
 #
 # One `claude -p` call per question to it, with no tool (--tools ""), no MCP server, in an empty folder, with an environment that holds
-# no key: it gets text and gives back one JSON object. The script checks that answer and does all that is done. It never replaces
+# no key but Claude's own login (CLAUDE_ENV): it gets text and gives back one JSON object. The script checks that answer and does all that is done. It never replaces
 # the proof. When it fails, hits its limit or gives no valid answer in time, the night goes on as without it, and the morning page
 # says so.
 
 CLAUDE_TIMEOUT = 300       # seconds for one answer
-CLAUDE_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "SHELL")   # nothing else reaches it
+# nothing else reaches it. Claude's own login comes along: on a boat it is the variable CLAUDE_CODE_OAUTH_TOKEN that ~/.profile sets
+# (no .credentials.json); without it every call said "Not logged in" (night 5, 2026-12-17). The night key and GitHub's stay out.
+CLAUDE_ENV = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "TMPDIR", "SHELL",
+              "CLAUDE_CONFIG_DIR", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY")
 DIFF_MAX = 60000           # characters of the diff it reads; the rest is named as cut
 NOTE_MAX = 20000
 NOTES = ("AGENTS.md", "CLAUDE.md", "README.md")    # the project's own notes, read at the night branch's tip
@@ -1098,7 +1101,7 @@ QUESTION_ASK = ("A crewmate asks a question at night. Answer it only if its brie
 
 
 def claude_env():
-    """The environment of the claude call: only these names. The night key (BOAT_API_KEY) and every other login stay out."""
+    """The environment of the claude call: only these names. The night key (BOAT_API_KEY) and every login but Claude's own stay out."""
     return {name: os.environ[name] for name in CLAUDE_ENV if name in os.environ}
 
 
