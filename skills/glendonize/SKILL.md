@@ -86,7 +86,7 @@ or bought for the owner: a tool that costs money runs only because the owner nam
 | Choice | What it needs, in one sentence |
 |---|---|
 | `claude` (default) | Nothing more: a fresh Claude session on the Claude plan the owner already has |
-| `codex` | OpenAI's Codex CLI installed and signed in (`codex login`), billed by OpenAI to the owner's plan or key |
+| `codex` | OpenAI's Codex CLI installed and signed in (`codex login`), billed by OpenAI to the owner's plan or key. Say this when asking: Codex's read-only mode stops it from writing, not from reading: do not choose it on a computer that holds files it must not see. |
 | `copilot` | GitHub's Copilot CLI installed and signed in, with a Copilot licence, whose credits it uses |
 | `off` | Nothing: no AI reviews a pull request, and its page says so |
 

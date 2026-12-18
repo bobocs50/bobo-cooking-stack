@@ -69,7 +69,7 @@ You:    go
 - A git repo and Claude Code.
 - The checks it installs are free.
 - Review by Claude uses your Claude plan. Codex and Copilot need their own program, login and plan, and run only if you choose them.
-- The Codex reviewer has been tested against a stand-in only, not yet with the real program.
+- The Codex reviewer has been tested against a stand-in only, not yet with the real program. Codex's read-only mode stops it from writing, not from reading: do not choose it on a computer that holds files it must not see.
 - Yolo has no guards against paid scripts; watch your API costs.
 - A Yolo repo can be upgraded to Full by running it again.
 

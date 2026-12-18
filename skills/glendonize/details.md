@@ -38,7 +38,7 @@ glendonize asks once. The answer is in `.claude/ship.local.json`, which git igno
 
 This is about pull requests that touch the product code. Other files in a pull request are read by Claude, and so is a direct push to main. With `off`, no AI reviews any file of a pull request.
 
-Whoever reviews, a fresh Claude checks every finding before anyone acts on it. If Codex or Copilot is missing, not signed in or fails, Claude reviews instead and the page says why. The Codex choice has been tested against a stand-in only, not yet with the real program.
+Whoever reviews, a fresh Claude checks every finding before anyone acts on it. If Codex or Copilot is missing, not signed in or fails, Claude reviews instead and the page says why. The Codex choice has been tested against a stand-in only, not yet with the real program. Codex's read-only mode stops it from writing, not from reading: do not choose it on a computer that holds files it must not see.
 
 ## It remembers every decision
 
