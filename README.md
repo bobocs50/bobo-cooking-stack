@@ -10,6 +10,8 @@ Four Claude Code skills for building real software with AI agents.
 
 </div>
 
+<br>
+
 ## In 30 seconds
 
 - **[firstboat](#firstboat-one-session-runs-a-crew)**: one Claude Code session runs a crew, in your other terminals and on rented machines (boats). Each task is tested on its own boat before it is merged.
