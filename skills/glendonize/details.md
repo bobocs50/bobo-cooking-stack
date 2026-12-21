@@ -40,6 +40,21 @@ This is about pull requests that touch the product code. Other files in a pull r
 
 Whoever reviews, a fresh Claude checks every finding before anyone acts on it. If Codex or Copilot is missing, not signed in or fails, Claude reviews instead and the page says why. The Codex choice has been tested against a stand-in only, not yet with the real program. Codex's read-only mode stops it from writing, not from reading: do not choose it on a computer that holds files it must not see.
 
+## Which model gets which work
+
+Some work needs the strongest model and some does not. glendonize writes the routes into `docs/WORKFLOW.md`, one row per kind of work:
+
+| Work | Who or which model | Who reads the result | When it fails | Spend |
+|---|---|---|---|---|
+| A change whose plan is decided | the `implementer` agent on Sonnet | the session that planned it reads the diff and runs the tests | Not recorded | on your Claude plan |
+| Review of a pull request | the reviewer you chose | a fresh Claude checks each finding | Claude reviews instead, and the page says why | the reviewer's own plan |
+
+The rows come from your repo's files: the agents, the pipeline settings, the list of paid scripts, the decision log. Where no file answers a cell, it says `Not recorded`, and glendonize asks you. You decide, or it becomes an open question.
+
+Four rules stand under the table. Hard or risky work goes to the strongest model and a person reads the result. Routine work with tests behind it goes to a cheaper, faster one. Every row says what happens when its model is down, slow or over its limit. Every row has a spend limit you can look up.
+
+glendonize installs no gateway. The table is a written rule, and nothing enforces it while the code runs.
+
 ## It remembers every decision
 
 Each decision gets a number and a reason, and the code cites it. An agent that wants to change a rule finds why it exists first. A missing decision becomes an open question, and only that branch stops. After a long session, the state is rebuilt from disk, not from memory.
