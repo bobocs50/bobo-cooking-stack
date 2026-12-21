@@ -80,7 +80,7 @@ You:    go
 npx skills@latest add bobocs50/bobo-cooking-stack --skill glendonize
 ```
 
-More in [details.md](details.md) (the layers, pull requests and who reviews them, which model gets which work, the decision log, Full or Yolo, the status line).
+More in [details.md](details.md) (the layers, every feature in one list, pull requests and who reviews them, which model gets which work, the decision log, Full or Yolo, the status line).
 
 MIT License ([LICENSE](../../LICENSE)).
 

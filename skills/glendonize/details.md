@@ -10,6 +10,84 @@ Long reference parts moved out of the [README](README.md). The full rules are in
 - **Prose.** `AGENTS.md` rules for every agent, a numbered log where every decision is written down with its reason, open questions, vendor facts marked checked or not, and notes with one owner each.
 - **Human.** You. Before any UI change reaches you, the agent opens its own screenshots, checks them against your reference or the ask, and fixes and shoots again until they match or 5 rounds pass. You get before and after screenshots of a UI change that matters, or whenever you ask, the numbers of a run, and the test that pins the fix. You rule on values, prompts and money.
 
+## Every feature
+
+Each row is something glendonize installs or sets up. It proposes each one with its reason, and nothing goes in without your yes. "Full" means only the Full setup has it.
+
+### Tests that cannot be faked
+
+| Feature | What it does | Setup |
+|---|---|---|
+| A test beside every source file | A list holds the files that have no test yet. The list can only shrink, and a new file cannot land without a test. Needs a test runner and tests named after their source file | both |
+| The number of checks cannot drop | Counts the checks in each test file. A commit that removes one fails unless its subject says `drop test:` and why | both |
+| Product code comes with its test | A commit that changes the product code must change a test too, or say `no test:` and why. Each commit of a push is judged alone | both |
+| Tests rerun with the change undone | The pipeline reverts the change and runs its tests again. A test that stays green is reported, because it would not catch the change | Full |
+| A green run that ran nothing fails | The runner fails when it finds no test, and a skipped test needs a line with its reason | both |
+| A place for a test that is red on purpose | A test written before its fix lives in `tests/tdd/`, outside the checks. The commit that fixes it moves it in | both |
+| Lint and types on old code | For Python without a linter, Ruff with bug rules only. A type checker gets a list of today's errors per file, and that list can only shrink | both |
+| Boundary checks | Read the source as text and fail when a module imports or calls what it must not | both |
+
+### Money
+
+| Feature | What it does | Setup |
+|---|---|---|
+| Free or paid label | Every script in the paid folder says `Cost: free` or `Cost: PAID` at its top. A script without a label fails the check, and the list of paid scripts is built from the labels | both |
+| Paid-run guard | A hook blocks a command that starts a paid script unless you gave your go for that run | Full |
+| Budget ledger | A doc with the estimate before each paid run and the actual after it | both |
+| No keys in CI | The CI workflow holds no secrets, so a paid call cannot succeed there | both |
+| Model routing | See "Which model gets which work" below | both |
+
+### Private data
+
+| Feature | What it does | Setup |
+|---|---|---|
+| Protected folders | A hook denies reading and searching the folders you name, with the file tools and from the shell. A path outside the repo is never blocked | Full |
+
+### Several agents at once
+
+| Feature | What it does | Setup |
+|---|---|---|
+| Worktree setup | A new agent worktree gets the caches linked and `.env` copied, so no agent rebuilds a cache | both |
+| Cleanup at session end | Removes agent worktrees and branches only when nothing in them can be lost, and logs what it kept and why | both |
+| Coordination log | One file, ignored by git, that every session reads first and writes its work into | both |
+| Commits name their files | In a shared checkout a commit names its paths, so it cannot sweep in what another session staged | both |
+| Rules for agent briefs | Each agent gets its own prefix for scratch files, the push runs in the background, and a commit subject may only name a test it really changed | both |
+| Implementer agent | A subagent on Sonnet that builds a decided plan and stops when the brief is unclear. It is copied into the repo only when other people need it | both |
+| A model of shared state | Where agents or jobs share state, a TLA+ model checks it | both |
+
+### Long sessions
+
+| Feature | What it does | Setup |
+|---|---|---|
+| Re-read after compaction | After Claude Code shortens a long session, a hook reads the coordination log, the last commits and the git status back in. Those win over the summary | both |
+| Compact instructions | `CLAUDE.md` says what a summary must keep: the task, the open decisions, agents in flight, commits, paid runs | both |
+| Status line | See the Full or Yolo table below | both |
+
+### Docs and decisions
+
+| Feature | What it does | Setup |
+|---|---|---|
+| Owner index | `docs/README.md` lists every doc with what it owns, what it does not own and when to update it | both |
+| Vendor facts | An external fact is marked VERIFIED with a link, or ASSERTED until someone reads the source | both |
+| Open questions | A missing decision gets a number and the act that would settle it | both |
+| Citations that resolve | Code cites decisions by number, and a check fails on a number or path that does not exist | both |
+| Plans doc | Work that runs over several sessions is written where every session reads it, with a "Done when" line. A finished plan is kept | both |
+| Trust pyramid in the repo | `docs/WORKFLOW.md` maps each layer to the repo's own files | both |
+| Harness table | The repo's README lists every rule file, check and hook that exists, rebuilt on every run | both |
+| Issue template with proof | A new issue needs a Proof section and a "Done when" section | both |
+| Issue loader | `/issue-context N` loads an issue with its context | both |
+| Conflict brief | Where a planned file contradicts your own rules, both sides are quoted and you rule | both |
+| No comments, checks that teach | Why goes in the commit and behaviour in a test. A failing check says what to do instead | both |
+| A cap on `AGENTS.md` | 8 KiB, checked, because every agent loads it every time | both |
+
+### Review
+
+| Feature | What it does | Setup |
+|---|---|---|
+| Review by risk | A change that can break little and is easy to undo gets a light review. One that is large and cannot be undone gets yours | both |
+| Greptile only when asked | A config that keeps Greptile quiet until someone calls it. Greptile is a paid service and is never proposed as needed | Full |
+| Launch phase | Parked as an open question and a plan until the product has real users | both |
+
 ## A pull request you can read
 
 `python .claude/hooks/ship.py --pr` sends a change to its own branch and opens a pull request. The pipeline never merges it; you do.
