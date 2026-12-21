@@ -48,6 +48,8 @@ class Case(unittest.TestCase):
         os.makedirs(self.fake)
         fb_fake_claude.install(template)
         os.makedirs(os.path.join(template, ".claude"))
+        # like an Ubuntu boat: a login shell has ~/.local/bin on its PATH when that folder exists
+        self.put(os.path.join(template, ".profile"), 'if [ -d "$HOME/.local/bin" ]; then PATH="$HOME/.local/bin:$PATH"; fi\n')
         self.put(os.path.join(template, ".claude", ".credentials.json"), "{}")    # the probe only asks whether it is there
         with open(os.path.join(self.fake, "snapshots.json"), "w") as handle:
             json.dump({"firstboat": template}, handle)
@@ -404,6 +406,29 @@ class Claude(Case):
         result = self.start()
         self.assertEqual(result["confirmed"], ["trust"])
         self.assertEqual([row["answer"] for row in self.log("dialog")], ["Yes, I trust this folder"])
+
+    def hook_python(self):
+        """What a project's hook gets: `python` in sh started from a login shell on the boat, as Claude is."""
+        return fb_boat.Client().exec(self.boat()["id"], "env -i HOME=\"$HOME\" bash -lc 'sh -c \"python -c \\\"import sys; print(sys.version_info[0])\\\"\"'")[1].strip()
+
+    def test_python_is_python3_for_the_hooks_at_start_and_after_a_stop(self):
+        result = self.start()
+        self.assertTrue(result["python"].startswith("python is python3 (Python 3"), result["python"])
+        link = self.home(".local", "bin", "python")
+        self.assertTrue(os.path.islink(link))
+        self.assertEqual(self.hook_python(), "3")
+        os.remove(link)    # a template from before this change, a boat that lost its link
+        fb_boat.stop_boat("boat-1")
+        fb_boat.resume_boat("boat-1")
+        fb_crew.restart("boat-1")
+        self.assertEqual(self.hook_python(), "3")
+
+    def test_a_python_that_cannot_be_provided_is_said_in_the_result(self):
+        fb_boat.start_boat("fix", fb_boat.Client())
+        self.put(self.home(".local"), "a file, so no folder can be made")
+        result = self.start()
+        self.assertTrue(result["python"].startswith("not provided"), result["python"])
+        self.assertTrue(result["confirmed"], "Claude still starts")
 
     def test_dispatch_starts_claude_and_answers_the_trust_question_with_yes(self):
         result = self.start()

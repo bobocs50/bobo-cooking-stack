@@ -427,6 +427,27 @@ def set_style(value):
     return {"style": value}
 
 
+# Projects' hooks start "python ..."; a boat has python3 only, so every hook fails with "python: not found" and the guards silently do not run.
+# A link ~/.local/bin/python -> python3 fixes it where Claude's shell looks (a login shell has that folder on its PATH). Never fails.
+PYTHON_STEP = r'''p=$(command -v python3) || { echo "fb-python: not provided: this boat has no python3"; exit 0; }
+seen() { env -i HOME="$HOME" bash -lc 'sh -c "python -c \"import sys; print(sys.version_info[0])\""' 2>/dev/null; }
+[ "$(seen)" = 3 ] || { mkdir -p "$HOME/.local/bin" && ln -sfn "$p" "$HOME/.local/bin/python"; }
+if [ "$(seen)" = 3 ]; then echo "fb-python: python is python3 ($(python3 -V 2>&1))"
+else echo "fb-python: not provided: a shell as Claude's hooks use it does not find python 3"; fi
+exit 0'''
+
+
+def python_step(client, boat):
+    """Make `python` run python3 for Claude's hooks, at every start and restart. Never raises: returns the text for the result's field
+    "python": "python is python3 (...)" or "not provided: ...". """
+    try:
+        code, out, err = client.exec(boat["id"], PYTHON_STEP, timeout=60)
+    except Exception as error:    # noqa: BLE001 - the boat starts anyway, and says so
+        return "not provided: " + cut(str(error), 200)
+    said = [line[len("fb-python: "):].strip() for line in (out or "").splitlines() if line.startswith("fb-python: ")]
+    return said[-1] if said else "not provided: " + (cut(err or out or "", 200) or "exit %s" % code)
+
+
 def launch(client, boat, mode, prompt, resume, model="sonnet"):
     """Start tmux with Claude in the work folder; a dead session of that name is used again, a living one is left alone."""
     if mode not in MODES:
@@ -626,10 +647,12 @@ def work(slug, client=None):
     if boat.get("claude") and not alive:
         return restart(boat["name"], client=client)
     mode = state["settings"]["mode"]
+    python = python_step(client, boat)    # before Claude starts, so its first hook already finds python
     confirmed = wait_for_claude(client, boat) if alive else launch(client, boat, mode, BRIEF_PROMPT, False, model_for(state, boat))
     if not boat.get("claude"):
         save_claude(boat, mode, False)
-    return {"boat": boat["name"], "task": slug, "started": not alive, "confirmed": confirmed, "desktop": show_on_desktop(client, boat)}
+    return {"boat": boat["name"], "task": slug, "started": not alive, "confirmed": confirmed, "python": python,
+            "desktop": show_on_desktop(client, boat)}
 
 
 def restart(name, note="", client=None):
@@ -645,6 +668,7 @@ def restart(name, note="", client=None):
         note = as_file(client, boat, text)
     mode = state["settings"]["mode"]
     continued = True
+    python = python_step(client, boat)
     try:
         confirmed = launch(client, boat, mode, note or RESTART_PROMPT, True, model_for(state, boat))
     except FirstboatError as error:
@@ -654,7 +678,7 @@ def restart(name, note="", client=None):
         confirmed = launch(client, boat, mode, (BRIEF_PROMPT + " " + note).strip(), False, model_for(state, boat))
     restarts = save_claude(boat, mode, True)
     return {"boat": name, "restarted": True, "continued": continued, "confirmed": confirmed, "restarts": restarts,
-            "desktop": show_on_desktop(client, boat)}
+            "python": python, "desktop": show_on_desktop(client, boat)}
 
 
 def input_box(styled):
