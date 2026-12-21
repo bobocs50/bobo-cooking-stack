@@ -169,10 +169,13 @@ class Case(unittest.TestCase):
 
 class Screen(unittest.TestCase):
     TRUST = "Accessing workspace:\n\n /home/user/work/demo\n\n %s No, exit\n %s Yes, I trust this folder\n\n enter to confirm · esc to cancel\n"
+    TRUST_NEW = "Trust this folder?\n\n /home/user/work/demo\n\n Files here can run code without asking. Learn more\n\n %s No, exit\n %s Yes, I trust this folder\n\n enter to confirm · esc to cancel\n"
     BOX = "─" * 60 + "\n❯ %s\n" + "─" * 60 + "\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"
 
     def test_what_a_screen_shows(self):
         for pane, kind in ((self.TRUST % ("❯", " "), ("trust", False)), (self.TRUST % (" ", "❯"), ("trust", True)),
+                           (self.TRUST_NEW % ("❯", " "), ("trust", False)), (self.TRUST_NEW % (" ", "❯"), ("trust", True)),
+                           ("Trust this folder?\n ❯ 1. Yes\n   2. No\n esc to cancel", ("other", False)),
                            ("WARNING: Bypass Permissions mode\n ❯ 1. No, exit\n   2. Yes, I accept\n Enter to confirm", ("bypass", False)),
                            ("WARNING: Bypass Permissions mode\n   1. No, exit\n ❯ 2. Yes, I accept\n Enter to confirm", ("bypass", True)),
                            (" Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel", ("other", False)),
@@ -192,7 +195,8 @@ class Screen(unittest.TestCase):
         for name, does, width, rows in screens_fixture.measured():
             styled = "\n".join(rows)
             kind = name.split("_")[0]
-            self.assertEqual({"trust": ("trust", False), "trust20": ("trust", False), "dialog": ("other", False),
+            self.assertEqual({"trust": ("trust", False), "trust20": ("trust", False), "trustfolder": ("trust", False),
+                              "trustfolder20": ("trust", False), "dialog": ("other", False),
                               "dialog20": ("other", False)}.get(kind, ("ready", False)), fb_crew.screen(styled), name)
             if does == fb_common.ASKS:
                 self.assertIsNone(fb_crew.input_box(styled), name)
@@ -200,7 +204,7 @@ class Screen(unittest.TestCase):
                 self.assertEqual(fb_crew.squeezed(typed) if kind == "typed" else "", fb_crew.squeezed(fb_crew.input_box(styled)), name)
             if name.startswith("work_1shell"):
                 self.assertEqual(1, len(fb_crew.said(styled, sent)), name)
-            if kind == "trust":   # the mark moved to yes, as Down does it
+            if kind in ("trust", "trustfolder"):   # the mark moved to yes, as Down does it
                 yes = fb_common.plain(styled).replace("❯ No, exit", "  No, exit").replace("  Yes, I trust", "❯ Yes, I trust")
                 self.assertEqual(("trust", True), fb_crew.screen(yes), name)
 
@@ -393,6 +397,14 @@ class Send(Case):
 
 
 class Claude(Case):
+    def test_dispatch_answers_the_trust_question_in_its_newer_words(self):
+        fb_boat.start_boat("fix", fb_boat.Client())
+        os.makedirs(self.home(".fake_claude"))
+        self.put(self.home(".fake_claude", "trust-new-wording"), "")
+        result = self.start()
+        self.assertEqual(result["confirmed"], ["trust"])
+        self.assertEqual([row["answer"] for row in self.log("dialog")], ["Yes, I trust this folder"])
+
     def test_dispatch_starts_claude_and_answers_the_trust_question_with_yes(self):
         result = self.start()
         self.assertEqual(result["confirmed"], ["trust"])

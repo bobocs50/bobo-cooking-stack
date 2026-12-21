@@ -4,6 +4,7 @@
 A test copies it to <box or template home>/bin/claude and makes it executable (install() below does that).
 It needs a terminal (tmux). Its memory is $HOME/.fake_claude/:
 
+  trust-new-wording  the trust question in its newer words
   trusted.json    folders that were trusted       sessions.json  folders with an earlier run (for --continue)
   accepted        the bypassPermissions warning was accepted
   start-dialog    when present: an unknown dialog is shown at the start
@@ -213,7 +214,10 @@ def run(argv):
             return int(handle.read().strip() or 1)
     typed = keys()
     if folder not in remembered("trusted.json"):
-        lines = [" Accessing workspace:", "", " " + folder, "", " Quick safety check: Is this a project you created or one you trust?"]
+        if has("trust-new-wording"):   # seen on 2026-12-21: "Trust this folder?", the path, then the warning
+            lines = [" Trust this folder?", "", " " + folder, "", " Files here can run code without asking. Learn more"]
+        else:
+            lines = [" Accessing workspace:", "", " " + folder, "", " Quick safety check: Is this a project you created or one you trust?"]
         if choose(typed, "trust", lines, ["No, exit", "Yes, I trust this folder"]) != "Yes, I trust this folder":
             return 1
         remember("trusted.json", folder)

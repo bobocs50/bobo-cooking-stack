@@ -179,8 +179,9 @@ HINT_CURSOR = re.compile(r"\x1b\[(?:[0-9;]*;)?7m(?:\x1b\[[0-9;]*m)*[^\x1b\n](?=(
 FOOTER, MARKED = fb_common.DIALOG, fb_common.DIALOG_MARK    # a question's own footer, its marked line: as fb_common.claude_now reads them
 OPTION = re.compile(r"^[\s│]*(❯)?\s*(?:\d+[.)]\s*)?((?:Yes|No)\b.*?)[\s│]*$")
 # The only two questions that are answered: name -> (words on the screen, its yes line)
-KNOWN = {"trust": ("accessing workspace", "Yes, I trust this folder"),
-         "bypass": ("bypass permissions", "Yes, I accept")}
+# (the older wording of the trust question says "Accessing workspace", the newer one "Trust this folder?")
+KNOWN = {"trust": (("accessing workspace", "trust this folder?"), "Yes, I trust this folder"),
+         "bypass": (("bypass permissions",), "Yes, I accept")}
 
 
 def split_box(styled):
@@ -204,7 +205,7 @@ def screen(pane):
     shown = "\n".join(lines[-30:]).lower()
     options = [match.groups() for match in map(OPTION.match, lines[-15:]) if match]
     for name, (words, yes) in KNOWN.items():
-        if words in shown and yes in [text for _, text in options]:
+        if any(word in shown for word in words) and yes in [text for _, text in options]:
             return name, [text for mark, text in options if mark] == [yes]
     return "other", False
 
