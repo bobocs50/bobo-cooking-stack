@@ -1724,8 +1724,9 @@ still resolves every id and path it cites. The skill installs no gateway, so not
 the code and the models and nothing in the table is enforced at run time. If the repo already
 calls its models through a gateway, the rows name it and the Spend column says where it counts.
 
-Why: the production repo wrote this table on 2026-12-21 from its register alone. Of seven rows,
-five had no recorded answer for a failing model, and two named no model at all.
+Why: the production repo wrote this table on 2026-12-21 from its register alone. In its first
+version, of seven rows, five had no recorded answer for a failing model, and two named no model
+at all. The push review the same day added a row and filled two of those cells from files.
 
 ## N. The Harness matrix in the root `README.md`
 
