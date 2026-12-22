@@ -108,7 +108,7 @@ Boat tasks are kept by `fb_task.py`, laptop tasks in the project's `.firstclaude
 
 ## Step 5: Check, land, delete
 
-Follow [landing.md](landing.md): `fb_crew.py fetch` (finished work: it stops the boat), read the report and the diff, `fb_land.py check` (the proof on the task's boat, started by the script; the commit has to hold the newest base, else `fb_crew.py base` first), the user's yes, `fb_land.py land` (runs no test; moves the base only to the commit with a recorded passed proof), which also deletes the boat. `--on laptop` for check and land only when the user asks. One task after another. The user pushes, except a pull request, which `land` pushes. A boat with nothing left to do is deleted in the same turn, by the landing itself or by you; the order is done only when `fb_boat.py clean` shows no boat of this order.
+Follow [landing.md](landing.md): the watcher has fetched the report and stopped the boat before it woke you (`fetched` and `stopped` in its evidence; refused: `refused` says why, the boat runs on, and `fb_crew.py fetch` is yours once that is cleared), read the report and the diff, `fb_land.py check` (the proof on the task's boat, started by the script; the commit has to hold the newest base, else `fb_crew.py base` first), the user's yes, `fb_land.py land` (runs no test; moves the base only to the commit with a recorded passed proof), which also deletes the boat. `--on laptop` for check and land only when the user asks. One task after another. The user pushes, except a pull request, which `land` pushes. A boat with nothing left to do is deleted in the same turn, by the landing itself or by you; the order is done only when `fb_boat.py clean` shows no boat of this order.
 
 ## Step 6: After a restart, a compaction or "ahoy"
 
