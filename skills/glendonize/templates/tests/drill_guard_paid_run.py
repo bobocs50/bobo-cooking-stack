@@ -318,6 +318,145 @@ def drill_private_search_blocked():
     return ok
 
 
+ESTIMATE_OPTIONS = ("--job", "--root", "--model", "--limit", "--env-file", "--label")
+
+
+def free_estimate_cases():
+    ok = True
+    part = " --job x-100 --root C:/jobs"
+    free = "python -m src.paid_script" + part + " --estimate"
+    for command in (
+        free,
+        "python3 -m src.paid_script" + part + " --estimate",
+        "python src/paid_script.py" + part + " --estimate",
+        "python3 src/paid_script.py" + part + " --estimate",
+        "PYTHONIOENCODING=utf-8 " + free,
+        "PYTHONIOENCODING=utf-8 python3 src/paid_script.py" + part + " --estimate",
+        "python -m src.paid_script --estimate" + part,
+        "python -m src.paid_script --job x-100 --estimate --root=C:/jobs",
+        "python -m src.paid_script --job \"x 100 (old)\" --root 'C:/my jobs' --estimate",
+        free + " --model some-model --limit 0.5 --env-file ../x.env --label invented",
+    ):
+        ok &= expect(f"passes: {command!r}", not blocked(command))
+    ok &= expect("passes in PowerShell", not blocked(free, "powershell"))
+    denied = [
+        ("no --estimate", "python -m src.paid_script" + part),
+        ("no --estimate, the file", "python src/paid_script.py" + part),
+        (
+            "no --estimate, with the prefix",
+            "PYTHONIOENCODING=utf-8 python -m src.paid_script" + part,
+        ),
+        ("a second command after &&", free + " && python -m src.paid_script" + part),
+        ("a second command before &&", "cd src && " + free),
+        ("a second command after ;", free + "; python -m src.paid_script" + part),
+        ("a second command after ||", free + " || python -m src.paid_script" + part),
+        ("a second command after |", free + " | python"),
+        ("a pipe into a reader", free + " | head"),
+        ("a second command after &", free + " & python -m src.paid_script" + part),
+        ("in the background with &", free + " &"),
+        ("a second command after a newline", free + "\npython -m src.paid_script" + part),
+        ("a second command before a newline", "python -m src.paid_script" + part + "\n" + free),
+        ("a second command after a carriage return", free + "\r\npython -m src.paid_script" + part),
+        ("--estimate only on the next line", "python -m src.paid_script" + part + "\n--estimate"),
+        ("a continued line", "python -m src.paid_script" + part + " \\\n --estimate"),
+        ("a backtick", free + " --model `python -m src.paid_script" + part + "`"),
+        ("a backtick in quotes", free + ' --model "`python -m src.paid_script' + part + '`"'),
+        ("a dollar-parenthesis", free + " --model $(python -m src.paid_script" + part + ")"),
+        (
+            "a dollar-parenthesis in quotes",
+            free + ' --model "$(python -m src.paid_script' + part + ')"',
+        ),
+        ("a process substitution", free + " --env-file <(python -m src.paid_script" + part + ")"),
+        ("a variable", free + " --model $X"),
+        ("a redirect", free + " > out.txt"),
+        ("--estimate in a comment", "python -m src.paid_script" + part + " # --estimate"),
+        (
+            "in a double-quoted value",
+            "python -m src.paid_script" + part + ' --label "x --estimate"',
+        ),
+        (
+            "in a single-quoted value",
+            "python -m src.paid_script" + part + " --label 'x --estimate'",
+        ),
+        ("as a whole quoted value", "python -m src.paid_script" + part + ' --label "--estimate"'),
+        ("as the value of an option", "python -m src.paid_script" + part + " --label --estimate"),
+        ("as the value after =", "python -m src.paid_script" + part + " --label=--estimate"),
+        ("beside a value that is a flag", free + " --label --estimate"),
+        ("beside a quoted value that is a flag", free + ' --label "--no-estimate"'),
+        ("beside a single-quoted flag", free + " --label '--no-estimate'"),
+        (
+            "a dollar-parenthesis inside a value",
+            free + ' --model "x $(python -m src.paid_script' + part + ')"',
+        ),
+        (
+            "a backtick inside a value",
+            free + ' --model "x `python -m src.paid_script' + part + '`"',
+        ),
+        ("--estimate-off", "python -m src.paid_script" + part + " --estimate-off"),
+        ("--no-estimate", "python -m src.paid_script" + part + " --no-estimate"),
+        ("--estimate=0", "python -m src.paid_script" + part + " --estimate=0"),
+        ("--estimates", "python -m src.paid_script" + part + " --estimates"),
+        ("--est, a prefix argparse takes", "python -m src.paid_script" + part + " --est"),
+        ("a file named --estimate", "python -m src.paid_script" + part + " ./--estimate"),
+        ("a file named --estimate after --", "python -m src.paid_script" + part + " -- --estimate"),
+        ("--estimate as python's own file", "python -- --estimate -m src.paid_script" + part),
+        ("--estimate before the module", "python --estimate -m src.paid_script" + part),
+        ("a later --no-estimate", free + " --no-estimate"),
+        ("a later --estimate-off", free + " --estimate-off"),
+        ("a later --estimate=false", free + " --estimate=false"),
+        ("an option the rule does not list", free + " --go"),
+        ("bash -c", "bash -c '" + free + "'"),
+        ("sh -c", 'sh -c "' + free + '"'),
+        ("cmd /c", "cmd /c " + free),
+        ("cmd /c, quoted", 'cmd /c "' + free + '"'),
+        ("powershell -Command", 'powershell -Command "' + free + '"'),
+        ("powershell -Command, bare", "powershell -Command " + free),
+        ("env", "env " + free),
+        ("env with a variable", "env PYTHONIOENCODING=utf-8 " + free),
+        ("xargs", "xargs " + free),
+        ("a pipe into xargs", "echo x | xargs " + free),
+        ("uv run", "uv run " + free),
+        ("a subshell", "(" + free + ")"),
+        ("another variable in front", "PYTHONPATH=x " + free),
+        ("another program", "python3.12 -m src.paid_script" + part + " --estimate"),
+        ("a python option in front", "python -i -m src.paid_script" + part + " --estimate"),
+        ("another folder's script", "python other/src/paid_script.py" + part + " --estimate"),
+        ("a module under it", "python -m src.paid_script.main" + part + " --estimate"),
+    ]
+    for script in guard_paid_run.PAID_SCRIPTS:
+        if script == "paid_script":
+            continue
+        for start in (
+            f"python src/{script}.py",
+            f"python -m src.{script}",
+            f"python -m {script}",
+        ):
+            denied.append(("another paid script", start + part))
+            denied.append(("another paid script with --estimate", start + part + " --estimate"))
+    for why, command in denied:
+        ok &= expect(f"blocked, {why}: {command!r}", blocked(command))
+        ok &= expect(f"blocked in PowerShell, {why}", blocked(command, "powershell"))
+    return ok
+
+
+def drill_free_estimate_passes():
+    print("11. the free estimate the repo names passes without the marker, spelled plainly;")
+    print("    every other spelling stays denied, and so does all of it while none is named")
+    names = ("FREE_ESTIMATE", "ESTIMATE_OPTIONS_WITH_VALUE", "ESTIMATE_ONLY_WITHOUT_GO")
+    saved = [getattr(guard_paid_run, name) for name in names]
+    guard_paid_run.FREE_ESTIMATE = ()
+    guard_paid_run.ESTIMATE_ONLY_WITHOUT_GO = ()
+    ok = expect("none named: blocked", blocked("python src/paid_script.py --estimate"))
+    guard_paid_run.FREE_ESTIMATE = ("src/paid_script.py", "-m src.paid_script")
+    guard_paid_run.ESTIMATE_OPTIONS_WITH_VALUE = ESTIMATE_OPTIONS
+    try:
+        ok &= free_estimate_cases()
+    finally:
+        for name, value in zip(names, saved, strict=True):
+            setattr(guard_paid_run, name, value)
+    return ok
+
+
 if __name__ == "__main__":
     results = [
         drill_blocks_paid_scripts(),
@@ -330,5 +469,6 @@ if __name__ == "__main__":
         drill_git_push_blocked(),
         drill_bare_git_stash_blocked(),
         drill_private_search_blocked(),
+        drill_free_estimate_passes(),
     ]
     sys.exit(0 if all(results) else 1)

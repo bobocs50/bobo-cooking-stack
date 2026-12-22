@@ -14,6 +14,16 @@ the deny says where a reader is added. The check no spelling gets around is at t
 point: the paid script itself reads PROJECT_PAID_OK from its environment and refuses without
 it.
 
+One paid command can pass without the marker: the free estimate of the project's main paid
+script. FREE_ESTIMATE lists how that script is started ("src/paid_script.py", "-m
+src.paid_script"); it ships empty, so nothing passes until the repo names it. The whole command is
+then `python` or `python3`, one of those starts, `--estimate` once as a bare word, and otherwise
+only the options of ESTIMATE_OPTIONS_WITH_VALUE, each with a plain value;
+`PYTHONIOENCODING=utf-8` may stand in front. It is matched from the first character to the last, so
+a second command, a redirect, a wrapper, a comment, a variable, a backslash or an option not listed
+there is denied as before. tests/drill_estimate_is_free.py runs that command and fails when it
+reaches the network, another program or a credential: name a script here only with it green.
+
 Claude Code passes the tool call as JSON on stdin. A blocked call gets a "deny"
 decision with the reason; everything else exits 0 with no output, which lets the
 call through. Unreadable input lets the call through too, so a broken hook
@@ -70,6 +80,8 @@ PAID_SCRIPTS = (
 FORMER_PAID_SCRIPTS = ()
 ESTIMATE_ONLY_WITHOUT_GO = ("paid_estimate_script",)
 MODULE_ROOTS = ("src",)
+FREE_ESTIMATE = ()
+ESTIMATE_OPTIONS_WITH_VALUE = ()
 
 try:
     from guard_private_paths import reaches_protected
@@ -101,6 +113,11 @@ PAID_TOKEN = re.compile(
     r"|(?<![\w.-])(?:" + MODULE_PREFIX + r")\.(?:\w+\.)*(?:" + PAID_NAMES + r")(?!\w)"
     r"|-\w*m\s*" + MODULE + r"|\brunpy\b[^;|&\n]*?(?<![\w.-])" + MODULE,
     re.IGNORECASE,
+)
+PLAIN_VALUE = (
+    r"(?:[\w./:+~][\w./:+~-]*"
+    r"|\"[\w ./:+~()][\w ./:+~()-]*\""
+    r"|'[\w ./:+~()][\w ./:+~()-]*')"
 )
 SUBSTITUTION = re.compile(r"\$\([^()]*\)|`[^`\n]*`")
 FREE_PROGRAMS = (
@@ -728,6 +745,20 @@ def without_here_strings(command):
     return outside
 
 
+def is_free_estimate(command):
+    """Whether the whole command is the free estimate named in FREE_ESTIMATE, spelled plainly."""
+    if not FREE_ESTIMATE:
+        return False
+    starts = "|".join(re.escape(start).replace(r"\ ", " +") for start in FREE_ESTIMATE)
+    option = ""
+    if ESTIMATE_OPTIONS_WITH_VALUE:
+        names = "|".join(re.escape(name) for name in ESTIMATE_OPTIONS_WITH_VALUE)
+        option = r"(?: +(?:" + names + r")(?: +|=)" + PLAIN_VALUE + r")*"
+    whole = r"(?:PYTHONIOENCODING=utf-8 +)?python3? +(?:" + starts + r")"
+    whole += option + r" +--estimate" + option
+    return re.fullmatch(whole, command, re.ASCII) is not None
+
+
 def paid_script_in(command, shell):
     command = without_here_strings(command)
     text = CONTINUATION.sub(" ", HEREDOC.sub(lambda match: " " + match.group(2) + " ", command))
@@ -1170,6 +1201,8 @@ def decision(command, shell="sh"):
             "(PROTECTED_FOLDERS in .claude/hooks/guard_private_paths.py). Search with "
             "`git grep` or the Grep tool over the repo's own folders, never over those.",
         )
+    if is_free_estimate(command):
+        return None
     script = paid_script_in(command, shell)
     if script is None:
         piped = paid_pipe_in(command)

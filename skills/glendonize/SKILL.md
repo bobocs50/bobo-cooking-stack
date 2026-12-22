@@ -76,7 +76,7 @@ is a ruling: `Setup: Full | Yolo` is written to `AGENT_READY.md` and as a dated 
 | L.27 worktree setup, L.28 `commit_range.py` (CI and the boundary checks use it, not only the pipeline) | yes | yes |
 | L.5 paid-run guard, L.26 protected-folder guard, L.8 push pipeline, L.13 revert-and-rerun | yes | no |
 | Templates installed | all in `templates/` | `claude/*`, `github/*`, `notes/PLANS.md`, `statusline/*`, `hooks/{after_compact,housekeeping,worktree_setup}.py`, `tests/{_drill,run_drills,commit_range,drill_boundaries,drill_run_drills,drill_commit_range,drill_after_compact,drill_housekeeping,drill_worktree_setup}.py` |
-| Templates not installed | none | `hooks/{ship,pr_text,second_review,try_sandbox,mutation_check,guard_paid_run,guard_private_paths}.py`, `hooks/ship_briefs/*`, `github/greptile.json`, `tests/{drill_ship,drill_ship_pr,drill_ship_second,drill_ship_try,drill_pr_text,drill_second_review,drill_mutation_check,drill_guard_paid_run,drill_guard_private_paths}.py`, `tests/{fake_codex,fake_copilot}.py`, `THIRD_PARTY_NOTICES.md` |
+| Templates not installed | none | `hooks/{ship,pr_text,second_review,try_sandbox,mutation_check,guard_paid_run,guard_private_paths}.py`, `hooks/ship_briefs/*`, `github/greptile.json`, `tests/{drill_ship,drill_ship_pr,drill_ship_second,drill_ship_try,drill_pr_text,drill_second_review,drill_mutation_check,drill_guard_paid_run,drill_estimate_is_free,drill_guard_private_paths}.py`, `tests/{fake_codex,fake_copilot}.py`, `THIRD_PARTY_NOTICES.md` |
 
 ### Full only: who reviews a pull request
 
@@ -1126,6 +1126,16 @@ is carried, the hook also denies a recursive `grep`, `rg`, `findstr` or
 `Get-ChildItem -Recurse | Select-String` that can reach a protected folder of the repo, and imports
 its `reaches_protected`.
 
+One paid command can pass without the marker: the free estimate of the project's main paid script
+(added 2026-12-22, so nobody asks for a go to learn what a run costs). `FREE_ESTIMATE` names how the
+script is started, `ESTIMATE_OPTIONS_WITH_VALUE` the options that may stand beside `--estimate`;
+both ship empty, so nothing passes until the repo fills them in. The command is matched from its
+first to its last character: a second command, a pipe, a redirect, a wrapper, a variable or an
+option not listed is denied as before. `tests/drill_estimate_is_free.py` runs that command and
+records every network call, program start and credential read. Name a script only with that drill
+green, `ESTIMATE_ARGS` filled with invented values, and the exception as a dated `D-` in the
+register.
+
 Since 2026-12-18 it also reads a quoted script path with a space in it and follows a literal `cd` in
 front of the command, so neither hides a paid script or a protected folder.
 
@@ -1158,7 +1168,7 @@ other people or cloud sessions must get them too.
 
 | Piece | Template | Level | Carried when |
 |---|---|---|---|
-| Paid-run guard (L.5) (Full only) | `hooks/guard_paid_run.py`, `tests/drill_guard_paid_run.py` | repo | a deny-list exists |
+| Paid-run guard, with the free estimate it lets through (L.5) (Full only) | `hooks/guard_paid_run.py`, `tests/{drill_guard_paid_run,drill_estimate_is_free}.py` | repo | a deny-list exists |
 | Protected folders denied to the file tools, repo-bounded (L.26) (Full only) | `hooks/guard_private_paths.py`, `tests/drill_guard_private_paths.py` | repo | private content must stay out of the session (reports, customer data, caches) |
 | Worktree setup: link gitignored caches, copy `.env` (L.27) | `hooks/worktree_setup.py`, `tests/drill_worktree_setup.py` | repo | agents run in worktrees and a run needs gitignored caches or `.env` |
 | Per-commit test rule over a pushed range (L.28) | `tests/commit_range.py`, `tests/drill_commit_range.py` | repo | CI and the boundary checks share it; the spine-needs-a-test rule |

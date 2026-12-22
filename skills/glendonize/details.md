@@ -33,6 +33,7 @@ Each row is something glendonize installs or sets up. It proposes each one with 
 |---|---|---|
 | Free or paid label | Every script in the paid folder says `Cost: free` or `Cost: PAID` at its top. A script without a label fails the check, and the list of paid scripts is built from the labels | both |
 | Paid-run guard | A hook blocks a command that starts a paid script unless you gave your go for that run | Full |
+| Free estimate | Asking what a run costs needs no go: the one command that only prints the estimate passes the guard. A test proves that it calls nothing and reads no key | Full |
 | Budget ledger | A doc with the estimate before each paid run and the actual after it | both |
 | No keys in CI | The CI workflow holds no secrets, so a paid call cannot succeed there | both |
 | Model routing | See "Which model gets which work" below | both |
