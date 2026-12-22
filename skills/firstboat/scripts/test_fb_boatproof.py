@@ -141,6 +141,18 @@ class Check(OnBoat):
         self.assertEqual((error.extra["stopped"], boat["state"], len(boat["runs"])), (True, "stopped", 3))
         self.assertIn("exit code 3", error.extra["why"])
 
+    def test_check_on_a_stopped_boat_says_a_refused_resume(self):
+        self.boat_task("one", {"b.txt": "b\n"})
+        fb_boat.stop_boat("boat-1")
+        for setting, code in (("max", fb_boat.MAX_REACHED), ("limit", fb_common.LIMIT_REACHED)):
+            with fb_common.change() as state:
+                before = state["settings"][setting]
+                state["settings"][setting] = 0
+            self.assertEqual(self.refused(self.boat_check, "one").code, code)
+            with fb_common.change() as state:
+                state["settings"][setting] = before
+        self.assertEqual((fb_common.load()["boats"][0]["state"], self.proof_runs()), ("stopped", 0))
+
     def test_check_without_a_verdict_leaves_the_woken_boat_running(self):
         self.boat_task("one", {"b.txt": "b\n"})
         fb_boat.stop_boat("boat-1")
