@@ -76,7 +76,7 @@ is a ruling: `Setup: Full | Yolo` is written to `AGENT_READY.md` and as a dated 
 | L.27 worktree setup, L.28 `commit_range.py` (CI and the boundary checks use it, not only the pipeline) | yes | yes |
 | L.5 paid-run guard, L.26 protected-folder guard, L.8 push pipeline, L.13 revert-and-rerun | yes | no |
 | Templates installed | all in `templates/` | `claude/*`, `github/*`, `notes/PLANS.md`, `statusline/*`, `hooks/{after_compact,housekeeping,worktree_setup}.py`, `tests/{_drill,run_drills,commit_range,drill_boundaries,drill_run_drills,drill_commit_range,drill_after_compact,drill_housekeeping,drill_worktree_setup}.py` |
-| Templates not installed | none | `hooks/{ship,pr_text,second_review,try_sandbox,mutation_check,guard_paid_run,guard_private_paths}.py`, `hooks/ship_briefs/*`, `github/greptile.json`, `tests/{drill_ship,drill_ship_pr,drill_ship_second,drill_ship_try,drill_pr_text,drill_second_review,drill_mutation_check,drill_guard_paid_run,drill_estimate_is_free,drill_guard_private_paths}.py`, `tests/{fake_codex,fake_copilot}.py`, `THIRD_PARTY_NOTICES.md` |
+| Templates not installed | none | `hooks/{ship,pr_text,second_review,try_sandbox,mutation_check,guard_paid_run,guard_private_paths}.py`, `hooks/ship_briefs/*`, `github/greptile.json`, `tests/{drill_ship,drill_ship_notes,drill_ship_pr,drill_ship_second,drill_ship_try,drill_pr_text,drill_second_review,drill_mutation_check,drill_guard_paid_run,drill_estimate_is_free,drill_guard_private_paths}.py`, `tests/{fake_codex,fake_copilot}.py`, `THIRD_PARTY_NOTICES.md` |
 
 ### Full only: who reviews a pull request
 
@@ -1174,7 +1174,7 @@ other people or cloud sessions must get them too.
 | Per-commit test rule over a pushed range (L.28) | `tests/commit_range.py`, `tests/drill_commit_range.py` | repo | CI and the boundary checks share it; the spine-needs-a-test rule |
 | Before/after screenshots of a UI change, one joined image per view, the agent checking its own screenshots before it reports, and test browsers headless and muted (L.8) | `ui-compare/{SKILL.md,ui_compare.py,test_ui_compare.py}` copied to `~/.claude/skills/ui-compare` when missing; a `.ui-compare.json` and a screenshot spec on invented data in the repo | user + repo | the repo has a UI |
 | Status line with the session's name and a fixed label per terminal (`shop-1`), so several terminals in one folder can be told apart (L.18) | `statusline/{statusline.py,test_statusline.py}`; `statusline.py` copied to `~/.claude/statusline.py` and `statusLine` set in `~/.claude/settings.json`, only after a yes and only when both are missing | user | Claude Code, and the user's settings have no `statusLine` |
-| Push pipeline: reviewer, verifier, fixer, document pass (L.8) (Full only) | `hooks/ship.py`, `hooks/ship_briefs/{review,verify,fix,document}.md`, `tests/drill_ship.py`, `THIRD_PARTY_NOTICES.md` | repo | code pushed by agents |
+| Push pipeline: reviewer, verifier, fixer, document pass (L.8) (Full only) | `hooks/ship.py`, `hooks/ship_briefs/{review,verify,fix,document}.md`, `tests/{drill_ship,drill_ship_notes}.py`, `THIRD_PARTY_NOTICES.md` | repo | code pushed by agents |
 | Pull request mode: `ship.py --pr`, the page the owner reads, its must-read list (L.8) (Full only) | `hooks/pr_text.py`, `hooks/ship_briefs/{pull_request,pull_request_check}.md`, `tests/{drill_pr_text,drill_ship_pr}.py` | repo | the pipeline is carried (`ship.py` imports it) |
 | The reviewer of a pull request: claude, codex, copilot or off (L.8) (Full only) | `hooks/second_review.py`, `tests/{drill_second_review,drill_ship_second}.py`, the stubs `tests/{fake_codex,fake_copilot}.py` | repo; the choice per computer | the pipeline is carried |
 | Try step: invented inputs run against the change in a sandbox (L.8) (Full only) | `hooks/try_sandbox.py`, `hooks/ship_briefs/try.md`, `tests/drill_ship_try.py` | repo | the pipeline is carried and the spine is Python |
@@ -1225,6 +1225,14 @@ folder, never the caller's checkout, it runs fixed steps:
 | lint | `ruff format` and `ruff check --fix` (or the stack's twin) outside the spine, then the check; last, so it cleans every fix |
 | push | only the reviewed head or one descending from it, never forced |
 | ci | watches the workflow, which runs the whole gate; a red test the test step did not pick is logged as a selection miss |
+
+**The short path** (added 2026-12-22). A push whose range changes only note files starts no model
+child: it rebases, runs `tests/drill_boundaries.py` alone (citations, paths, the `AGENTS.md` cap),
+pushes and watches CI. A note file is any `.md` except `AGENTS.md`, `CLAUDE.md` and everything
+under `.claude/` or `.github/`, because those steer agents. A file renamed into a note, or one other
+file beside it, takes the full pipeline, and so does a repo without `drill_boundaries.py`. A red
+check or a conflict ends the run, since no fixer is started; the last line and the run record say
+what was skipped. Why: a changed sentence should not cost the minutes and the plan of a code review.
 
 Who acts on a finding: on leaf code the verifier gates the fixer, an agent fixes only a
 confirmed defect, and a failed step is fixed and rerun at most 3 times, else the change is dropped

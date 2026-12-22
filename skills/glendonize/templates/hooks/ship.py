@@ -125,6 +125,17 @@ the git hooks active. The steps run in this fixed order:
              PROJECT_SHIP_CI_TIMEOUT ends takes the same way (reason "CI did not finish in time"). A commit can reach main before
              the full suite is green; a red result is fixed after landing.
 
+A run without --pr whose range changes only note files takes the short path. A note file is a path
+ending in .md, except AGENTS.md and CLAUDE.md at the top level and every path under .claude/ or
+.github/, which steer agents and reviewers; the names before a rename count too, so
+a deleted or renamed non-note file takes the full pipeline, as does a repo without
+tests/drill_boundaries.py. The short path starts no model child: it takes the slot, rebases (a
+conflict fails the run, no fixer), runs tests/drill_boundaries.py alone (red: nothing is pushed,
+exit 3), pushes as step 8 (a moved origin/main reruns drill_boundaries.py, no review) and runs the
+ci step (red CI ends the run as landed with CI red, no fixer). Skipped: intent, review, verify, try,
+document and lint, Ruff, Pyright, the targeted drills and the src/ revert-and-rerun; the console,
+its last line, the run record (short_path) and the ship_log line say so.
+
 Review through test, every retest after a rebase and the fixes of a --resume pass a memory
 gate: a run enters while fewer than PROJECT_SHIP_SLOTS (3) runs are inside and more than
 PROJECT_SHIP_MIN_FREE_GB (6) of physical memory is free, holding a slot file in ship_slots/ of the
@@ -293,6 +304,15 @@ FRONTEND = "frontend/"
 GATE_SECONDS = 1800
 UI_COMPARE_SECONDS = 600
 HEAVY = ("review", "verify", "test", "try")
+STEERING = ("AGENTS.md", "CLAUDE.md")
+STEERING_DIRS = (".claude/", ".github/")
+NOTE_STEPS = ("rebase", "boundaries", "push", "ci")
+NOTE_HEAVY = ("rebase", "boundaries")
+SHORT_PATH = (
+    "short path: only note files changed, so drill_boundaries.py was the one check before the"
+    " push; skipped: the intent, review, verify, try, document and lint steps (no model child),"
+    " Ruff, Pyright, the targeted drills and the src/ revert-and-rerun"
+)
 SLOTS_DIR = "ship_slots"
 SLOTS = 3
 MIN_FREE_GB = 6.0
@@ -442,6 +462,22 @@ def changed_paths(run, work):
     if run.get("pr_branch"):
         return branch_paths(run, work)
     return lines(out(work, "diff", "--name-only", run["base"], "HEAD"))
+
+
+def is_note(path):
+    return path.endswith(".md") and path not in STEERING and not path.startswith(STEERING_DIRS)
+
+
+def notes_only(run, work):
+    """True for a push without --pr whose range changes note files only: the names after a rename
+    and, with --no-renames, the names before it, so a renamed or deleted non-note file counts."""
+    if run.get("pr_branch"):
+        return False
+    if not os.path.isfile(os.path.join(work, "tests", "drill_boundaries.py")):
+        return False
+    paths = changed_paths(run, work)
+    paths += lines(out(work, "diff", "--name-only", "--no-renames", run["base"], "HEAD"))
+    return bool(paths) and all(is_note(path) for path in paths)
 
 
 def subjects(run, work):
@@ -1058,11 +1094,14 @@ def finish(run, status, logged=True):
     }
     if run.get("pr_branch"):
         entry["pr"] = run.get("pr_url")
+    if run.get("short_path"):
+        entry["short_path"] = run["short_path"]
     for step in run["steps"]:
         entry["steps"].append([step["step"], step["status"], step["attempts"]])
     if logged:
         log_line(run, entry)
-    print("ship run " + run["id"] + ": " + status)
+    said = "; " + run["short_path"] if run.get("short_path") else ""
+    print("ship run " + run["id"] + ": " + status + said)
     return EXIT_CODES[status]
 
 
@@ -1380,6 +1419,14 @@ def step_rebase(run, work):
                 "conflicted: " + ", ".join(trunk),
             )
             return outcome("rebase", "ask", started, attempts=attempts, asks=[ask])
+        if run.get("short_path"):
+            git(work, "rebase", "--abort", check=False)
+            print(
+                "ship: the rebase of a note-only push stopped on conflicts in "
+                + ", ".join(conflicted)
+                + "; the short path starts no fixer: rebase by hand and ship again"
+            )
+            return outcome("rebase", "fail", started, attempts=attempts, conflicted=conflicted)
         if attempts >= tries():
             git(work, "rebase", "--abort", check=False)
             return outcome("rebase", "fail", started, attempts=attempts)
@@ -2115,6 +2162,21 @@ def step_test(run, work):
         comment_only=quiet,
         ui_compare=compared,
     )
+
+
+def step_boundaries(run, work):
+    started = time.monotonic()
+    run["reviewed"] = out(work, "rev-parse", "HEAD")
+    run["review_paths"] = []
+    name = "drill_boundaries.py"
+    if name not in run["selected"]:
+        run["selected"].append(name)
+    result = run_drills(work, [name])[name]
+    if not result["ok"]:
+        print("ship: " + name + " is red on a note-only push; nothing is pushed")
+        print(with_fails(result["fails"], result["output"], name))
+        return outcome("boundaries", "fail", started, drills=[name], output=result["output"])
+    return outcome("boundaries", "pass", started, drills=[name])
 
 
 def step_document(run, work):
@@ -2931,7 +2993,9 @@ def step_push(run, work):
         save(run)
         take_lock(run)
         try:
-            if patch_id(work, old_base, old_reviewed) == patch_id(work, run["base"], twin):
+            if run.get("short_path"):
+                run["reviewed"] = twin
+            elif patch_id(work, old_base, old_reviewed) == patch_id(work, run["base"], twin):
                 run["reviewed"] = twin
             else:
                 print(
@@ -2951,7 +3015,7 @@ def step_push(run, work):
                             resume_at="test",
                             not_a_defect=again.get("not_a_defect"),
                         )
-            tested = step_test(run, work)
+            tested = step_boundaries(run, work) if run.get("short_path") else step_test(run, work)
         finally:
             drop_lock()
         run["steps"].append(tested)
@@ -3088,6 +3152,10 @@ def step_ci(run, work):
                 evidence=shown,
             )
             return outcome("ci", "ask", started, attempts=attempts, asks=[ask])
+        if run.get("short_path"):
+            print("ship: " + where + " is red on a note-only push; the short path starts no fixer")
+            print(shown)
+            return outcome("ci", "fail", started, attempts=attempts)
         if attempts >= tries():
             return outcome("ci", "fail", started, attempts=attempts)
         attempts += 1
@@ -3570,6 +3638,7 @@ FUNCTIONS = {
     "lint": step_lint,
     "push": step_push,
     "ci": step_ci,
+    "boundaries": step_boundaries,
     PULL_REQUEST: step_pull_request,
 }
 
@@ -3581,12 +3650,20 @@ def drive(run, first):
     ci_red = "pr_ci_red" if branch else "landed_ci_red"
     if first == "done":
         return finish(run, ci_red)
+    if first == "intent" and notes_only(run, work):
+        run["short_path"] = SHORT_PATH
+        print("ship: " + SHORT_PATH)
+        first = "rebase"
+    heavy = HEAVY
+    if run.get("short_path"):
+        steps = NOTE_STEPS
+        heavy = NOTE_HEAVY
     position = steps.index(first)
     while position < len(steps):
         name = steps[position]
         run["current"] = name
         save(run)
-        if name in HEAVY:
+        if name in heavy:
             take_lock(run)
         else:
             drop_lock()

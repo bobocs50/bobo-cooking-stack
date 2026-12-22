@@ -87,6 +87,7 @@ Each row is something glendonize installs or sets up. It proposes each one with 
 |---|---|---|
 | Review by risk | A change that can break little and is easy to undo gets a light review. One that is large and cannot be undone gets yours | both |
 | Greptile only when asked | A config that keeps Greptile quiet until someone calls it. Greptile is a paid service and is never proposed as needed | Full |
+| Short path for notes | A push that changes only notes starts no AI at all: one free check, then it is pushed. A file that steers agents, such as `AGENTS.md`, is not a note | Full |
 | Launch phase | Parked as an open question and a plan until the product has real users | both |
 
 ## A pull request you can read
