@@ -17,6 +17,7 @@
 ## The maximum and the numbers
 
 - The maximum counts every boat that may cost money now: starting, running, stopping, and one whose answer was lost. A stopped boat costs nothing and does not count, so waking one needs a free place.
+- The maximum is 3 at once unless the user names a number, and at most 30 in one order: a ceiling of firstboat's own (`MAX_BOATS`). Boat's plans allow more: 100 sandboxes running at once on the $20 plan, 330 on the $100 plan; a stopped one does not count (https://docs.boat.dev/limits, read on 22 December 2026).
 - `fb_boat.py set max <N>` changes it during an order. Lowering it stops no boat; it only holds back new ones.
 - A boat gets the lowest free number. A boat of the user that is already called `boat-1` keeps its name; the skill takes `boat-2`.
 - On every start and restart, before Claude runs, a crew boat gets `python` as a link to `python3` in `~/.local/bin`, so a project's hooks that call `python` find it; the result's field `python` says it, or `not provided` and why. A project's hooks and settings are never changed.

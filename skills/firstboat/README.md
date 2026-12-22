@@ -12,7 +12,7 @@
 
 ## What it is
 
-One Claude Code session, firstboat, leads a crew. The crew works in your other Claude Code terminals on the laptop, on boats (rented cloud computers at [Boat](https://boat.dev)), or both. You watch them live.
+One Claude Code session, firstboat, leads a crew in your other Claude Code terminals on the laptop, on boats (rented cloud computers at [Boat](https://boat.dev)), or both. You watch them live.
 
 ## What it does for you
 
@@ -58,7 +58,7 @@ Claude: The night boat's Claude is not logged in; the night runs without it.
 |---|---|
 | finished boats; the laptop's worktrees this crew made that are landed and clean | unsaved files, an open task, a branch not landed, a worktree this crew did not make; removed with plain `git worktree remove`, never `--force` |
 
-A real run on a test repo, shortened:
+A real run, shortened:
 
 ```
 $ python skills/firstboat/scripts/fc_sweep.py --repo . --base main
@@ -96,9 +96,9 @@ $ python skills/firstboat/scripts/fc_sweep.py --repo . --base main
 
 ## Start in three steps
 
-1. For boats, once: type `/firstboat make the template`. A boat's desktop opens: log in to Claude there (not to GitHub), install what your projects need, and say you are done.
-2. For the laptop, open the terminals you want as crew and start `claude` in each.
-3. In your repo, start `claude` and type `/firstboat <what should be done>`. Pick your terminals, and say yes to copy your project, with its git history, to the boats.
+1. For boats, once: `/firstboat make the template`. On the desktop that opens, log in to Claude (not GitHub), install what your projects need, say you are done.
+2. For the laptop: start `claude` in each terminal you want as crew.
+3. In your repo, start `claude` and type `/firstboat <what should be done>`. Pick your terminals, and allow copying your project, with its git history, to the boats.
 
 ## How it works
 
@@ -119,13 +119,13 @@ $ python skills/firstboat/scripts/fc_sweep.py --repo . --base main
 
 ## Needs, cost, limits
 
-- Laptop side: Claude Code with `ListAgents` and `SendMessage`. Each crewmate is a full Claude Code session, so usage grows.
+- Laptop side: Claude Code with `ListAgents` and `SendMessage`. Each crewmate is a full session, so usage grows.
 - Boat side: the `boat` program signed in, a Boat plan of $20 or more, Python 3.8 or newer and git.
 - A boat costs $0.036 an hour, a stopped one nothing ([boats.md](boats.md)).
-- The spending limit ($5 in any 24 hours unless you name one) is a safety stop, not a bill.
-- A whole night was not tried yet.
-- Boats run Linux: a Windows project goes to the laptop.
-- **Never share the saved template.** It holds your Claude login.
+- The spending limit (default $5 in any 24 hours) is a safety stop, not a bill.
+- Not tried yet: a whole night.
+- Boats run Linux; Windows projects go to the laptop.
+- **Never share the saved template**: it holds your Claude login.
 
 ## Install
 
@@ -137,12 +137,12 @@ npx skills@latest add bobocs50/bobo-cooking-stack --skill firstboat
 
 Each pane is one rented cloud VM, the live window shows what each of them is doing right now, and the line below the panes counts the boats and the money spent today.
 
-Firstboat runs at most 3 boats at once unless you name a number, and at most 30 at once in one order, a ceiling that is firstboat's own (`MAX_BOATS`). Boat's plans allow more, 100 sandboxes running at once on the $20 plan and 330 on the $100 plan, and a stopped boat does not count ([Boat's limits page](https://docs.boat.dev/limits), read on 22 December 2026). What was really run so far is what the pictures in this README show, six and eight boats at once.
+Firstboat runs up to 3 boats at once unless you name a number, at most 30 per order. Boat's own limit is 100 on the $20 plan and 330 on the $100 plan ([boats.md](boats.md)). Really run: six and eight, as pictured.
 
 | Live window, six boats, one finished | Eight boats: the finished and the asking one are rows |
 |---|---|
 | ![Six boats, one finished](pictures/view_boats6.png) | ![Eight boats: two are rows](pictures/view_boats8.png) |
 
-Plugin install: see the [root README](../../README.md#install). More in [details.md](details.md) (the live window's keys, the guards, tests), [laptop-details.md](laptop-details.md) (the laptop crew), [boats.md](boats.md) (boats and money), [PARITY.md](PARITY.md) and [SKILL.md](SKILL.md) (the rules).
+Plugin install: [root README](../../README.md#install). More: [details.md](details.md) (keys, guards, tests), [laptop-details.md](laptop-details.md), [boats.md](boats.md) (boats and money), [PARITY.md](PARITY.md), [SKILL.md](SKILL.md) (the rules).
 
-Follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen (MIT); no firstmate code or text is included. MIT License ([LICENSE](../../LICENSE)).
+Follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen (MIT), without its code or text. [MIT License](../../LICENSE).
