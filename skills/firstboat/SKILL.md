@@ -108,13 +108,13 @@ Boat tasks are kept by `fb_task.py`, laptop tasks in the project's `.firstclaude
 
 ## Step 5: Check, land, delete
 
-Follow [landing.md](landing.md): `fb_crew.py fetch`, read the report and the diff, `fb_land.py check` (the proof on the task's boat, started by the script; the commit has to hold the newest base, else `fb_crew.py base` first), the user's yes, `fb_land.py land` (runs no test; moves the base only to the commit with a recorded passed proof), which also deletes the boat. `--on laptop` for check and land only when the user asks. One task after another. The user pushes, except a pull request, which `land` pushes. A boat with nothing left to do is deleted in the same turn, by the landing itself or by you; the order is done only when `fb_boat.py clean` shows no boat of this order.
+Follow [landing.md](landing.md): `fb_crew.py fetch` (finished work: it stops the boat), read the report and the diff, `fb_land.py check` (the proof on the task's boat, started by the script; the commit has to hold the newest base, else `fb_crew.py base` first), the user's yes, `fb_land.py land` (runs no test; moves the base only to the commit with a recorded passed proof), which also deletes the boat. `--on laptop` for check and land only when the user asks. One task after another. The user pushes, except a pull request, which `land` pushes. A boat with nothing left to do is deleted in the same turn, by the landing itself or by you; the order is done only when `fb_boat.py clean` shows no boat of this order.
 
 ## Step 6: After a restart, a compaction or "ahoy"
 
 **"/night-boat [hours]"** (also "night boat", "the laptop will be off") gives the night: follow [night.md](night.md), which holds its steps. **"/ahoy"** and **"/firstboat ahoy"** first runs `fb_night.py take` when a night is given (`fb_night.py status` shows it), as [night.md](night.md) says; with no night given it is the ordinary ahoy below.
 
-Everything is on disk. `fb_boat.py sync`, `fb_task.py board`, then go on with each task where it is: `reported` or `checked` at Step 5, a stopped boat with an open task at [watch.md](watch.md) "stopped". Start the watcher with `--takeover`: it tells again every report that was not fetched and every open question. For "ahoy", show the board in plain words, then the open decisions one at a time, the one that blocks most first. The laptop side's own steps: [ahoy.md](ahoy.md).
+Everything is on disk. `fb_boat.py sync`, `fb_task.py board`, then go on with each task where it is: `reported` or `checked` at Step 5 (their boat is stopped on purpose), a stopped boat with a task still `sent`, `working` or `question` at [watch.md](watch.md) "stopped". Start the watcher with `--takeover`: it tells again every report that was not fetched and every open question. For "ahoy", show the board in plain words, then the open decisions one at a time, the one that blocks most first. The laptop side's own steps: [ahoy.md](ahoy.md).
 
 ## What reaches the user
 
