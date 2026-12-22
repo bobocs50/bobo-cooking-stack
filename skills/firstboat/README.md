@@ -137,6 +137,8 @@ npx skills@latest add bobocs50/bobo-cooking-stack --skill firstboat
 
 Each pane is one rented cloud VM, the live window shows what each of them is doing right now, and the line below the panes counts the boats and the money spent today.
 
+Firstboat runs at most 3 boats at once unless you name a number, and at most 30 at once in one order, a ceiling that is firstboat's own (`MAX_BOATS`). Boat's plans allow more, 100 sandboxes running at once on the $20 plan and 330 on the $100 plan, and a stopped boat does not count ([Boat's limits page](https://docs.boat.dev/limits), read on 22 December 2026). What was really run so far is what the pictures in this README show, six and eight boats at once.
+
 | Live window, six boats, one finished | Eight boats: the finished and the asking one are rows |
 |---|---|
 | ![Six boats, one finished](pictures/view_boats6.png) | ![Eight boats: two are rows](pictures/view_boats8.png) |
