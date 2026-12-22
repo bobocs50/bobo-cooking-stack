@@ -71,7 +71,7 @@ is a ruling: `Setup: Full | Yolo` is written to `AGENT_READY.md` and as a dated 
 | Phase 6 gate: free drills + lint before each commit, `verify.yml` on a GitHub remote | yes | yes |
 | Phase 6 push pipeline, revert-and-rerun, paid-run hook (L.5, L.8, L.13) | yes | no |
 | Phase 9 Launch (parked) | yes | yes |
-| L.1-L.4, L.6, L.7, L.9, L.10, L.14, L.16, L.19-L.25 | yes | yes |
+| L.1-L.4, L.6, L.7, L.9, L.10, L.14, L.16, L.19-L.25, L.29 | yes | yes |
 | L.17 housekeeping, L.18 after_compact | yes | yes, if they do not block |
 | L.27 worktree setup, L.28 `commit_range.py` (CI and the boundary checks use it, not only the pipeline) | yes | yes |
 | L.5 paid-run guard, L.26 protected-folder guard, L.8 push pipeline, L.13 revert-and-rerun | yes | no |
@@ -149,7 +149,7 @@ stayed red for a week, across dozens of pushes, and nobody noticed).
 | `docs/README.md` + fixed docs | the owner index and its rows — Shapes C |
 | `docs/REQUIREMENTS.md`, `DECISIONS.md`, `OPEN_QUESTIONS.md` | `R1`…, `D-001`…, `Q-001`… — Shapes D |
 | `docs/PLATFORM_CONSTRAINTS.md` | external facts, VERIFIED or ASSERTED — Shapes E |
-| `docs/WORKFLOW.md` | opens with the trust pyramid (L.20), then the loop — Shapes K |
+| `docs/WORKFLOW.md` | opens with the trust pyramid (L.20), then the loop and the table of which model gets which work (L.29) — Shapes K |
 | `docs/<DOMAIN>.md` × n | one per contract several parts of the code honour; pattern only, names come from the repo |
 | `docs/local/` | optional; gitignored scratch and handoffs; no tracked doc links it |
 | `.claude/orchestration/COORDINATION.md` | optional; gitignored coordinator log, read first by every session — Shapes J |
@@ -219,6 +219,8 @@ hold it; a rule proposed as prose says why no type, lint or test can):
 - **Parked** — read and not settled; with the act that would settle it.
 - **Doc rows** — the fixed rows plus domain rows drawn from top-level dirs and existing
   prose. A row with nothing behind it is not proposed.
+- **Routes** — which model, agent or paid service does which work, read from the files L.29
+  names. A row's missing fallback or spend limit is a candidate of its own.
 - **Non-claims** — sentences of the form "X is not Y" / "this does not mean" (a grounded
   value is not a correct one; agreement is not accuracy). They seed OVERVIEW's last section.
 - **Existing citations** — how code already points at docs (`path:line`, `Source:`,
@@ -378,6 +380,10 @@ comments in files whose style rule forbids them.
 last column filled from files that exist in the target repo, found with `git ls-files`. A layer
 with nothing behind it says `nothing yet` and is never padded; it becomes a candidate for the user
 to rule on, the highest empty layer first.
+
+The same doc gets the table "Which model gets which work" (Shapes K, L.29), one row per
+confirmed route from Phase 0. A cell no file answers says `Not recorded`, and the rows the user
+ruled on cite their `D-`.
 
 Last, the root `README.md` gets its **Harness matrix** (Shapes N): one `| Topic | Description |`
 table per group (Rules, Register, Checks, Gate, Hooks, Docs), one row per harness file that
@@ -994,6 +1000,23 @@ diff read. Ship: <the push pipeline, or: gate commands → fast-forward main →
 | <Judgment code> | thought through in Grill before; one review of the diff after |
 | After a batch / before a milestone | read-only agents by concern → F1…Fn → one fix commit + one test each → <Human> answers the few that need a call |
 
+## Which model gets which work
+One row per kind of work a model, an agent or a paid service does here. `Not recorded` means no
+file says it.
+
+| Work | Who or which model | Who reads the result | When it fails | Spend |
+|---|---|---|---|---|
+| <deciding the approach, the spine dirs, a change that cannot be undone> | <the strongest model the repo names, and the file that names it> | <Human> | <what runs instead, or `Not recorded`> | <the limit and where it shows, or `Not recorded`> |
+| <a change whose plan is decided, with tests behind it> | <the cheaper model, e.g. the `model:` line of `.claude/agents/implementer.md`> | <the session that planned it reads the diff and runs the tests> | <...> | <...> |
+| <review of a pushed range or a pull request> | <the reviewer and its model: `ship.py`, `.claude/ship.local.json`> | <a fresh session checks each finding, <Human> rules on the spine> | <who reviews instead, and that the page says so> | <the plan it runs on, the run record> |
+| <each script on the paid deny-list> | <the model or service it calls, with its `D-`> | <who reviews its output> | <...> | <estimate, go and actual in the budget ledger> |
+
+Hard or risky work (design, security, a change that cannot be undone) goes to the strongest model,
+and a person reads the result. Routine work with tests behind it goes to a cheaper, faster one.
+Every row says what happens when its model is down, slow or over its limit, and every row has a
+spend limit someone can look up. A row whose model nobody chose is a default until a `D-` gives
+the reason.
+
 ## QA — only when it reached the screen or a value could move
 Walk it (<the 10-minute real-data walk>) · Score it (<the paid check>, y/n) · Write the
 number down, dated, in the owner doc.
@@ -1160,6 +1183,7 @@ other people or cloud sessions must get them too.
 | Repo facts for auto mode (approved providers, paid scripts, sensitive files) | `claude/settings.local.example.json` -> `.claude/settings.local.json` | repo, untracked | auto mode is used |
 | Implementer subagent (briefed, worktree, stops on ambiguity) | `claude/agents/implementer.md` | user | already global; copy to `.claude/agents/` only for other people |
 | Trust pyramid (L.20) | Shapes K, first section of `docs/WORKFLOW.md` | repo | always |
+| Which model gets which work, with fallback and spend limit per row (L.29) | Shapes K, "Which model gets which work" in `docs/WORKFLOW.md` | repo | a model, an agent or a paid service does work in the repo |
 | Prompt rules of thumb (L.25) | Shapes K, "Writing the ask" in `docs/WORKFLOW.md` | repo | always |
 | Working agreement for Claude only: swarm by default, the agent review rule, approval before acting, failures get a permanent fix, definition of done for issues, paid-run estimate, compact instructions (L.18) | `claude/CLAUDE.example.md` (sections "Working agreement", "Paid runs & budget", "Compact Instructions") | repo | always; each rule only once its mechanism is installed |
 | Rules for every agent | `claude/AGENTS.example.md` (Shapes A shows the shape) | repo | always |
@@ -1667,6 +1691,42 @@ instead of an inline shell step, and boundary check 9 imports its helpers. Why: 
 range by its last subject let an earlier spine commit ride on a later commit that touched the tests
 or carried the marker. A base of all zeros or an unknown commit falls back to `HEAD~1`; a drill
 moved to another drill name is followed, one moved out of the gate counts as gone.
+
+### L.29 Which model gets which work (added 2026-12-21)
+
+`docs/WORKFLOW.md` gets a table (Shapes K, "Which model gets which work") with one row per kind
+of work that a model, an agent or a paid service does in the repo. Its five columns are the work,
+who or which model does it, who reads the result, what happens when it fails, and the spend limit
+with the place where the spend shows.
+
+The rows are mined in Phase 0 from the repo's own files, never from this skill's list: a `model:`
+line in `.claude/agents/*.md`, the model `ship.py` starts its reviewer and verifier on
+(`claude_model()`, the `PROJECT_SHIP_MODEL` env name), the reviewer choice in
+`.claude/ship.local.json` (per computer, so the row names the file and the choices), each
+script on the paid deny-list with the model or service it calls, a model or deployment name in
+config or `.env.example`, and every `D-` that names a model. The Spend column points at the budget
+ledger (L.6), the ship run record or the provider's own usage page.
+
+Four rules stand under the table:
+- Hard or risky work (design, security, a change that cannot be undone, the spine dirs) goes to
+  the strongest model the repo names, and a person reads the result. This is L.16 applied to the
+  choice of model.
+- Routine work with tests behind it goes to a cheaper, faster model.
+- Every row says what happens when its model is down, slow or over its limit.
+- Every row has a spend limit and a place where the spend can be seen.
+
+A cell the repo does not answer is written `Not recorded`, never a plausible value. Each such
+cell is a Phase 0 candidate: the user rules on it (a dated `D-`) or it is parked as a `Q-`. A row
+whose model nobody chose says so, and it is a default until a `D-` gives the reason.
+
+The table is prose (L.20): no lint can tell whether a row is true. The citation check (Shapes G)
+still resolves every id and path it cites. The skill installs no gateway, so nothing sits between
+the code and the models and nothing in the table is enforced at run time. If the repo already
+calls its models through a gateway, the rows name it and the Spend column says where it counts.
+
+Why: the production repo wrote this table on 2026-12-21 from its register alone. In its first
+version, of seven rows, five had no recorded answer for a failing model, and two named no model
+at all. The push review the same day added a row and filled two of those cells from files.
 
 ## N. The Harness matrix in the root `README.md`
 

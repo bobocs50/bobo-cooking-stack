@@ -50,6 +50,7 @@ glendonize prepares a git repo so several AI agents can work in it safely. It ad
 | Trying it out | Full only, for a pull request that changes Python product code: up to 12 invented inputs run in a sandbox against the old and the new code |
 | Reviewer of your choice | Full only, for pull requests: Claude, Codex, Copilot or none. Claude checks every finding, and takes over when the chosen one cannot run |
 | Guards | Full only: block paid scripts and private folders |
+| Model routing | A table in `docs/WORKFLOW.md`: which model gets which work, who reads the result, what happens when it fails, and the spend limit |
 
 ## Example
 
@@ -79,7 +80,7 @@ You:    go
 npx skills@latest add bobocs50/bobo-cooking-stack --skill glendonize
 ```
 
-More in [details.md](details.md) (the layers, pull requests and who reviews them, the decision log, Full or Yolo, the status line).
+More in [details.md](details.md) (the layers, every feature in one list, pull requests and who reviews them, which model gets which work, the decision log, Full or Yolo, the status line).
 
 MIT License ([LICENSE](../../LICENSE)).
 
