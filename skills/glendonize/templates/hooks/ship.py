@@ -46,7 +46,9 @@ Portions ported from no-mistakes, Copyright (c) 2026 Kun Chen, MIT License (the 
 AllSteps, the fix-and-rerun loop of executeStep, the protected-path refusal, the review-approved
 push head, the no-force ls-remote check and the CI polling; THIRD_PARTY_NOTICES.md).
 
-Run from a checkout whose HEAD is ahead of origin/main. The caller's checkout is never edited:
+Run from a checkout whose HEAD is ahead of origin/main. On main or a detached HEAD the run lands on
+main; on any other branch it pushes that branch, and with --pr it opens its pull request (both
+below). The caller's checkout is never edited:
 the run adds a detached worktree of its HEAD under the system temp folder and works there, with
 the git hooks active. The steps run in this fixed order:
 
@@ -76,7 +78,8 @@ the git hooks active. The steps run in this fixed order:
              or info stays open, stands with its severity in the run record and in the text of the
              pull request, and nowhere else.
              A run that ended with a finding answered fix, by a person or by the fixer, is one fix
-             round of its branch (earlier_runs, fix_round, count_rounds). From the run after round
+             round of its push range, which starts anew once the branch reached GitHub
+             (earlier_runs, fix_round, count_rounds). From the run after round
              FIX_ROUNDS (3) on, the fixer is not called for a finding: every confirmed one goes to
              the owner, who may also answer "approve": it is accepted as it is, does not stop the
              run and stays listed as open in the run record and in the text of every later pull
@@ -97,7 +100,7 @@ the git hooks active. The steps run in this fixed order:
              src/ file and any commit_range finding (only a new commit can repair a commit's
              shape). The fixer and the ask get the drill's name, every line of its whole output
              that holds FAIL, then the tail, so a long log no longer cuts the failing expect off.
-5a. try      --pr runs that change src/ .py code only (not comments only): one fresh read-only
+5a. try      runs of a branch that change src/ .py code only (not comments only): one fresh read-only
              child (ship_briefs/try.md, the limits of every child, the guards on) gets the intent and
              the diff and writes at most TRY_MOST_CASES (12) snippets of invented input no drill
              covers. Each runs once in try_sandbox.py (python -I -B, src/ first on sys.path, no
@@ -142,7 +145,9 @@ the git hooks active. The steps run in this fixed order:
              PROJECT_SHIP_CI_TIMEOUT ends takes the same way (reason "CI did not finish in time"). A commit can reach main before
              the full suite is green; a red result is fixed after landing.
 
-A run without --pr whose range changes only note files takes the short path. A note file is a path
+A run without --pr whose range changes only note files takes the short path; on a branch the range is
+what no push has reviewed or tested yet, and the page of the pull request names those commits as not
+reviewed. A note file is a path
 ending in .md, except AGENTS.md and CLAUDE.md at the top level and every path under .claude/ or
 .github/, which steer agents and reviewers; the names before a rename count too, so
 a deleted or renamed non-note file takes the full pipeline, as does a repo without
@@ -166,8 +171,27 @@ ask and no ship_log line, except in the document step, where the run goes on to 
 answer with needs_main set or naming src/ still asks. Fix commits are normal commits, subject
 `ship: <step> fix - <summary>`.
 
+A push of a branch (push_only) never writes to origin/main and never rewrites the branch, and
+runs every step above on the commits no push has covered yet (new_commits):
+- review and verify read the commits after the last one whose review closed every finding (since);
+  a run handed back for a fix did not close it, so its commits are read again with the fix. The first
+  push of a branch, or one whose reviewed commit a rebase removed, which is said, starts at the
+  merge base with origin/main.
+- test, try, document and lint take the commits after the last one the pipeline pushed (tested), so
+  what a stopped run did not push is tested again.
+- main merged into the branch does not read as the branch's change (range_start).
+- rebase, review by the chosen reviewer, verify and push work as told for --pr below.
+The run ends as pushed (exit 0) or, with CI left red, as pushed_ci_red (exit 3).
+
 With --pr the run ends in a pull request of the caller's branch and nothing in it writes to
-origin/main; it never merges. It refuses to start on main or on a detached HEAD. What differs:
+origin/main; it never merges. It refuses to start on main or on a detached HEAD. When pushes of the
+branch covered every commit, review, verify, test, try, document and lint are skipped (covered);
+commits no push covered are printed, and only they go through those steps. What differs:
+- text: a step of its own right after rebase: one read-only child writes the sentences and graphs of
+  the page (ship_briefs/pull_request.md), a second one checks them against the code. No
+  text at all, or a failing child, stops the run there, before the review. The text is written again
+  at the pull_request step only when a commit, a case to ask about or an owner's answer came after
+  it; what the first writing raised stays.
 - rebase: the branch is never rewritten, so a later push of it stays a fast-forward. The base is the
   merge base with origin/main; a conflict with origin/main, or a branch on GitHub that holds commits
   this one lacks, fails the run before any review is paid for.
@@ -177,18 +201,17 @@ origin/main; it never merges. It refuses to start on main or on a detached HEAD.
   chosen program that is missing, not signed in or fails is replaced by a fresh Claude; the run goes
   on and the pull request says who reviewed and why ("Reviewed src/: Claude, because <reason>"). The
   prompt holds the whole range; "Reviewed the files outside src/" names who read those in each round
-  when that was not the same. off: no AI reads a --pr range and the page says so under Risk; a push
-  to main without --pr is still reviewed by Claude.
+  when that was not the same. off: no AI reads a branch and the page says so under Risk; commits
+  pushed that way are read once a reviewer is chosen again. A push to main is still reviewed by Claude.
 - verify: a src/ finding the verifier did not confirm does not ask; it stays open and is counted.
-- try: only here (step 5a).
-- test: no drill runs here. verify.yml runs the full suite, commit_range.py and --revert-check for
+- test: no drill runs with --pr. verify.yml runs the full suite, commit_range.py and --revert-check for
   the pushed branch. When GitHub starts no run, the ci step makes all three here.
 - push: to the caller's branch, never forced. The text of its open pull request gets a warning on
   top that it is out of date, until the checks are green and the text is written anew.
 - ci: red CI opens no pull request, whatever the answer to its ask is.
-- pull_request: one read-only child writes the sentences and graphs (ship_briefs/pull_request.md), a
-  second one checks them against the code; pr_text.py sets the page and holds the
-  must-read rule. The open pull request of the branch is reused: its title and text are
+- pull_request: pr_text.py sets the page from the checked text, the facts of this run and those of
+  the pushes it builds on (review rounds, open findings, documentation gaps, tried cases; one tried
+  before src/ changed again says so, branch_tries), and holds the must-read rule. The open pull request of the branch is reused: its title and text are
   replaced, what people wrote below the mark stays, a text ship.py did not write is left alone. The
   number of open findings stands in the text, what they say does not, except the approved ones and
   the confirmed warnings and infos (listed_findings), named in a fold. Proof holds only what ran:
@@ -210,7 +233,7 @@ The run ends as pr_open (exit 0) or, with CI left red, as pr_ci_red (exit 3), ne
 Every git fetch is tried 3 times, with a growing pause (PROJECT_SHIP_RETRY_PAUSE, 5 s), when it
 fails on DNS or a connection, not on authentication; the push is tried 3 times when the server
 fails it ("remote: fatal error", "remote rejected" without "non-fast-forward"). A run that failed
-at the push, or at the pull request step, keeps its tree, and --resume <run id> with no answer
+at the text, the push or the pull request step keeps its tree, and --resume <run id> with no answer
 restarts it at that step.
 
 Exit 0: landed and CI green (or nothing to push). Exit 2: asks the user in
@@ -273,6 +296,8 @@ RUFF = [sys.executable, "-m", "ruff"]
 REMOTE = "https://github.com/OWNER/REPO.git"
 STEPS = ("intent", "rebase", "review", "verify", "test", "try", "document", "lint", "push", "ci")
 PULL_REQUEST = "pull_request"
+PR_STEPS = (*STEPS[:2], "text", *STEPS[2:], PULL_REQUEST)
+COVERED = ("review", "verify", "test", "try", "document", "lint")
 TRUNK = "src/"
 DOCS = "docs/"
 MEMORY_FILES = ("AGENTS.md", "CLAUDE.md")
@@ -284,6 +309,7 @@ OUTPUT_TAIL = 6000
 LONG_LINE = 2000
 LONG_LINE_KEPT = 200
 FINISHED = ("landed", "empty", "dropped", "handed_back", "landed_ci_red", "pr_open", "pr_ci_red")
+FINISHED += ("pushed", "pushed_ci_red")
 EXIT_CODES = {
     "landed": 0,
     "empty": 0,
@@ -294,6 +320,8 @@ EXIT_CODES = {
     "landed_ci_red": 3,
     "pr_open": 0,
     "pr_ci_red": 3,
+    "pushed": 0,
+    "pushed_ci_red": 3,
 }
 EARLIER_REVIEW = "an earlier run without --pr reviewed it"
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -488,14 +516,32 @@ def is_note(path):
 
 def notes_only(run, work):
     """True for a push without --pr whose range changes note files only: the names after a rename
-    and, with --no-renames, the names before it, so a renamed or deleted non-note file counts."""
-    if run.get("pr_branch"):
+    and, with --no-renames, the names before it, so a renamed or deleted non-note file counts. On a
+    branch the range is what no push has reviewed or tested yet."""
+    if run.get("pr_branch") and not run.get("push_only"):
         return False
     if not os.path.isfile(os.path.join(work, "tests", "drill_boundaries.py")):
         return False
+    if run.get("push_only"):
+        run["base"] = out(work, "merge-base", run["base"], "HEAD")
+        new_commits(run, work)
+        paths = branch_paths({"base": run.get("since") or run["base"]}, work)
+        paths += branch_paths(span(run), work)
+        return bool(paths) and all(is_note(path) for path in paths)
     paths = changed_paths(run, work)
     paths += lines(out(work, "diff", "--name-only", "--no-renames", run["base"], "HEAD"))
-    return bool(paths) and all(is_note(path) for path in paths)
+    if not paths:
+        return False
+    for path in paths:
+        if not is_note(path):
+            return False
+    return True
+
+
+def span(run):
+    """The run with its base moved to the commit the branch was last pushed at through the
+    pipeline: what a branch push tests, tries, lints and documents."""
+    return dict(run, base=run["tested"]) if run.get("tested") else run
 
 
 def subjects(run, work):
@@ -988,7 +1034,9 @@ def round_lines(run):
     that the session, for a confirmed finding whose fix is clear."""
     for ask in run["asks"]:
         if ask.get("approve"):
-            text = "This branch has had " + str(run["fix_rounds"]) + " fix rounds; the limit is "
+            text = (
+                "This push range has had " + str(run["fix_rounds"]) + " fix rounds; the limit is "
+            )
             text += str(FIX_ROUNDS) + ". The owner answers every finding below: no session, agent "
             return text + "or pipeline answers fix, approve or anything else for them.\n\n"
     for ask in run["asks"]:
@@ -1153,7 +1201,9 @@ def finish(run, status, logged=True):
         "steps": [],
         "error": run.get("error"),
     }
-    if run.get("pr_branch"):
+    if run.get("push_only"):
+        entry["branch"] = run["pr_branch"]
+    elif run.get("pr_branch"):
         entry["pr"] = run.get("pr_url")
     if run.get("short_path"):
         entry["short_path"] = run["short_path"]
@@ -1216,7 +1266,7 @@ def restore_trunk(work, snapshot):
 
 def fixer(run, work, step, problem):
     prompt = brief("fix.md") + "\n\nStep: " + step + "\n\nProblem:\n" + problem
-    prompt += context(run, work, diff=False)
+    prompt += context(span(run), work, diff=False)
     snapshot = trunk_snapshot(work)
     answer = call_child("fix", prompt, work)
     summary = " ".join(str(answer.get("summary") or "agent fix").split())[:80]
@@ -1361,14 +1411,26 @@ def id_collisions(work, base, fork=None):
 
 def closed_review(entry):
     """Whether a run's review closed every finding: its verify step passed, or its findings were
-    all answered without a fix, so that the run went on to the test step."""
+    all answered without a fix, so that the run went on to the test step. A note-only push asks for
+    no review, so its boundaries step closes it."""
     closed = False
     for step in entry.get("steps") or []:
         if isinstance(step, dict) and step.get("step") == "verify":
             closed = step.get("status") in ("pass", "fixed", "skip")
         elif isinstance(step, dict) and step.get("step") == "test":
             closed = True
+        elif isinstance(step, dict) and step.get("step") == "boundaries":
+            closed = step.get("status") == "pass"
     return closed
+
+
+def unread(entry, run):
+    """Whether nobody read a run's range because the review was off. That proves nothing once a
+    reviewer is chosen again; while it is still off it closes the range like any other."""
+    if (entry.get("second") or {}).get("by") != "off":
+        return False
+    found = second_review.settings(main_checkout(run["caller"]))
+    return not run.get("pr_branch") or found.get("reviewer") != "off"
 
 
 def earlier_review(run, work):
@@ -1380,9 +1442,7 @@ def earlier_review(run, work):
             continue
         if not isinstance(entry, dict) or entry.get("id") == run["id"]:
             continue
-        if (entry.get("second") or {}).get("by") == "off":
-            continue
-        if not closed_review(entry):
+        if unread(entry, run) or not closed_review(entry):
             continue
         reviewed = entry.get("reviewed")
         base = entry.get("base")
@@ -1396,7 +1456,7 @@ def earlier_review(run, work):
             best = {"run": entry.get("id"), "reviewed": reviewed, "base": base}
     if best is not None:
         best["after"] = int(out(work, "rev-list", "--count", best["reviewed"] + "..HEAD"))
-        if best["after"] == 0:
+        if best["after"] == 0 and not run.get("pr_branch"):
             return None
     return best
 
@@ -1446,12 +1506,14 @@ def fix_round(entry):
 
 
 def count_rounds(run, work):
-    """The earlier runs of this branch and how many of them were fix rounds."""
+    """The fix rounds of this push range: a run that pushed the branch ends its range."""
     run["earlier"] = []
     run["fix_rounds"] = 0
     for entry in earlier_runs(run, work):
         run["earlier"].append(entry["id"])
         run["fix_rounds"] += fix_round(entry)
+        if entry.get("pr_head"):
+            run["fix_rounds"] = 0
 
 
 def at_limit(run):
@@ -1497,14 +1559,87 @@ def remote_branch_tip(run, work):
     return tip
 
 
+def same_tree(work, one, two):
+    return out(work, "rev-parse", one + "^{tree}") == out(work, "rev-parse", two + "^{tree}")
+
+
+def range_start(run, work, commit):
+    """Where the new commits after an earlier commit of the branch start. When main was merged into
+    the branch since, that is a commit of its own holding both, so main's changes do not read as
+    the branch's; a merge that needed hands starts at the earlier commit, main's changes included."""
+    start = commit
+    if not is_ancestor(work, run["base"], commit):
+        merged = git(work, "merge-tree", "--write-tree", commit, run["base"], check=False)
+        if merged.returncode == 0:
+            tree = merged.stdout.split()[0]
+            both = ["-p", commit, "-p", run["base"], "-m", "the reviewed branch with main"]
+            start = out(work, "commit-tree", tree, *both)
+    return out(work, "rev-parse", "HEAD") if same_tree(work, start, "HEAD") else start
+
+
+def last_closed(run):
+    """The last commit of this branch whose review closed every finding, by the run records."""
+    found = None
+    for entry in earlier_records(run):
+        if unread(entry, run):
+            continue
+        if closed_review(entry) and SHA.fullmatch(str(entry.get("reviewed"))):
+            found = entry["reviewed"]
+    return found
+
+
+def new_commits(run, work):
+    """Sets where this run reviews from (since) and tests from (tested), and says so. The branch is
+    never rewritten here, so a reviewed commit HEAD holds needs no proof by patch-id."""
+    run["prior"] = earlier_review(run, work)
+    if run["prior"]:
+        run["since"] = range_start(run, work, run["prior"]["reviewed"])
+    run["tested"] = run["base"]
+    run["pushes"] = []
+    for entry in earlier_records(run):
+        head = str(entry.get("pr_head"))
+        if entry.get("push_only") and SHA.fullmatch(head) and is_ancestor(work, head, "HEAD"):
+            run["pushes"].append(entry["id"])
+            run["tested"] = head
+    if run["pushes"]:
+        run["tested"] = range_start(run, work, run["tested"])
+    start = run["prior"]["reviewed"] if run["prior"] else run["base"]
+    gone = last_closed(run)
+    if gone and not is_ancestor(work, gone, "HEAD"):
+        run["rewritten"] = gone
+        place = "commit " + start[:12] if run["prior"] else "the merge base " + start[:12]
+        print(
+            "ship: the last reviewed commit " + gone[:12] + " is no longer in this branch (rebased,"
+        )
+        print("ship: or the pipeline's fix commits were not taken over)")
+        print("ship: this run reviews from " + place)
+    run["unreviewed"] = []
+    head = out(work, "rev-parse", "HEAD")
+    run["covered"] = run.get("since") == head == run["tested"] and not run.get("push_only")
+    if run["covered"]:
+        run["reviewed"] = head
+        run["review_paths"] = []
+        print("ship: every commit was reviewed and tested at a push of the branch, none again")
+    if run.get("since") != head:
+        args = ["log", "--reverse", "--no-merges", "--format=%h %s", start + "..HEAD"]
+        run["unreviewed"] = lines(out(work, *args, "^" + run["base"]))
+    print("ship: " + str(len(run["unreviewed"])) + " commit(s) not reviewed yet")
+    for line in run["unreviewed"]:
+        print("  " + line)
+
+
 def branch_base(run, work):
     started = time.monotonic()
     trunk = fetch(work)
-    remote_branch_tip(run, work)
-    if run.get("reviewed") is None and "prior" not in run:
-        run["base"] = out(work, "merge-base", trunk, "HEAD")
-        run["prior"] = earlier_review(run, work)
-        prove_earlier_review(run, work)
+    tip = remote_branch_tip(run, work)
+    if run.get("reviewed") is None:
+        if "prior" not in run:
+            run["base"] = out(work, "merge-base", trunk, "HEAD")
+            new_commits(run, work)
+        head = out(work, "rev-parse", "HEAD")
+        if run.get("push_only") and head == tip == run.get("since") == run["tested"]:
+            print("ship: nothing to push: " + head[:12] + " was reviewed and pushed before")
+            return outcome("rebase", "skip", started, empty=True)
     merged = git(work, "merge-tree", "--write-tree", "--name-only", trunk, "HEAD", check=False)
     if merged.returncode != 0:
         raise ShipError(
@@ -1702,8 +1837,8 @@ def review_prompt(run, work, since):
 
 
 def chosen_review(run, work, since):
-    """The chosen reviewer's answer on the part of a --pr range this run reads, None when src/ is
-    not in it. With the review switched off nobody reads a --pr range, whatever it touches."""
+    """The chosen reviewer's answer on the part of a branch's range this run reads, None when src/ is
+    not in it. With the review switched off nobody reads a branch, whatever it touches."""
     if not run.get("pr_branch"):
         return None
     found = second_review.settings(main_checkout(run["caller"]))
@@ -1732,6 +1867,7 @@ def step_review(run, work):
     run["second"] = None
     if since and since == out(work, "rev-parse", "HEAD"):
         run["findings"] = []
+        run["review_paths"] = []
         return outcome("review", "skip", started, since=since, nothing_new=True)
     run["review_paths"] = branch_paths({"base": since or run["base"]}, work)
     second = chosen_review(run, work, since)
@@ -1753,7 +1889,11 @@ def verify_finding(run, work, finding, recheck):
     if recheck:
         prompt += "\n\nRecheck after a fix: judge the current files."
     prompt += "\n\nFinding " + finding["id"] + " (" + finding["file"] + ":" + str(finding["line"])
-    prompt += "): " + finding["claim"] + context(run, work, start=run.get("since"))
+    prompt += "): " + finding["claim"]
+    if finding.get("by") == "try":
+        prompt += context(span(run), work)
+    else:
+        prompt += context(run, work, start=run.get("since"))
     answer = call_child("verify", prompt, work)
     evidence = str(answer.get("evidence") or "").strip()
     return {
@@ -2290,17 +2430,18 @@ def full_gate(run, work, paths):
 
 def step_test(run, work):
     started = time.monotonic()
-    if run.get("pr_branch"):
+    if run.get("pr_branch") and not run.get("push_only"):
         return outcome("test", "skip", started, reason="GitHub Actions runs it for the branch")
+    pushed = span(run)
     attempts = 0
     while True:
-        sections = mutation_check.split_sections(range_diff(run, work))
+        sections = mutation_check.split_sections(range_diff(pushed, work))
         names = select_drills(work, sections)
         for name in names:
             if name not in run["selected"]:
                 run["selected"].append(name)
         results = run_drills(work, names)
-        gate = full_gate(run, work, [path for path, _text in sections])
+        gate = full_gate(pushed, work, [path for path, _text in sections])
         for name in gate:
             names.append(name)
             results[name] = gate[name]
@@ -2350,13 +2491,13 @@ def step_test(run, work):
     for path, _text in sections:
         if is_trunk(path) and path.endswith(".py"):
             trunk_py.append(path)
-    quiet = comment_only_paths(run, work, trunk_py)
+    quiet = comment_only_paths(pushed, work, trunk_py)
     for path in quiet:
         print("ship: the revert-and-rerun skips " + path + " (comments and docstrings only)")
     revert = None
     asks = []
     if len(quiet) < len(trunk_py):
-        revert = mutation(run, work, quiet)
+        revert = mutation(pushed, work, quiet)
         problem = unpinned_trunk(revert)
         if problem:
             asks.append(new_ask(run, "M", "test", "unpinned", "src/", 0, problem))
@@ -2378,7 +2519,7 @@ def step_test(run, work):
             "test", "ask", started, attempts=attempts, asks=asks, drills=names, mutation=revert
         )
     status = "fixed" if attempts else "pass"
-    compared = ui_compare(run, work, [path for path, _text in sections])
+    compared = ui_compare(pushed, work, [path for path, _text in sections])
     if compared:
         print("ship: " + compared)
     return outcome(
@@ -2411,7 +2552,7 @@ def step_boundaries(run, work):
 def step_document(run, work):
     started = time.monotonic()
     try:
-        answer = call_child("document", brief("document.md") + context(run, work), work)
+        answer = call_child("document", brief("document.md") + context(span(run), work), work)
     except ShipError as error:
         return outcome("document", "skip", started, error=str(error))
     gaps = answer.get("gaps") if isinstance(answer.get("gaps"), list) else []
@@ -2507,7 +2648,7 @@ def ruff(work, *args):
 
 def autofix(run, work):
     leaf = []
-    for path in changed_paths(run, work):
+    for path in changed_paths(span(run), work):
         if path.endswith(".py") and not is_trunk(path) and Path(work, path).is_file():
             leaf.append(path)
     if leaf:
@@ -2525,7 +2666,7 @@ def step_lint(run, work):
         if result["ok"]:
             break
         trunk = []
-        for path in changed_paths(run, work):
+        for path in changed_paths(span(run), work):
             if is_trunk(path) and path.endswith(".py") and Path(work, path).is_file():
                 trunk.append(path)
         if trunk:
@@ -2620,16 +2761,19 @@ def mark_outdated(run, work, commit):
         path = runs_dir(run) / (run["id"] + ".outdated.md")
         path.write_text(text, encoding="utf-8", newline="\n")
         gh(["pr", "edit", found["url"], "--body-file", str(path)], work)
+        if run.get("push_only"):
+            print("ship: the text of " + found["url"] + " is out of date; --pr writes it anew")
 
 
 def push_branch(run, work):
     started = time.monotonic()
     head = assert_reviewed(work, run["reviewed"])
     before = remote_branch_tip(run, work)
-    target = head + ":refs/heads/" + run["pr_branch"]
-    git_retrying(work, "push", remote(), target, again=server_rejected, timeout=3600)
+    if before != head:
+        target = head + ":refs/heads/" + run["pr_branch"]
+        git_retrying(work, "push", remote(), target, again=server_rejected, timeout=3600)
     run["pr_head"] = head
-    if before:
+    if before and before != head:
         mark_outdated(run, work, head)
     return outcome("push", "pass", started, branch=run["pr_branch"])
 
@@ -2664,6 +2808,16 @@ def is_listed(finding):
     return finding.get("outcome") == "approved" or finding.get("outcome") == "open" and confirmed
 
 
+def last_tried(run):
+    """The newest run of the branch that tried cases, this one or an earlier push: the failed cases
+    run again in each, so only its try findings say how things stand."""
+    found = run
+    for entry in earlier_records(run, "pushes"):
+        if entry.get("tried") is not None:
+            found = entry
+    return run if run.get("tried") is not None else found
+
+
 def branch_records(run):
     """The records of the branch's earlier runs, those whose review this run builds on included."""
     entries = earlier_records(run)
@@ -2680,12 +2834,13 @@ def listed_findings(run):
     cases again, so of its findings an earlier run gives only the approved ones."""
     found = []
     seen = []
+    latest = last_tried(run).get("id")
     for entry in [*branch_records(run), run]:
         for finding in entry.get("findings") or []:
             place = (finding.get("file"), finding.get("claim"))
             if not is_listed(finding) or place in seen:
                 continue
-            again = entry is not run and finding.get("by") == "try"
+            again = entry.get("id") != latest and finding.get("by") == "try"
             if again and finding["outcome"] != "approved":
                 continue
             seen.append(place)
@@ -2693,19 +2848,31 @@ def listed_findings(run):
     return found
 
 
-def open_findings(run):
-    """How many findings of the AI review nobody settled. The document step reads the whole range
-    each time, so only its last result counts."""
-    step = last_step(run, "document")
+def open_gaps(entry):
+    """How many documentation gaps of a run nobody settled."""
+    step = last_step(entry, "document")
     gaps = step.get("findings", [])
-    for given in run["answers"]:
+    for given in entry["answers"]:
         if given["ask"]["step"] == "document" and given["answer"]["action"] == "drop":
-            return open_review(run) + len(listed_findings(run)) + len(gaps)
-    count = open_review(run) + len(listed_findings(run))
+            return len(gaps)
+    count = 0
     for gap in gaps:
-        path = repo_path(run["worktree"], gap.get("file") or "") if isinstance(gap, dict) else ""
+        path = repo_path(entry["worktree"], gap.get("file") or "") if isinstance(gap, dict) else ""
         if not path or is_trunk(path) or path in MEMORY_FILES or path in step["not_applied"]:
             count += 1
+    return count
+
+
+def open_findings(run):
+    """How many findings of the AI review nobody settled. The document step of a run reads what no
+    earlier push covered, so the gaps of each push count beside this run's."""
+    tried = last_tried(run)
+    count = open_review(run, tries=tried is run) + len(listed_findings(run))
+    if tried is not run:
+        alone = dict(tried, since=None)
+        count += open_review(alone) - open_review(alone, tries=False)
+    for entry in [*earlier_records(run, "pushes"), run]:
+        count += open_gaps(entry)
     return count
 
 
@@ -2713,7 +2880,8 @@ UNDONE = "The change undone, a test must fail"
 
 
 def revert_proof(run, work):
-    """(src/ files whose undoing turned a drill red, its proof rows, the checks that did not run)"""
+    """(src/ files whose undoing turned a drill red, its proof rows, the checks that did not run).
+    Before CI ran (step_text) it says what a green CI will have shown; a red one opens no page."""
     changed, quiet = trunk_python(run, work)
     exempt = exempt_files(run, work, changed)
     pinned = []
@@ -2731,7 +2899,7 @@ def revert_proof(run, work):
     if not pinned:
         return [], [], skipped or [(UNDONE, "not needed: no code or data in src/ changed")]
     flow = file_at(work, "HEAD", ".github/workflows/verify.yml") or ""
-    if last_step(run, "ci").get("gate") == "ci" and "--revert-check" not in flow:
+    if last_step(run, "ci").get("gate") != "local" and "--revert-check" not in flow:
         said = "not run: the branch's verify.yml has no such step"
         return [], [], [(UNDONE, said)] + skipped
     rows = []
@@ -2746,7 +2914,7 @@ def revert_proof(run, work):
 
 def last_step(run, name):
     found = {}
-    for step in run["steps"]:
+    for step in run.get("steps") or []:
         if step["step"] == name:
             found = step
     return found
@@ -2773,6 +2941,25 @@ def first(picks, usable, normal, fits):
     return False
 
 
+def branch_tries(run, work):
+    """The run as the page shows it: with the cases its earlier pushes tried (tried) and could not
+    run (refused). A later run's result replaces an earlier one of the same case. A case is marked
+    carried when src/ changed after it ran, so an old result never reads as today's."""
+    kept = {}
+    refused = []
+    ran = run.get("tried") is not None
+    for entry in [*earlier_records(run, "pushes"), run]:
+        same = entry is run
+        if not same:
+            ran = ran or entry.get("tried") is not None
+            args = ["diff", "--quiet", entry["pr_head"], "HEAD", "--", TRUNK]
+            same = git(work, *args, check=False).returncode == 0
+        for item in entry.get("tried") or []:
+            kept[pr_text.one_line(item["case"])] = item if same else dict(item, carried=True)
+        refused += last_step(entry, "try").get("refused") or []
+    return dict(run, tried=list(kept.values()) if ran else None, refused=refused)
+
+
 def table_rows(run):
     """(rows of what goes in, before and now; (check, why) for a before that did not run) for at
     most three tried cases, chosen here in a fixed order and never by the writer: a normal input,
@@ -2782,6 +2969,8 @@ def table_rows(run):
     against the base version, else "not run", named under Risk."""
     usable = []
     for item in run.get("tried") or []:
+        if item.get("carried") is True:
+            continue
         if item.get("ok") is True and item.get("checked") is True and "now" in item:
             usable.append(item)
     picks = []
@@ -2841,6 +3030,9 @@ def review_line(second):
     return "; ".join(named + said) or None
 
 
+TESTS_LATER = "not run yet; no pull request opens unless they are green on GitHub"
+
+
 def proof_headline(run, undone, second):
     """At most four lines below the table of examples and above the folded table, in a fixed order,
     chosen here and never by the writer: all tests, the change undone, the review of src/, the
@@ -2851,6 +3043,8 @@ def proof_headline(run, undone, second):
         tests = "green on GitHub"
         if ci.get("urls"):
             tests += ", " + ci["urls"][0]
+    elif not ci:
+        tests = TESTS_LATER
     else:
         tests = "green on the laptop; " + str(ci.get("reason"))
     found.append(("All tests", tests))
@@ -2862,7 +3056,7 @@ def proof_headline(run, undone, second):
         found.append(("The review of src/", review))
     if run.get("tried") is not None:
         said = pr_text.unusual_line(run["tried"])
-        refused = last_step(run, "try").get("refused") or []
+        refused = run.get("refused") or last_step(run, "try").get("refused") or []
         if refused:
             said += "; " + str(len(refused)) + " not run, named under Risk"
         found.append(("Unusual inputs", said))
@@ -2873,9 +3067,11 @@ def proof_rows(run, work, answer, undone):
     """(rows of check, input and result for what ran, (check, why) for what did not, the headline
     lines above the fold, the table of examples above them)"""
     ci = last_step(run, "ci")
-    short = "commit " + run["pr_head"][:12]
+    short = "commit " + str(run.get("pr_head") or run["head"])[:12]
     if ci.get("gate") == "ci":
         rows = [("All tests", short, "green on GitHub")]
+    elif not ci:
+        rows = [("All tests", short, TESTS_LATER)]
     else:
         rows = [("All tests", short, "green on the laptop; " + str(ci.get("reason")))]
     skipped = []
@@ -2886,11 +3082,13 @@ def proof_rows(run, work, answer, undone):
         skipped.append((SHOWN, "no test was named"))
     rows += undone[1]
     skipped += undone[2]
-    for path in changed_paths(run, work):
+    for path in changed_paths(span(run), work):
         if path.startswith(FRONTEND):
             skipped.append(("The checks of " + FRONTEND, "not run: --pr does not run them"))
             break
-    failed = last_step(run, "document").get("error")
+    failed = ""
+    for entry in [*earlier_records(run, "pushes"), run]:
+        failed = failed or last_step(entry, "document").get("error")
     if failed:
         skipped.append(("The notes still match the code", "not checked: " + str(failed)[:200]))
     second = second_lines(run, work)
@@ -2901,7 +3099,7 @@ def proof_rows(run, work, answer, undone):
         check, result = said["proof"]
         rows.append((check, "the src/ changes", result))
     rows += pr_text.tried_rows(run.get("tried"))
-    refused = last_step(run, "try").get("refused") or []
+    refused = run.get("refused") or last_step(run, "try").get("refused") or []
     if refused:
         said = pr_text.count_of(len(refused), "input") + " not run: " + "; ".join(refused)
         skipped.append(("Tried", " ".join(said.split())[:600]))
@@ -3067,13 +3265,19 @@ def reviewed_by(run, work):
     read them and another line names someone else for src/."""
     claude = "Claude (" + claude_model() + ")"
     paths = branch_paths(run, work)
+    notes = []
+    read = False
+    for entry in review_rounds(run):
+        read = read or entry.get("review_paths") != []
+        if entry.get("short_path"):
+            notes += entry.get("unreviewed") or []
     rest = False
     for path in paths:
         if not is_trunk(path):
             rest = True
     outside, by_claude = outside_reviewers(run, claude, rest)
     if not touches_trunk(paths):
-        found = [("Reviewed it", outside + (", read-only" if by_claude else ""))]
+        found = [("Reviewed it", outside + (", read-only" if by_claude else ""))] if read else []
     else:
         who = main_reviewers(run, claude)
         if not by_claude or outside == who:
@@ -3086,13 +3290,18 @@ def reviewed_by(run, work):
                 break
         if by_claude and outside != who:
             found.append(("Reviewed the files outside src/", outside))
-    later = lines(out(work, "log", "--reverse", "--format=%s", run["reviewed"] + "..HEAD"))
+    if notes:
+        found.append(("NOT reviewed, pushed as note files only", "; ".join(notes)))
+    later = []
+    if run["reviewed"]:
+        later = lines(out(work, "log", "--reverse", "--format=%s", run["reviewed"] + "..HEAD"))
     if later:
         found.append(("NOT reviewed, made by the pipeline after the review", "; ".join(later)))
     return found
 
 
-def pull_request_page(run, work):
+def page_pieces(run, work):
+    """(every changed piece, those the owner must read, those a test proves, the undo proof)"""
     found = changed_pieces(run, work)
     quiet = []
     for path in branch_paths(run, work):
@@ -3100,8 +3309,11 @@ def pull_request_page(run, work):
             quiet.append(path)
     quiet = comment_only_paths(run, work, quiet)
     undone = revert_proof(run, work)
-    pinned = undone[0]
-    must, proven = pr_text.sort_pieces(found, quiet, pinned)
+    must, proven = pr_text.sort_pieces(found, quiet, undone[0])
+    return found, must, proven, undone
+
+
+def page_facts(run, work, answer, undone):
     facts = {"open": open_findings(run), "run": run["id"], "wrote": co_authors(run, work)}
     facts.update(
         {"reviewed": reviewed_by(run, work), "commits": subjects(run, work), "graph_note": ""}
@@ -3111,59 +3323,105 @@ def pull_request_page(run, work):
         facts["second"].append(said["agent_context"])
         if said["coauthor"] and said["coauthor"] not in facts["coauthors"]:
             facts["coauthors"].append(said["coauthor"])
-    prompt = brief("pull_request.md") + piece_list(must) + unanswered_list(run)
+    proof = proof_rows(run, work, answer, undone)
+    facts["proof"], facts["skipped"], facts["headline"], facts["table"] = proof
+    facts["questions"] = pr_text.questions(answer, run.get("tried"))
+    facts["unanswered"] = pr_text.unanswered(run.get("tried"))
+    return facts
+
+
+def text_key(run, work):
+    """What the sentences of the page rest on: the commit, the cases they may ask about and the
+    findings the owner settled."""
+    return [out(work, "rev-parse", "HEAD"), unanswered_list(run), settled_answers(run)]
+
+
+def write_text(run, work):
+    """The sentences and graphs of the page, written by one child and checked by a second, at most
+    twice; kept in run["text"] with what they rest on, so the page is set later without a child."""
+    shown = branch_tries(run, work)
+    found, must, proven, undone = page_pieces(shown, work)
+    prompt = brief("pull_request.md") + piece_list(must) + unanswered_list(shown)
     prompt += settled_answers(run) + context(run, work)
-    raised = []
+    raised = list((run.get("text") or {}).get("raised") or [])
     left = []
     differs = []
     meanings = []
+    missing = []
+    answer = {}
     for _attempt in (1, 2):
         again = pr_text.known_meanings(meanings)
         if differs:
             again += "\n\nA check of your last text against the code found, correct it:\n"
             again += pr_text.bullets(differs)
         answer = call_child("pull_request", prompt + again, work)
-        named, left = pr_text.repair(answer, run.get("tried"))
+        named, left = pr_text.repair(answer, shown["tried"])
         pr_text.check_answer(answer)
         for said in named:
             if said not in raised:
                 raised.append(said)
+        missing += answer.get("also_read") or []
         pr_text.add_pieces(must, proven, found, answer.get("also_read") or [])
         answer["new_meanings"] = pr_text.add_meanings(meanings, answer)
         order = pr_text.reading_order(must, answer.get("reading"))
-        proof = proof_rows(run, work, answer, undone)
-        facts["proof"], facts["skipped"], facts["headline"], facts["table"] = proof
-        facts["questions"] = pr_text.questions(answer, run.get("tried"))
-        facts["unanswered"] = pr_text.unanswered(run.get("tried"))
-        page = pr_text.render(answer, order, proven, found, facts)
+        page = pr_text.render(answer, order, proven, found, page_facts(shown, work, answer, undone))
         asked = brief("pull_request_check.md") + "\n\nText:\n" + page + context(run, work)
         checked = call_child("pull_request_check", asked, work)
         if not isinstance(checked.get("missing"), list) or not isinstance(
             checked.get("differs"), list
         ):
             raise ShipError("the check of the pull request text lacks missing or differs")
+        missing += checked["missing"]
         pr_text.add_pieces(must, proven, found, checked["missing"])
         differs = checked["differs"]
         if not differs:
             break
+    run["text_differs"] = differs
+    run["text"] = {"key": text_key(shown, work), "answer": answer, "missing": missing}
+    run["text"].update({"raised": raised, "left": left})
+
+
+def pull_request_page(run, work):
+    """The page with the facts of the finished run; the text of step_text stands unless a commit or
+    a case to ask about came after it."""
+    shown = branch_tries(run, work)
+    if (run.get("text") or {}).get("key") != text_key(shown, work):
+        write_text(run, work)
+    answer = run["text"]["answer"]
+    differs = run["text_differs"]
+    found, must, proven, undone = page_pieces(shown, work)
+    pr_text.add_pieces(must, proven, found, run["text"]["missing"])
+    facts = page_facts(shown, work, answer, undone)
     if differs:
         facts["open"] += len(differs)
         facts["graph_note"] = "**Careful:** the check says this text or a graph does not match the "
         facts["graph_note"] += "code in " + str(len(differs)) + " place(s). Trust the code."
-        run["text_differs"] = differs
-    facts["raised"] = raised + left
+    facts["raised"] = run["text"]["raised"] + run["text"]["left"]
     run["writer_raised"] = []
     for said in facts["raised"]:
         run["writer_raised"].append({"severity": "warning", "claim": said})
     order = pr_text.reading_order(must, answer.get("reading"))
-    page = pr_text.render(answer, order, proven, found, facts)
-    return pr_text.one_line(answer["title"]), page
+    return pr_text.one_line(answer["title"]), pr_text.render(answer, order, proven, found, facts)
 
 
 def overtaken(run, tip):
     """Another run pushed to the branch: this run's results say nothing about its tip."""
     said = "the branch on GitHub is at " + str(tip)[:12] + ", this run checked "
     return ShipError(said + run["pr_head"][:12] + "; the run of the newer commit writes the text")
+
+
+def say_fix_commits(run):
+    """The pipeline's own fix commits are on GitHub only; the next push needs them in the branch."""
+    if run["pr_head"] != run["head"]:
+        print("ship: the branch on GitHub holds fix commits yours lacks; before the next change:")
+        print("  git pull --ff-only " + remote() + " " + run["pr_branch"])
+
+
+def step_text(run, work):
+    """Writes and checks the text of the pull request before anything long runs."""
+    started = time.monotonic()
+    write_text(run, work)
+    return outcome("text", "pass", started)
 
 
 def step_pull_request(run, work):
@@ -3197,9 +3455,7 @@ def step_pull_request(run, work):
     if tip != run["pr_head"]:
         mark_outdated(run, work, str(tip))
         raise overtaken(run, tip)
-    if run["pr_head"] != run["head"]:
-        print("ship: the branch on GitHub holds fix commits yours lacks; before the next change:")
-        print("  git pull --ff-only " + remote() + " " + branch)
+    say_fix_commits(run)
     return outcome(PULL_REQUEST, "pass", started, url=run["pr_url"], reused=bool(listed))
 
 
@@ -3391,7 +3647,7 @@ def step_ci(run, work):
             fails = fail_lines(log)
         shown = with_fails(fails, tail(log), "the failing log")
         for name in red:
-            if name not in run["selected"] and not run.get("pr_branch"):
+            if name not in run["selected"] and (run.get("push_only") or not run.get("pr_branch")):
                 log_line(
                     run,
                     {
@@ -3543,7 +3799,7 @@ def try_search(run, work, files):
     prompt = brief("try.md") + "\n\nChanged src/ .py files to try:\n"
     for path in files:
         prompt += "- " + path + "\n"
-    answer = call_child("try", prompt + context(run, work), work)
+    answer = call_child("try", prompt + context(span(run), work), work)
     raw = answer.get("cases")
     if not isinstance(raw, list):
         raise ShipError("the try child's answer has no cases list")
@@ -3812,11 +4068,11 @@ def try_finding(case, number):
 
 
 def step_try(run, work):
-    """Runs the changed src/ code with inputs no drill covers, once, in a sandbox (--pr only)."""
+    """Runs the changed src/ code with inputs no drill covers, once, in a sandbox (branches only)."""
     started = time.monotonic()
     if not run.get("pr_branch"):
-        return outcome("try", "skip", started, reason="only a --pr run tries src/ code")
-    files = try_files(run, work)
+        return outcome("try", "skip", started, reason="only a run of a branch tries src/ code")
+    files = try_files(span(run), work)
     if not files:
         return outcome("try", "skip", started, reason="no src/ .py code changed")
     before = porcelain(work)
@@ -3869,7 +4125,7 @@ def unfixed_try(ask, answer):
 
 
 def try_option_lines():
-    text = "  - fix or drop: the run ends handed back and no pull request opens; the session fixes "
+    text = "  - fix or drop: the run ends handed back, with no push or pull request; the session fixes "
     text += "src/ with a drill case for this input and ships again, which runs the case again\n"
     text += "  - not a defect because ...: the finding is dismissed with your reason, the run goes "
     text += "on and later runs of the branch do not try this case again\n"
@@ -3895,7 +4151,8 @@ def approve_finding(run, ask, answer):
 def say_no_pull_request(run, ask):
     why = ask["id"] + " (" + str(ask["file"]) + ") is confirmed and not fixed"
     run.setdefault("no_pr", []).append(why)
-    print("ship: no pull request: " + why + "; fix it with a drill case and ship again")
+    place = "nothing pushed: " if run.get("push_only") else "no pull request: "
+    print("ship: " + place + why + "; fix it with a drill case and ship again")
 
 
 FUNCTIONS = {
@@ -3910,6 +4167,7 @@ FUNCTIONS = {
     "push": step_push,
     "ci": step_ci,
     "boundaries": step_boundaries,
+    "text": step_text,
     PULL_REQUEST: step_pull_request,
 }
 
@@ -3917,8 +4175,11 @@ FUNCTIONS = {
 def drive(run, first):
     work = run["worktree"]
     branch = run.get("pr_branch")
-    steps = STEPS + (PULL_REQUEST,) if branch else STEPS
-    ci_red = "pr_ci_red" if branch else "landed_ci_red"
+    push_only = run.get("push_only")
+    steps = PR_STEPS if branch and not push_only else STEPS
+    done, ci_red = ("pr_open", "pr_ci_red") if branch else ("landed", "landed_ci_red")
+    if push_only:
+        done, ci_red = "pushed", "pushed_ci_red"
     if first == "done":
         return finish(run, ci_red)
     if first == "intent" and notes_only(run, work):
@@ -3934,11 +4195,16 @@ def drive(run, first):
         name = steps[position]
         run["current"] = name
         save(run)
-        if name in heavy:
+        covered = run.get("covered") and name in COVERED
+        if name in heavy and not covered:
             take_lock(run)
         else:
             drop_lock()
-        result = FUNCTIONS[name](run, work)
+        if covered:
+            why = "the pushes of the branch did it"
+            result = outcome(name, "skip", time.monotonic(), reason=why)
+        else:
+            result = FUNCTIONS[name](run, work)
         run["steps"].append(result)
         run["last_step"] = name
         save(run)
@@ -3957,7 +4223,9 @@ def drive(run, first):
         if result.get("empty"):
             return finish(run, "empty")
         position += 1
-    return finish(run, "pr_open" if branch else "landed")
+    if push_only:
+        say_fix_commits(run)
+    return finish(run, done)
 
 
 def branch_for_pull_request(caller):
@@ -3970,16 +4238,18 @@ def branch_for_pull_request(caller):
 
 def start(intent, pull_request=False):
     caller = out(os.getcwd(), "rev-parse", "--show-toplevel")
-    branch = branch_for_pull_request(caller) if pull_request else None
+    named = git(caller, "symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
+    branch = own_branch(named.removeprefix("refs/heads/"))
+    if pull_request:
+        branch = branch_for_pull_request(caller)
     if branch:
         wrong = second_review.settings(main_checkout(caller)).get("reason")
         if wrong:
             raise ShipError(wrong + ". Nothing was started; correct the file and ship again")
-    named = git(caller, "symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     run = {
         "id": stamp + "-" + uuid.uuid4().hex[:6],
-        "branch": branch or own_branch(named.removeprefix("refs/heads/")),
+        "branch": branch,
         "status": "running",
         "started": now(),
         "caller": caller,
@@ -4003,6 +4273,7 @@ def start(intent, pull_request=False):
     }
     if branch:
         run.update({"pr_branch": branch, "pr_head": None, "pr_url": None})
+        run["push_only"] = not pull_request
     save(run)
     return run
 
@@ -4054,7 +4325,7 @@ def refuse_approval(run, texts):
         if answer and answer["action"] == "approve" and not ask.get("approve"):
             raise ShipError(
                 ask["id"] + " cannot be approved: only the owner approves, and only a confirmed "
-                "finding after " + str(FIX_ROUNDS) + " fix rounds of the branch"
+                "finding after " + str(FIX_ROUNDS) + " fix rounds of the push range"
             )
 
 
@@ -4120,7 +4391,8 @@ def resume(run, texts):
 def resume_push(run):
     work = run.get("worktree")
     refusal = None
-    if not work or not Path(work).is_dir() or not run.get("reviewed"):
+    unready = run.get("current") != "text" and not run.get("reviewed")
+    if not work or not Path(work).is_dir() or unready:
         refusal = "cannot restart at the " + str(run.get("current")) + ": its tree is gone"
     elif run.get("retest_open"):
         refusal = "failed in the retest after a rebase, so its range is not tested"
@@ -4228,7 +4500,7 @@ def main(argv=None):
                 return 2
             folder = state_dir(out(os.getcwd(), "rev-parse", "--show-toplevel")) / "ship_runs"
             record = json.loads((folder / (args.resume + ".json")).read_text(encoding="utf-8"))
-            failed_at = record.get("current") in ("push", PULL_REQUEST)
+            failed_at = record.get("current") in ("text", "push", PULL_REQUEST)
             failed_push = record.get("status") == "failed" and failed_at
             if failed_push and args.answer:
                 print(

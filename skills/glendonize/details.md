@@ -87,14 +87,15 @@ Each row is something glendonize installs or sets up. It proposes each one with 
 |---|---|---|
 | Review by risk | A change that can break little and is easy to undo gets a light review. One that is large and cannot be undone gets yours | both |
 | Greptile only when asked | A config that keeps Greptile quiet until someone calls it. Greptile is a paid service and is never proposed as needed | Full |
-| A review that ends | Only a confirmed error stops a push: a wrong value, lost data, unrecorded money. Smaller findings are listed. After 3 rounds of fixes on a branch you decide, and only you can accept a finding as it is. The reviewer is told what was already raised and answered | Full |
+| A review that ends | Only a confirmed error stops a push: a wrong value, lost data, unrecorded money. Smaller findings are listed. After 3 rounds of fixes you decide, and only you can accept a finding as it is. The reviewer is told what was already raised and answered | Full |
 | The writer cannot block | The AI that writes the pull request text may name a doubt. It stands on the page as not verified and stops nothing. It knows what you already answered | Full |
+| Push often, open once | A branch is pushed as often as you like. Each push is reviewed for its new commits only, and opening the pull request runs no review again | Full |
 | Short path for notes | A push that changes only notes starts no AI at all: one free check, then it is pushed. A file that steers agents, such as `AGENTS.md`, is not a note | Full |
 | Launch phase | Parked as an open question and a plan until the product has real users | both |
 
 ## A pull request you can read
 
-`python .claude/hooks/ship.py --pr` sends a change to its own branch and opens a pull request. The pipeline never merges it; you do.
+`python .claude/hooks/ship.py --pr` sends a change to its own branch and opens a pull request. The pipeline never merges it; you do. Until then the branch can be pushed as often as you like (`ship.py` without `--pr`): each push is reviewed for what is new in it, and the pull request reviews only what no push has.
 
 The page starts with what changes and why. Then comes a table with inputs that really ran, for example (a change that turns pounds into kilograms):
 
@@ -118,7 +119,7 @@ glendonize asks once. The answer is in `.claude/ship.local.json`, which git igno
 | `copilot` | GitHub's Copilot CLI, signed in, with a Copilot licence |
 | `off` | nothing; no AI reviews your pull requests, and each page says so |
 
-This is about pull requests that touch the product code. Other files in a pull request are read by Claude, and so is a direct push to main. With `off`, no AI reviews any file of a pull request.
+This is about pull requests that touch the product code. It works at every push of a branch. Other files are read by Claude, and so is a direct push to main. With `off`, no AI reviews any file of a branch.
 
 Whoever reviews, a fresh Claude checks every finding before anyone acts on it. If Codex or Copilot is missing, not signed in or fails, Claude reviews instead and the page says why. The Codex choice has been tested against a stand-in only, not yet with the real program. Codex's read-only mode stops it from writing, not from reading: do not choose it on a computer that holds files it must not see.
 

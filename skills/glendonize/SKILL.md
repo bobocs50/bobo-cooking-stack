@@ -76,7 +76,7 @@ is a ruling: `Setup: Full | Yolo` is written to `AGENT_READY.md` and as a dated 
 | L.27 worktree setup, L.28 `commit_range.py` (CI and the boundary checks use it, not only the pipeline) | yes | yes |
 | L.5 paid-run guard, L.26 protected-folder guard, L.8 push pipeline, L.13 revert-and-rerun | yes | no |
 | Templates installed | all in `templates/` | `claude/*`, `github/*`, `notes/PLANS.md`, `statusline/*`, `hooks/{after_compact,housekeeping,worktree_setup}.py`, `tests/{_drill,run_drills,commit_range,drill_boundaries,drill_run_drills,drill_commit_range,drill_after_compact,drill_housekeeping,drill_worktree_setup}.py` |
-| Templates not installed | none | `hooks/{ship,pr_text,second_review,try_sandbox,mutation_check,guard_paid_run,guard_private_paths}.py`, `hooks/ship_briefs/*`, `github/greptile.json`, `tests/{drill_ship,drill_ship_notes,drill_ship_rounds,drill_ship_pr,drill_ship_second,drill_ship_try,drill_pr_text,drill_second_review,drill_mutation_check,drill_guard_paid_run,drill_estimate_is_free,drill_guard_private_paths}.py`, `tests/{fake_codex,fake_copilot}.py`, `THIRD_PARTY_NOTICES.md` |
+| Templates not installed | none | `hooks/{ship,pr_text,second_review,try_sandbox,mutation_check,guard_paid_run,guard_private_paths}.py`, `hooks/ship_briefs/*`, `github/greptile.json`, `tests/{drill_ship,drill_ship_notes,drill_ship_rounds,drill_ship_pushes,drill_ship_pr,drill_ship_second,drill_ship_try,drill_pr_text,drill_second_review,drill_mutation_check,drill_guard_paid_run,drill_estimate_is_free,drill_guard_private_paths}.py`, `tests/{fake_codex,fake_copilot}.py`, `THIRD_PARTY_NOTICES.md` |
 
 ### Full only: who reviews a pull request
 
@@ -1155,7 +1155,7 @@ checker today.
 ## M. Templates and the mechanisms added 2026-10-19
 
 `templates/` beside this file holds working copies of every row of L.11, taken from the
-production repo on 2026-10-19 (commits 6ce92bf to 1069187; the push pipeline from 55f27e7, 2026-10-21; the housekeeping and after-compaction hooks from origin/main d5bf177, 2026-10-23; refreshed from origin/main on 2026-11-26: the paid-run guard, revert-and-rerun, drill runner, boundary checks, CI workflow, `commit_range.py`, and the new `guard_private_paths.py` and `worktree_setup.py`; `ship.py`, `drill_ship.py` and `settings.json` the same day, after the ui-compare step landed; on 2026-12-18 the push pipeline with pull request mode, the choice of the reviewer and the try step, and both guards). They carry that repo's names: the `PROJECT_` env
+production repo on 2026-10-19 (commits 6ce92bf to 1069187; the push pipeline from 55f27e7, 2026-10-21; the housekeeping and after-compaction hooks from origin/main d5bf177, 2026-10-23; refreshed from origin/main on 2026-11-26: the paid-run guard, revert-and-rerun, drill runner, boundary checks, CI workflow, `commit_range.py`, and the new `guard_private_paths.py` and `worktree_setup.py`; `ship.py`, `drill_ship.py` and `settings.json` the same day, after the ui-compare step landed; on 2026-12-18 the push pipeline with pull request mode, the choice of the reviewer and the try step, and both guards; on 2026-12-22 the free estimate, the short path for notes, severity and fix rounds, the writer that stops nothing, and pushes of a branch). They carry that repo's names: the `PROJECT_` env
 prefix, its `SCOPE` and `HIGH_RISK` dirs, its D-ids and its paid scripts. Copy, then rename
 every one of those from the Phase 0 survey; never install them unchanged. `ship_briefs/review.md`
 names that repo's rules and is rewritten from the target's own `AGENTS.md`.
@@ -1174,7 +1174,7 @@ other people or cloud sessions must get them too.
 | Per-commit test rule over a pushed range (L.28) | `tests/commit_range.py`, `tests/drill_commit_range.py` | repo | CI and the boundary checks share it; the spine-needs-a-test rule |
 | Before/after screenshots of a UI change, one joined image per view, the agent checking its own screenshots before it reports, and test browsers headless and muted (L.8) | `ui-compare/{SKILL.md,ui_compare.py,test_ui_compare.py}` copied to `~/.claude/skills/ui-compare` when missing; a `.ui-compare.json` and a screenshot spec on invented data in the repo | user + repo | the repo has a UI |
 | Status line with the session's name and a fixed label per terminal (`shop-1`), so several terminals in one folder can be told apart (L.18) | `statusline/{statusline.py,test_statusline.py}`; `statusline.py` copied to `~/.claude/statusline.py` and `statusLine` set in `~/.claude/settings.json`, only after a yes and only when both are missing | user | Claude Code, and the user's settings have no `statusLine` |
-| Push pipeline: reviewer, verifier, fixer, document pass (L.8) (Full only) | `hooks/ship.py`, `hooks/ship_briefs/{review,verify,fix,document}.md`, `tests/{drill_ship,drill_ship_notes,drill_ship_rounds}.py`, `THIRD_PARTY_NOTICES.md` | repo | code pushed by agents |
+| Push pipeline: reviewer, verifier, fixer, document pass (L.8) (Full only) | `hooks/ship.py`, `hooks/ship_briefs/{review,verify,fix,document}.md`, `tests/{drill_ship,drill_ship_notes,drill_ship_rounds,drill_ship_pushes}.py`, `THIRD_PARTY_NOTICES.md` | repo | code pushed by agents |
 | Pull request mode: `ship.py --pr`, the page the owner reads, its must-read list (L.8) (Full only) | `hooks/pr_text.py`, `hooks/ship_briefs/{pull_request,pull_request_check}.md`, `tests/{drill_pr_text,drill_ship_pr}.py` | repo | the pipeline is carried (`ship.py` imports it) |
 | The reviewer of a pull request: claude, codex, copilot or off (L.8) (Full only) | `hooks/second_review.py`, `tests/{drill_second_review,drill_ship_second}.py`, the stubs `tests/{fake_codex,fake_copilot}.py` | repo; the choice per computer | the pipeline is carried |
 | Try step: invented inputs run against the change in a sandbox (L.8) (Full only) | `hooks/try_sandbox.py`, `hooks/ship_briefs/try.md`, `tests/drill_ship_try.py` | repo | the pipeline is carried and the spine is Python |
@@ -1254,7 +1254,7 @@ finds new ones in the checks those fixes added. Three rules stop that:
   warning or info is fixed by nobody: it stands by name in the run file and in a fold of the pull
   request, and no session reports it unasked. `ship_briefs/review.md` and `verify.md` hold the
   definition; write the target's own worst result into both, in the same words.
-- **At most 3 fix rounds per branch** (`FIX_ROUNDS`). A round is a run that ended with a finding answered
+- **At most 3 fix rounds per push range** (`FIX_ROUNDS`; the range is under "Push often, open once"). A round is a run that ended with a finding answered
   `fix`, by a session or the fixer. Up to there the session answers `fix` itself where the fix is clear.
   After that the fixer is not called and every confirmed error goes to the owner, who may also answer
   `approve`: accepted as it is, listed as open, not in the way. The ask file offers `approve` only then,
@@ -1303,13 +1303,40 @@ gates them, and on the spine it never filters, since a wrong refutation would hi
 
 The pipeline does not replace the human's reading of the spine diff; it is a second reader.
 
+**Push often, open once** (since 2026-12-22). Where a push goes depends on the checkout:
+
+| Run | Where it goes |
+|---|---|
+| `ship.py` on the default branch or a detached HEAD | lands on the default branch |
+| `ship.py` on any other branch | pushes that branch, as often as wanted, and ends as `pushed`; the default branch never moves |
+| `ship.py --pr` on a branch | opens the pull request, or updates the open one |
+
+Each push of a branch reads, tests and tries only its new commits: those after the last commit whose
+review closed every finding, and for the tests those after the last commit the pipeline pushed. A
+push that stopped stays in its range, so its commits are read again with the fix and no finding slips
+by. The default branch merged into the branch does not count as its change, and once a branch is
+pushed it is never rewritten: merge into it, do not rebase it. When a rebase removed the last reviewed
+commit, the run says so and starts at the merge base again. The 3 fix rounds count per push range: a
+push that reaches GitHub starts the count anew.
+
+`--pr` then runs no pipeline again. What the pushes covered is skipped; commits no push covered are
+named and only those are reviewed. The text of the page is written and checked first, before anything
+long runs. A later push marks the text of the open pull request as out of date, until `--pr` is run
+again. A case tried before the spine changed again says so on the page. Nobody reads the whole branch
+once more: a problem that arises only between two pushes is left to CI, which tests the whole branch.
+
+A repo set up before this date shipped to the default branch from every branch. When it takes the new
+`ship.py`, tell the owner, and check who ships from a worktree branch: work that should land on the
+default branch is shipped from that branch or from a detached HEAD. When a pull request is opened
+(only on the owner's word, by default) is the owner's choice, and becomes a dated `D-`.
+
 **Pull request mode** (`ship.py --pr`, added 2026-12-18). For a change the owner wants to read on
 GitHub first, run from a branch. Nothing reaches the default branch: the run pushes the branch,
 opens the pull request (or updates the open one the pipeline made, and never one a person wrote)
 and the owner merges it. A branch on GitHub with commits this one lacks is never overwritten. These
-steps differ from a push to main:
+steps differ from a push to main; review, verify and try work this way at every push of a branch:
 
-| Step | What it does with `--pr` |
+| Step | What it does for a branch |
 |---|---|
 | review | a change to the spine is read by the reviewer the owner chose; other files by Claude |
 | verify | a fresh Claude checks every finding, whoever made it |
@@ -1340,8 +1367,8 @@ says, and one doubt of its own used to block a pull request whose review was clo
 - When the chosen program is missing, not signed in, out of credits or too slow, or its answer
   cannot be read, a fresh Claude reviews instead. The page says who reviewed and why.
 - An unknown value is refused with one sentence before the run starts.
-- `off` means no AI reads the pull request; the page says so under Risk. A push to main without
-  `--pr` is still reviewed by Claude.
+- `off` means no AI reads a branch or its pull request; the page says so under Risk. Commits pushed
+  that way are read once another reviewer is chosen. A push to main is still reviewed by Claude.
 - Both programs get the diff in the prompt and start in an empty folder. Copilot has no tool.
   Codex runs `codex exec` read-only with commands, apps and web search switched off. A change to a
   file in a protected folder (L.26) goes to neither.

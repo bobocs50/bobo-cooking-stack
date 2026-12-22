@@ -1,5 +1,5 @@
-"""Drill for what ends the rounds of a branch in ship.py: after 3 fix rounds nothing is fixed
-without the owner, who may then approve a finding; only a confirmed error stops a run, and a
+"""Drill for what ends the rounds of a branch in ship.py: after 3 fix rounds of one push range
+nothing is fixed without the owner, who may then approve a finding; only a confirmed error stops a run, and a
 confirmed warning or info is listed in the run record and the pull request text; from the second
 run on the reviewer is told what earlier runs raised. Free and offline: the claude children and gh
 are stubs and origin is a bare repo in a temp folder, as in drill_ship_pr.py.
@@ -116,12 +116,24 @@ def drill_limit(root, origin):
     )
     pull(case)
 
+    commit(case, "the next range")
+    seen = pr.run_ids(case)
+    code, output = base.run_ship(case, trunk, pr.github(), "--pr")
+    fresh = pr.new_record(case, seen)
+    ok &= base.exits(code, 2, output)
+    ok &= expect(
+        "that run reached GitHub, so the next range starts at round 0 again",
+        fresh["fix_rounds"] == 0 and "approve" not in ask_of(case, fresh),
+    )
+    code, output, fresh = answer(case, fresh, "R1: fix")
+    ok &= base.exits(code, 3, output)
+    add_rounds(case, fresh, 2)
     commit(case, "round 4")
     both = pr.claude(review=[{"findings": BOTH}], verify=[TRACED, base.CONFIRMED])
     code, output, run = ship_again(case, dict(both, fix=fixes))
     ok &= base.exits(code, 2, output)
     ok &= expect(
-        "the three runs that ended with a fix count",
+        "the three stopped runs of this range count, the ones before it do not",
         run["fix_rounds"] == 3,
     )
     ok &= expect(

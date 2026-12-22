@@ -21,6 +21,7 @@ import drill_ship as base
 import drill_ship_pr as pr
 from _drill import expect
 from drill_second_review import SETUP, make_shim
+from drill_ship_pushes import CHANGE as FORMATTED
 
 CHANGE = {**pr.PINNED, base.LEAF: "VALUE = 2\n"}
 CODEX = {"reviewer": "codex"}
@@ -38,6 +39,7 @@ SETTINGS = {
     "no_file": None,
     "off": {"reviewer": "off"},
     "off_then_on": {"reviewer": "off"},
+    "off_pushed": {"reviewer": "off"},
     "unknown": {"reviewer": "gemini"},
 }
 BY_CLAUDE = pr.claude(review=[{"findings": ASKED}])
@@ -50,6 +52,7 @@ CASES = {
     "no_file": ("ok", BY_CLAUDE),
     "off": ("ok", pr.claude(review=[])),
     "off_then_on": ("ok", pr.claude(review=[])),
+    "off_pushed": ("ok", pr.claude(review=[])),
     "unknown": ("ok", {}),
     "other_files": ("ok", CLEAN),
     "main_only": ("ok", pr.claude(review=[])),
@@ -62,9 +65,12 @@ def run_case(root, origin, shim, name):
     change = pr.LEAF if name == "other_files" else CHANGE
     if name == "main_only":
         change = {pr.RULE: pr.PINNED[pr.RULE]}
+    if name == "off_pushed":
+        change = FORMATTED
     case = base.make_case(root, origin, name, change)
     repo = case / "repo"
-    base.git(repo, "checkout", "-q", "-b", "feature")
+    if name != "old_way":
+        base.git(repo, "checkout", "-q", "-b", "feature")
     chosen = SETTINGS.get(name, SETUP)
     if chosen is not None:
         base.write(repo, {".claude/ship.local.json": json.dumps(chosen)})
@@ -74,7 +80,7 @@ def run_case(root, origin, shim, name):
         more[start + "MODE"] = mode
         more[start + "LOG"] = str(case / (program + ".json"))
         more[start + "FINDINGS"] = json.dumps([] if name == "main_only" else FOUND)
-    way = [] if name == "old_way" else ["--pr"]
+    way = [] if name in ("old_way", "off_pushed") else ["--pr"]
     code, output = base.run_ship(case, children, pr.github(), *way, more=more)
     again = None
     if name == "off_then_on" and code == 0:
@@ -85,6 +91,11 @@ def run_case(root, origin, shim, name):
         gh = pr.github(pr_list=pr.open_pr(pr.OURS), pr_edit=[""])
         first = base.record(case)
         again = (first, pr.page_of(case), base.run_ship(case, BY_CLAUDE, gh, "--pr", more=more))
+    if name == "off_pushed" and code == 0:
+        base.git(repo, "pull", "-q", "--ff-only", str(case / "origin.git"), "feature")
+        texts = {"pull_request": [pr.TEXT], "pull_request_check": [pr.FINE]}
+        first = base.record(case)
+        again = (first, "", base.run_ship(case, texts, pr.github(), "--pr", more=more))
     if name == "alone" and code == 0:
         base.git(repo, "pull", "-q", "--ff-only", str(case / "origin.git"), "feature")
         base.write(repo, {"tools/more.py": "MORE = 1\n"})
@@ -216,6 +227,21 @@ def drill_claude_and_off(done):
         "switched on later, the whole range is read: an unread round proves nothing",
         run.get("since") is None and "src/rule.py" in run["review_paths"],
     )
+    _case, code, output, again = done["off_pushed"]
+    ok &= base.exits(code, 0, output)
+    if again is None:
+        return False
+    first, _page, (code, output) = again
+    ok &= base.exits(code, 0, output)
+    run = base.other_record(_case, first["id"])
+    ok &= expect(
+        "still off at --pr: the push covered the branch, so no child but the writer runs again",
+        first["status"] == "pushed" and run["covered"] is True,
+    )
+    page = (_case / "state" / "ship_runs" / (run["id"] + ".pr.md")).read_text(encoding="utf-8")
+    ok &= expect(
+        "  and its page still says that nobody reviewed it", "- The AI review: " + why in page
+    )
     return ok
 
 
@@ -230,7 +256,7 @@ def drill_unknown(done):
 
 
 def drill_not_asked(done):
-    print("3. no src/ change, or no --pr: Copilot is not started")
+    print("3. no src/ change, or a push to main: Copilot is not started")
     ok = True
     for name in ("other_files", "old_way"):
         case, code, output, _ = done[name]

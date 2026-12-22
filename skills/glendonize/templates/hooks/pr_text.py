@@ -634,6 +634,8 @@ def tried_rows(tried):
         if not isinstance(item.get("ok"), bool):
             raise TextError("a tried case does not say whether it went as wanted")
         label = "Tried, a normal input" if item.get("normal") is True else "Tried"
+        if item["ok"] and item.get("carried") is True:
+            label += ", in an earlier push, before src/ changed again"
         if item["ok"] and item.get("checked") is True:
             rows.append((label, item["case"], "as wanted: " + one_line(item.get("result"))))
         elif item["ok"]:

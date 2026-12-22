@@ -51,7 +51,8 @@ jobs:
         run: python tests/commit_range.py "$RANGE_BASE" "$HEAD_SHA"
       - name: Boundary checks and failure drills
         run: PROJECT_RATCHET_BASE="$RANGE_BASE" python tests/run_drills.py
-      # ship.py makes this check itself for a push to main; with --pr it is made here.
+      # ship.py makes this check itself at each push, for the new commits; here it is
+      # made for the whole branch.
       - name: A src/ change undone turns a drill red
         if: github.ref != 'refs/heads/main'
         run: python .claude/hooks/ship.py --revert-check "$RANGE_BASE"

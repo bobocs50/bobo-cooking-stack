@@ -97,7 +97,7 @@ CASES = {
         CHANGE,
         pr.claude(
             **{"try": [{"cases": [LIMIT_CASE, FOUR_CASE, PRINTED, TEN_CASE]}]},
-            pull_request=[dict(pr.TEXT, questions=[ASKED])],
+            pull_request=[pr.TEXT, dict(pr.TEXT, questions=[ASKED])],
         ),
     ),
     "leaf": (pr.LEAF, pr.claude()),
@@ -446,7 +446,7 @@ def drill_dismissed(done):
 
 
 def drill_no_child(done):
-    print("4. no src/ change, or no --pr, starts no try child")
+    print("4. no src/ change, or a push to main, starts no try child")
     ok = True
     for name, status in (("leaf", "pr_open"), ("no_pr", "landed")):
         case, first, _ = done[name]

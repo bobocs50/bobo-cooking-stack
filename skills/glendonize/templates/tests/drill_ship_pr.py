@@ -50,7 +50,9 @@ ODD = {
 
 def claude(**more):
     answers: dict[str, list] = {"review": [{"findings": []}], "document": [base.NO_GAPS]}
-    answers.update({"pull_request": [TEXT], "pull_request_check": [FINE], "try": [{"cases": []}]})
+    answers["try"] = [{"cases": []}]
+    # Written before the review, and once more when the pipeline added a fix commit after it.
+    answers.update({"pull_request": [TEXT, TEXT], "pull_request_check": [FINE, FINE]})
     answers.update(more)
     return answers
 
@@ -973,7 +975,7 @@ def drill_meanings():
     right = dict(wrong, input="-", output="not connected")
     answers["pull_request"] = [dict(TEXT, new_meanings=[wrong]), dict(TEXT, new_meanings=[right])]
     answers["pull_request_check"] = [DIFFERS, FINE]
-    _title, page = patched(fixed, ship.pull_request_page, run, ".")
+    _title, page = patched(fixed, ship.pull_request_page, {"id": "r1", "steps": []}, ".")
     ok &= expect(
         "the corrected example stands on the page",
         "a dash is open. Example: `-` -> `not connected`" in page,
