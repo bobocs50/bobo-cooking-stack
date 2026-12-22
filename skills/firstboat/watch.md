@@ -37,6 +37,7 @@ The event comes again after each new refusal. It reads the last line Claude wrot
 
 ## Good to know
 
+- A message to a boat, from `tell` or `base`, does not depend on how narrow its pane in the live window is ([SKILL.md](SKILL.md) step 4.4). `could not be cleared` means that nothing was sent: `fb_crew.py read --boat <boat>`, then the same command again.
 - Only a boat where Claude is seen at work is renewed: a running turn, or helpers in the background that still change something. One that is idle, asked or is done stops by itself when its time is up, and keeps its files: within the hour, or within the hours of the order (`--hours 10`: up to 10). That is meant. With long hours, stop a boat that is done yourself.
 - The watcher also does the housekeeping ([boats.md](boats.md) "Housekeeping"): a boat whose task is over and that holds nothing unfetched is deleted at its next look, with one line in `events.log` and no event. A boat that has to stay is looked at again every 10 minutes.
 - Waiting is silent: a timeout or a restart of the watcher is no message to the user.
