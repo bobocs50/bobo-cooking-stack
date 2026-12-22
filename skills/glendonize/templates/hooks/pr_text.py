@@ -47,8 +47,10 @@ CLASSES = (
     "  classDef changed fill:#fff59d,stroke:#f9a825,color:#000\n"
     "  classDef same fill:#eeeeee,stroke:#9e9e9e,color:#000\n"
 )
-TEXT_FIELDS = ("title", "one_sentence", "problem", "after", "risk", "notice", "undo")
+TEXT_FIELDS = ("title", "one_sentence", "problem", "risk", "notice", "undo")
 LIST_FIELDS = ("you_decide", "not_part", "bugs")
+RAISED = "## Raised while writing this text, not verified"
+RAISED_CHARACTERS = 1000
 AUTHOR_LINE = "> Claude wrote this text, not the owner of the repo. " + (
     "The owner has not approved anything in it."
 )
@@ -274,6 +276,79 @@ def check_answer(answer):
         graph = str(answer.get(name) or "").strip()
         if graph and (not graph.startswith("flowchart LR") or "```" in graph):
             raise TextError("the " + name + " graph is not a flowchart LR")
+
+
+def usable(function, *args):
+    """Why an entry of the answer cannot be used, "" when it can."""
+    try:
+        function(*args)
+    except (TextError, ValueError) as error:
+        return str(error)
+    return ""
+
+
+def repair(answer, tried):
+    """Makes every part of the writer's answer usable, so that its content or wording never stops a
+    run. Returns (raised, left out): what the writer names as a bug or a doubt with the lines and
+    meanings that could not be read, and what was wrong with the rest. Nothing goes unsaid. A
+    missing title or one_sentence is no text at all: check_answer still refuses that."""
+    raised = []
+    left = []
+    for name in LIST_FIELDS + ("changes", "also_read", "new_meanings", "questions"):
+        items = answer.get(name) or []
+        answer[name] = []
+        for item in items if isinstance(items, list) else [items]:
+            if one_line(item):
+                answer[name].append(item)
+    for bug in answer["bugs"]:
+        raised.append(one_line(bug))
+    for name in TEXT_FIELDS[2:]:
+        if not isinstance(answer.get(name), str) or not answer[name].strip():
+            answer[name] = "The writer of this text named none."
+            left.append("the writer gave no " + name)
+    for change in answer["changes"][3:]:
+        left.append("a further change: " + one_line(change))
+    answer["changes"] = answer["changes"][:3] or ["The writer of this text named none."]
+    for name in ("before", "after"):
+        graph = str(answer.get(name) or "").strip()
+        usual = isinstance(answer.get(name), str) and graph.startswith("flowchart LR")
+        if not usual or "```" in graph:
+            answer[name] = ""
+            if graph or name == "after":
+                left.append("the " + name + " graph is missing or no flowchart LR, left out")
+    for name, notes in (("also_read", raised), ("new_meanings", raised), ("questions", left)):
+        kept = []
+        for item in answer[name]:
+            if name == "also_read":
+                why = usable(add_pieces, [], [], [], [item])
+            elif name == "new_meanings":
+                why = usable(add_meanings, [], {name: [item]})
+            else:
+                why = usable(questions, {name: [item]}, tried)
+            if why:
+                notes.append(why + ": " + json.dumps(item, ensure_ascii=False))
+            else:
+                kept.append(item)
+        answer[name] = kept
+    return raised, left
+
+
+def raised_part(raised):
+    """What the writer raised, folded like the open findings: the owner's verdict comes first."""
+    if not raised:
+        return ""
+    text = RAISED + "\n\n<details>\n<summary>" + count_of(len(raised), "point")
+    text += ". Read after you have written your verdict; nobody checked them</summary>\n\n"
+    room = SHOWN_CHARACTERS // 8
+    for number, said in enumerate(raised):
+        if len(said) > RAISED_CHARACTERS:
+            said = said[:RAISED_CHARACTERS] + " [cut, whole in the run file]"
+        if len(plain(said)) > room:
+            text += "- " + str(len(raised) - number) + " more in the run file\n"
+            break
+        room -= len(plain(said))
+        text += "- " + plain(said) + "\n"
+    return text + "\n</details>\n\n"
 
 
 def graph_block(title, graph, order):
@@ -617,7 +692,8 @@ def render(answer, order, proven, found, facts):
     headline (at most four pairs of label and line, shown below it and above the fold), proof
     (rows of check, input and result that ran, folded), unanswered (how many of those ran with no
     right answer given, named in the fold's title), questions (lines of You decide that ship.py
-    checked against the record), listed (open findings named in a fold), skipped (check and why it did not run), open, run, wrote,
+    checked against the record), listed (open findings named in a fold), raised (what the writer of
+    the text raised, unverified), skipped (check and why it did not run), open, run, wrote,
     reviewed (pairs of job and who did it), commits, graph_note, second (lines on who reviewed
     src/), coauthors (trailer lines)."""
     text = AUTHOR_LINE + "\n\n"
@@ -626,8 +702,9 @@ def render(answer, order, proven, found, facts):
     text += "## Changes\n\n" + bullets(answer["changes"]) + "\n"
     if str(answer.get("before") or "").strip():
         text += graph_block("Before", answer["before"], order)
-    text += graph_block("After", answer["after"], order)
-    text += "Green is new, yellow is changed, grey is as before.\n\n"
+    if str(answer.get("after") or "").strip():
+        text += graph_block("After", answer["after"], order)
+        text += "Green is new, yellow is changed, grey is as before.\n\n"
     if facts.get("graph_note"):
         text += facts["graph_note"] + "\n\n"
     text += reading_part(order, proven, found, add_meanings([], answer))
@@ -660,7 +737,7 @@ def render(answer, order, proven, found, facts):
         )
     elif unnamed > 0:
         text += ". You see what they say after you have written your verdict."
-    text += "\n\n" + listed_part(listed)
+    text += "\n\n" + listed_part(listed) + raised_part(facts.get("raised"))
     if answer.get("you_decide") or facts.get("questions"):
         text += "## You decide\n\n" + bullets(answer.get("you_decide"))
         for line in facts.get("questions") or []:

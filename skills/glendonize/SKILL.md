@@ -1326,6 +1326,13 @@ model may add a piece but never remove one. A check that did not run stands unde
 under Proof. The number of open findings is on the page; what they say is not, so the owner judges
 first; approved findings and confirmed warnings stand in a fold to open after the verdict.
 
+The writer of the page never stops a run (since 2026-12-22). A bug or a doubt it names stands on the
+page under "Raised while writing this text, not verified", folded, and as a warning in the run file; so
+does any part of its answer that cannot be used. It is given the findings the owner already approved or
+answered "not a defect", with the words of the answer, and does not raise them again. Only no text at
+all, or a failing child or `gh`, fails the step. Why: the writer is no reviewer, nobody verifies what it
+says, and one doubt of its own used to block a pull request whose review was closed.
+
 **The reviewer** (`second_review.py`). One setting, asked in the setup: `claude`, `codex`,
 `copilot` or `off`.
 

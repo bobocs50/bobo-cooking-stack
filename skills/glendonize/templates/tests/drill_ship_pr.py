@@ -38,6 +38,15 @@ FRESH = "src/fresh.py"
 FRESH_DRILL = RULE_DRILL.replace("rule", "fresh")
 BUG = "the limit is compared with < where <= was meant"
 
+ODD = {
+    "changes": ["one", "two", "three", "four"],
+    "after": "flowchart  LR",
+    "risk": "",
+    "questions": [{"case": "x", "output": "y", "question": "Is the float right?"}],
+    "also_read": [{"file": base.LEAF}],
+    "you_decide": "one line, no list",
+}
+
 
 def claude(**more):
     answers: dict[str, list] = {"review": [{"findings": []}], "document": [base.NO_GAPS]}
@@ -125,6 +134,13 @@ CASES = {
         github(),
     ),
     "bug": (LEAF, claude(pull_request=[dict(TEXT, bugs=[BUG])]), github()),
+    "bug_once": (
+        LEAF,
+        claude(pull_request=[dict(TEXT, bugs=[BUG]), TEXT], pull_request_check=[DIFFERS, FINE]),
+        github(),
+    ),
+    "odd": (LEAF, claude(pull_request=[dict(TEXT, **ODD)]), github()),
+    "no_text": (LEAF, claude(pull_request=[{"bugs": [BUG]}]), github()),
 }
 
 
@@ -169,18 +185,13 @@ def run_case(root, origin, name):
     if name == "red" and code == 2:
         run_id = base.record(case)["id"]
         again = base.run_ship(case, {}, gh, "--resume", run_id, "--answer", "C1: drop")
-    if name == "bug" and code == 1:
-        children = claude(pull_request=[TEXT])
-        first = (base.record(case), page_of(case))
-        again = base.run_ship(case, children, gh, "--resume", first[0]["id"])
-        again += (base.record(case), page_of(case))
-        fresh = base.run_ship(case, children, gh, "--pr") + (page_of(case),)
-        base.write(repo, {base.LEAF: "VALUE = 3\n"})
-        base.git(repo, "commit", "-q", "-am", "the bug fixed")
-        seen = run_ids(case)
-        fixed = base.run_ship(case, children, gh, "--pr")
-        fixed += (new_record(case, seen), page_of(case))
-        again = (first, again, fresh, fixed)
+    if name == "bug":
+        record = dict(base.record(case), status="failed", current="pull_request")
+        record["writer_bugs"] = {"commit": record.get("pr_head"), "bugs": [BUG]}
+        path = case / "state" / "ship_runs" / (record["id"] + ".json")
+        path.write_text(json.dumps(record), encoding="utf-8")
+        page = page_of(case)
+        again = (record, page, base.run_ship(case, claude(), github(), "--pr"))
     if name == "edit_fails" and code == 1:
         gh = github(pr_list=open_pr(OURS), pr_edit=[""])
         again = base.run_ship(case, claude(), gh, "--resume", base.record(case)["id"])
@@ -288,39 +299,85 @@ def drill_opens(done):
         in page_of(_case)
         and "1. `src/rule.py" in page_of(_case),
     )
-    print("3b. a bug the writer of the text finds stops the run before the pull request opens")
+    return ok
+
+
+def raised_of(page):
+    """The part of the page under the heading of what the writer raised."""
+    return page.split(ship.pr_text.RAISED, 1)[-1].split("\n## ", 1)[0] if page else ""
+
+
+def drill_writer(done):
+    print("3b. a bug the writer of the text names never stops the run: the pull request opens")
     _case, code, output, again = done["bug"]
-    ok &= base.exits(code, 1, output)
-    ok &= expect("the run says what was found", BUG in output)
-    if again is None:
-        return expect("the run was resumed", False)
-    (record, page), resumed, fresh, fixed = again
-    ok &= expect("no pull request, no page", not record.get("pr_url") and not page)
-    kept = record.get("writer_bugs") or {}
+    ok = base.exits(code, 0, output)
+    record, page, fresh = again
+    ok &= expect("the pull request is open", record.get("pr_url") == URL and URL in output)
     ok &= expect(
-        "the run record keeps the bug and its commit",
-        BUG in kept.get("bugs", []) and kept.get("commit") == record.get("pr_head"),
+        "the text holds the bug under its own heading",
+        ship.pr_text.RAISED in page and ship.pr_text.plain(BUG) in raised_of(page),
     )
-    code, output, record, page = resumed
-    ok &= base.exits(code, 1, output)
-    ok &= expect("a resume on the same commit is refused and says why", BUG in output)
     ok &= expect(
-        "  even with a writer that now finds nothing: no pull request, no page",
-        not record.get("pr_url") and not page,
+        "the run file holds it as a warning",
+        record.get("writer_raised") == [{"severity": "warning", "claim": BUG}],
     )
-    code, output, page = fresh
-    ok &= base.exits(code, 1, output)
-    ok &= expect(
-        "a new run on the same unfixed commit is refused and names the bug",
-        BUG in output and "an earlier run found a bug in commit" in output,
-    )
-    ok &= expect("  and writes no page", not page)
-    code, output, record, page = fixed
+    ok &= expect("it is no open finding of the review", "AI review: 0**" in page)
+    ok &= expect("nothing raised, no heading", ship.pr_text.RAISED not in page_of(done["opens"][0]))
+    code, output = fresh
+    ok &= base.exits(code, 0, output)
+    ok &= expect("a run the old rule stopped does not block a new one on its commit", URL in output)
+    _case, code, output, _ = done["bug_once"]
     ok &= base.exits(code, 0, output)
     ok &= expect(
-        "a new run on a new commit opens the pull request",
-        record.get("pr_url") == URL and "## Proof" in page,
+        "a bug only the first attempt named stands too",
+        ship.pr_text.plain(BUG) in raised_of(page_of(_case)),
     )
+    _case, code, output, _ = done["odd"]
+    ok &= base.exits(code, 0, output)
+    said = raised_of(page_of(_case))
+    for part in ("a further change: four", "after graph", "no risk", "technical word", "no line"):
+        ok &= expect("an odd part is told, not a stop: " + part, part in said)
+    _case, code, output, _ = done["no_text"]
+    ok &= base.exits(code, 1, output)
+    ok &= expect(
+        "no text still fails the run, in plain words",
+        "the pull request text has no title" in output and not page_of(_case),
+    )
+    return ok
+
+
+def drill_settled():
+    print("3c. the writer is given what was answered to the findings, and told not to raise it")
+    folder = Path(tempfile.mkdtemp(prefix="project-drill-settled-"))
+
+    def given(claim, action, text):
+        ask = {"id": "R1", "file": RULE, "claim": claim}
+        return {"ask": ask, "answer": {"action": action, "text": text}}
+
+    earlier = {"id": "r0", "answers": [given("the first claim", "approve", "approve")]}
+    (folder / "r0.json").write_text(json.dumps(earlier), encoding="utf-8")
+    words = "not a defect because the scale is printed"
+    run = {"id": "r1", "earlier": ["r0"]}
+    run["answers"] = [given(BUG, "answered", words), given("the fixed claim", "fix", "fix")]
+    prompts = []
+
+    def child(role, prompt, _work):
+        if role == "pull_request":
+            prompts.append(prompt)
+        return dict(TEXT if role == "pull_request" else FINE)
+
+    try:
+        fixed = dict(page_fakes(child), runs_dir=lambda _run: folder)
+        patched(fixed, ship.pull_request_page, run, ".")
+        patched(fixed, ship.pull_request_page, {"id": "r2"}, ".")
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+    line = "- " + RULE + ": "
+    ok = expect("an approval of an earlier run", line + "the first claim -> approve" in prompts[0])
+    ok &= expect("a 'not a defect' with its words", line + BUG + " -> " + words in prompts[0])
+    ok &= expect("told not to raise them again", "do not raise them again:" in prompts[0])
+    ok &= expect("one answered fix is not settled", "the fixed claim" not in prompts[0])
+    ok &= expect("nothing answered, nothing told", "do not raise them again:" not in prompts[1])
     return ok
 
 
@@ -866,23 +923,13 @@ def drill_normal_wrong():
     return ok
 
 
-def drill_meanings():
-    print("14. the second attempt at the text is given the known new meanings and only adds")
-    first = {"meaning": "empty is open", "input": "-", "output": "not connected"}
-    asked = []
-    answers = {
-        "pull_request": [dict(TEXT, new_meanings=[first]), dict(TEXT, new_meanings=[first])],
-        "pull_request_check": [DIFFERS, FINE],
-    }
-
-    def child(role, prompt, _work):
-        asked.append((role, prompt))
-        return dict(answers[role].pop(0))
+def page_fakes(child):
+    """pull_request_page without git: only the children's answers make the page."""
 
     def nothing(*_args):
         return []
 
-    fixed = {
+    return {
         "call_child": child,
         "changed_pieces": nothing,
         "branch_paths": nothing,
@@ -896,6 +943,22 @@ def drill_meanings():
         "proof_rows": lambda _run, _work, _answer, _undone: ([], [], [], []),
         "context": lambda _run, _work: "",
     }
+
+
+def drill_meanings():
+    print("14. the second attempt at the text is given the known new meanings and only adds")
+    first = {"meaning": "empty is open", "input": "-", "output": "not connected"}
+    asked = []
+    answers = {
+        "pull_request": [dict(TEXT, new_meanings=[first]), dict(TEXT, new_meanings=[first])],
+        "pull_request_check": [DIFFERS, FINE],
+    }
+
+    def child(role, prompt, _work):
+        asked.append((role, prompt))
+        return dict(answers[role].pop(0))
+
+    fixed = page_fakes(child)
     run = {"id": "r1"}
     _title, page = patched(fixed, ship.pull_request_page, run, ".")
     writes = [prompt for role, prompt in asked if role == "pull_request"]
@@ -928,6 +991,8 @@ def main():
             print("FAILED: over the limit twice: " + ", ".join(twice))
             return 1
         ok = drill_opens(done)
+        ok &= drill_writer(done)
+        ok &= drill_settled()
         ok &= drill_reuse(done)
         ok &= drill_red(done)
         ok &= drill_revert_check(done)

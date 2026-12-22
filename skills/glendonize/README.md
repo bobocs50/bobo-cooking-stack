@@ -49,6 +49,7 @@ glendonize prepares a git repo so several AI agents can work in it safely. It ad
 | A review that ends | Full only: only a confirmed error stops a push, smaller findings are listed. After 3 rounds of fixes you decide |
 | Short path for notes | Full only: a push that changes only notes starts no AI, just one free check |
 | Pull requests | Full only: `ship.py --pr` opens one instead of pushing to main. The page says what to read and why, and shows Before and Now for inputs that really ran |
+| The writer cannot block | Full only: a doubt of the AI that writes the page stands there as not verified, and stops nothing |
 | Trying it out | Full only, for a pull request that changes Python product code: up to 12 invented inputs run in a sandbox against the old and the new code |
 | Reviewer of your choice | Full only, for pull requests: Claude, Codex, Copilot or none. Claude checks every finding, and takes over when the chosen one cannot run |
 | Guards | Full only: block paid scripts and private folders |

@@ -199,9 +199,11 @@ origin/main; it never merges. It refuses to start on main or on a detached HEAD.
   inputs counts only the compared ones ("10 checked, all correct") and names a normal input that
   did not go as wanted, which then rules out "all correct"; one that ran with no right
   answer given is counted in the fold's title, and the writer may ask about at most two of them
-  under You decide, each checked against the recorded case and output (pr_text.questions). A bug the writing child names
-  stops the run before the pull request opens, and a resume or a new run on that commit is refused
-  (earlier_writer_bugs). The text is kept as
+  under You decide, each checked against the recorded case and output (pr_text.questions). The writing child
+  never stops a run: a bug, a doubt or an entry of its answer that cannot be used stands in the text
+  under a heading of its own and as a warning in run["writer_raised"], and it is told what was
+  answered to the findings of the branch (settled_answers). Only no text at all, or a failing child
+  or gh, fails the step. The text is kept as
   ship_runs/<run id>.pr.md.
 The run ends as pr_open (exit 0) or, with CI left red, as pr_ci_red (exit 3), never as landed.
 
@@ -209,10 +211,7 @@ Every git fetch is tried 3 times, with a growing pause (PROJECT_SHIP_RETRY_PAUSE
 fails on DNS or a connection, not on authentication; the push is tried 3 times when the server
 fails it ("remote: fatal error", "remote rejected" without "non-fast-forward"). A run that failed
 at the push, or at the pull request step, keeps its tree, and --resume <run id> with no answer
-restarts it at that step, except a run stopped by a bug the writer of the page found: the run
-keeps the bugs in run["writer_bugs"] with the commit they were found in, and a resume on that
-commit, or a new run of the branch that pushed the same commit, is refused, so only a fixed
-commit, in a new run, opens the pull request.
+restarts it at that step.
 
 Exit 0: landed and CI green (or nothing to push). Exit 2: asks the user in
 .claude/orchestration/ship_runs/<run id>.ask.md, worktree kept, continue with --resume. Exit 3:
@@ -2944,6 +2943,23 @@ def unanswered_list(run):
     return text if count else text + "(none)\n"
 
 
+def settled_answers(run):
+    """The findings of this run and the branch's earlier ones that were approved or answered "not a
+    defect", with the words of the answer: the writer of the text does not raise them again."""
+    text = ""
+    for entry in [*branch_records(run), run]:
+        for given in entry.get("answers") or []:
+            if given["answer"]["action"] not in ("approve", "answered"):
+                continue
+            text += (
+                "- " + str(given["ask"]["file"]) + ": " + pr_text.one_line(given["ask"]["claim"])
+            )
+            text += " -> " + pr_text.one_line(given["answer"]["text"]) + "\n"
+    if not text:
+        return ""
+    return "\n\nFindings already settled for the owner; do not raise them again:\n" + text
+
+
 def changed_pieces(run, work):
     command = ["git", "-c", "core.quotepath=off", "diff", "--no-color", "--no-ext-diff"]
     command += ["--no-textconv", "--no-renames", "-U0", "--inter-hunk-context=0"]
@@ -3096,7 +3112,9 @@ def pull_request_page(run, work):
         if said["coauthor"] and said["coauthor"] not in facts["coauthors"]:
             facts["coauthors"].append(said["coauthor"])
     prompt = brief("pull_request.md") + piece_list(must) + unanswered_list(run)
-    prompt += context(run, work)
+    prompt += settled_answers(run) + context(run, work)
+    raised = []
+    left = []
     differs = []
     meanings = []
     for _attempt in (1, 2):
@@ -3105,16 +3123,11 @@ def pull_request_page(run, work):
             again += "\n\nA check of your last text against the code found, correct it:\n"
             again += pr_text.bullets(differs)
         answer = call_child("pull_request", prompt + again, work)
+        named, left = pr_text.repair(answer, run.get("tried"))
         pr_text.check_answer(answer)
-        if answer.get("bugs"):
-            bugs = []
-            for bug in answer["bugs"]:
-                bugs.append(pr_text.one_line(bug))
-            run["writer_bugs"] = {"commit": run["pr_head"], "bugs": bugs}
-            save(run)
-            said = "the writer of the pull request text found a bug in the change, so no pull "
-            said += "request opens; fix it and push again: "
-            raise ShipError(said + "; ".join(bugs))
+        for said in named:
+            if said not in raised:
+                raised.append(said)
         pr_text.add_pieces(must, proven, found, answer.get("also_read") or [])
         answer["new_meanings"] = pr_text.add_meanings(meanings, answer)
         order = pr_text.reading_order(must, answer.get("reading"))
@@ -3138,6 +3151,10 @@ def pull_request_page(run, work):
         facts["graph_note"] = "**Careful:** the check says this text or a graph does not match the "
         facts["graph_note"] += "code in " + str(len(differs)) + " place(s). Trust the code."
         run["text_differs"] = differs
+    facts["raised"] = raised + left
+    run["writer_raised"] = []
+    for said in facts["raised"]:
+        run["writer_raised"].append({"severity": "warning", "claim": said})
     order = pr_text.reading_order(must, answer.get("reading"))
     page = pr_text.render(answer, order, proven, found, facts)
     return pr_text.one_line(answer["title"]), page
@@ -3149,33 +3166,10 @@ def overtaken(run, tip):
     return ShipError(said + run["pr_head"][:12] + "; the run of the newer commit writes the text")
 
 
-def earlier_writer_bugs(run):
-    """The bugs the writer of the page found in an earlier run of this branch on the commit this
-    run pushed; None when no earlier run holds any. Looked up as earlier_tries looks up its cases."""
-    for path in sorted(runs_dir(run).glob("*.json")):
-        try:
-            entry = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(entry, dict) or entry.get("id") == run["id"]:
-            continue
-        if entry.get("pr_branch") != run.get("pr_branch"):
-            continue
-        found = entry.get("writer_bugs")
-        if isinstance(found, dict) and found.get("commit") == run["pr_head"]:
-            return found["bugs"]
-    return None
-
-
 def step_pull_request(run, work):
     started = time.monotonic()
     if not run.get("pr_head"):
         raise ShipError("no pushed commit recorded, so no pull request")
-    bugs = earlier_writer_bugs(run)
-    if bugs:
-        said = "an earlier run found a bug in commit " + run["pr_head"][:12] + " while writing the "
-        said += "pull request text, so no pull request opens on it: " + "; ".join(bugs)
-        raise ShipError(said + "; fix it and push again")
     branch = run["pr_branch"]
     title, page = pull_request_page(run, work)
     listed = open_pull_request(run, work)
@@ -4130,10 +4124,6 @@ def resume_push(run):
         refusal = "cannot restart at the " + str(run.get("current")) + ": its tree is gone"
     elif run.get("retest_open"):
         refusal = "failed in the retest after a rebase, so its range is not tested"
-    elif run.get("writer_bugs") and run["writer_bugs"]["commit"] == run.get("pr_head"):
-        refusal = "stopped on a bug the writer of the pull request text found in commit "
-        refusal += str(run.get("pr_head"))[:12] + ", so no pull request opens on it: "
-        refusal += "; ".join(run["writer_bugs"]["bugs"]) + "; fix it and push again"
     if refusal:
         print("ship: run " + run["id"] + " " + refusal, file=sys.stderr)
         return 1

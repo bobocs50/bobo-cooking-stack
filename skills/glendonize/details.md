@@ -88,6 +88,7 @@ Each row is something glendonize installs or sets up. It proposes each one with 
 | Review by risk | A change that can break little and is easy to undo gets a light review. One that is large and cannot be undone gets yours | both |
 | Greptile only when asked | A config that keeps Greptile quiet until someone calls it. Greptile is a paid service and is never proposed as needed | Full |
 | A review that ends | Only a confirmed error stops a push: a wrong value, lost data, unrecorded money. Smaller findings are listed. After 3 rounds of fixes on a branch you decide, and only you can accept a finding as it is. The reviewer is told what was already raised and answered | Full |
+| The writer cannot block | The AI that writes the pull request text may name a doubt. It stands on the page as not verified and stops nothing. It knows what you already answered | Full |
 | Short path for notes | A push that changes only notes starts no AI at all: one free check, then it is pushed. A file that steers agents, such as `AGENTS.md`, is not a note | Full |
 | Launch phase | Parked as an open question and a plan until the product has real users | both |
 

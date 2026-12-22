@@ -39,8 +39,10 @@ What each field holds:
   give no value?" No technical words (no float, exception, assert, intent). The pipeline checks the case
   and the output against the record. Empty when there is none.
 - risk: what could break. notice: how the owner would see it. undo: how to take it back.
-- bugs: a bug you find in the change while you write, one sentence each. Never hide one: any entry
-  stops the run before the pull request opens. Empty when you found none.
+- bugs: a bug, a doubt or a wording problem you find in the change while you write, one sentence
+  each. Never hide one. It stops nothing: it stands in the text as raised by you and not verified.
+  Leave out what the list of settled findings below, if there is one, already answers. Empty when
+  you found none.
 - decisions, left_out: what was decided on the way and left out on purpose, from the intent and the
   commits only.
 
