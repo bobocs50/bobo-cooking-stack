@@ -129,6 +129,13 @@ class Case(unittest.TestCase):
         with open(self.home("claude.log"), encoding="utf-8") as handle:
             return [row for row in map(json.loads, handle) if row["event"] == event]
 
+    def message(self, kind, line=None):
+        """The text of the file that this line (the last one typed) points to."""
+        found = re.fullmatch(r"New message from firstboat: read and follow ~/firstboat/(messages/[0-9]{4}-[0-9]{6}-%s\.md) now\." % kind,
+                             line or self.log("line")[-1]["text"])
+        self.assertTrue(found, line or self.log("line")[-1])
+        return fb_common.read_text(self.home("firstboat", found.group(1)))
+
     def until(self, check, what):
         end = time.time() + 10
         while time.time() < end:
@@ -567,7 +574,7 @@ class Claude(Case):
 
     def test_awkward_text_arrives_unchanged(self):
         self.start()
-        texts = ["it's \"quoted\" $(touch /tmp/no) `id` $HOME \\ #{pane_id} #S %1", "-l starts with a dash", "Enter", "C-c", "ends with ;",
+        texts = ["it's \"q\" $(touch /tmp/no) `id`", "$HOME \\ #{pane_id} #S %1", "-l starts with a dash", "Enter", "C-c", "ends with ;",
                  "ends with \\;", "a; b ; tmux kill-server ;;", "ümläute ß €", "* ? ~ ! & | < > {a,b}"]
         for text in texts:
             fb_crew.tell("boat-1", text)
@@ -616,8 +623,7 @@ class Claude(Case):
         self.assertTrue(fb_crew.restart("boat-1", "long words " * 4000)["continued"])
         self.assertEqual(server(), before)
         self.assertEqual(size(), ["140x50", "manual"], "a session of an older start, 200 columns wide, gets the new size")
-        name = re.search(r"message-[0-9a-f]+\.md", self.log("start")[-1]["argv"][-1]).group(0)
-        self.assertTrue(os.path.isfile(self.home("firstboat", name)))
+        self.assertEqual(self.message("restart", self.log("start")[-1]["argv"][-1]), ("long words " * 4000).rstrip() + "\n")
 
     def test_escapes_of_a_boat_are_removed(self):
         self.start()
@@ -735,6 +741,23 @@ class Tell(Case):
 
     def lines(self):
         return [row["text"] for row in self.log("line")]
+
+    def test_a_long_message_in_a_narrow_pane_is_a_file_and_one_line(self):
+        text = ("Look at the tests again.\n" + "word " * 200)[:600].rstrip("w") + "."
+        self.narrow(40, 20)
+        self.assertTrue(fb_crew.tell("boat-1", text)["told"])
+        self.assertEqual(self.message("tell"), text + "\n")
+        self.assertEqual(len(self.lines()), 1)
+        self.assertLess(len(self.lines()[0]), 100)
+
+    def test_only_a_text_that_fits_one_line_of_a_narrow_pane_is_typed(self):
+        self.narrow(40, 12)
+        for text in ("say " + "x" * 32, "say " + "漢" * 16):
+            fb_crew.tell("boat-1", text)
+            self.assertEqual(self.lines()[-1], text)
+            time.sleep(1.1)    # the name of a message's file is its second
+            fb_crew.tell("boat-1", text + "x")
+            self.assertEqual(self.message("tell"), text + "x\n")
 
     def test_left_text_is_cleared_first(self):
         self.type("-l /login")
@@ -875,21 +898,15 @@ class Tell(Case):
         self.assertEqual(self.lines(), texts)
 
     def test_markdown_in_a_message(self):
-        texts = ["say run `git merge x` and **stop**, *please*", "say 2 * 3 * 4 `", "`ls`"]
+        texts = ["say `git x` and **stop**, *please*", "say 2 * 3 * 4 `", "`ls`"]
         for text in texts:
             self.assertTrue(fb_crew.tell("boat-1", text)["told"])
         self.assertEqual(self.lines(), texts, "sent as it was written")
 
-    def test_a_wrapped_message_and_a_long_one_arrive_whole(self):
-        text = "say " + " ".join("word%d" % n for n in range(50))
-        self.assertLess(len(text), fb_crew.TEXT_MAX)
-        fb_crew.tell("boat-1", text)
+    def test_a_very_long_message_arrives_whole(self):
         long = "first line\n" + "über " * 400
         fb_crew.tell("boat-1", long)
-        self.assertEqual(self.lines()[0], text)
-        name = re.search(r"message-[0-9a-f]+\.md", self.lines()[1]).group(0)
-        with open(self.home("firstboat", name), encoding="utf-8") as handle:
-            self.assertEqual(handle.read(), long.rstrip() + "\n")
+        self.assertEqual(self.message("tell"), long.rstrip() + "\n")
 
 
 class InputLine(unittest.TestCase):
@@ -963,8 +980,7 @@ class Owner(Case):
         typed = "say Bitte auch die Umlaute prüfen: äöü ß € 漢字\nund die zweite Zeile " + SECRET
         result = fb_crew.from_owner("boat-1", typed)
         self.assertEqual((result["told"], result["id"], result["task"]), (True, "M1", "fix"))
-        self.assertEqual(self.lines(), ["say Bitte auch die Umlaute prüfen: äöü ß € 漢字 und die zweite Zeile " + SECRET],
-                         "a pasted text with a line break is one message")
+        self.assertEqual((len(self.lines()), self.message("owner")), (1, typed + "\n"), "a pasted text with a line break is one message")
         row = fb_common.load()["told"][0]
         self.assertEqual((row["boat"], row["task"], row["read"]), ("boat-1", "fix", False))
         self.assertIn("äöü ß € 漢字\nund die zweite Zeile", row["text"])
@@ -1071,7 +1087,7 @@ class FromThePane(Case):
             stop.set()
             follow.join(10)
             pictures = [text_of(rows) for rows in painted]
-        self.assertEqual(self.log("line")[-1]["text"], "say Hallo aus dem Fenster: äöü ß € 漢字 und weiter")
+        self.assertEqual(self.message("owner"), "say Hallo aus dem Fenster: äöü ß € 漢字 und\nweiter\n")
         self.assertTrue(any("› say Hallo" in picture for picture in pictures), "the line showed the text")
         self.assertTrue(any("sending to boat-1" in picture for picture in pictures))
         self.assertTrue(any("arrived on boat-1 at" in picture for picture in pictures))
@@ -1459,8 +1475,8 @@ class Base(Case):
         newest = self.commit("b.txt", "base two\n")
         self.assertEqual(fb_crew.base("fix")["base"], newest)
         self.assertEqual(self.git("rev-parse", "laptop/main", cwd=self.work()), newest)
-        self.until(lambda: "git merge laptop/main" in self.log("line")[-1]["text"], "told")
-        said = self.log("line")[-1]["text"]    # a crewmate must not skip the new text at the end of the brief
+        said = self.message("base")    # a crewmate must not skip the new text at the end of the brief
+        self.assertIn("git merge laptop/main", said)
         self.assertIn("read the brief again from its end", said)
         self.assertIn("new sections there are part of the work", said)
         self.assertLess(said.index("read the brief again from its end"), said.index("Write a new full report as the last step"))
@@ -1475,6 +1491,15 @@ class Base(Case):
         head = fb_crew.fetch("fix")["commit"]
         self.git("merge-base", "--is-ancestor", newest, head)
         self.assertEqual(self.git("rev-parse", "fb/fix"), head)
+
+    def test_the_base_reaches_a_narrow_pane_with_a_draft_left_in_it(self):
+        self.start()
+        self.commit("b.txt", "base two\n")
+        fb_boat.Client().exec(self.boat()["id"], "tmux set-option -w -t =boat-1: window-size manual \\; resize-window -t =boat-1: -x 40 -y 20; "
+                              "sleep 0.4; tmux send-keys -t =boat-1: -l %s; sleep 0.4" % shlex.quote("The base moved on. " * 20))
+        self.assertTrue(fb_crew.base("fix")["sent"])
+        self.assertEqual(len(self.log("line")), 1, "the draft was not sent")
+        self.assertIn("git merge laptop/main", self.message("base"))
 
     def test_a_project_no_longer_allowed_gets_no_base(self):
         self.start()

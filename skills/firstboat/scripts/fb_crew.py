@@ -5,7 +5,8 @@
   python fb_crew.py send --task S              the project's committed base branch and the brief, nothing else
   python fb_crew.py work --task S              start Claude in tmux and pass the folder-trust question
   python fb_crew.py restart --boat B [--note T]  start Claude again after a resume or a crash, in the same conversation
-  python fb_crew.py tell --boat B --text T     clear the input line, type one line, send it, see that it arrived
+  python fb_crew.py tell --boat B --text T     clear the input line, type one line, send it, see that it arrived; a text of more than
+                                               36 columns goes as a file in ~/firstboat/messages, and the line points to it
   (the live view calls from_owner: what the owner types into a boat's pane goes the same way, and is kept for firstboat)
   python fb_crew.py question --task S          the question it wrote, plain text, logins hidden
   python fb_crew.py answer --task S --text T   answer the crewmate's question (resumes the boat when it is stopped)
@@ -46,13 +47,14 @@ SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 MODES = ("auto", "bypassPermissions")
 START_WAIT = 90.0    # seconds until Claude must show its screen
 POLL = 0.7
-TEXT_MAX = 400       # a longer message goes as a file: Claude folds a long paste, so it could not be checked on the screen
+TEXT_MAX = 36        # columns: what fits beside the mark in one line of a pane of 40; a longer message goes as a file (as_file)
 CLEAR_TRIES = 8
 KEY_TRIES = 5        # looks until the input box holds still between a look and the key press
 SEEN_TRIES = 8       # looks for the message after Enter, each about a second
 BRIEF_PROMPT = "Read and follow %s/brief.md. It is your whole task. Start now." % REMOTE
 BRIEF_END = "new sections there are part of the work. Write the report only when they are done."
 RESTART_PROMPT = ("The boat was restarted. Read %s/brief.md again, look at git status and git log, and continue." % REMOTE)
+MESSAGE_PROMPT = "New message from firstboat: read and follow %s now."    # fb_brief_template.md tells the crewmate about this line
 ANSWER_PROMPT = "The answer is in ~/firstboat/answer.md. Read it and continue."
 STYLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "crew_style.md")
 STYLES = ("short", "normal")
@@ -674,8 +676,7 @@ def restart(name, note="", client=None):
     client = client or fb_boat.Client()
     if pane_of(client, boat)[0] == "alive":
         return {"boat": name, "restarted": False, "why": "Claude still runs there; use tell", "desktop": show_on_desktop(client, boat)}
-    if len(note) > TEXT_MAX:
-        note = as_file(client, boat, text)
+    note = short_line(client, boat, text, note, "restart")
     mode = state["settings"]["mode"]
     continued = True
     python = python_step(client, boat)
@@ -789,13 +790,25 @@ def arrived(before, styled, text):
     return input_box(styled) == "" and any(not any(one.endswith(above) for one in old) for above in said(styled, text))
 
 
-def as_file(client, boat, text):
-    """Put a long message on the boat as a file. Returns the short line that points to it."""
-    name = "message-%s.md" % hashlib.sha256(text.encode("utf-8")).hexdigest()[:10]
+def as_file(client, boat, text, kind):
+    """Put a long message on the boat as a file, messages/<time>-<kind>.md. Returns the short line that points to it."""
+    name = "messages/%s-%s.md" % (time.strftime("%m%d-%H%M%S"), kind)
+    run(client, boat, "mkdir -p %s/messages" % REMOTE, "making the folder for messages")
     with transit(boat["name"] + ".message") as path:
         fb_common.write_text(path, text.rstrip() + "\n")
         client.put(boat["id"], path, "%s/%s" % (REMOTE, name))
-    return "A message from firstboat is in ~/firstboat/%s. Read it and follow it." % name
+    return MESSAGE_PROMPT % ("~/firstboat/" + name)
+
+
+def columns(line):
+    """How many columns a terminal needs for this line."""
+    return sum(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in line)
+
+
+def short_line(client, boat, text, line, kind):
+    """What is typed for this message: the line itself when it is short or points to a file already, else a line that points to
+    its file. The live window can show Claude 46 columns wide and 20 rows high, where a long line is not seen whole."""
+    return line if columns(line) <= TEXT_MAX or line == ANSWER_PROMPT else as_file(client, boat, text, kind)
 
 
 def refuse_open_question(client, boat):
@@ -809,16 +822,16 @@ def refuse_open_question(client, boat):
 TELL_WAIT = 90.0    # seconds a tell waits for another one to the same boat to end
 
 
-def tell(name, text, client=None):
+def tell(name, text, client=None, kind="tell"):
     """Clear the input line, type, look that exactly this text stands there, press Enter, look that it arrived.
     One text at a time per boat, from firstboat and from the live view alike (fb_common.boat_lock)."""
     text = fb_common.own_words("--text", text)
     line = message_line(text)
     with fb_common.boat_lock(name, TELL_WAIT):
-        return typed(name, text, line, client)
+        return typed(name, text, line, client, kind)
 
 
-def typed(name, text, line, client):
+def typed(name, text, line, client, kind):
     boat = running(fb_common.find_boat(fb_common.load(), name))
     client = client or fb_boat.Client()
     refuse_open_question(client, boat)
@@ -826,8 +839,7 @@ def typed(name, text, line, client):
     if session != "alive":
         raise FirstboatError(REFUSED, "Claude does not run on %s; run fb_crew.py restart --boat %s" % (name, name), session=session)
     refuse_question(boat, pane)
-    if len(line) > TEXT_MAX:
-        line = as_file(client, boat, text)
+    line = short_line(client, boat, text, line, kind)
     removed, look = clear_input(client, boat)
     # tmux takes a ; at the very end of a word as its own separator, also with -l
     keys = line[:-1] + "\\;" if line.endswith(";") else line
@@ -897,7 +909,7 @@ def from_owner(name, text, client=None):
     if why:
         raise FirstboatError(BAD_INPUT if "nothing was typed" in why or "starts with" in why or "control" in why else REFUSED, why, told=False)
     try:
-        result = tell(name, text, client=client)
+        result = tell(name, text, client=client, kind="owner")
     except FirstboatError as error:
         extra = error.extra
         if extra.get("dialog"):
@@ -917,9 +929,9 @@ def from_owner(name, text, client=None):
     return dict(result, id=row["id"], task=row["task"])
 
 
-def tell_or_restart(client, boat, text):
+def tell_or_restart(client, boat, text, kind):
     if pane_of(client, boat)[0] == "alive":
-        return tell(boat["name"], text, client=client)
+        return tell(boat["name"], text, client=client, kind=kind)
     return restart(boat["name"], text, client=client)
 
 
@@ -953,7 +965,7 @@ def answer(slug, text, client=None):
         with fb_common.change() as state:
             fb_task.set_state(state, slug, "question")
     try:
-        told = tell_or_restart(client, boat, ANSWER_PROMPT)
+        told = tell_or_restart(client, boat, ANSWER_PROMPT, "answer")
     except FirstboatError:
         if asked:
             with contextlib.suppress(FirstboatError):
@@ -1295,7 +1307,7 @@ def base(slug, client=None):
     merge = "git merge " + quote("laptop/" + job["base"])
     told = tell_or_restart(client, boat, ("The base moved on. In the work folder run `%s`. No conflict: commit, run no test. Conflicts: solve them, "
                             "run only the tests of the files the merge touched, commit; firstboat runs the full proof. "
-                            "Then read the brief again from its end: %s Write a new full report as the last step.") % (merge, BRIEF_END))
+                            "Then read the brief again from its end: %s Write a new full report as the last step.") % (merge, BRIEF_END), "base")
     back_to_working(slug, "got the newest base " + newest[:12])
     return {"task": slug, "boat": boat["name"], "sent": True, "base": newest, "restarted": bool(told.get("restarted"))}
 
