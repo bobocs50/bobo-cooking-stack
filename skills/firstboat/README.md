@@ -133,6 +133,10 @@ $ python skills/firstboat/scripts/fc_sweep.py --repo . --base main
 npx skills@latest add bobocs50/bobo-cooking-stack --skill firstboat
 ```
 
+![The live window in WezTerm with six boats](pictures/view_live_six_boats.png)
+
+Each pane is one rented cloud VM, the live window shows what each of them is doing right now, and the line below the panes counts the boats and the money spent today.
+
 | Live window, six boats, one finished | Eight boats: the finished and the asking one are rows |
 |---|---|
 | ![Six boats, one finished](pictures/view_boats6.png) | ![Eight boats: two are rows](pictures/view_boats8.png) |
