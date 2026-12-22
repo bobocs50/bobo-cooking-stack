@@ -76,7 +76,7 @@ is a ruling: `Setup: Full | Yolo` is written to `AGENT_READY.md` and as a dated 
 | L.27 worktree setup, L.28 `commit_range.py` (CI and the boundary checks use it, not only the pipeline) | yes | yes |
 | L.5 paid-run guard, L.26 protected-folder guard, L.8 push pipeline, L.13 revert-and-rerun | yes | no |
 | Templates installed | all in `templates/` | `claude/*`, `github/*`, `notes/PLANS.md`, `statusline/*`, `hooks/{after_compact,housekeeping,worktree_setup}.py`, `tests/{_drill,run_drills,commit_range,drill_boundaries,drill_run_drills,drill_commit_range,drill_after_compact,drill_housekeeping,drill_worktree_setup}.py` |
-| Templates not installed | none | `hooks/{ship,pr_text,second_review,try_sandbox,mutation_check,guard_paid_run,guard_private_paths}.py`, `hooks/ship_briefs/*`, `github/greptile.json`, `tests/{drill_ship,drill_ship_notes,drill_ship_pr,drill_ship_second,drill_ship_try,drill_pr_text,drill_second_review,drill_mutation_check,drill_guard_paid_run,drill_estimate_is_free,drill_guard_private_paths}.py`, `tests/{fake_codex,fake_copilot}.py`, `THIRD_PARTY_NOTICES.md` |
+| Templates not installed | none | `hooks/{ship,pr_text,second_review,try_sandbox,mutation_check,guard_paid_run,guard_private_paths}.py`, `hooks/ship_briefs/*`, `github/greptile.json`, `tests/{drill_ship,drill_ship_notes,drill_ship_rounds,drill_ship_pr,drill_ship_second,drill_ship_try,drill_pr_text,drill_second_review,drill_mutation_check,drill_guard_paid_run,drill_estimate_is_free,drill_guard_private_paths}.py`, `tests/{fake_codex,fake_copilot}.py`, `THIRD_PARTY_NOTICES.md` |
 
 ### Full only: who reviews a pull request
 
@@ -1174,7 +1174,7 @@ other people or cloud sessions must get them too.
 | Per-commit test rule over a pushed range (L.28) | `tests/commit_range.py`, `tests/drill_commit_range.py` | repo | CI and the boundary checks share it; the spine-needs-a-test rule |
 | Before/after screenshots of a UI change, one joined image per view, the agent checking its own screenshots before it reports, and test browsers headless and muted (L.8) | `ui-compare/{SKILL.md,ui_compare.py,test_ui_compare.py}` copied to `~/.claude/skills/ui-compare` when missing; a `.ui-compare.json` and a screenshot spec on invented data in the repo | user + repo | the repo has a UI |
 | Status line with the session's name and a fixed label per terminal (`shop-1`), so several terminals in one folder can be told apart (L.18) | `statusline/{statusline.py,test_statusline.py}`; `statusline.py` copied to `~/.claude/statusline.py` and `statusLine` set in `~/.claude/settings.json`, only after a yes and only when both are missing | user | Claude Code, and the user's settings have no `statusLine` |
-| Push pipeline: reviewer, verifier, fixer, document pass (L.8) (Full only) | `hooks/ship.py`, `hooks/ship_briefs/{review,verify,fix,document}.md`, `tests/{drill_ship,drill_ship_notes}.py`, `THIRD_PARTY_NOTICES.md` | repo | code pushed by agents |
+| Push pipeline: reviewer, verifier, fixer, document pass (L.8) (Full only) | `hooks/ship.py`, `hooks/ship_briefs/{review,verify,fix,document}.md`, `tests/{drill_ship,drill_ship_notes,drill_ship_rounds}.py`, `THIRD_PARTY_NOTICES.md` | repo | code pushed by agents |
 | Pull request mode: `ship.py --pr`, the page the owner reads, its must-read list (L.8) (Full only) | `hooks/pr_text.py`, `hooks/ship_briefs/{pull_request,pull_request_check}.md`, `tests/{drill_pr_text,drill_ship_pr}.py` | repo | the pipeline is carried (`ship.py` imports it) |
 | The reviewer of a pull request: claude, codex, copilot or off (L.8) (Full only) | `hooks/second_review.py`, `tests/{drill_second_review,drill_ship_second}.py`, the stubs `tests/{fake_codex,fake_copilot}.py` | repo; the choice per computer | the pipeline is carried |
 | Try step: invented inputs run against the change in a sandbox (L.8) (Full only) | `hooks/try_sandbox.py`, `hooks/ship_briefs/try.md`, `tests/drill_ship_try.py` | repo | the pipeline is carried and the spine is Python |
@@ -1219,7 +1219,7 @@ folder, never the caller's checkout, it runs fixed steps:
 | intent | the ask and the session's Scope: line, else the commit subjects and cited issues; handed to every later step, never blocks |
 | rebase | onto the remote default branch; a spine conflict asks the human, a leaf one goes to the fixer |
 | review | one read-only headless `claude -p` reviewer on the strong model judges the range against the intent, bloated tests included |
-| verify | one fresh verifier per defect |
+| verify | one fresh verifier per defect, with a severity of its own; only a confirmed error stops the run |
 | test | the targeted tests (changed tests and tests naming a changed file), lint and typecheck, and for spine code the revert-and-rerun (L.13) |
 | document | one pass naming the owner doc of each stale fact; a gap is advice |
 | lint | `ruff format` and `ruff check --fix` (or the stack's twin) outside the spine, then the check; last, so it cleans every fix |
@@ -1239,9 +1239,30 @@ confirmed defect, and a failed step is fixed and rerun at most 3 times, else the
 and logged for the weekly count; a leaf fixer's "not a defect" drops the change quietly, except in
 the document step, where it passes on to lint. A leaf change never comes back to the human. The
 reviewer flags bloated tests and the fixer removes rather than adds. On spine code the
-verifier is advice only: the finding stops the run and reaches the human with the verdict and the
-evidence, one per message, and `--resume <run id> --answer "<id>: fix|drop|not a defect because ..."`
-continues on the ruling; no agent edits the spine.
+verifier is advice only: a finding that counts as an error stops the run with the verdict and the
+evidence, and no agent of the pipeline edits the spine. While the branch has fix rounds left the
+session answers a confirmed one with a clear fix; anything else reaches the human, one per message.
+`--resume <run id> --answer "<id>: fix|drop|not a defect because ..."`
+continues on the ruling.
+
+**The review ends** (added 2026-12-22). Without a limit each round fixes its findings and the next one
+finds new ones in the checks those fixes added. Three rules stop that:
+
+- **Only a confirmed error stops a run.** Reviewer and verifier each give a severity, the higher counts,
+  and one not stated counts as error. An error is a wrong, invented or silently filled value in what the
+  product gives out, data lost or sent out, or money spent without the gate or a record. A confirmed
+  warning or info is fixed by nobody: it stands by name in the run file and in a fold of the pull
+  request, and no session reports it unasked. `ship_briefs/review.md` and `verify.md` hold the
+  definition; write the target's own worst result into both, in the same words.
+- **At most 3 fix rounds per branch** (`FIX_ROUNDS`). A round is a run that ended with a finding answered
+  `fix`, by a session or the fixer. Up to there the session answers `fix` itself where the fix is clear.
+  After that the fixer is not called and every confirmed error goes to the owner, who may also answer
+  `approve`: accepted as it is, listed as open, not in the way. The ask file offers `approve` only then,
+  `ship.py` refuses it before, and no session, agent or pipeline ever gives it.
+- **The reviewer reads the earlier findings.** From a branch's second run on its prompt lists what was
+  raised and how each was answered; it raises a variation of one only when it is an error.
+
+The limit and the definition of an error are the owner's: propose both as a dated `D-`.
 
 Hand-back (added 2026-10-23). Three path classes, one test for both `resume()` and the ask file
 (`leaf_ask()`), so the two cannot drift apart:
@@ -1303,7 +1324,7 @@ default is "read nothing": `pr_text.py` puts a piece on the list by rule (the sp
 file that can weaken the gate, the rule files), takes off what a failing test already proves, and a
 model may add a piece but never remove one. A check that did not run stands under Risk, never
 under Proof. The number of open findings is on the page; what they say is not, so the owner judges
-first.
+first; approved findings and confirmed warnings stand in a fold to open after the verdict.
 
 **The reviewer** (`second_review.py`). One setting, asked in the setup: `claude`, `codex`,
 `copilot` or `off`.

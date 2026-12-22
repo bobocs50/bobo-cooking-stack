@@ -38,6 +38,7 @@ SPLIT_OVER = 30
 PIECE_LINES = 40
 SHOWN_CHARACTERS = 40000
 LONG_LINE = 2000
+LISTED_CHARACTERS = 300
 BODY_LIMIT = 60000
 MARK = "<!-- ship.py rewrites everything above this line at each push; write below it -->"
 OUTDATED = "> **This text is out of date.**"
@@ -588,12 +589,35 @@ def cell(value):
     return plain(value).replace("|", "\\|")
 
 
+def listed_part(listed):
+    """The open findings the page names, folded: the owner's verdict comes first."""
+    if not listed:
+        return ""
+    text = "<details>\n<summary>Open findings listed by name: " + str(len(listed))
+    text += ". Read them after you have written your verdict</summary>\n\n"
+    for item in listed:
+        place = str(item.get("file")).replace("`", "'") + ":" + str(item.get("line"))
+        said = one_line(item.get("claim"))
+        if len(said) > LISTED_CHARACTERS:
+            said = said[:LISTED_CHARACTERS] + " [cut, whole in the run file]"
+        text += "- " + listed_label(item) + ", `" + place + "`: " + plain(said)
+        if item.get("run"):
+            text += " (from run " + plain(item["run"]) + ", not looked at again since)"
+        text += "\n"
+    return text + "\n</details>\n\n"
+
+
+def listed_label(item):
+    said = str(item.get("severity") or "error")
+    return said + (", approved by the owner as it is" if item["outcome"] == "approved" else "")
+
+
 def render(answer, order, proven, found, facts):
     """The page. facts: table (at most three rows of what goes in, before and now, shown first),
     headline (at most four pairs of label and line, shown below it and above the fold), proof
     (rows of check, input and result that ran, folded), unanswered (how many of those ran with no
     right answer given, named in the fold's title), questions (lines of You decide that ship.py
-    checked against the record), skipped (check and why it did not run), open, run, wrote,
+    checked against the record), listed (open findings named in a fold), skipped (check and why it did not run), open, run, wrote,
     reviewed (pairs of job and who did it), commits, graph_note, second (lines on who reviewed
     src/), coauthors (trailer lines)."""
     text = AUTHOR_LINE + "\n\n"
@@ -628,9 +652,15 @@ def render(answer, order, proven, found, facts):
     if facts["proof"]:
         text += "\n</details>\n"
     text += "\n**Open findings of the AI review: " + str(facts["open"]) + "**"
-    if facts["open"]:
+    listed = facts.get("listed") or []
+    unnamed = facts["open"] - len(listed)
+    if unnamed > 0 and listed:
+        text += (
+            ". What " + str(unnamed) + " of them say you see after you have written your verdict."
+        )
+    elif unnamed > 0:
         text += ". You see what they say after you have written your verdict."
-    text += "\n\n"
+    text += "\n\n" + listed_part(listed)
     if answer.get("you_decide") or facts.get("questions"):
         text += "## You decide\n\n" + bullets(answer.get("you_decide"))
         for line in facts.get("questions") or []:

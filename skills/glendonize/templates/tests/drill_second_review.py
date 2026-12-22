@@ -158,8 +158,11 @@ def drill_findings(top, shim, work):
     )
     result, seen, _in_time = run_case(top, shim, work, "ok")
     ok = expect("reviewed", result["reviewed"] is True)
+    unsaid = {"severity": "error", "severity_why": "none was stated, so it counts as error"}
+    unsaid["in_fix"] = False
     want = [
         {
+            **unsaid,
             "id": "R1",
             "file": "src/prices.py",
             "line": 3,
@@ -168,6 +171,7 @@ def drill_findings(top, shim, work):
             "bloat": False,
         },
         {
+            **unsaid,
             "id": "R2",
             "file": "src/prices.py",
             "line": 1,
@@ -177,7 +181,8 @@ def drill_findings(top, shim, work):
         },
     ]
     ok &= expect(
-        "findings numbered R1.. with file, line, claim, kind, bloat", result.get("findings") == want
+        "findings numbered R1.., each with the severity of one nobody stated",
+        result.get("findings") == want,
     )
     ok &= expect(
         "count and model for the pull request",

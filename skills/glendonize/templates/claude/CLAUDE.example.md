@@ -51,9 +51,12 @@ A commit is instant; the review runs at the push. Push only with
 guard denies a plain `git push`. In a throwaway worktree it runs intent, rebase, one reviewer,
 the verifier, the targeted tests (and the revert-and-rerun for the trunk, `main/`), document, lint,
 push and CI. Leaf findings: verifier, then fixer, 3 tries, else the change is dropped; a leaf
-"not a defect" drops it. A trunk finding stops the run and comes to me with the verifier's advice:
-one per message, in a briefing, and the run continues with `--resume <id> --answer "<id>: ..."` on
-my ruling. You never answer a confirmed finding yourself. It does not replace my prompt-diff read (D-085).
+"not a defect" drops it. Only a confirmed error stops the run: with a clear fix you answer it `fix`
+without asking me, until the branch has had its 3 fix rounds; after that I decide, and `approve` is a
+word only I give. Every other ask comes to me with the verifier's advice: one per message, in a
+briefing, and the run continues with `--resume <id> --answer "<id>: ..."` on my ruling. Warnings and
+infos stop nothing; they stand in the run file and the pull request, and you do not report them
+unasked. It does not replace my prompt-diff read (D-085).
 Commit one behaviour at a time; never `--no-verify`. `--status` lists runs cut off by a session's
 end; restart them by hand. New issues use the templates in `.github/ISSUE_TEMPLATE` with their
 Proof section.

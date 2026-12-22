@@ -15,7 +15,7 @@ Any other value, key or text is refused by ship.py before the run starts.
 `prompt` is the review step's prompt (ship_briefs/review.md, the intent and the range diff),
 `changed` the changed paths, `work` the worktree whose HEAD holds the change. The answer is
 either {"reviewed": True, "findings": [...]} with the findings in the shape ship.py's review step
-gives them (id R1.., file, line, claim, kind, bloat), or {"reviewed": False, "reason": "..."}, one
+gives them (id R1.., file, line, claim, kind, bloat, severity, severity_why, in_fix), or {"reviewed": False, "reason": "..."}, one
 plain sentence for the pull request. Both carry "by", "model", "count" (findings) and "tokens"
 (what the CLI said it used, else None). Nothing is asked: every failure ends with a reason and
 ship.py has a fresh Claude do the same review. Whoever reviewed, a fresh Claude then checks every
@@ -71,6 +71,7 @@ DEFAULT_MODELS = {"copilot": "gpt-6.2-sol"}
 COAUTHORS = {"codex": "", "copilot": ""}
 TIMEOUT = 600.0
 POLL = 0.2
+SEVERITIES = ("info", "warning", "error")
 REMOVE_SECONDS = 5
 CODE_SUFFIXES = (".py", ".js", ".jsx", ".ts", ".tsx", ".json", ".toml", ".yml", ".yaml", ".css")
 FLAGS = (
@@ -212,6 +213,15 @@ def full_prompt(prompt, changed, work):
     return text
 
 
+def stated_severity(item):
+    """The severity a model gave and its reason; one it did not give, or not in these words,
+    counts as error, so a lost word never lets a wrong value pass."""
+    said = item.get("severity")
+    if said not in SEVERITIES:
+        return {"severity": "error", "severity_why": "none was stated, so it counts as error"}
+    return {"severity": said, "severity_why": " ".join(str(item.get("severity_why") or "").split())}
+
+
 def repo_path(work, path):
     path = str(path).strip().replace("\\", "/")
     top = str(work).replace("\\", "/").rstrip("/") + "/"
@@ -262,6 +272,8 @@ def parse_findings(text, work):
                 "claim": item["claim"],
                 "kind": item["kind"],
                 "bloat": item.get("bloat") is True,
+                **stated_severity(item),
+                "in_fix": item.get("in_fix") is True,
             }
         )
     return findings, None

@@ -38,6 +38,7 @@
 
     python .claude/hooks/ship.py [--pr] [--intent TEXT | --intent-file F]
     python .claude/hooks/ship.py --resume <run id> --answer "<finding id>: fix|drop|not a defect because ..."
+             (also approve, the owner's word only, once the fix rounds of the branch are used up)
     python .claude/hooks/ship.py --status
     python .claude/hooks/ship.py --revert-check BASE     (the CI step: undo src/, a drill must fail)
 
@@ -55,7 +56,13 @@ the git hooks active. The steps run in this fixed order:
              to the fixer, at most PROJECT_SHIP_TRIES (default 3) times. A D- or Q- heading the
              range adds that origin/main already has with other text asks (renumber).
 3. review    one read-only opus child judges the range diff against the intent, bloated drills
-             included; findings are defects or questions (questions only go into the record).
+             included; findings are defects or questions (questions only go into the record),
+             each with a severity: error (a wrong, invented or silently filled value in what the
+             product gives out, data lost or sent out, or money spent without the gate or a record),
+             warning (any other real defect), info; ship_briefs/review.md defines them.
+             From the second run of a branch on, the prompt also lists what its earlier runs raised
+             and how each was answered (earlier_findings), so an answered one is not raised again,
+             and each new finding says whether it sits in code an earlier fix added (in_fix).
              A retry (a fresh ship of a branch whose earlier commits a run already reviewed)
              reads only the commits added since that reviewed commit, here and in verify, when
              the earlier run's record proves it: the reviewed commit is an ancestor of HEAD, its
@@ -64,6 +71,16 @@ the git hooks active. The steps run in this fixed order:
 4. verify    one fresh opus child per defect. A leaf defect is fixed only when confirmed, then
              rechecked, at most 3 tries; a refuted one is dropped and logged. A src/ defect is
              asked with the verdict and evidence attached as advice, never hidden.
+             The verifier states a severity of its own; the higher of the two counts, and one not
+             stated counts as error (weigh). Only an error is fixed or asked: a confirmed warning
+             or info stays open, stands with its severity in the run record and in the text of the
+             pull request, and nowhere else.
+             A run that ended with a finding answered fix, by a person or by the fixer, is one fix
+             round of its branch (earlier_runs, fix_round, count_rounds). From the run after round
+             FIX_ROUNDS (3) on, the fixer is not called for a finding: every confirmed one goes to
+             the owner, who may also answer "approve": it is accepted as it is, does not stop the
+             run and stays listed as open in the run record and in the text of every later pull
+             request run.
 5. test      the targeted drills (changed drills, the drills mutation_check.drills_naming
              selects for a changed file, for a docs/*.md only the drills that open it,
              drill_ruff, drill_pyright when a .py changed, drill_boundaries when a .md, AGENTS.md
@@ -97,7 +114,7 @@ the git hooks active. The steps run in this fixed order:
              [{case, result, ok, checked, now, normal, earlier, before, before_ok, before_why}];
              checked is true only when the sandbox counted an assert that can fail as run, or the
              wanted exception came; now is the value alone; normal marks an ordinary input. A crash, a wrong value (AssertionError) or a missing refusal is a
-             defect finding TRY<n> on the src/ route: verified; confirmed, it asks (kind try_defect),
+             defect finding TRY<n> on the src/ route: verified; a confirmed error asks (kind try_defect),
              and "fix" or "drop" hands the change back with no pull request and says why in the run
              (no_pr); not confirmed, it stays open and is counted. The fix is the session's, with a
              drill case; its new run tries the case again, and CI runs the tests and the
@@ -173,7 +190,8 @@ origin/main; it never merges. It refuses to start on main or on a detached HEAD.
   second one checks them against the code; pr_text.py sets the page and holds the
   must-read rule. The open pull request of the branch is reused: its title and text are
   replaced, what people wrote below the mark stays, a text ship.py did not write is left alone. The
-  number of open findings stands in the text, what they say does not. Proof holds only what ran:
+  number of open findings stands in the text, what they say does not, except the approved ones and
+  the confirmed warnings and infos (listed_findings), named in a fold. Proof holds only what ran:
   first a table of at most three tried cases (table_rows: a normal input, one that gives no value
   or is refused, one that was wrong before and is right now; columns What goes in, Before, Now),
   then four lines ship.py picks (proof_headline), then a fold of every row; a check that failed is
@@ -319,6 +337,7 @@ MIN_FREE_GB = 6.0
 LOCK: dict[str, str | None] = {"path": None, "run": None}
 MAIN_MOVES = 3
 PUSH_RACES = 1
+FIX_ROUNDS = 3
 TRY_MOST_CASES = 12
 TRY_CASE_SECONDS = 20
 TRY_SECONDS = 300
@@ -913,9 +932,9 @@ def verdict_words(verdict):
     return "refuted"
 
 
-def finding_ask(finding, kind, note=""):
+def finding_ask(run, finding, kind, note=""):
     verdict = finding.get("verdict") or {}
-    return {
+    ask = {
         "id": finding["id"],
         "step": "verify",
         "kind": kind,
@@ -925,6 +944,20 @@ def finding_ask(finding, kind, note=""):
         "verdict": verdict_words(verdict),
         "evidence": verdict.get("evidence", ""),
     }
+    if finding.get("severities"):
+        ask["severity"] = severity_words(finding)
+    if at_limit(run) and verdict.get("confirmed"):
+        ask["approve"] = True
+    return ask
+
+
+def severity_words(finding):
+    said = finding["severities"]
+    text = finding["severity"] + " (verifier: " + said["verifier"]
+    text += ", " + str(finding["verdict"].get("severity_why"))
+    if "reviewer" in said:
+        text += "; reviewer: " + said["reviewer"] + ", " + str(finding.get("severity_why"))
+    return text + ")"
 
 
 KIND_WORDS = {
@@ -932,6 +965,7 @@ KIND_WORDS = {
     "fixer_main": "the fixer changed src/; those paths were restored",
     "fixer_not_a_defect": "the fixer answered that this is not a defect",
     "hook_defect": "a confirmed finding under .claude/, which the fixer cannot edit",
+    "limit_defect": "a confirmed finding after the last fix round, not given to the fixer",
     "rebase_conflict": "the rebase onto origin/main conflicts in src/",
     "id_collision": "the change adds a D- or Q- id that origin/main already has with other text",
     "test_red": "a drill naming a changed src/ file is red",
@@ -943,13 +977,36 @@ KIND_WORDS = {
 }
 
 
+APPROVE_LINE = (
+    "  - approve: the finding is accepted as it is; it does not stop the run and stays listed as "
+    "open in the run file and in the pull request text. Only the owner gives this answer, in their "
+    "own words; the pipeline or an agent never gives it on its own\n"
+)
+
+
+def round_lines(run):
+    """Who answers the findings of this ask file: the owner once the fix rounds are used up, before
+    that the session, for a confirmed finding whose fix is clear."""
+    for ask in run["asks"]:
+        if ask.get("approve"):
+            text = "This branch has had " + str(run["fix_rounds"]) + " fix rounds; the limit is "
+            text += str(FIX_ROUNDS) + ". The owner answers every finding below: no session, agent "
+            return text + "or pipeline answers fix, approve or anything else for them.\n\n"
+    for ask in run["asks"]:
+        if ask["step"] == "verify" and ask.get("verdict") == "confirmed":
+            text = "Fix round " + str(run.get("fix_rounds", 0) + 1) + " of " + str(FIX_ROUNDS)
+            text += ": the session answers fix to a confirmed finding whose fix is clear and does "
+            return text + "not put it in front of the owner.\n\n"
+    return ""
+
+
 def option_lines(ask, branch=None):
     if ask["step"] == "rebase":
         return (
             "  - any answer: the run hands the change back; nothing can be pushed from this HEAD\n"
         )
     if ask["kind"] == "try_defect":
-        return try_option_lines()
+        return try_option_lines() + (APPROVE_LINE if ask.get("approve") else "")
     if ask["step"] == "ci":
         place = "on the branch " + branch if branch else "already on origin/main"
         lines = "  - fix: the run ends handed back; the commit is " + place + " with CI "
@@ -968,6 +1025,7 @@ def option_lines(ask, branch=None):
     lines += "  - not a defect because ...: the finding is dismissed with your reason\n"
     lines += "  - drop: the finding is dismissed without a reason "
     lines += "(drop does NOT throw the change away)\n"
+    lines += APPROVE_LINE if ask.get("approve") else ""
     lines += "  - then: once every finding is answered and none stops the run, it goes on from "
     lines += "the next step towards the push; that step can still ask, fail or drop\n"
     return lines
@@ -977,17 +1035,21 @@ def write_ask(run):
     text = "# ship run " + run["id"] + " asks the user\n\n"
     text += "Commit " + out(run["worktree"], "rev-parse", "HEAD") + ", worktree " + run["worktree"]
     text += ", stopped after " + run["last_step"] + ".\n\n"
+    text += round_lines(run)
     for ask in run["asks"]:
         text += "## " + ask["id"] + ": " + KIND_WORDS.get(ask["kind"], ask["kind"]) + "\n\n"
         text += "- where: " + str(ask["file"]) + ":" + str(ask["line"]) + "\n"
         text += "- finding: " + str(ask["claim"]) + "\n"
+        if ask.get("severity"):
+            text += "- severity: " + ask["severity"] + "\n"
         if ask.get("verdict"):
             text += "- verifier verdict: " + ask["verdict"] + "\n"
         if ask.get("evidence"):
             text += "- evidence: " + str(ask["evidence"]) + "\n"
         text += "- options:\n" + option_lines(ask, run.get("pr_branch")) + "\n"
     text += "Answer with:\n\n    python .claude/hooks/ship.py --resume " + run["id"]
-    text += ' --answer "<id>: fix|drop|not a defect because ..."\n'
+    more = "|approve" if any(ask.get("approve") for ask in run["asks"]) else ""
+    text += ' --answer "<id>: fix|drop' + more + '|not a defect because ..."\n'
     path = runs_dir(run) / (run["id"] + ".ask.md")
     path.write_text(text, encoding="utf-8")
     return path
@@ -1298,6 +1360,18 @@ def id_collisions(work, base, fork=None):
     return found
 
 
+def closed_review(entry):
+    """Whether a run's review closed every finding: its verify step passed, or its findings were
+    all answered without a fix, so that the run went on to the test step."""
+    closed = False
+    for step in entry.get("steps") or []:
+        if isinstance(step, dict) and step.get("step") == "verify":
+            closed = step.get("status") in ("pass", "fixed", "skip")
+        elif isinstance(step, dict) and step.get("step") == "test":
+            closed = True
+    return closed
+
+
 def earlier_review(run, work):
     best = None
     for path in sorted(runs_dir(run).glob("*.json")):
@@ -1309,11 +1383,7 @@ def earlier_review(run, work):
             continue
         if (entry.get("second") or {}).get("by") == "off":
             continue
-        closed = False
-        for step in entry.get("steps") or []:
-            if isinstance(step, dict) and step.get("step") == "verify":
-                closed = step.get("status") in ("pass", "fixed", "skip")
-        if not closed:
+        if not closed_review(entry):
             continue
         reviewed = entry.get("reviewed")
         base = entry.get("base")
@@ -1330,6 +1400,71 @@ def earlier_review(run, work):
         if best["after"] == 0:
             return None
     return best
+
+
+def own_branch(name):
+    return name if name and name != "main" else None
+
+
+def earlier_runs(run, work):
+    """The records of the earlier runs of this branch, oldest first. A run started on main or on a
+    detached HEAD has no branch of its own: there only runs whose commit this one builds on count.
+    A run that landed closes the ones before it, and so does a commit origin/main already holds."""
+    branch = own_branch(run.get("branch"))
+    found = []
+    landed = ""
+    for path in runs_dir(run).glob("*.json"):
+        try:
+            entry = json.loads(path.read_text(encoding="utf-8"))
+            written = path.stat().st_mtime_ns
+        except (OSError, ValueError):
+            continue
+        if not isinstance(entry, dict) or entry.get("id") == run["id"]:
+            continue
+        if own_branch(entry.get("branch") or entry.get("pr_branch")) != branch:
+            continue
+        head = str(entry.get("head"))
+        if branch is None and not is_ancestor(work, head, run["head"]):
+            continue
+        started = str(entry.get("started") or "")
+        if entry.get("landed"):
+            landed = max(landed, started)
+        if not is_ancestor(work, head, run["base"]):
+            found.append((started, written, entry))
+    found.sort(key=lambda item: item[:2])
+    return [entry for started, _written, entry in found if not landed or started > landed]
+
+
+def fix_round(entry):
+    """Whether a run ended with a finding answered fix, by a person or by the pipeline's fixer."""
+    for given in entry.get("answers") or []:
+        if given["ask"]["step"] == "verify" and given["answer"]["action"] == "fix":
+            return True
+    for finding in entry.get("findings") or []:
+        if finding.get("attempts") and finding.get("outcome") != "not_a_defect":
+            return True
+    return False
+
+
+def count_rounds(run, work):
+    """The earlier runs of this branch and how many of them were fix rounds."""
+    run["earlier"] = []
+    run["fix_rounds"] = 0
+    for entry in earlier_runs(run, work):
+        run["earlier"].append(entry["id"])
+        run["fix_rounds"] += fix_round(entry)
+
+
+def at_limit(run):
+    return run.get("fix_rounds", 0) >= FIX_ROUNDS
+
+
+def earlier_records(run, key="earlier"):
+    found = []
+    for name in run.get(key) or []:
+        path = runs_dir(run) / (name + ".json")
+        found.append(json.loads(path.read_text(encoding="utf-8")))
+    return found
 
 
 def prove_earlier_review(run, work):
@@ -1471,7 +1606,7 @@ def claude_model():
 
 
 def claude_review(run, work, since):
-    answer = call_child("review", brief("review.md") + context(run, work, start=since), work)
+    answer = call_child("review", review_prompt(run, work, since), work)
     raw = answer.get("findings")
     if not isinstance(raw, list):
         raise ShipError("the reviewer's answer has no findings list")
@@ -1493,9 +1628,78 @@ def claude_review(run, work, since):
                 "claim": item["claim"],
                 "kind": item["kind"],
                 "bloat": item.get("bloat") is True,
+                **second_review.stated_severity(item),
+                "in_fix": item.get("in_fix") is True,
             }
         )
     return findings
+
+
+EARLIER_CLAIM = 160
+EARLIER_NOTE = """
+
+Findings the earlier runs of this branch raised, and how each was answered. Do not raise a variation of a
+finding already answered, unless it is an "error" by the definition above. What the owner approved stays
+accepted: do not raise that same finding again. Say for each new finding in "in_fix" whether it sits in
+code an earlier fix added.
+"""
+
+
+def commits_since(work, since, path):
+    """The commits after an earlier run's commit that touch a file, newest first, at most three."""
+    done = git(work, "log", "-3", "--format=%h", since + "..HEAD", "--", path, check=False)
+    return ", ".join(lines(done.stdout)) if done.returncode == 0 else ""
+
+
+def answer_words(entry, finding, work):
+    """How a finding of an earlier run was answered, in a few words."""
+    given = {}
+    for item in entry.get("answers") or []:
+        if item["ask"]["id"] == finding["id"]:
+            given = item["answer"]
+    result = finding.get("outcome")
+    fixed = finding.get("fixed_in")
+    if result == "fixed" and fixed and is_ancestor(work, fixed, "HEAD"):
+        return "fixed in " + fixed[:9]
+    if result == "fixed" or given.get("action") == "fix":
+        found = commits_since(work, str(entry.get("head")), finding["file"])
+        if found:
+            return "answered fix; commits since then that touch the file: " + found
+        return "answered fix; no commit since then touches the file"
+    if result == "approved":
+        return "approved by the owner as it is"
+    if given.get("action") == "answered":
+        return " ".join(given["text"].split())[:EARLIER_CLAIM]
+    if given.get("action") == "drop":
+        return "dropped"
+    if result == "not_a_defect":
+        said = " ".join(str(finding.get("not_a_defect")).split())
+        return "not a defect: " + said[:EARLIER_CLAIM]
+    if result == "refuted":
+        return "not a defect: refuted by the verifier"
+    if result == "open":
+        confirmed = (finding.get("verdict") or {}).get("confirmed") is True
+        return "left open, " + (str(finding.get("severity")) if confirmed else "not confirmed")
+    if result == "failed":
+        return "not fixed, the fixer failed"
+    return "a question, left open" if finding.get("kind") == "question" else "not answered"
+
+
+def earlier_findings(run, work):
+    """The part of the reviewer's prompt on the earlier runs of the branch, "" in the first run."""
+    text = ""
+    for number, entry in enumerate(earlier_records(run), 1):
+        for finding in entry.get("findings") or []:
+            claim = " ".join(str(finding["claim"]).split())
+            if len(claim) > EARLIER_CLAIM:
+                claim = claim[:EARLIER_CLAIM] + "..."
+            text += "- run " + str(number) + " " + finding["id"] + ", " + finding["file"] + ": "
+            text += claim + " -> " + answer_words(entry, finding, work) + "\n"
+    return EARLIER_NOTE + text if text else ""
+
+
+def review_prompt(run, work, since):
+    return brief("review.md") + earlier_findings(run, work) + context(run, work, start=since)
 
 
 def chosen_review(run, work, since):
@@ -1514,7 +1718,7 @@ def chosen_review(run, work, since):
     if by == "claude":
         findings = claude_review(run, work, since)
         return second_review.outcome("claude", claude_model(), findings=findings)
-    prompt = brief("review.md") + context(run, work, start=since)
+    prompt = review_prompt(run, work, since)
     try:
         return second_review.review(prompt, changed, work, found)
     except Exception as error:
@@ -1558,7 +1762,24 @@ def verify_finding(run, work, finding, recheck):
         "gone": answer.get("confirmed") is False and bool(evidence),
         "said": answer.get("confirmed"),
         "evidence": evidence,
+        **second_review.stated_severity(answer),
     }
+
+
+def weigh(finding):
+    """Sets the severity that counts for a finding with its verdict and says whether it is a
+    confirmed error, the only one that stops a run. The higher of the reviewer's and the
+    verifier's counts, so neither lowers the other's. A finding of the try step has no reviewer."""
+    verdict = finding["verdict"]
+    if not verdict["confirmed"]:
+        finding.setdefault("severity", "error")
+        return False
+    said = {"verifier": verdict["severity"]}
+    if finding.get("severity"):
+        said["reviewer"] = finding["severity"]
+    finding["severities"] = said
+    finding["severity"] = max(said.values(), key=second_review.SEVERITIES.index)
+    return finding["severity"] == "error"
 
 
 def fix_loop(run, work, finding):
@@ -1569,13 +1790,13 @@ def fix_loop(run, work, finding):
         problem += "\nVerifier evidence: " + str((finding.get("verdict") or {}).get("evidence"))
         summary, reason, restored = fixer(run, work, "review", problem)
         if restored:
-            return finding_ask(finding, "fixer_main", "restored: " + ", ".join(restored))
+            return finding_ask(run, finding, "fixer_main", "restored: " + ", ".join(restored))
         if leaf_answer(reason):
             finding["outcome"] = "not_a_defect"
             finding["not_a_defect"] = reason
             return "drop"
         if reason:
-            return finding_ask(finding, "fixer_not_a_defect", "fixer: " + reason)
+            return finding_ask(run, finding, "fixer_not_a_defect", "fixer: " + reason)
         because = ""
         if finding.get("bloat"):
             because = finding["id"] + " bloated drill, confirmed: " + finding["claim"][:160]
@@ -1585,6 +1806,7 @@ def fix_loop(run, work, finding):
         finding["recheck"] = again
         if again["gone"]:
             finding["outcome"] = "fixed"
+            finding["fixed_in"] = out(work, "rev-parse", "HEAD")
             return "fixed"
     finding["outcome"] = "failed"
     return "fail"
@@ -1605,18 +1827,26 @@ def step_verify(run, work):
         if finding["kind"] != "defect":
             continue
         finding["verdict"] = verify_finding(run, work, finding, recheck=False)
+        stops = weigh(finding)
+        if finding["verdict"]["confirmed"] and not stops:
+            finding["outcome"] = "open"
+            continue
         if is_trunk(finding["file"]):
-            if run.get("pr_branch") and not finding["verdict"]["confirmed"]:
+            unasked = run.get("pr_branch") or finding["severity"] != "error"
+            if unasked and not finding["verdict"]["confirmed"]:
                 finding["outcome"] = "open"
                 continue
-            asks.append(finding_ask(finding, "main_defect"))
+            asks.append(finding_ask(run, finding, "main_defect"))
             continue
         if not finding["verdict"]["confirmed"]:
             unsure = run.get("pr_branch") and finding["verdict"]["said"] is True
             finding["outcome"] = "open" if unsure else "refuted"
             continue
         if not fixer_can_edit(finding["file"]):
-            asks.append(finding_ask(finding, "hook_defect"))
+            asks.append(finding_ask(run, finding, "hook_defect"))
+            continue
+        if at_limit(run):
+            asks.append(finding_ask(run, finding, "limit_defect"))
             continue
         result = fix_loop(run, work, finding)
         if result == "fail":
@@ -2408,10 +2638,13 @@ def push_branch(run, work):
 def open_review(run, tries=True):
     """Open questions, src/ findings the verifier did not confirm and findings dropped without a
     reason, with those of the earlier run whose commits this run did not read again. The try step
-    runs the earlier run's failed cases again, so only this run's try findings count."""
+    runs the earlier run's failed cases again, so only this run's try findings count. What
+    listed_findings names is counted there, not here."""
     count = 0
     for finding in run["findings"]:
         if not tries and finding.get("by") == "try":
+            continue
+        if is_listed(finding):
             continue
         if finding["kind"] == "question" or finding.get("outcome") == "open":
             count += 1
@@ -2426,6 +2659,41 @@ def open_review(run, tries=True):
     return count
 
 
+def is_listed(finding):
+    """A finding the page names: one the owner approved, or a confirmed warning or info."""
+    confirmed = (finding.get("verdict") or {}).get("confirmed") is True
+    return finding.get("outcome") == "approved" or finding.get("outcome") == "open" and confirmed
+
+
+def branch_records(run):
+    """The records of the branch's earlier runs, those whose review this run builds on included."""
+    entries = earlier_records(run)
+    known = [entry["id"] for entry in entries]
+    for entry in review_rounds(run)[:-1]:
+        if entry["id"] not in known:
+            entries.append(entry)
+    return entries
+
+
+def listed_findings(run):
+    """The findings the page names, those of the branch's earlier runs first: a later run does not
+    look at them again, so each carries the run that raised it. The try step does run its failed
+    cases again, so of its findings an earlier run gives only the approved ones."""
+    found = []
+    seen = []
+    for entry in [*branch_records(run), run]:
+        for finding in entry.get("findings") or []:
+            place = (finding.get("file"), finding.get("claim"))
+            if not is_listed(finding) or place in seen:
+                continue
+            again = entry is not run and finding.get("by") == "try"
+            if again and finding["outcome"] != "approved":
+                continue
+            seen.append(place)
+            found.append(dict(finding, run=None if entry is run else entry["id"]))
+    return found
+
+
 def open_findings(run):
     """How many findings of the AI review nobody settled. The document step reads the whole range
     each time, so only its last result counts."""
@@ -2433,8 +2701,8 @@ def open_findings(run):
     gaps = step.get("findings", [])
     for given in run["answers"]:
         if given["ask"]["step"] == "document" and given["answer"]["action"] == "drop":
-            return open_review(run) + len(gaps)
-    count = open_review(run)
+            return open_review(run) + len(listed_findings(run)) + len(gaps)
+    count = open_review(run) + len(listed_findings(run))
     for gap in gaps:
         path = repo_path(run["worktree"], gap.get("file") or "") if isinstance(gap, dict) else ""
         if not path or is_trunk(path) or path in MEMORY_FILES or path in step["not_applied"]:
@@ -2822,7 +3090,7 @@ def pull_request_page(run, work):
     facts.update(
         {"reviewed": reviewed_by(run, work), "commits": subjects(run, work), "graph_note": ""}
     )
-    facts.update({"second": [], "coauthors": []})
+    facts.update({"second": [], "coauthors": [], "listed": listed_findings(run)})
     for said in second_lines(run, work):
         facts["second"].append(said["agent_context"])
         if said["coauthor"] and said["coauthor"] not in facts["coauthors"]:
@@ -3208,7 +3476,7 @@ def earlier_tries(run):
         return []
     settled = set()
     for given in latest.get("answers") or []:
-        if given["answer"]["action"] == "answered":
+        if given["answer"]["action"] in ("answered", "approve"):
             settled.add(given["ask"]["id"])
     kept = []
     for case in latest["try_cases"]:
@@ -3575,8 +3843,8 @@ def step_try(run, work):
         finding = try_finding(case, len(findings) + 1)
         case["finding"] = finding["id"]
         finding["verdict"] = verify_finding(run, work, finding, recheck=False)
-        if finding["verdict"]["confirmed"]:
-            asks.append(finding_ask(finding, "try_defect"))
+        if weigh(finding):
+            asks.append(finding_ask(run, finding, "try_defect"))
         else:
             finding["outcome"] = "open"
         findings.append(finding)
@@ -3619,6 +3887,15 @@ def dismiss_try(run, ask, answer):
     for item in run.get("tried") or []:
         if item.get("finding") == ask["id"]:
             item["dismissed"] = " ".join(answer["text"].split())[:300]
+
+
+def approve_finding(run, ask, answer):
+    """The owner accepts a finding as it is: it stays open in the record and stops nothing."""
+    for finding in run["findings"]:
+        if finding["id"] == ask["id"]:
+            finding["outcome"] = "approved"
+    if ask["kind"] == "try_defect":
+        dismiss_try(run, ask, answer)
 
 
 def say_no_pull_request(run, ask):
@@ -3704,9 +3981,11 @@ def start(intent, pull_request=False):
         wrong = second_review.settings(main_checkout(caller)).get("reason")
         if wrong:
             raise ShipError(wrong + ". Nothing was started; correct the file and ship again")
+    named = git(caller, "symbolic-ref", "-q", "HEAD", check=False).stdout.strip()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     run = {
         "id": stamp + "-" + uuid.uuid4().hex[:6],
+        "branch": branch or own_branch(named.removeprefix("refs/heads/")),
         "status": "running",
         "started": now(),
         "caller": caller,
@@ -3744,6 +4023,8 @@ def prepare(run):
     if out(work, "rev-list", "--count", run["base"] + "..HEAD") == "0":
         print("nothing to push: HEAD holds no commit that origin/main lacks")
         return False
+    count_rounds(run, work)
+    save(run)
     return True
 
 
@@ -3752,19 +4033,35 @@ def parse_answers(texts):
     for text in texts:
         match = ANSWER.match(text)
         if not match:
-            raise ShipError("an answer reads '<id>: fix|drop|not a defect because ...': " + text)
+            raise ShipError(
+                "an answer reads '<id>: fix|drop|approve|not a defect because ...': " + text
+            )
         said = match.group(2)
         lowered = said.lower()
         if lowered == "fix":
             action = "fix"
         elif lowered == "drop":
             action = "drop"
+        elif lowered == "approve":
+            action = "approve"
         elif lowered.startswith("not a defect because") and len(said) > len("not a defect because"):
             action = "answered"
         else:
             raise ShipError("unknown answer for " + match.group(1) + ": " + said)
         parsed[match.group(1)] = {"action": action, "text": said}
     return parsed
+
+
+def refuse_approval(run, texts):
+    """approve is an answer only where the ask file offers it: after the last fix round."""
+    parsed = parse_answers(texts)
+    for ask in run.get("asks") or []:
+        answer = parsed.get(ask["id"])
+        if answer and answer["action"] == "approve" and not ask.get("approve"):
+            raise ShipError(
+                ask["id"] + " cannot be approved: only the owner approves, and only a confirmed "
+                "finding after " + str(FIX_ROUNDS) + " fix rounds of the branch"
+            )
 
 
 def resume(run, texts):
@@ -3781,6 +4078,8 @@ def resume(run, texts):
         run["answers"].append({"ask": ask, "answer": answer, "at": now()})
         if ask["step"] == "rebase":
             hand_back = True
+        elif answer["action"] == "approve":
+            approve_finding(run, ask, answer)
         elif unfixed_try(ask, answer):
             hand_back = True
             say_no_pull_request(run, ask)
@@ -3955,6 +4254,11 @@ def main(argv=None):
                 state = str(record.get("status"))
                 print("ship: run " + args.resume + " is " + state + ", not asking", file=sys.stderr)
                 return 1
+            try:
+                refuse_approval(record, args.answer)
+            except ShipError as error:
+                print("ship: " + str(error) + "; the run still asks", file=sys.stderr)
+                return 2
             run = record
             if failed_push:
                 return resume_push(run)

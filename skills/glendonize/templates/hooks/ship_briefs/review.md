@@ -40,6 +40,15 @@ Simplification (a dedicated pass over what the change introduced):
 - When a defect you report lives inside such a component, say so and name removal of the component as the
   smallest honest remedy.
 
+Severity. Give every finding a "severity" and in "severity_why" one sentence of reason. Only a confirmed
+error stops the change; a warning or an info is listed. Never raise a severity to get a finding fixed.
+- "error" means only this: the change can put a wrong or invented value into what the product gives
+  out, or fill one silently; or it can lose data or send it out; or it can spend money without the gate or
+  without a record of the call.
+- "warning" is any other real defect: a crash on malformed input, a missing check, a wrong message, a
+  bloated drill.
+- "info" is a remark.
+
 Rules:
 - Anchor every finding to one file and one-indexed line number in the changed code.
 - When you report a defect, name in that same finding every other place in the changed code where the same
@@ -53,4 +62,7 @@ Rules:
 
 Answer with one JSON object and nothing else (no prose, no code fence):
 {"findings": [{"file": "<path>", "line": <int>, "claim": "<what is wrong and why, with the trace>",
-"kind": "defect" | "question", "bloat": true | false}]}
+"kind": "defect" | "question", "bloat": true | false, "severity": "error" | "warning" | "info",
+"severity_why": "<one sentence>", "in_fix": true | false}]}
+"in_fix" is true only when the prompt lists findings of earlier runs and this one sits in code an earlier
+fix added.
