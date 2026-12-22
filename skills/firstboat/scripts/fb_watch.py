@@ -22,6 +22,12 @@ durations and token counts. So a long command that shows only a running clock do
 the evidence tell which it is. A commit is a change, never an event.
 A new report or question is told when a second look 3 seconds later shows the same text (it may be half written).
 
+Before a new report of a boat is told, the watcher fetches it as `fb_crew.py fetch` does, which also stops the boat of finished work:
+nobody has to be awake for that. It first waits, at most 2 minutes, for the end of the turn that wrote the report, because a boat whose
+Claude works is not stopped. The evidence of the boat says "fetched": true with commits, commit, branch and report (the path of the
+report on the laptop), and "stopped": true, or false with why_running. A fetch that was refused or failed says "fetched": false,
+"refused" (its words) and "stopped": false: that boat runs on, and the event is told all the same. A Copilot is left as it is.
+
 It is also the heartbeat of the boats: while Claude works on a boat, its automatic stop is moved to ttl seconds
 from now (setting ttl, 1 hour unless the order named another time), at the latest when 10 minutes of it are used.
 Works means: the task is sent or working, no new report or question is there, and the screen shows a running turn
@@ -50,6 +56,7 @@ import time
 
 import fb_boat
 import fb_common
+import fb_crew
 import fb_task
 from fb_common import FirstboatError
 
@@ -69,6 +76,7 @@ MISSES = 5               # samples in a row without an answer
 CLEAN_AGAIN = 600        # seconds until a boat that could not be cleaned up is looked at again
 USED = 600               # seconds of the automatic stop that may be used up before it is renewed
 LOOK_AGAIN = 3           # seconds until the second look at a report or question that was just seen
+TURN_LOOKS = 40          # looks, LOOK_AGAIN seconds apart, that wait for the end of the turn that wrote a report
 BACKGROUND = 1800        # seconds without any change after which programs in the background no longer count as work
 JUMP = 300               # seconds between two samples, at least, that mean the laptop slept
 SUPERSEDED = 5
@@ -111,6 +119,11 @@ def works(task, boat, entry, look, now):
     rules = [index for index, line in enumerate(lines) if RULE.search(line)]
     footer = "\n".join(lines[rules[-1] + 1:] if rules else lines[-2:])    # below the input line, never the talk above it
     return fb_common.claude_now(lines) == fb_common.WORKS or bool(HELPERS.search(footer) and now - entry["changed"] < BACKGROUND)
+
+
+def at_work(look):
+    """True while a turn of Claude runs, as fb_crew.fetch sees it."""
+    return not isinstance(look, Exception) and look["session"] == "alive" and fb_common.claude_now(look["pane"].splitlines()) == fb_common.WORKS
 
 
 SAYS = re.compile(r"^\s*([●⏺⎿∷❯])\s*(.*?)\s*$")
@@ -389,6 +402,34 @@ class Watcher:
                      copilot=record["event"], **evidence)
         return working
 
+    def bring_home(self):
+        """Fetch each boat whose new report is about to be told, which stops it, and put what happened into its evidence."""
+        reports = {name: evidence for name, evidence in self.events.get("report", {}).items() if not name.startswith(LAPTOP_CREW)}
+        if reports:
+            self.wait_for_the_turn(reports)
+        for name, evidence in reports.items():    # one after another: two of them may belong to the same project
+            evidence.update(together({name: lambda slug=evidence["task"]: self.fetch(slug)}, self.beat)[name])
+
+    def wait_for_the_turn(self, names):
+        """The report is the crewmate's last step, but its turn goes on for a moment, and fetch does not stop a boat at work."""
+        boats = [boat for boat in steady(fb_common.load)["boats"] if boat["name"] in names and boat["state"] == "running"]
+        for _ in range(TURN_LOOKS):
+            looks = ask(boats, self.client, self.beat)
+            boats = [boat for boat in boats if at_work(looks[boat["id"]])]
+            if not boats:
+                return
+            time.sleep(LOOK_AGAIN)
+            self.beat()
+
+    def fetch(self, slug):
+        """The fetch in words for the evidence. Never raises: whatever goes wrong, the report is told."""
+        try:
+            done = fb_crew.fetch(slug, self.client)
+        except Exception as error:   # noqa: BLE001
+            hint = getattr(error, "extra", {}).get("hint")
+            return dict({"fetched": False, "refused": str(error) or type(error).__name__, "stopped": False}, **{"hint": hint} if hint else {})
+        return dict({"fetched": True}, **{key: value for key, value in done.items() if key not in ("task", "boat")})
+
     def owner_told(self, state):
         """Each message the owner typed to a boat in the live view, once, until firstboat has read it (fb_task.py told)."""
         unread = fb_task.unread(state)
@@ -591,6 +632,7 @@ def watch(args):
             if not events and time.time() >= end:
                 events = {"timeout": {}}
             if events:
+                watcher.bring_home()
                 return speak(events, lock.beat, watcher.save)
             watcher.save()
             time.sleep(LOOK_AGAIN if watcher.second else args.interval)

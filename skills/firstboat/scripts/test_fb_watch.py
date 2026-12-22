@@ -26,6 +26,7 @@ import fb_common
 import fb_crew
 import fb_fake_boat
 import fb_fake_claude
+import fb_land
 import fb_task
 import fb_watch
 from fb_common import FirstboatError
@@ -169,7 +170,7 @@ class Events(StandIn):
         self.looks["boat-1"] = look(report="r")
         args = argparse.Namespace(interval=30, stall=15, max_minutes=120, takeover=False)
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with contextlib.redirect_stdout(out), mock.patch.object(fb_crew, "fetch", return_value={}):
             code = fb_watch.watch(args)
         self.assertEqual((code, json.loads(out.getvalue())["event"], sleeps), (10, "report", [3]))
 
@@ -402,6 +403,90 @@ class Reported(StandIn):
 
     def watcher_ident(self):
         return fb_common.load()["boats"][0]["id"]
+
+
+class BringHome(StandIn):
+    """What watch() does with a new report before it tells it; fb_crew.fetch is a stand-in."""
+    DONE = {"task": "one", "boat": "boat-1", "commits": 2, "commit": "c1", "branch": "fb/one", "report": "/r/one.md", "stopped": True}
+
+    def setUp(self):
+        super().setUp()
+        self.fetched, self.answers = [], {}
+        self.patch(mock.patch.object(fb_crew, "fetch", self.fetch))
+        self.patch(mock.patch.object(fb_boat, "Client", object))
+
+    def fetch(self, slug, client=None):
+        self.fetched.append(slug)
+        answer = self.answers.get(slug, self.DONE)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    def run_watch(self, takeover=False):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = fb_watch.watch(argparse.Namespace(interval=30, stall=15, max_minutes=0.0001, takeover=takeover))
+        return code, json.loads(out.getvalue())
+
+    def test_a_new_report_is_fetched_and_the_evidence_says_so(self):
+        self.looks["boat-1"] = look(session="dead", report="r")
+        code, line = self.run_watch()
+        told = line["evidence"]["boat-1"]
+        self.assertEqual((code, line["event"], self.fetched), (10, "report", ["one"]))
+        self.assertEqual({key: told[key] for key in ("fetched", "commits", "commit", "branch", "report", "stopped")},
+                         {"fetched": True, "commits": 2, "commit": "c1", "branch": "fb/one", "report": "/r/one.md", "stopped": True})
+        self.assertEqual(self.logged()[-1]["evidence"]["boat-1"]["stopped"], True)
+
+    def test_a_refused_fetch_is_told_word_for_word_with_the_report(self):
+        self.looks["boat-1"] = look(session="dead", report="r")
+        for error, hint in ((FirstboatError(3, "2 files on boat-1 are not committed", dirty=2), None),
+                            (FirstboatError(3, "the work does not stand on the commit it was sent from", hint="tell it"), "tell it"),
+                            (FirstboatError(5, "no answer"), None), (OSError("disk full"), None), (ValueError("odd"), None)):
+            self.answers["one"] = error
+            code, line = self.run_watch(takeover=True)    # what was refused is not fetched, so a takeover tells and tries it again
+            told = line["evidence"]["boat-1"]
+            self.assertEqual((code, line["event"], told["fetched"], told["refused"], told["stopped"], told.get("hint")),
+                             (10, "report", False, str(error), False, hint))
+        self.assertEqual(len(self.fetched), 5)
+
+    def test_every_boat_of_the_event_is_handled_also_under_other(self):
+        self.put([boat_row(now=self.now), boat_row("boat-2", "two", now=self.now), boat_row("boat-3", "three", now=self.now)],
+                 [task_row(), task_row("two", boat="boat-2"), task_row("three", boat="boat-3")])
+        self.looks.update({"boat-1": look(session="dead", report="r1"), "boat-2": look(session="dead", report="r2"), "boat-3": look(session="dead")})
+        self.answers["one"] = FirstboatError(3, "not committed")
+        code, line = self.run_watch()
+        self.assertEqual((code, line["event"], self.fetched), (12, "gone", ["one", "two"]))
+        self.assertNotIn("fetched", line["evidence"]["boat-3"])
+        told = line["other"][0]["evidence"]
+        self.assertEqual([told[name]["fetched"] for name in ("boat-1", "boat-2")], [False, True])
+
+    def test_a_report_that_was_fetched_before_does_nothing(self):
+        self.change_boat(work={"fetched_report": "r"})
+        self.change_task("reported")
+        self.looks["boat-1"] = look(report="r")
+        for takeover in (False, True):
+            self.assertEqual(self.run_watch(takeover)[0], 17)
+        self.assertEqual(self.fetched, [])
+
+    def test_a_copilot_is_left_as_it_is(self):
+        self.watcher.events = {"report": {"copilot one": {"task": "one", "copilot": "done"}}}
+        self.watcher.bring_home()
+        self.assertEqual((self.fetched, self.watcher.events["report"]["copilot one"]), ([], {"task": "one", "copilot": "done"}))
+
+    def test_it_waits_for_the_end_of_the_turn_but_not_for_ever(self):
+        panes = [WORKING, WORKING, IDLE]
+        looked = []
+
+        def probe(client, boat):
+            looked.append(len(self.fetched))
+            return look(pane=panes.pop(0) if len(panes) > 1 else panes[0])
+        with mock.patch.object(fb_boat, "probe", probe):
+            self.watcher.events = {"report": {"boat-1": {"task": "one"}}}
+            self.watcher.bring_home()
+            self.assertEqual((looked, self.fetched), ([0, 0, 0], ["one"]))
+            panes[:] = [WORKING]
+            self.watcher.bring_home()
+        self.assertEqual((len(looked), self.fetched), (3 + fb_watch.TURN_LOOKS, ["one", "one"]))
 
 
 class UsedUp(StandIn):
@@ -759,6 +844,7 @@ class Program(Home):
         self.root = tempfile.mkdtemp(prefix="fb-watch-boat-")
         self.addCleanup(shutil.rmtree, self.root, True)
         self.fake, repo = os.path.join(self.root, "fake"), os.path.join(self.root, "demo")
+        self.repo = repo
         config = os.path.join(self.root, "gitconfig")
         fb_common.write_text(config, "[user]\n name = Owner\n email = owner@example.invalid\n")
         fb_fake_claude.install(os.path.join(self.root, "template"))
@@ -833,9 +919,59 @@ class Program(Home):
         self.assertEqual((code, line["event"], line["boats"]), (10, "report", ["boat-1"]))
         self.assertEqual(self.logged()[-1]["event"], "report")
         self.assertFalse(os.path.exists(os.path.join(self.home, "watch.lock")))
-        fb_crew.fetch("one")
-        self.assertEqual(self.task_state(), "reported")
-        self.assertEqual(self.watch("--max-minutes", "0.03")[0], 18, "the fetch stopped the boat: nothing is left to watch")
+        told, boat = line["evidence"]["boat-1"], fb_common.load()["boats"][0]
+        self.assertEqual((told["fetched"], told["commits"], told["branch"], told["stopped"]), (True, 1, "fb/one", True))
+        self.assertEqual(fb_common.git(self.repo, "rev-parse", "fb/one"), told["commit"])
+        self.assertIn("all good", fb_common.read_text(told["report"]))
+        self.assertEqual((self.task_state(), boat["state"], boat["work"]["clean_at_stop"]), ("reported", "stopped", True))
+        self.assertEqual(list(self.fakes().values())[0]["state"], "stopped")
+        logged = len(self.logged())
+        self.assertEqual(self.watch("--takeover")[0], 18, "nothing is left to watch, and nothing is told twice")
+        self.assertEqual([line["event"] for line in self.logged()[logged:]], ["nothing"])
+
+    def test_after_the_automatic_stop_check_and_a_fix_sent_back_go_on(self):
+        fb_crew.tell("boat-1", "commit b.txt")
+        fb_crew.tell("boat-1", "write-report all good")
+        self.assertTrue(self.watch()[1]["evidence"]["boat-1"]["stopped"])
+        proved = fb_land.check_on_boat("one", ["test -f b.txt"], 60, poll=0.1)
+        self.assertEqual((proved["passed"], proved["stopped"], fb_common.load()["boats"][0]["state"]), (True, True, "stopped"))
+        # a fix, in the order of landing.md step 3
+        with fb_common.change() as state:
+            fb_task.set_state(state, "one", "working")
+        fb_boat.resume_boat("boat-1")
+        fb_crew.send("one")
+        fb_crew.restart("boat-1", "The brief changed at its end. Read it and continue.")
+        self.assertEqual(self.watch("--max-minutes", "0.03")[0], 17, "the old report is not new")
+        # the base moved: the crewmate gets it on the same boat
+        fb_common.write_text(os.path.join(self.repo, "c.txt"), "two\n")
+        for words in (["add", "c.txt"], ["commit", "-q", "-m", "two"]):
+            fb_common.git(self.repo, *words)
+        self.assertTrue(fb_crew.base("one")["sent"])
+        fb_crew.tell("boat-1", "commit d.txt")
+        fb_crew.tell("boat-1", "write-report better")
+        code, line = self.watch()
+        self.assertEqual((code, line["event"], fb_common.git(self.repo, "rev-parse", "fb/one")), (10, "report", line["evidence"]["boat-1"].get("commit")), line)
+        self.assertEqual(fb_common.load()["boats"][0]["state"], "stopped")
+
+    def test_a_refused_fetch_leaves_the_boat_running(self):
+        fb_crew.tell("boat-1", "commit b.txt")
+        fb_crew.tell("boat-1", "dirty")
+        fb_crew.tell("boat-1", "write-report all good")
+        code, line = self.watch()
+        told = line["evidence"]["boat-1"]
+        self.assertEqual((code, line["event"], told["fetched"], told["stopped"]), (10, "report", False, False))
+        self.assertIn("not committed", told["refused"])
+        self.assertEqual((self.task_state(), fb_common.load()["boats"][0]["state"]), ("working", "running"))
+        self.assertEqual(list(self.fakes().values())[0]["state"], "ready", "the service's word for a boat that runs")
+
+    def test_a_scouts_boat_goes_by_itself_after_the_automatic_stop(self):
+        with fb_common.change() as state:
+            state["tasks"][0]["kind"] = "scout"
+        fb_crew.tell("boat-1", "write-report found it")
+        self.assertTrue(self.watch()[1]["evidence"]["boat-1"]["stopped"])
+        self.assertEqual(self.watch()[0], 18)
+        self.assertEqual([ident for ident in self.fakes() if not ident.startswith("deleted-")], [])
+        self.assertIn("found it", fb_common.read_text(os.path.join(self.home, "reports", "one.md")))
 
     def test_question_answer_and_a_dead_claude(self):
         fb_crew.tell("boat-1", "ask Which colour?")
@@ -858,7 +994,6 @@ class Program(Home):
     def test_a_left_over_boat_goes_while_the_watcher_runs(self):
         fb_crew.tell("boat-1", "commit b.txt")
         fb_crew.tell("boat-1", "write-report all good")
-        self.assertEqual(self.watch()[0], 10)
         fb_crew.fetch("one", stop=False)    # a boat that still runs: the watcher is what ends it
         child = self.running_watcher()
         with fb_common.change() as state:
