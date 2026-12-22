@@ -1606,7 +1606,7 @@ def _fetch_rest(client, row, seen):
     state = fb_common.load()
     task, work = _task_of(state, row), row["work"]
     if task["state"] in ("reported", "checked"):
-        fb_crew.fetch(task["slug"], client)
+        fb_crew.fetch(task["slug"], client, stop=False)    # the cleaner looks at it again and then deletes or stops it
         return
     repo = fb_crew.project_path(state, task["project"])
     script = ("mkdir -p {remote} && cd {folder} || exit 1; head=$(git rev-parse -q --verify {ref}) || {{ echo nobranch; exit 0; }}; "

@@ -1247,7 +1247,7 @@ class Fetch(Case):
         self.say("commit new.txt", "write-report token: " + SECRET)
         head = self.git("rev-parse", "HEAD", cwd=self.work())
         before = self.git("status", "--porcelain"), self.git("rev-parse", "HEAD")
-        result = fb_crew.fetch("fix")
+        result = fb_crew.fetch("fix", stop=False)
         self.assertEqual((result["commits"], result["commit"]), (1, head))
         self.assertEqual(self.git("rev-parse", "refs/heads/fb/fix"), head)
         self.assertEqual((self.git("status", "--porcelain"), self.git("rev-parse", "HEAD")), before)
@@ -1265,13 +1265,64 @@ class Fetch(Case):
         # a fix after the check: everything is updated
         with fb_common.change() as state:
             fb_task.set_state(state, "fix", "checked")
-        fb_crew.fetch("fix")
+        fb_crew.fetch("fix", stop=False)
         self.assertEqual(self.task()["state"], "checked")
         self.say("commit more.txt", "write-report Outcome: better")
-        second = fb_crew.fetch("fix")
+        second = fb_crew.fetch("fix", stop=False)
         self.assertNotEqual(second["commit"], head)
         self.assertEqual(self.git("rev-parse", "fb/fix"), second["commit"])
         self.assertEqual((self.task()["state"], self.task()["commit"]), ("reported", second["commit"]))
+
+    def test_a_fetched_report_stops_the_boat(self):
+        self.start()
+        self.finish()
+        result = fb_crew.fetch("fix")
+        self.assertEqual((result["stopped"], self.boat()["state"]), (True, "stopped"))
+        self.assertIs(self.boat()["work"]["clean_at_stop"], True, "so that land can delete it")
+        self.assertEqual(self.boats()[self.boat()["id"]]["state"], "stopped")
+
+    def test_an_unfinished_fetch_does_not_stop_the_boat(self):
+        self.start()
+        def running(why):
+            result = fb_crew.fetch("fix")
+            self.assertEqual((result["stopped"], self.boat()["state"]), (False, "running"))
+            self.assertIn(why, result["why_running"])
+        self.say("commit new.txt")
+        self.refused(3, fb_crew.fetch, "fix")    # no report
+        self.say("write-report first", "dirty")
+        self.refused(3, fb_crew.fetch, "fix")    # uncommitted
+        self.assertEqual(self.boat()["state"], "running")
+        self.git("add", "-A", cwd=self.work())
+        self.git("commit", "-q", "-m", "rest", cwd=self.work())
+        self.say("ask Which colour?")
+        running("question")
+        os.remove(self.home("firstboat", "question.md"))
+        self.git("branch", "-q", "aside", cwd=self.work())
+        self.git("checkout", "-q", "aside", cwd=self.work())
+        self.say("commit aside.txt")
+        self.git("checkout", "-q", "fb/fix", cwd=self.work())
+        running("another branch")
+        self.git("branch", "-q", "-D", "aside", cwd=self.work())
+        # a fix was sent back and the old report is still there
+        with fb_common.change() as state:
+            fb_task.set_state(state, "fix", "working")
+        self.say("commit fix.txt")
+        running("unfinished")
+        # a new report, but Claude's turn still runs
+        self.say("write-report better")
+        real = fb_boat.probe
+        rule = "\u2500" * 40
+        busy = "\n".join([rule, "\u276f ", rule, "  auto mode on \u00b7 esc to interrupt"])
+        with mock.patch.object(fb_boat, "probe", lambda *args: dict(real(*args), session="alive", pane=busy)):
+            running("still at work")
+
+    def test_a_stop_that_fails_keeps_the_fetch_and_says_so(self):
+        self.start()
+        self.finish()
+        with mock.patch.object(fb_boat, "stop_boat", side_effect=fb_common.FirstboatError(5, "no answer")):
+            result = fb_crew.fetch("fix")
+        self.assertEqual((result["stopped"], result["commits"], self.task()["state"]), (False, 1, "reported"))
+        self.assertIn("no answer", result["why_running"])
 
     def test_an_uncommitted_tree_is_refused(self):
         self.start()
@@ -1486,6 +1537,8 @@ class Base(Case):
         self.assertFalse(fb_crew.base("fix")["sent"])
         self.finish()
         fb_crew.fetch("fix")
+        fb_boat.resume_boat("boat-1")    # the fetch stopped it
+        fb_crew.restart("boat-1")
         old = self.boat()["work"]["base_commit"]
         newest = self.commit("b.txt", "base two\n")
         self.assertEqual(fb_crew.base("fix")["base"], newest)

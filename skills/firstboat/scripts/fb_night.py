@@ -663,7 +663,7 @@ def morning_page(state, data, found, how):
     lines += ["", "Open questions: %s" % ("none" if not asked else "")]
     lines += ["- %s (%s): %s" % (row["id"], row["task"], row["question"]) for row in asked]
     lines += ["", "Boat time since the start: $%.2f. Problems: %s" % (money(state, since), "; ".join(night.get("problems") or []) or "none"),
-              "Nothing is landed. Read each diff, resume the task's boat (fb_boat.py resume), prove it again there with fb_land.py check, land it after the yes."]
+              "Nothing is landed. Read each diff, prove it again on the task's boat with fb_land.py check (it wakes a stopped boat), land it after the yes."]
     return "\n".join(lines) + "\n"
 
 
@@ -1005,7 +1005,7 @@ def send_fix(client, task, boat, text, code, tail, why=None):
 def process_report(client, state, task, boat):
     slug = task["slug"]
     repo = state["projects"][task["project"]]["path"]
-    fb_crew.fetch(slug, client)
+    fb_crew.fetch(slug, client, stop=False)    # the night still proves, tells and reuses on it
     task = fb_common.find_task(fb_common.load(), slug)
     if task["kind"] == "scout":
         move_task(slug, "checked", "a scout's report is fetched")

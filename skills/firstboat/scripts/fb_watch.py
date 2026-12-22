@@ -446,7 +446,7 @@ class Watcher:
         entry["over"] = run
         if boat["state"] != "stopped":
             self.add("gone", boat, task=task["slug"], why="the boat is %s" % boat["state"], note=boat.get("note", ""))
-        elif fell or run_is_full(boat):
+        elif task["state"] != "reported" and (fell or run_is_full(boat)):   # reported: the work is done, fetch stops the boat
             self.add("stopped", boat, task=task["slug"], task_state=task["state"], note=boat.get("note", ""))
 
     def judge(self, task, boat, entry, look, now):

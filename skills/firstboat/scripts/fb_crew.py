@@ -1120,7 +1120,30 @@ def move_branch(repo, branch, head, fetched_before):
     git(repo, "update-ref", "-m", "firstboat: fetched", branch, head, old or "0" * len(head))
 
 
-def fetch(slug, client=None):
+def why_not_done(boat, state_of_task, seen):
+    """Why the fetched boat is not done and has to run on, else "". state_of_task and boat: as they were before this fetch."""
+    if seen["question"]:
+        return "a question of the crewmate is open"
+    if seen["elsewhere"]:
+        return "another branch, a stash or another worktree holds commits or files that were not fetched"
+    if seen["session"] == "alive" and fb_common.claude_now(seen["pane"].splitlines()) == fb_common.WORKS:
+        return "Claude is still at work; fetch again when it is done"
+    if state_of_task in ("sent", "working", "question") and seen["report"] == boat["work"].get("fetched_report"):
+        return "the report was fetched before and the task went on since: this was a look at unfinished work"
+    return ""
+
+
+def stop_done(client, boat):
+    """Stop a boat that has nothing left to do. A failure never undoes what was done before it: it is said in why_running."""
+    try:
+        fb_boat.stop_boat(boat["name"], client)
+    except FirstboatError as error:
+        return {"stopped": False, "why_running": "the stop failed: %s" % cut(str(error), 300)}
+    return {"stopped": True}
+
+
+def fetch(slug, client=None, stop=True):
+    """stop: a boat whose work is done is stopped in the same call. The night boat and the cleaner go on using the boat: they pass False."""
     state = fb_common.load()
     task = fb_common.find_task(state, slug)
     if task["state"] in ("waiting", "landed", "dropped"):
@@ -1128,6 +1151,7 @@ def fetch(slug, client=None):
     repo = project_path(state, task["project"])
     boat = running(boat_of(state, slug))
     job = sent_work(boat)
+    state_of_task = task["state"]
     client = client or fb_boat.Client()
     earlier = {(row.get("work") or {}).get("fetched_head") for row in state["boats"]
                if row.get("task") == slug and row["token"] != boat["token"]} - {None}
@@ -1156,8 +1180,12 @@ def fetch(slug, client=None):
             fb_task.set_state(state, task, "working", "new work came after the check")
         if task["state"] != "checked":
             fb_task.set_state(state, task, "reported", "%d commits fetched" % count)
-    return {"task": slug, "boat": boat["name"], "commits": count, "commit": head if count else None,
-            "branch": job["branch"] if count else None, "report": report_path}
+    result = {"task": slug, "boat": boat["name"], "commits": count, "commit": head if count else None,
+              "branch": job["branch"] if count else None, "report": report_path}
+    if stop:
+        why = why_not_done(boat, state_of_task, seen)
+        result.update({"stopped": False, "why_running": why} if why else stop_done(client, boat))
+    return result
 
 
 # ---------------------------------------------------------------- a proof on the boat

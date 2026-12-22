@@ -1173,7 +1173,8 @@ def boat_of_task(state, slug):
 
 
 def check_on_boat(slug, proofs, timeout, returns=(), client=None, poll=None):
-    """The proof on the task's own boat, started by this script, on exactly the fetched commit. Only the output of that run counts."""
+    """The proof on the task's own boat, started by this script, on exactly the fetched commit. Only the output of that run counts.
+    A stopped boat is resumed for it and stopped again when the proof has ended; with no verdict it is left running."""
     job = read_task(fb_common.load(), slug)
     project, base_tip = job["project"], tip_of(job["project"], job["base"])
     check_returns(job, base_tip, returns)
@@ -1183,10 +1184,20 @@ def check_on_boat(slug, proofs, timeout, returns=(), client=None, poll=None):
     look_at = changes(project, base_tip, job["tip"])[1] + harness
     client = client or fb_boat.Client()
     fb_boat.sync(client)   # a boat stops by itself: the list says what is true now
-    boat = fb_crew.running(boat_of_task(fb_common.load(), slug))
-    work = fb_crew.sent_work(boat)
-    result = fb_crew.prove_in_clean_copy(client, boat, work["dir"], job["tip"], proofs, timeout, poll, unset)
-    record = dict(result, on="boat", base=job["base"], base_commit=base_tip, tip=job["tip"], merge="the commit holds the base already",
+    boat = boat_of_task(fb_common.load(), slug)
+    woken = boat["state"] == "stopped"
+    if woken:
+        fb_boat.resume_boat(boat["name"], client)
+    try:
+        boat = fb_crew.running(boat_of_task(fb_common.load(), slug))
+        work = fb_crew.sent_work(boat)
+        result = fb_crew.prove_in_clean_copy(client, boat, work["dir"], job["tip"], proofs, timeout, poll, unset)
+    except FirstboatError as error:
+        if woken and error.code != fb_common.UNREACHABLE:    # no answer is no end: the proof may still run there
+            error.extra.update(fb_crew.stop_done(client, boat))
+        raise
+    stop = fb_crew.stop_done(client, boat) if woken else {}
+    record = dict(result, **stop, on="boat", base=job["base"], base_commit=base_tip, tip=job["tip"], merge="the commit holds the base already",
                   look_at=look_at, git_changed=[])
     proved_record(slug, record, record["passed"])
     if not record["passed"]:

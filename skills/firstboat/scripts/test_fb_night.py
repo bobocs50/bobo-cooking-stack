@@ -105,12 +105,9 @@ class Night(test_fb_crew.Case):
         second = next(row for row in fb_common.load()["boats"] if row["task"] == "second" and row["state"] != "gone")
         self.assertEqual(["fix"], [item["task"] for item in second["held"]], "a boat that took the next task notes when, for its cost")
         # the proof after the night is the boat's, not the laptop's: the boat is stopped by then, and the task's own boat is found
-        # also where the night boat gave it to the next task. The refusal names fb_boat.py resume; after it the proof runs on the boat.
-        with self.assertRaises(fb_common.FirstboatError) as stopped:
-            fb_land.check_on_boat("fix", ["true"], 60, poll=0.1)
-        self.assertIn("fb_boat.py resume --boat boat-1", str(stopped.exception))
-        fb_boat.resume_boat("boat-1", fb_boat.Client())
-        self.assertTrue(fb_land.check_on_boat("fix", ["true"], 60, poll=0.1)["passed"])
+        # also where the night boat gave it to the next task. check resumes it for the proof and stops it again.
+        proved = fb_land.check_on_boat("fix", ["true"], 60, poll=0.1)
+        self.assertEqual((proved["passed"], proved["stopped"]), (True, True))
 
     def test_status_says_done_when_the_night_boat_finished_and_stopped_itself(self):
         self.give()

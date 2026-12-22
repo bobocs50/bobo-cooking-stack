@@ -392,6 +392,18 @@ class Events(StandIn):
             self.assertEqual(self.see(), {})
 
 
+class Reported(StandIn):
+    def test_the_stop_of_a_reported_task_is_no_problem(self):
+        self.see()
+        self.change_task("reported")
+        self.watcher.sync = lambda: (True, {self.watcher_ident()})
+        self.change_boat(state="stopped")
+        self.assertEqual(self.see(), {})
+
+    def watcher_ident(self):
+        return fb_common.load()["boats"][0]["id"]
+
+
 class UsedUp(StandIn):
     LINE = "You've hit your Fable limit, resets 3pm (Europe/Berlin)"
 
@@ -823,7 +835,7 @@ class Program(Home):
         self.assertFalse(os.path.exists(os.path.join(self.home, "watch.lock")))
         fb_crew.fetch("one")
         self.assertEqual(self.task_state(), "reported")
-        self.assertEqual(self.watch("--max-minutes", "0.03")[0], 17)
+        self.assertEqual(self.watch("--max-minutes", "0.03")[0], 18, "the fetch stopped the boat: nothing is left to watch")
 
     def test_question_answer_and_a_dead_claude(self):
         fb_crew.tell("boat-1", "ask Which colour?")
@@ -847,7 +859,7 @@ class Program(Home):
         fb_crew.tell("boat-1", "commit b.txt")
         fb_crew.tell("boat-1", "write-report all good")
         self.assertEqual(self.watch()[0], 10)
-        fb_crew.fetch("one")
+        fb_crew.fetch("one", stop=False)    # a boat that still runs: the watcher is what ends it
         child = self.running_watcher()
         with fb_common.change() as state:
             state["tasks"][0]["state"] = "landed"

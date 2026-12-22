@@ -129,6 +129,25 @@ class OnBoat(base.Case):
 
 
 class Check(OnBoat):
+    def test_check_on_a_stopped_boat_resumes_proves_and_stops_it_again(self):
+        self.boat_task("one", {"b.txt": "b\n"})
+        fb_boat.stop_boat("boat-1")
+        out = self.boat_check("one")
+        boat = fb_common.load()["boats"][0]
+        self.assertEqual((out["passed"], out["stopped"], boat["state"], len(boat["runs"])), (True, True, "stopped", 2))
+        self.assertIs(boat["work"]["clean_at_stop"], True)
+        error = self.refused(self.boat_check, "one", FAIL)
+        boat = fb_common.load()["boats"][0]
+        self.assertEqual((error.extra["stopped"], boat["state"], len(boat["runs"])), (True, "stopped", 3))
+        self.assertIn("exit code 3", error.extra["why"])
+
+    def test_check_without_a_verdict_leaves_the_woken_boat_running(self):
+        self.boat_task("one", {"b.txt": "b\n"})
+        fb_boat.stop_boat("boat-1")
+        with mock.patch.object(fb_crew, "prove_in_clean_copy", side_effect=fb_common.FirstboatError(fb_common.UNREACHABLE, "no answer")):
+            self.refused(self.boat_check, "one")
+        self.assertEqual(fb_common.load()["boats"][0]["state"], "running")
+
     def test_check_proves_on_the_boat_and_records_it(self):
         tip = self.boat_task("one", {"b.txt": "b\n"})
         with mock.patch.object(fb_land, "run_proof", side_effect=AssertionError("ran on the laptop")), \
@@ -244,17 +263,6 @@ class Check(OnBoat):
             error = self.refused(self.boat_check, "two")
         self.assertEqual((error.code, runner is fb_crew.proof_runner), (fb_common.UNREACHABLE, True))
         self.assertNotIn("proved", self.row("two"))
-
-    def test_a_stopped_boat_is_refused_and_names_resume(self):
-        self.boat_task("one", {"b.txt": "b\n"})
-        name = fb_common.task_boat(fb_common.load(), "one")["name"]
-        fb_boat.stop_boat(name, fb_boat.Client()) if hasattr(fb_boat, "stop_boat") else subprocess.run(
-            [sys.executable, base.FAKE, "stop", fb_common.task_boat(fb_common.load(), "one")["id"], "--json"], stdout=subprocess.DEVNULL)
-        error = self.refused(self.boat_check, "one")
-        self.assertEqual(error.code, fb_common.REFUSED)
-        self.assertIn("fb_boat.py resume --boat %s" % name, str(error))
-        self.assertNotIn("proved", self.row("one"))
-        self.assertEqual(self.proof_runs(), 0)
 
     def test_a_long_proof_runs_in_the_background_and_is_polled(self):
         self.boat_task("one", {"b.txt": "b\n"})
