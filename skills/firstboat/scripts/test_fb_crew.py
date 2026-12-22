@@ -881,6 +881,21 @@ class Tell(Case):
         result = fb_crew.tell("boat-1", "dialog")
         self.assertEqual((result["told"], self.lines()), (True, ["dialog"]))
 
+    def test_a_question_below_a_text_that_never_left_the_line_is_not_told(self):
+        rule = "─" * 60 + "\n"
+        self.switch("lost-enter")
+        self.put(self.home("stuck"), rule + "❯ say hello\n" + rule + " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n")
+        client = fb_boat.Client()
+        real = client.exec
+
+        def run(ident, script, timeout=60):
+            out = real(ident, script, timeout)
+            if " Enter" in script and "send-keys" in script:
+                real(ident, "tmux respawn-pane -k -t =boat-1: bash -c %s; sleep 0.5" % shlex.quote("cat %s; exec sleep 100" % self.home("stuck")))
+            return out
+        client.exec = run
+        self.assertFalse(self.refused(5, fb_crew.tell, "boat-1", "say hello", client=client).extra["told"])
+
     def test_an_older_message_is_not_taken_for_the_new_one(self):
         fb_crew.tell("boat-1", "say Are you blocked? If so, write it")
         self.switch("swallow")
@@ -1499,6 +1514,22 @@ class Base(Case):
                               "sleep 0.4; tmux send-keys -t =boat-1: -l %s; sleep 0.4" % shlex.quote("The base moved on. " * 20))
         self.assertTrue(fb_crew.base("fix")["sent"])
         self.assertEqual(len(self.log("line")), 1, "the draft was not sent")
+        self.assertIn("git merge laptop/main", self.message("base"))
+
+    def test_sent_is_true_only_when_the_message_left_the_line(self):
+        self.start()
+        self.commit("b.txt", "base two\n")
+        before = self.task()["state"]
+        self.put(self.home(".fake_claude", "lost-enter"), "")
+        with mock.patch.object(fb_crew, "SEEN_TRIES", 2):
+            self.assertFalse(self.refused(5, fb_crew.base, "fix").extra["told"])
+        self.assertEqual((self.task()["state"], self.log("line")), (before, []))
+        os.remove(self.home(".fake_claude", "lost-enter"))
+        # one look says that Claude ended, the restart sees that it runs: that restart gave it no message, so it is told
+        real, looks = fb_crew.pane_of, ["none"]
+        with mock.patch.object(fb_crew, "pane_of", lambda *args: (looks.pop(), "") if looks else real(*args)):
+            result = fb_crew.base("fix")
+        self.assertEqual((result["sent"], result["restarted"], len(self.log("line"))), (True, False, 1))
         self.assertIn("git merge laptop/main", self.message("base"))
 
     def test_a_project_no_longer_allowed_gets_no_base(self):

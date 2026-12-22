@@ -865,7 +865,8 @@ def typed(name, text, line, client, kind):
                 return result
             # Enter was pressed on the box with exactly this text: a question or the end in its place means it was taken
             session, pane = pane_of(client, boat)
-            if session != "alive" or screen(pane)[0] == "other":
+            # (not when the text still stands in the box, with a question below it)
+            if session != "alive" or (screen(pane)[0] == "other" and squeezed(line) not in squeezed(input_box(pane) or "")):
                 return dict(result, now="a question is on the screen" if session == "alive" else "Claude ended", pane=shown(pane))
             look = look_at(client, boat, 0.7)
     except FirstboatError as error:
@@ -932,7 +933,10 @@ def from_owner(name, text, client=None):
 def tell_or_restart(client, boat, text, kind):
     if pane_of(client, boat)[0] == "alive":
         return tell(boat["name"], text, client=client, kind=kind)
-    return restart(boat["name"], text, client=client)
+    done = restart(boat["name"], text, client=client)
+    if done["restarted"]:
+        return done
+    return tell(boat["name"], text, client=client, kind=kind)    # Claude runs after all: the restart gave it nothing
 
 
 def back_to_working(slug, note):
@@ -1308,8 +1312,11 @@ def base(slug, client=None):
     told = tell_or_restart(client, boat, ("The base moved on. In the work folder run `%s`. No conflict: commit, run no test. Conflicts: solve them, "
                             "run only the tests of the files the merge touched, commit; firstboat runs the full proof. "
                             "Then read the brief again from its end: %s Write a new full report as the last step.") % (merge, BRIEF_END), "base")
+    sent = bool(told.get("told") or told.get("restarted"))    # the crewmate knows: seen on its screen, or given to a new Claude
+    if not sent:
+        raise FirstboatError(UNREACHABLE, "%s has the new base, but its crewmate was not told; run base again" % boat["name"], sent=False)
     back_to_working(slug, "got the newest base " + newest[:12])
-    return {"task": slug, "boat": boat["name"], "sent": True, "base": newest, "restarted": bool(told.get("restarted"))}
+    return {"task": slug, "boat": boat["name"], "sent": sent, "base": newest, "restarted": bool(told.get("restarted"))}
 
 
 def dispatch(slug, client=None):
