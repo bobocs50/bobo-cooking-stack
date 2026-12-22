@@ -38,13 +38,13 @@ Any other line is only logged and shown.
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
 
 HOME = os.path.expanduser("~")
 MEMORY = os.path.join(HOME, ".fake_claude")
-RULE = "─" * 60
 LEFT_TEXT = "/login"
 EXPIRED = "∷ Login expired · Please run /login"
 
@@ -117,11 +117,21 @@ def keys():
             index += 1
 
 
+def size():
+    """(columns, rows) of the terminal now."""
+    return os.get_terminal_size(0)
+
+
+def rule(arrow="", hidden=0):
+    """A rule of Claude's own, as wide as the window; it says how many rows the input box leaves out there."""
+    return ("─── %s %d more " % (arrow, hidden) if hidden else "").ljust(size()[0], "─")
+
+
 def choose(typed, name, lines, options):
     """A dialog: the first option is marked at the start. Returns the option that Enter took, or None for Escape."""
     marked = 0
     while True:
-        write("\x1b[2J\x1b[H" + RULE + "\n" + "\n".join(lines) + "\n\n")
+        write("\x1b[2J\x1b[H" + rule() + "\n" + "\n".join(lines) + "\n\n")
         for index, option in enumerate(options):
             write(" %s %s\n" % ("❯" if index == marked else " ", option))
         write("\n enter to confirm · esc to cancel\n")
@@ -142,7 +152,7 @@ def unknown_dialog(typed):
 
 def servers_dialog(typed):
     """As the real one showed it on 2026-12-16 (Claude Code 2.1.348)."""
-    write("\x1b[2J\x1b[H" + RULE + "\n  2 new MCP servers found in this project\n  Select any you wish to enable.\n\n  ❯ [✔] one\n    [✔] two\n"
+    write("\x1b[2J\x1b[H" + rule() + "\n  2 new MCP servers found in this project\n  Select any you wish to enable.\n\n  ❯ [✔] one\n    [✔] two\n"
           "       Enable selected\n\n  space to select · esc to reject all\n")
     log(event="dialog", dialog="servers", answer=next(typed, "escape"))
 
@@ -186,17 +196,23 @@ def obey(line, typed):
 
 
 class Screen:
-    """Draws what the real one shows (seen on 2026-12-15): the talk, the input line between two rules, the footer."""
+    """Draws what the real one shows (seen on 2026-12-15): the talk, the input line between two rules, the footer. A draft with
+    too many rows for the window shows its last ones only, without the mark, under "─── ↑ 6 more ───" (seen on 2026-12-22, 2.1.355)."""
 
     def __init__(self):
         self.talk, self.line = ["Claude Code (fake)"], ""
 
     def draw(self):
         empty = "\x1b[7mP\x1b[0;2mress up to edit queued messages\x1b[0m" if has("hint") or has("expired") else "\x1b[2mTry \"create a util logging.py that...\"\x1b[0m"
-        typed = self.line.replace("\n", "\n  ") or empty
+        columns, height = size()
+        wide = max(columns - 4, 1)
+        rows = [line[at:at + wide] for line in self.line.split("\n") for at in range(0, len(line) or 1, wide)]
+        room = max(3, height // 2 - 5)    # 3 rows at 12 and at 16, 5 at 20, as measured
+        hidden = max(0, len(rows) - room)
+        typed = ("  " if hidden else "❯\xa0") + ("\n  ".join(rows[hidden:]) if self.line else empty)
         busy = has("busy")
         footer = "  auto mode on" + (" · 1 shell" if has("shell") else "") + (" · esc to interrupt" if busy else " (shift+tab to cycle) · ← for agents")
-        write("\x1b[2J\x1b[H" + "\n".join(self.talk[-25:]) + "\n%s\n❯\xa0%s\n%s\n%s" % (RULE, typed, RULE, footer))
+        write("\x1b[2J\x1b[H" + "\n".join(self.talk[-25:]) + "\n%s\n%s\n%s\n%s" % (rule("↑", hidden), typed, rule(), footer))
 
 
 def has(name):
@@ -236,6 +252,7 @@ def run(argv):
         servers_dialog(typed)
     view = Screen()
     view.draw()
+    signal.signal(signal.SIGWINCH, lambda *_: view.draw())
     with_value = ("--permission-mode", "--name", "--model", "--append-system-prompt-file")
     words = [word for index, word in enumerate(argv)
              if not word.startswith("--") and (index == 0 or argv[index - 1] not in with_value)]

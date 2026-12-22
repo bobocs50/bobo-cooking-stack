@@ -778,6 +778,27 @@ class Tell(Case):
         fb_crew.tell("boat-1", "say hello")
         self.assertEqual(self.lines(), ["say hello"])
 
+    def narrow(self, width=40, height=20):
+        fb_boat.Client().exec(self.boat()["id"], "tmux set-option -w -t =boat-1: window-size manual \\; resize-window -t =boat-1: -x %d -y %d; sleep 0.4"
+                              % (width, height))
+
+    def test_a_left_draft_of_three_lines_in_a_narrow_pane_is_cleared_and_said(self):
+        self.narrow()
+        self.type("-l 'one two'", "M-Enter", "-l three", "M-Enter", "-l four")
+        told = fb_crew.tell("boat-1", "say hello")
+        self.assertEqual((told["told"], told["removed"].split(), self.lines()), (True, ["one", "two", "three", "four"], ["say hello"]))
+
+    def test_a_left_draft_too_tall_for_the_box_is_cleared(self):
+        """Claude then draws "─── ↑ 6 more ───" and no mark: base's own message, left in a pane of the live window, looked so."""
+        for size, draft in (((40, 12), ["-l '%s'" % ("word " * 70)]), ((46, 20), ["-l line", "M-Enter"] * 30)):
+            with self.subTest(size):
+                self.narrow(*size)
+                self.type(*draft)
+                self.assertRegex(fb_crew.read("boat-1"), "(?m)^─── ↑ [0-9]+ more ─")
+                told = fb_crew.tell("boat-1", "say hello")
+                self.assertEqual((told["told"], told["removed"][:1]), (True, "…"), "the rows that were not seen are said")
+        self.assertEqual(self.lines(), ["say hello"] * 2)
+
     def test_a_line_that_cannot_be_cleared_gets_no_text(self):
         self.type("-l /login")
         self.switch("stuck")
@@ -887,6 +908,15 @@ class InputLine(unittest.TestCase):
                              ("/lo\x1b[7mg\x1b[0;2min\x1b[0m", "/lo"), ("ab\x1b[7mc\x1b[0mde", "abcde"), ("abc\x1b[7m \x1b[0m", "abc")):
             self.assertEqual(fb_crew.input_box(self.box(shown)), typed)
         self.assertIsNone(fb_crew.input_box(" Accessing workspace:\n ❯ No, exit\n"))
+
+    def test_a_draft_too_tall_for_the_box(self):
+        import screens_fixture
+        words = ["word%d" % n for n in range(57)]
+        for name, seen in (("draftlong_46", ["…"] + words[31:]), ("draftmid_46", words[:31] + ["…"])):
+            styled = "\n".join(screens_fixture.real(name))
+            self.assertEqual((fb_crew.screen(styled), fb_crew.input_box(styled).split()), (("ready", False), seen), name)
+        empty = "talk\n─── ↑ 3 more ─────────────\n  \n\n" + self.RULE + "  auto mode on\n"
+        self.assertEqual(fb_crew.input_box(empty), "…", "only empty rows are seen: still a draft")
 
     def test_arrived(self):
         sent = "\x1b[48;5;237m❯ \x1b[38;5;231msay hello and a\n  wrapped end\x1b[39m\n  ⎿  Queued\n"

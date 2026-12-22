@@ -12,6 +12,8 @@ auto mode, 2026-12-17, the folder's path replaced by another of the same length)
   work_1shell, work_2shells, work_agents  a turn with 1 or 2 shells or 2 agents in the background: the footer is cut with …
   idle_start, idle_1shell, idle_2shells, idle_agents  no turn; done_long, done_minutes  after a turn ("Churned for 1m 17s")
   typed  a message typed in the input box; trust, trust20  the trust question; trustfolder, trustfolder20  its newer wording "Trust this folder?" (made after the report of 2026-12-21, not captured); dialog, dialog20  a permission question
+Also real, 46 columns and 20 rows (2.1.355, 2026-12-22): draftlong, draftmid  a typed draft of 57 words, too tall for the input box, with
+  the cursor at its end ("─── ↑ 5 more ───" above, no mark) and at its start ("─── ↓ 5 more ───" below)
 """
 
 import os

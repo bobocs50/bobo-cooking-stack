@@ -173,6 +173,9 @@ def message_line(text):
 # ---------------------------------------------------------------- Claude's screen
 
 RULE = "\u2500" * 20    # a line that starts with it, at column 0, is one of Claude's own long rules
+# A draft with more rows than the box may show (measured on 2.1.355: 5 rows in a window of 46x20, 3 in one of 40x12): the rows that do
+# not fit are left out, the "❯" of the first row too, and the rule on that side reads "─── ↑ 6 more ─────" or "─── ↓ 6 more ─────".
+EDGE = re.compile("%s|\u2500{3} ([↑↓]) [0-9]+ more \u2500" % RULE)
 DIM = re.compile(r"\x1b\[(?:[0-9;]*;)?2m.*?(?=\x1b\[(?:0|22)?m|\n|\Z)")
 # Claude's own cursor stands on the first letter of a grey hint: that letter is shown inverted, not dim
 HINT_CURSOR = re.compile(r"\x1b\[(?:[0-9;]*;)?7m(?:\x1b\[[0-9;]*m)*[^\x1b\n](?=(?:\x1b\[[0-9;]*m)*?\x1b\[(?:[0-9;]*;)?2m)")
@@ -184,12 +187,19 @@ KNOWN = {"trust": (("accessing workspace", "trust this folder?"), "Yes, I trust 
          "bypass": (("bypass permissions",), "Yes, I accept")}
 
 
+def cut_at(rule):
+    """"↑" or "↓" when this rule of the input box says that rows are left out there, else ""."""
+    found = EDGE.match(fb_common.plain(rule))
+    return found.group(1) or "" if found else ""
+
+
 def split_box(styled):
     """(the lines above, in, and below Claude's input box), or None when the screen does not end with one. The box
-    stands between the last two rules and starts with the mark at column 0; a dialog has no such box."""
+    stands between the last two rules and starts with the mark at column 0, unless its first rows are cut off (EDGE); a
+    dialog has no such box."""
     lines = [line for line in styled.splitlines() if fb_common.plain(line).strip()]
-    rules = [index for index, line in enumerate(lines) if fb_common.plain(line).startswith(RULE)]
-    if len(rules) < 2 or fb_common.plain(lines[rules[-2] + 1])[:1] not in ("❯", ">"):
+    rules = [index for index, line in enumerate(lines) if EDGE.match(fb_common.plain(line))]
+    if len(rules) < 2 or (cut_at(lines[rules[-2]]) != "↑" and fb_common.plain(lines[rules[-2] + 1])[:1] not in ("❯", ">")):
         return None
     return lines[:rules[-2]], lines[rules[-2] + 1:rules[-1]], lines[rules[-1] + 1:]
 
@@ -683,11 +693,16 @@ def restart(name, note="", client=None):
 
 def input_box(styled):
     """What stands typed in Claude's input line, from a screen read with its colours (capture-pane -e); None when no
-    input line is there. The grey suggestion of an empty line is dim on the screen and is not typed text."""
+    input line is there. The grey suggestion of an empty line is dim on the screen and is not typed text. A "…" stands for
+    the rows that the box leaves out, so a draft of which only empty rows are seen is not taken for an empty line."""
     parts = split_box(styled)
     if parts is None:
         return None
-    return fb_common.plain(DIM.sub("", HINT_CURSOR.sub("", "\n".join(parts[1]))))[1:].replace("\xa0", " ").strip()
+    inside = parts[1]
+    rules = [line for line in styled.splitlines() if EDGE.match(fb_common.plain(line))][-2:]
+    text = fb_common.plain(DIM.sub("", HINT_CURSOR.sub("", "\n".join(inside)))).replace("\xa0", " ")
+    top, bottom = cut_at(rules[0]) == "↑", cut_at(rules[1]) == "↓"
+    return (("… " + text.strip() if top else text[1:].strip()) + (" …" if bottom else "")).strip()
 
 
 def squeezed(text):
@@ -698,7 +713,7 @@ def squeezed(text):
 # The screen with its colours, and a mark of what decides about a key: the input box, and whether a question stands below it.
 SHOT = r"""shot() { screen=$(tmux capture-pane -e -p -t @PANE@) || exit 1; mark=$(printf '%s\n' "$screen" | awk '
 { bare = $0; gsub(/\033\[[0-9;:]*m/, "", bare); row[NR] = $0; text[NR] = tolower(bare) }
-index(bare, "@RULE@") == 1 { top = low; low = NR }
+index(bare, "@RULE@") == 1 || bare ~ /^─── (↑|↓) [0-9]+ more ─/ { top = low; low = NR }
 END { for (i = top; i <= (top ? low : NR); i++) print row[i]
       for (i = low + 1; i <= NR; i++) if (text[i] ~ /enter to (confirm|select)|space to select|esc to (cancel|exit|reject)|❯/) print "question" }' | cksum | tr ' ' -); }
 shot; pressed=no
@@ -741,7 +756,7 @@ def refuse_question(boat, styled):
 
 def clear_input(client, boat):
     """Empty Claude's input line and see that it is empty: a text left there would be glued to the message.
-    Returns what stood there, and the last look."""
+    Returns what stood there (of a draft too tall for the box: the rows that were seen), and the last look."""
     look = look_at(client, boat)
     removed = input_box(look[2])
     for _ in range(CLEAR_TRIES):
@@ -749,7 +764,7 @@ def clear_input(client, boat):
         typed = input_box(look[2])
         if typed == "":
             return removed, look
-        look = (press_on(client, boat, look, typed, ["C-e", "-N 12 C-u", "-N 12 C-k"], 0.4) if typed
+        look = (press_on(client, boat, look, typed, ["C-e", "-N 40 C-u", "-N 40 C-k"], 0.4) if typed
                 else look_at(client, boat, 0.4))
     raise FirstboatError(UNREACHABLE, "the input line on %s could not be cleared; nothing was typed or sent" % boat["name"],
                          told=False, pane=shown(look[2]))
