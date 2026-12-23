@@ -50,7 +50,11 @@ class Skills(unittest.TestCase):
         for name in ("afk", "quiet", "stow"):
             with open(os.path.join(SKILLS, name, "SKILL.md"), encoding="utf-8") as handle:
                 text = handle.read()
-            self.assertIn("no such mode", text, name)
+            if name == "afk":   # the away record and its cap are for the boats too
+                self.assertIn("fb_afk_contract.py\" enter", text)
+                self.assertIn("`archive`", text)
+            else:
+                self.assertIn("no such mode", text, name)
             self.assertIn("../firstboat/scripts/fc_", text, name)
             self.assertNotIn("../firstclaude/", text, name)
 

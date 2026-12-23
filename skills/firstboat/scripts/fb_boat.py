@@ -23,6 +23,9 @@
   template-make | template-save      make the template every boat is copied from: a saved snapshot ($100 plan), or the stopped
                                      template boat itself (boat fork, any plan); template-make also renews it
 
+While the owner is away (fb_afk_contract.py) start and resume also refuse over the caps of the away record: exit 8 for its number of
+boats, exit 9 for its dollars.
+
 Money and work are guarded here: a place and the worst-case cost are reserved under the state's lock before
 anything is paid for; a lost answer never leads to a second paid boat; only a boat that is in the ledger AND
 carries its label in the live list is ever touched; unfetched work is never deleted without the owner's words.
@@ -554,6 +557,27 @@ def _check_place(state):
                              "`fb_boat.py sync` first: boats that stopped meanwhile still count until then" % (state["settings"]["max"], ", ".join(running)))
 
 
+def _check_away(state, now, slug):
+    """The caps of the away period (fb_afk_contract.py), before a crew boat is started or woken; now is None before the reservation
+    (workers), else the state holds the new time already (dollars). Boats that run already are still renewed."""
+    import fb_afk_contract
+    caps = fb_afk_contract.away_caps()
+    if not caps:
+        return
+    if now is None:
+        live = fb_afk_contract.live_ordinary_workers(state)
+        if live >= caps["workers"]:
+            raise FirstboatError(MAX_REACHED, "spawn refused - the away-posture record caps concurrent workers at %d and %d ordinary task(s) are live; "
+                                 "task %s stays queued for the owner's return or for a worker to finish (spend cap: fb_afk_contract.py)"
+                                 % (caps["workers"], live, slug))
+    elif caps["dollars"] is not None:
+        worst = _cost(state, caps["since"], lambda run: max(run["deadline"], now))
+        if worst > caps["dollars"] + 1e-9:
+            raise FirstboatError(LIMIT_REACHED, "spawn refused - the away-posture record caps the boat time of this away period at $%.2f and it would be "
+                                 "passed (worst case $%.2f); task %s stays queued for the owner's return (spend cap: fb_afk_contract.py)"
+                                 % (caps["dollars"], worst, slug))
+
+
 # ---------------------------------------------------------------- the ledger
 
 def _row(state, token):
@@ -800,6 +824,8 @@ def _start(kind, slug, client, wait, pick, said):
         task, settings = check(state), state["settings"]
         if kind != "captain":
             _check_place(state)   # the night boat's boat stands on top of the maximum; the money check below still counts it
+        if kind == "crew":
+            _check_away(state, None, slug)
         held = taken | {boat["name"] for boat in state["boats"] if boat["state"] not in OVER}
         if template:
             number, name = None, CAPTAIN_BOAT if kind == "captain" else TEMPLATE_BOAT
@@ -817,6 +843,8 @@ def _start(kind, slug, client, wait, pick, said):
             "created": fb_common.stamp(now), "note": "", "work": None, "claude": None, "since": now, "call": "fork" if source else "new",
             "checked": template, "copied_from": origin})
         _check_money(state, now)
+        if kind == "crew":
+            _check_away(state, now, slug)
     if source:
         send = lambda: client.fork(source["id"], size, ttl, token)
     else:
@@ -926,11 +954,16 @@ def resume_boat(name, client=None, wait=DEFAULT_WAIT):
         if row["state"] != "stopped":
             raise FirstboatError(REFUSED, "%s is %s now; nothing was resumed" % (name, row["state"]))
         _check_place(state)
+        crew = row["kind"] == "crew"
+        if crew:
+            _check_away(state, None, row["task"])
         now, ttl = now_epoch(), state["settings"]["ttl"]
         was_clean = (row["work"] or {}).get("clean_at_stop")
         row["runs"].append(_new_run(now, ttl))
         _put(row, clean=False, state="starting", call="resume")
         _check_money(state, now)
+        if crew:
+            _check_away(state, now, row["task"])
 
     def send():
         client.resume(ident, ttl)   # never with --no-env: that would delete the Claude login on the boat
@@ -1409,7 +1442,14 @@ def sweep(client, only=None):
                 if error.code == fb_common.BAD_STATE:
                     raise
                 stay[row["token"]] = error.extra.get("group", LEFT_OVER), short(str(error))
+    _record_spend()
     return deleted, stay
+
+
+def _record_spend():
+    """What each task that is over cost goes into its record once (fb_pipeline_spend.py); this never raises."""
+    import fb_pipeline_spend
+    fb_pipeline_spend.record_over()
 
 
 def _sweep_one(client, row):
@@ -1738,7 +1778,10 @@ def housekeep(always=False):
     """clean() where nobody asked for it: whatever happens, the caller goes on. None when the ledger has nothing to delete."""
     try:
         state = fb_common.load()
-        return clean() if always or may_go(state) or to_wake(state) else None
+        if always or may_go(state) or to_wake(state):
+            return clean()
+        _record_spend()   # a landing that keeps its boat, or has none
+        return None
     except Exception as error:   # an order or a landing must not fail, or look failed, because of the cleaner
         return {"error": short("not cleaned: %s" % error), "deleted": getattr(error, "extra", {}).get("deleted", [])}
 
@@ -2079,6 +2122,10 @@ def run(args):
         left_on_a_branch = tangles(state)
         if left_on_a_branch:
             record["tangles"] = left_on_a_branch
+        import fb_money
+        away = fb_money.away_line(state)
+        if away:   # the caps of the away record hold beside --max and --limit until it is archived
+            record["away"] = away + ". An order comes from the owner, so they are back: run `fb_afk_contract.py archive`, or its caps still hold."
         if not program:
             record["boat"] = None
             record["why"] = why

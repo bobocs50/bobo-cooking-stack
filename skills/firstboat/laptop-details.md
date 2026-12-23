@@ -13,7 +13,7 @@ It is [firstmate](https://github.com/kunchenguid/firstmate) without tmux: it rea
 - **A crewmate reports.** Firstboat reads the diff and runs the brief's proving command itself; with check commands in `config.md` it also runs them on a clean copy of the commit.
 - **`/ahoy`** gives a board of what needs you, what runs and what waits; later a recap since your last message, then open decisions one by one.
 - **"Merge it"** lands the branch your way: a local merge, or a pushed branch with a pull request. Nothing merges without your word or `yolo`.
-- **`/afk`** keeps the crew working and holds every question until you are back.
+- **`/afk`** keeps the crew working and holds every question until you are back. For rented boats it also takes a cap: how many run at once, or dollars for the time you are gone.
 
 Work no terminal has yet waits in a backlog and goes out as soon as a crewmate is free. A full terminal is left to Claude Code's own compaction; you are never asked to type `/clear`. Other commands: `/bearings` (a fresh board), `/quiet`, `/stow` (save what is only in the chat before a reset).
 

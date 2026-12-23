@@ -768,6 +768,8 @@ class EndOfOrder(Case):
         self.assertNotIn("order_cost", self.run_task("state", "--task", "one", "--to", "dropped"))
         record = self.run_task("state", "--task", "two", "--to", "dropped")
         self.assertEqual("This order cost $0.00 of rented boat time: 2 tasks, 0.0 boat hours.", record["order_cost"])
+        ledger = fb_common.read_text(os.path.join(fb_common.home(), "data", "pipeline-spend.jsonl")).splitlines()
+        self.assertEqual(["one", "two"], [json.loads(line)["task"] for line in ledger], "each drop is recorded once")
 
     def test_an_order_with_no_start_noted(self):
         self.add("one")

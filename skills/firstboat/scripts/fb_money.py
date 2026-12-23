@@ -11,6 +11,8 @@ for a size whose price is not known.
   page(state, now, boat)    the lines of /firstboat cost; boat: what Boat itself says (fb_boat.boat_numbers), or None
   boat_numbers(state, now)  the lines with what Boat itself counts (fb_boat.Client.usage and .account), beside our own sum
   order_cost(state, now)    {"dollars", "hours", "tasks", "text"} of the newest order; "text" alone when it is not known
+  away_line(state, now)     the caps of the away period and what is used of them, or ""
+  recorded_cost(row)        a record of fb_pipeline_spend.py in a few words
   end_of_order(state, slug) the "text" of order_cost when slug was the last open task of its order, else None
 
 Python 3, standard library only.
@@ -137,6 +139,44 @@ def end_of_order(state, slug, now=None):
     return order_cost(state, now)["text"]
 
 
+def away_line(state, now=None):
+    """The caps of the away period and what is used of them, in one line; "" while the owner is not away (fb_afk_contract.py)."""
+    import fb_afk_contract
+    caps = fb_afk_contract.away_caps()
+    if not caps:
+        return ""
+    now = time.time() if now is None else now
+    line = "Away since %s: at most %s at once, %d now" % (fb_common.stamp(caps["since"]), fb_task.plural(caps["workers"], "boat"),
+                                                          fb_afk_contract.live_ordinary_workers(state))
+    if caps["dollars"] is not None:
+        dollars, _hours, missing = total(pieces(state, now), caps["since"], now)
+        line += "; %s of the $%.2f for this away period" % (money(dollars, missing), caps["dollars"])
+    return line
+
+
+def recorded_cost(row):
+    """A record of fb_pipeline_spend.py in a few words: its boat time and, where a pipeline was read, its tokens."""
+    boat, tokens = row.get("boat") or {}, row.get("total")
+    text = "cost not known" if boat.get("dollars") is None else "$%.2f" % boat["dollars"]
+    if tokens:
+        parts = ["%s%d %s" % ("at least " if tokens[key]["unknown"] else "", tokens[key]["total"], word)
+                 for key, word in (("input_tokens", "in"), ("output_tokens", "out"))]
+        text += ", pipeline tokens: " + ", ".join(parts)
+    return text
+
+
+def record_lines(limit=10):
+    """The newest records per task, for the page; none when nothing was recorded yet."""
+    import fb_pipeline_spend
+    rows = fb_pipeline_spend.recorded()
+    if not rows:
+        return []
+    width = max(len(row["task"]) for row in rows[-limit:])
+    lines = ["", "Finished tasks (the record of each, newest last)"]
+    lines += ["  %s  %s  %s" % (row["task"].ljust(width), str(row.get("recorded_at"))[:10], recorded_cost(row)) for row in rows[-limit:]]
+    return lines + (["  and %d older in %s" % (len(rows) - limit, fb_pipeline_spend.ledger_path())] if len(rows) > limit else [])
+
+
 def clock(seconds):
     return time.strftime("%H:%M", time.localtime(seconds))
 
@@ -148,7 +188,9 @@ def page(state, now=None, boat=None):
     limit = state["settings"]["limit"]
     day, _hours, missing = total(parts, now - DAY, now)
     lines = ["What the rented boats cost (Boat's bill for boat time; your Claude plan is apart)", "",
-             "Last 24 hours: %s of the $%.2f limit" % (money(day, missing), limit), "  " + fb_boat.limit_line(state), "", "Running now"]
+             "Last 24 hours: %s of the $%.2f limit" % (money(day, missing), limit), "  " + fb_boat.limit_line(state)]
+    away = away_line(state, now)
+    lines += (["  " + away] if away else []) + ["", "Running now"]
     running = [row for row in state["boats"] if row["state"] in fb_boat.COUNTED and row.get("runs")]
     for row in running:
         run, cost = row["runs"][-1], price(row)
@@ -177,6 +219,7 @@ def page(state, now=None, boat=None):
             lines.append("  %s  %-8s %s" % (task["slug"].ljust(width), task["state"], why or "%5.1f h  $%.2f" % (hours, dollars)))
         if not rows:
             lines.append("  no task yet")
+    lines += record_lines()
     month, _hours, missing = total(parts, now - MONTH, now)
     first = min([run["from"] for row in state["boats"] for run in row.get("runs") or []] or [now])
     since = " (firstboat's record starts %s)" % fb_common.stamp(first)[:10] if first > now - MONTH and state["boats"] else ""
