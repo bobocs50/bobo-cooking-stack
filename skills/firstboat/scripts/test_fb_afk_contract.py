@@ -340,6 +340,22 @@ class Quiet(Case):
         self.assertEqual("away\n", self.ok("mode"))
 
 
+class Away(Case):
+    def test_only_an_away_record_means_the_owner_is_away(self):
+        self.assertFalse(fb_afk_contract.away_present())
+        self.ok("enter", FB_AFK_MODE="quiet")
+        self.assertFalse(fb_afk_contract.away_present(), "a quiet record is an owner who is there")
+        self.ok("enter")
+        self.assertTrue(fb_afk_contract.away_present())
+        self.put("version: 2\n")
+        self.assertTrue(fb_afk_contract.away_present(), "a damaged record holds, it never lets go")
+        with open(self.record, "wb") as handle:
+            handle.write(b"version: \xff\n")
+        self.assertTrue(fb_afk_contract.away_present())
+        os.remove(self.record)
+        self.assertFalse(fb_afk_contract.away_present())
+
+
 class SpendCap(Case):
     def test_entry_without_spend_records_the_live_worker_count_never_below_the_floor(self):
         others = ({"name": "firstboat-night", "kind": "captain", "state": "running", "task": None, "runs": []},
