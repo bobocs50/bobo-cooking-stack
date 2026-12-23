@@ -327,6 +327,22 @@ class Brief(Case):
         import fb_inbox
         self.assertEqual([], fb_inbox.receipts(self.home)["pending"], "told now, so it waits for nobody")
 
+    def test_backlog_tasks_held_for_the_captain_wait_on_them(self):
+        import fc_captain_hold
+        import fc_home
+        home = fc_home.Home()
+        fb_common.write_text(home.backlog, "## In flight\n\n## Queued\n\n## Done\n")
+        fc_captain_hold.hold(home, "colour", "blue or [green]?", title="Pick the colour")
+        self.enter()
+        self.assertIn("  - colour: held in the backlog: blue or [green]?", self.part(self.clear(), "Waiting on you:"))
+        self.enter()
+        os.rename(home.backlog, home.backlog + ".aside")
+        os.mkdir(home.backlog)
+        self.assertIn("held listing unavailable: %s" % home.backlog, self.gated())
+        os.rmdir(home.backlog)
+        os.rename(home.backlog + ".aside", home.backlog)
+        self.clear("check")
+
     def test_a_quiet_window(self):
         self.enter()
         said = self.clear()

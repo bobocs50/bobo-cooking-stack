@@ -38,7 +38,8 @@ still there, then what was handled, then cost. Health is read BEFORE the shutdow
 WHERE THE RECORDS ARE. firstmate reads one state folder and the outcome store of its supervision host; firstboat has neither, so:
   the outcome store      the history of the boat tasks (state.json), the History of each project's crew.md, and the decisions closed
                          under the words; what was escalated is the away-supervisor notes in the mailbox (fb_afk_start.py)
-  the held backlog       the open questions of fb_task.py, the open and held rows of each decisions.md, a yes to land
+  the held backlog       the open questions of fb_task.py, the open and held rows of each decisions.md, the backlog tasks held for the
+                         captain (fc_captain_hold.py), a yes to land
   the status logs        the task states; a secondmate's status log is read as firstmate reads it (fc_parent_channel.py)
   the watcher's beat     watch.lock and autoarm.json of each watcher that has something to watch
 The part of firstmate's brief about the supervision host's engine is not here: firstboat has no such host.
@@ -258,7 +259,23 @@ class Crew:
                     self.decisions += [(project, row) for row in fc_decisions.load(path)[2]]
                 except fc_decisions.DecisionError as error:
                     self.held_trouble = self.held_trouble or "%s: %s" % (path, clean_field(error.message))
+        self.backlog = self.held_backlog()
         self.mates = self.secondmates()
+
+    def held_backlog(self):
+        """The tasks of data/backlog.md that are held for the captain."""
+        import fc_captain_hold
+        import fc_home
+        import fc_tasks_axi
+        path = fc_home.Home().backlog
+        if not os.path.lexists(path):
+            return []
+        try:
+            return [(row["id"], clean_field(fc_captain_hold.reason_decode(row["hold_reason"] or ""))) for row in fc_tasks_axi.listing(path)
+                    if row["held"] and row["state"] != "done" and fc_captain_hold.captains(row)]
+        except (OSError, UnicodeError, fc_home.Refused) as error:
+            self.held_trouble = self.held_trouble or "%s: %s" % (path, clean_field(error))
+            return []
 
     def secondmates(self):
         """[(name, its status file, [(key, verb, note)] still open)]."""
@@ -433,6 +450,7 @@ def render_return_brief(crew, evidence, blockers, since, escalations):
     waiting = ["  - %s %s: %s" % (row["id"], row["task"] or "-", clean_field(row["question"])) for row in crew.state["decisions"] if row["state"] == "open"]
     waiting += ["  - %s %s (%s, %s): %s" % (row["id"], row["task"] or "-", project["name"], row["state"], row["question"])
                 for project, row in crew.decisions if row["state"] in ("open", "held")]
+    waiting += ["  - %s: held in the backlog: %s" % row for row in crew.backlog]
     for task in crew.state["tasks"]:
         if task["state"] == "checked" and not fb_task.is_over(task):
             pull = (task.get("pull_request") or {}).get("url") if fb_task.pr_open(task) else ""
