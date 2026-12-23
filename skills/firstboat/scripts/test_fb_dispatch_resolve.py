@@ -95,7 +95,7 @@ class Case(unittest.TestCase):
         return self.quota
 
     def write(self, name, text):
-        path = os.path.join(self.home, name)
+        path = os.path.normpath(os.path.join(self.home, name))   # on Windows the tool names it with backslashes only
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "w", encoding="utf-8", newline="") as handle:
             handle.write(text if isinstance(text, str) else json.dumps(text))
