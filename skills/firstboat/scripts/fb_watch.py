@@ -13,7 +13,8 @@ Exit codes: 10 report, 11 question, 12 gone (the boat vanished or is broken, or 
 16 limit (a renewal was refused for money), 17 timeout, 18 nothing to watch, 19 login (Claude's account was refused),
 20 usedup (the boat's own Claude prints "You've hit your Fable limit, resets ...": firstboat restarts it on the next model,
 Fable by Opus, Opus by Sonnet), 21 told (the owner typed a message to a boat in the live view and it arrived there: the evidence
-holds each message; fb_task.py told reads them). Others: 0 --once, 2 bad input,
+holds each message; fb_task.py told reads them), 24 unread (a message to the crewmate stays unhandled in its inbox: rung again up to
+the limit, or its Claude is busy or has ended; "reason" says which). Others: 0 --once, 2 bad input,
 3 another watcher runs, 4 the state cannot be read, 5 another watcher took over.
 
 What counts as a change (it restarts the quiet clock): the branch head, the number of uncommitted files, or the
@@ -59,13 +60,14 @@ import time
 import fb_boat
 import fb_common
 import fb_crew
+import fb_inbox_watch
 import fb_task
 import fb_wake
 from fb_common import FirstboatError
 
 EXIT = {"report": 10, "question": 11, "gone": 12, "stopped": 13, "stalled": 14, "unreachable": 15, "limit": 16,
-        "timeout": 17, "nothing": 18, "login": 19, "usedup": 20, "told": 21, "refused": 22, "blocked": 23}
-URGENCY = ("gone", "login", "question", "blocked", "usedup", "limit", "stopped", "report", "refused", "told", "stalled", "unreachable")
+        "timeout": 17, "nothing": 18, "login": 19, "usedup": 20, "told": 21, "refused": 22, "blocked": 23, "unread": 24}
+URGENCY = ("gone", "login", "question", "blocked", "usedup", "limit", "stopped", "report", "refused", "told", "unread", "stalled", "unreachable")
 # A Copilot of the laptop (fb_copilot.py) is watched in the same sample, by its own background process, never by a boat call:
 # its event in the words of this watcher. Its name stands under "copilots" ("copilot <name>"), never under "boats".
 COPILOT_EVENTS = {"done": "report", "died": "gone", "question": "question", "stalled": "stalled", "login": "login",
@@ -328,6 +330,7 @@ class Watcher:
         self.first = True
         self.events = {}
         self.second = False   # a report or question was seen for the first time: look again soon
+        self.steers = []      # the unread messages of this sample, to be marked as told once they are queued
         self.swept = {}   # {token: when the cleaner last looked at this boat}
 
     def tell_again(self):
@@ -341,7 +344,31 @@ class Watcher:
     def add(self, event, boat, **evidence):
         self.events.setdefault(event, {})[boat["name"]] = evidence
 
+    def steer(self, rows, now):
+        """Ring again for messages nobody has handled, and tell the ones that ran out of tries (fb_inbox_watch.py)."""
+        def log(text):
+            fb_common.log_event({"event": "steer", "text": text})
+
+        def check(boat, look):
+            try:
+                return fb_inbox_watch.check_boat(self.client, boat, look, log, now)
+            except (FirstboatError, OSError, fb_inbox_watch.NotWritten):
+                return []    # the next sample tries again
+        self.steers = []
+        seen = [(boat, look) for boat, look in rows if not isinstance(look, Exception)]
+        found = together({boat["name"]: lambda boat=boat, look=look: check(boat, look) for boat, look in seen if look.get("inbox")}, self.beat)
+        for boat, look in seen:
+            for wake in found[boat["name"]] if look.get("inbox") else check(boat, look):
+                self.add("unread", boat, task=boat["task"], record=wake.record, reason=wake.reason)
+                self.steers.append(wake)
+        fb_inbox_watch.raise_alarm(fb_common.home(), {boat["task"] for boat, _ in rows}, log, now)
+
     def save(self):
+        """After the events stand in the wake queue."""
+        for wake in self.steers:
+            with contextlib.suppress(FirstboatError, OSError, fb_inbox_watch.NotWritten):
+                wake.mark()    # not marked: it is told once more, never lost
+        self.steers = []
         fb_common.write_text(memory_path(), json.dumps({"last": self.last, "boats": self.boats, "told": sorted(self.told)}, indent=1) + "\n")
 
     def skip_gap(self, now):
@@ -378,6 +405,7 @@ class Watcher:
                 self.judge(task, boat, entry, looks[boat["id"]], now)
             elif boat["state"] in ENDED:
                 self.ended(task, boat, entry, boat["id"] in fell)
+        self.steer([(boat, looks[boat["id"]]) for _, boat, _ in running], now)
         self.renew([row for row in running if works(*row, looks[row[1]["id"]], now)], float(state["settings"]["ttl"]), now)
         if running and not listed and all(isinstance(look, Exception) for look in looks.values()):
             for evidence in self.events.get("unreachable", {}).values():

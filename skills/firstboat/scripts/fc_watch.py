@@ -40,6 +40,10 @@ Exit codes:
                      (GB, default 4; 0 = off); once per drop: again only after it was
                      LOW_MEMORY_REARM_GB above the threshold; no slugs; evidence: free_gb,
                      threshold_gb and a fixed `check` hint. The watcher stops nothing itself
+  20  unread         a message in the crewmate's inbox (.firstclaude/crew-inbox/<slug>/, fb_send.py)
+                     stays unhandled: rung up to the limit, or its session is busy or has ended
+  21  doorbell       such a message is due another ring: evidence crewmate, record and doorbell,
+                     the line firstboat sends to the crewmate with SendMessage (fb_inbox_watch.py)
 
   20  note           the wake queue holds a row nobody was shown yet that somebody else put there: a
                      note in the mailbox (fb_inbox.py), a secondmate's line, an outcome that could
@@ -83,6 +87,8 @@ Files it writes under <repo>/.firstclaude/ (it never writes anywhere else):
   waits/<slug>.json removed when the task reports after declaring the wait
   watch-state.json  last sample and what was already reported, per task
   watch.lock        pid of the running watcher, removed on exit
+  crew-inbox/<slug>/.ring-state, .busy-state, .escalated   how often a message was rung (fb_task_inbox.py)
+  .steer-held.json, .steer-wedged   messages whose doorbell cannot be rung, and the alarm for them
   terminal-outcomes/, .inactive-outcome-reconcile
                     fc_inactive_reconcile.py, which each poll runs once; in a secondmate's home
                     they lie in its state/
@@ -111,6 +117,7 @@ HERE_TEXT = os.path.dirname(os.path.abspath(__file__))
 if HERE_TEXT not in sys.path:
     sys.path.insert(0, HERE_TEXT)
 import fc_text  # type: ignore[import-not-found]  # noqa: E402
+import fb_inbox_watch  # type: ignore[import-not-found]  # noqa: E402
 import fb_wake  # type: ignore[import-not-found]  # noqa: E402
 
 EXIT = {
@@ -125,11 +132,13 @@ EXIT = {
     "long-running": 18,
     "low-memory": 19,
     "note": 20,
+    "unread": 21,
+    "doorbell": 22,
 }
 EXIT_LOCKED = 3
 EXIT_ERROR = 4
 EXIT_SUPERSEDED = 5
-PRIORITY = ["dialog", "note", "report", "gone", "pr", "never-started", "stalled", "long-running", "low-memory"]
+PRIORITY = ["dialog", "note", "report", "gone", "pr", "never-started", "unread", "stalled", "doorbell", "long-running", "low-memory"]
 WATCHED_STATES = ("sent", "working")
 # Rows that others put into the wake queue; every other kind is an event of a watcher, which wakes by its own exit.
 MAIL_KINDS = ("note", "signal", "check")
@@ -1265,6 +1274,15 @@ def crewmate_transcript(crewmate):
         return None
 
 
+def session_written(crewmate):
+    """When the crewmate's session last wrote its transcript, or None."""
+    path = crewmate_transcript(crewmate.strip())
+    try:
+        return os.stat(path).st_mtime if path else None
+    except OSError:
+        return None
+
+
 def one_line(text):
     text = " ".join(str(text).split())
     return text if len(text) <= DIGEST_LINE_CHARS else text[: DIGEST_LINE_CHARS - 3] + "..."
@@ -1840,6 +1858,11 @@ def run_watch(args, repo, fc_dir, lock_path):
         except OSError:
             pass
 
+    marks = []  # the unread messages told now: marked once they stand in the wake queue
+
+    def steer_log(text):
+        append_event(fc_dir, {"event": "steer", "time": stamp(clock()), "slugs": [], "evidence": {"text": text}, "watcher_pid": os.getpid()})
+
     def finish(now, primary, slugs, evidence, other):
         record = {
             "event": primary,
@@ -1854,6 +1877,8 @@ def run_watch(args, repo, fc_dir, lock_path):
             if part["event"] == "note":
                 continue  # its rows stand in the queue already
             fb_wake.append(fc_dir, part["event"], ",".join(part["slugs"]), json.dumps(part, sort_keys=True), now)
+        for mark in marks:
+            fb_inbox_watch.quietly(mark)
         emit(record)
         return EXIT[primary]
 
@@ -1940,7 +1965,13 @@ def run_watch(args, repo, fc_dir, lock_path):
                                 st["wait_until"] = min(st.get("wait_until") or now, now)
                                 st["wait_open"] = False
                         fired.setdefault(name, {})[sample["slug"]] = evidence
+                    steers, told = fb_inbox_watch.check_laptop(
+                        fc_dir, sample, lambda crewmate=sample["crewmate"]: session_written(crewmate), steer_log, now)
+                    marks.extend(told)
+                    for name, evidence in steers:
+                        fired.setdefault(name, {})[sample["slug"]] = evidence
                     touch_lock()
+                fb_inbox_watch.raise_alarm(fc_dir, {row["task"] for row in watched or []}, steer_log, now)
                 for slug in resets:
                     append_event(
                         fc_dir,
@@ -2052,7 +2083,7 @@ def main(argv=None):
         "line and a distinct exit code when a task needs firstboat.",
         epilog="Exit codes: 0 once, 3 locked, 4 no crew.md, 5 superseded, 10 report, "
         "11 stalled, 12 gone, 13 never-started, 14 no-tasks, 15 timeout, 16 pr (merged, closed, or open and red/conflict/changes-requested), "
-        "17 dialog, 18 long-running, 19 low-memory, 20 note.",
+        "17 dialog, 18 long-running, 19 low-memory, 20 note, 21 unread, 22 doorbell.",
     )
     parser.add_argument("--repo", default=os.getcwd(), help="repo that holds .firstclaude/ (default: cwd)")
     parser.add_argument("--interval", type=float, default=30.0, help="seconds between samples (default 30)")

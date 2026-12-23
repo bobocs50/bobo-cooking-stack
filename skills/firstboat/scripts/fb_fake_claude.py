@@ -16,6 +16,7 @@ It needs a terminal (tmux). Its memory is $HOME/.fake_claude/:
   busy, shell     the footer of a Claude that works, or that has a program in the background
   hint            the empty input line shows a grey hint, with the cursor on its first letter
   expired         every message is refused ("Login expired"), until /login is typed
+  no-ack          a doorbell is seen and its messages stay unread
   logged-out      `claude -p` answers "Not logged in · Please run /login" (exit 1), also with a login there
 
 `claude -p` (the night boat's calls) needs no terminal: it reads the prompt on stdin and gives one JSON result, "ok" with a few
@@ -33,10 +34,13 @@ The prompt in argv and every line typed (Enter ends a line) may be one of these 
   sh <command>          run it in the work folder      say <text>            print it
   dialog                show an unknown dialog         die [code]            exit
 Any other line is only logged and shown.
+A doorbell (": Firstboat instruction waiting: ...") is logged as {"event": "doorbell", "text": ...}; then each message in that
+inbox is moved to handled/ and run like a typed line, in numeric order, with its own "line" and "done".
 """
 
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -164,6 +168,35 @@ def save(name, text):
         handle.write(text + "\n")
 
 
+DOORBELL = re.compile(r": Firstboat instruction waiting: list ~/firstboat/inbox/([^/ ]+)/")
+
+
+def messages(line):
+    """The texts that a line stands for: those of the inbox when it is a doorbell, else the line itself."""
+    found = DOORBELL.search(line)
+    if not found:
+        return [line]
+    log(event="doorbell", text=line)
+    folder, texts = os.path.join(HOME, "firstboat", "inbox", found.group(1)), []
+    for name in sorted(os.listdir(folder)) if not has("no-ack") else ():
+        if name.endswith(".msg"):
+            with open(os.path.join(folder, name), encoding="utf-8", newline="") as handle:
+                head, _, body = handle.read().partition("\n--\n")
+            texts.append(body[:-1] if "body-terminator=1" in head.split("\n") else body)
+            os.replace(os.path.join(folder, name), os.path.join(folder, "handled", name))
+    return texts
+
+
+def take(line, typed):
+    """Handle a typed line, and log what it says. Returns what is shown."""
+    shown = []
+    for text in messages(line):
+        log(event="line", text=text)
+        shown.append(obey(text, typed))
+        log(event="done", text=text)
+    return "\n".join(text[:120] for text in shown) or "ok"
+
+
 def obey(line, typed):
     """Run one line. Returns what is shown."""
     word, _, rest = line.partition(" ")
@@ -257,7 +290,7 @@ def run(argv):
     words = [word for index, word in enumerate(argv)
              if not word.startswith("--") and (index == 0 or argv[index - 1] not in with_value)]
     if words:
-        view.talk += ["❯ " + words[-1], EXPIRED if has("expired") else obey(words[-1], typed)]
+        view.talk += ["❯ " + words[-1], EXPIRED if has("expired") else take(words[-1], typed) if DOORBELL.search(words[-1]) else obey(words[-1], typed)]
     view.line = LEFT_TEXT if has("left-text") else ""
     view.draw()
     for key in typed:
@@ -275,9 +308,7 @@ def run(argv):
             elif line and has("expired"):
                 view.talk += ["❯ " + line, EXPIRED]
             elif line:
-                log(event="line", text=line)
-                view.talk += ["❯ " + line.replace("`", "").replace("*", ""), obey(line, typed)]   # the real one shows Markdown without its marks
-                log(event="done", text=line)
+                view.talk += ["❯ " + line.replace("`", "").replace("*", ""), take(line, typed)]   # the real one shows Markdown without its marks
         elif key == "newline":
             view.line += "\n"
         elif key == "\x15" and not has("stuck"):     # Ctrl-U: to the start of this line, then the line break

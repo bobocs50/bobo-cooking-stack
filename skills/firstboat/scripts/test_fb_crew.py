@@ -25,7 +25,9 @@ import fb_crew  # noqa: E402
 import fb_fake_boat  # noqa: E402
 import fb_fake_claude  # noqa: E402
 import fb_land  # noqa: E402
+import fb_send  # noqa: E402
 import fb_task  # noqa: E402
+import fb_task_inbox  # noqa: E402
 import run_tests  # noqa: E402
 
 FAKE = os.path.join(HERE, "fb_fake_boat.py")
@@ -129,12 +131,17 @@ class Case(unittest.TestCase):
         with open(self.home("claude.log"), encoding="utf-8") as handle:
             return [row for row in map(json.loads, handle) if row["event"] == event]
 
-    def message(self, kind, line=None):
-        """The text of the file that this line (the last one typed) points to."""
-        found = re.fullmatch(r"New message from firstboat: read and follow ~/firstboat/(messages/[0-9]{4}-[0-9]{6}-%s\.md) now\." % kind,
-                             line or self.log("line")[-1]["text"])
-        self.assertTrue(found, line or self.log("line")[-1])
-        return fb_common.read_text(self.home("firstboat", found.group(1)))
+    def bells(self):
+        return [row["text"] for row in self.log("doorbell")]
+
+    def message(self, number=None):
+        """The text of a message in the boat's inbox, handled or not: this number, or the newest."""
+        folder = self.home("firstboat", "inbox", self.boat()["task"])
+        paths = sorted(fb_task_inbox.records(folder) + fb_task_inbox.records(os.path.join(folder, "handled")), key=os.path.basename)
+        return fb_task_inbox.body(paths[-1] if number is None else paths[number - 1])
+
+    def waiting(self):
+        return [os.path.basename(path) for path in fb_task_inbox.records(self.home("firstboat", "inbox", self.boat()["task"]))]
 
     def until(self, check, what):
         end = time.time() + 10
@@ -591,7 +598,7 @@ class Claude(Case):
         for text in texts:
             fb_crew.tell("boat-1", text)
         fb_crew.tell("boat-1", "two\r\nlines\tand \x1b[A keys")
-        texts.append("two lines and  [A keys")
+        texts.append("two\nlines\tand \x1b[A keys")    # a file keeps every character; only the doorbell is typed
         self.until(lambda: len(self.log("line")) == len(texts), "all lines")
         self.assertEqual([row["text"] for row in self.log("line")], texts)
         self.refused(2, fb_crew.tell, "boat-1", " \n ")
@@ -618,7 +625,8 @@ class Claude(Case):
         last = self.log("start")[-1]["argv"]
         self.assertNotIn("--continue", last)
         self.assertIn("/firstboat/brief.md", last[-1])
-        self.assertTrue(last[-1].endswith("-x look at $(id) first;"))
+        self.assertIn(": Firstboat instruction waiting: list ~/firstboat/inbox/fix/*.msg", last[-1])
+        self.assertEqual((self.message(), self.waiting()), ("-x look at $(id) first;", []))
 
     def test_restart_uses_the_dead_session_again(self):
         self.start()
@@ -635,7 +643,8 @@ class Claude(Case):
         self.assertTrue(fb_crew.restart("boat-1", "long words " * 4000)["continued"])
         self.assertEqual(server(), before)
         self.assertEqual(size(), ["140x50", "manual"], "a session of an older start, 200 columns wide, gets the new size")
-        self.assertEqual(self.message("restart", self.log("start")[-1]["argv"][-1]), ("long words " * 4000).rstrip() + "\n")
+        self.assertLess(len(self.log("start")[-1]["argv"][-1]), 200)
+        self.assertEqual(self.message(), "long words " * 4000)
 
     def test_escapes_of_a_boat_are_removed(self):
         self.start()
@@ -754,22 +763,65 @@ class Tell(Case):
     def lines(self):
         return [row["text"] for row in self.log("line")]
 
-    def test_a_long_message_in_a_narrow_pane_is_a_file_and_one_line(self):
+    def test_a_long_message_in_a_narrow_pane_is_a_record_and_one_line(self):
         text = ("Look at the tests again.\n" + "word " * 200)[:600].rstrip("w") + "."
         self.narrow(40, 20)
-        self.assertTrue(fb_crew.tell("boat-1", text)["told"])
-        self.assertEqual(self.message("tell"), text + "\n")
-        self.assertEqual(len(self.lines()), 1)
-        self.assertLess(len(self.lines()[0]), 100)
+        self.assertEqual(fb_crew.tell("boat-1", text)["doorbell"], "rung")
+        self.assertEqual((self.message(), self.lines(), self.waiting()), (text, [text], []))
+        self.assertEqual(len(self.bells()), 1)
+        self.assertLess(len(self.bells()[0]), 150)
 
-    def test_only_a_text_that_fits_one_line_of_a_narrow_pane_is_typed(self):
+    def test_every_message_is_a_record_and_the_same_line_is_typed(self):
+        """test_text_steer_rides_inbox and test_resend_enqueues_new_sequence of firstmate, also where the line is taller than the input box."""
         self.narrow(40, 12)
-        for text in ("say " + "x" * 32, "say " + "漢" * 16):
-            fb_crew.tell("boat-1", text)
-            self.assertEqual(self.lines()[-1], text)
-            time.sleep(1.1)    # the name of a message's file is its second
-            fb_crew.tell("boat-1", text + "x")
-            self.assertEqual(self.message("tell"), text + "x\n")
+        texts = ["say one", "say " + "漢" * 16, "say one"]
+        records = [fb_crew.tell("boat-1", text)["record"] for text in texts]
+        self.assertEqual([record.rsplit("/inbox/", 1)[1] for record in records], ["fix/001.msg", "fix/002.msg", "fix/003.msg"])
+        self.assertEqual((self.lines(), len(self.bells()), len(set(self.bells()))), (texts, 3, 1))
+
+    def test_a_message_that_cannot_be_recorded_is_not_sent(self):
+        """test_unwritable_inbox_fails_loudly: nothing is typed, and the error invites to send it again."""
+        self.put(self.home("firstboat", "inbox"), "a file where the folder should be")
+        error = self.refused(5, fb_crew.tell, "boat-1", "say hello")
+        self.assertIn("could not be written", str(error))
+        self.assertEqual((error.extra["told"], self.bells()), (False, []))
+
+    def test_a_lost_answer_of_the_boat_writes_no_second_record(self):
+        client = fb_boat.Client()
+        real, lost = client.exec, []
+
+        def run(ident, script, timeout=60):
+            out = real(ident, script, timeout)
+            if " write --root" in script and "fb:missing" not in out[1] and not lost:
+                lost.append(True)
+                raise fb_boat.Unreachable("the reply is lost")
+            return out
+        client.exec = run
+        self.assertTrue(fb_crew.tell("boat-1", "say once", client=client)["told"])
+        self.assertEqual((lost, self.lines(), self.waiting()), ([True], ["say once"], []))
+        self.assertEqual(glob.glob(self.home("firstboat", "message-*")), [])
+
+    def test_the_watcher_rings_again_until_it_is_read(self):
+        """The whole way: the crewmate sees the doorbell and does not read, the watcher rings, the move into handled/ ends it."""
+        import fb_watch
+        self.switch("no-ack")
+        with mock.patch.dict(os.environ, FM_TASK_INBOX_GRACE_SECS="0"):
+            fb_crew.tell("boat-1", "say hello")
+            self.assertEqual((self.waiting(), len(self.bells())), (["001.msg"], 1))
+            watcher = fb_watch.Watcher(30, 15)
+            self.assertNotIn("unread", watcher.sample()[0])
+            self.assertEqual(len(self.bells()), 2)
+            os.remove(self.home(".fake_claude", "no-ack"))
+            self.type("-l 'a half-typed draft'")
+            self.assertNotIn("unread", watcher.sample()[0])
+            self.assertIn("a half-typed draft", fb_crew.read("boat-1"), "a draft is not touched by a re-ring")
+            self.assertEqual(len(self.bells()), 2)
+            self.type("C-u")
+            watcher.sample()
+            self.until(lambda: self.waiting() == [], "read")
+            self.assertEqual(self.lines(), ["say hello"])
+            watcher.sample()
+            self.assertEqual(len(self.bells()), 3, "an acknowledged message rings no more")
 
     def test_left_text_is_cleared_first(self):
         self.type("-l /login")
@@ -837,18 +889,23 @@ class Tell(Case):
     def test_a_line_that_cannot_be_cleared_gets_no_text(self):
         self.type("-l /login")
         self.switch("stuck")
-        error = self.refused(5, fb_crew.tell, "boat-1", "say hello")
-        self.assertIn("/login", error.extra["pane"])
-        self.assertNotIn("hello", error.extra["pane"])
-        self.assertEqual(self.lines(), [])
+        result = fb_crew.tell("boat-1", "say hello")
+        self.assertEqual((result["told"], result["doorbell"]), (True, "failed"))
+        self.assertIn("/login", result["pane"])
+        self.assertNotIn("instruction", result["pane"])
+        self.assertEqual((self.lines(), self.waiting()), ([], ["001.msg"]))
 
-    def test_a_message_that_does_not_arrive_is_an_error(self):
+    def test_a_failed_ring_is_still_sent(self):
         self.switch("lost-enter")
-        error = self.refused(5, fb_crew.tell, "boat-1", "say hello")
-        self.assertEqual((error.extra["told"], self.lines()), (False, []))
+        result = fb_crew.tell("boat-1", "say hello")
+        self.assertEqual((result["told"], result["doorbell"], self.lines(), self.waiting()), (True, "failed", [], ["001.msg"]))
+        self.assertIn("durably recorded at", result["note"])
+        self.assertIn("the watcher will re-ring", result["note"])
+        with open(os.path.join(fb_common.home(), ".steer-held.json"), encoding="utf-8") as handle:
+            self.assertEqual(json.load(handle)["fix"]["record"], "001.msg")
         os.remove(self.home(".fake_claude", "lost-enter"))
-        fb_crew.tell("boat-1", "say hello")
-        self.assertEqual(self.lines(), ["say hello"], "once, not glued to the first try")
+        self.assertEqual(fb_crew.ring_again(fb_boat.Client(), self.boat(), fb_send.BoatInbox(None, self.boat(), "fix").doorbell())[0], fb_send.RUNG)
+        self.assertEqual((self.lines(), len(self.bells())), (["say hello"], 1), "our own line that was never sent is not glued to a second one")
 
     def test_a_command_of_claude_is_no_message(self):
         for text in ("/login", "  /clear", "!ls", "#note", "C:/Program Files/Git/login"):
@@ -871,8 +928,9 @@ class Tell(Case):
                         real(ident, "tmux respawn-pane -k -t =boat-1: bash -c %s; sleep 0.5" % shlex.quote(asks))
                     return real(ident, script, timeout)
                 client.exec = run
-                error = self.refused(3, fb_crew.tell, "boat-1", "1 thing: go on", client=client)
-                self.assertEqual((opened, error.extra["told"], error.extra["dialog"]), ([True], False, True))
+                result = fb_crew.tell("boat-1", "1 thing: go on", client=client)
+                self.assertEqual((opened, result["told"], result["doorbell"]), ([True], True, "skipped"))
+                self.assertIn("shows a question", result["note"])
                 self.assertFalse(os.path.exists(self.home("got")))
                 real(self.boat()["id"], "tmux respawn-pane -k -t =boat-1: claude; sleep 0.7")
         self.assertEqual(self.lines(), [])
@@ -896,7 +954,7 @@ class Tell(Case):
     def test_a_question_below_a_text_that_never_left_the_line_is_not_told(self):
         rule = "─" * 60 + "\n"
         self.switch("lost-enter")
-        self.put(self.home("stuck"), rule + "❯ say hello\n" + rule + " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n")
+        self.put(self.home("stuck"), rule + "❯ %s\n" % fb_send.BoatInbox(None, self.boat(), "fix").doorbell() + rule + " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n")
         client = fb_boat.Client()
         real = client.exec
 
@@ -906,17 +964,17 @@ class Tell(Case):
                 real(ident, "tmux respawn-pane -k -t =boat-1: bash -c %s; sleep 0.5" % shlex.quote("cat %s; exec sleep 100" % self.home("stuck")))
             return out
         client.exec = run
-        self.assertFalse(self.refused(5, fb_crew.tell, "boat-1", "say hello", client=client).extra["told"])
+        self.assertEqual(fb_crew.tell("boat-1", "say hello", client=client)["doorbell"], "failed")
 
     def test_an_older_message_is_not_taken_for_the_new_one(self):
         fb_crew.tell("boat-1", "say Are you blocked? If so, write it")
         self.switch("swallow")
         for text in ("say Are you blocked? If so, write it", "say Are you blocked?"):
-            self.assertFalse(self.refused(5, fb_crew.tell, "boat-1", text).extra["told"])
+            self.assertEqual(fb_crew.tell("boat-1", text)["doorbell"], "failed")
         os.remove(self.home(".fake_claude", "swallow"))
         for _ in range(4):    # the older ones scroll off the top
             self.assertTrue(fb_crew.tell("boat-1", "sh seq 30; date +%N")["told"])
-        self.assertEqual(len(self.lines()), 5)
+        self.assertEqual((len(self.lines()), len(self.bells())), (7, 5), "the two that were not rung are read with the next one")
 
     def test_marks_rules_and_dialog_words_in_a_message(self):
         texts = ["say a ❯ b", "❯ 1. Yes", "say " + "─" * 25 + " b", "esc to cancel is fine", "│ x │"]
@@ -933,7 +991,7 @@ class Tell(Case):
     def test_a_very_long_message_arrives_whole(self):
         long = "first line\n" + "über " * 400
         fb_crew.tell("boat-1", long)
-        self.assertEqual(self.message("tell"), long.rstrip() + "\n")
+        self.assertEqual(self.message(), long)
 
 
 class InputLine(unittest.TestCase):
@@ -1007,7 +1065,7 @@ class Owner(Case):
         typed = "say Bitte auch die Umlaute prüfen: äöü ß € 漢字\nund die zweite Zeile " + SECRET
         result = fb_crew.from_owner("boat-1", typed)
         self.assertEqual((result["told"], result["id"], result["task"]), (True, "M1", "fix"))
-        self.assertEqual((len(self.lines()), self.message("owner")), (1, typed + "\n"), "a pasted text with a line break is one message")
+        self.assertEqual((len(self.lines()), self.message()), (1, typed), "a pasted text with a line break is one message")
         row = fb_common.load()["told"][0]
         self.assertEqual((row["boat"], row["task"], row["read"]), ("boat-1", "fix", False))
         self.assertIn("äöü ß € 漢字\nund die zweite Zeile", row["text"])
@@ -1075,10 +1133,25 @@ class Owner(Case):
         self.assertIn("has asked firstboat a question", str(caught.exception))
         self.assertEqual((len(self.log("line")), fb_common.load().get("told", [])), (before, []))
 
-    def test_a_message_that_did_not_arrive_says_so_in_the_words_of_the_pane(self):
+    def test_a_message_whose_doorbell_was_lost_is_sent_and_kept(self):
         self.put(self.home(".fake_claude", "lost-enter"), "")
-        error = self.refusal("say hello", "look at the pane before you send it again", 5)
-        self.assertNotIn("with read", str(error))
+        result = fb_crew.from_owner("boat-1", "say hello")
+        self.assertEqual((result["told"], result["doorbell"], result["id"], self.waiting()), (True, "failed", "M1", ["001.msg"]))
+
+    def test_a_message_that_may_not_have_arrived_says_so_in_the_words_of_the_pane(self):
+        client = fb_boat.Client()
+        real = client.exec
+
+        def run(ident, script, timeout=60):
+            if " write --root" in script:
+                raise fb_boat.Unreachable("the reply is lost")
+            return real(ident, script, timeout)
+        client.exec = run
+        with self.assertRaises(fb_common.FirstboatError) as caught:
+            fb_crew.from_owner("boat-1", "say hello", client)
+        self.assertIn("look at the pane before you send it again", str(caught.exception))
+        self.assertNotIn("with read", str(caught.exception))
+        self.assertEqual((self.lines(), fb_common.load().get("told", [])), ([], []))
 
     def test_claude_that_does_not_run_is_refused(self):
         fb_boat.Client().exec(self.boat()["id"], "tmux kill-server; true")
@@ -1114,7 +1187,7 @@ class FromThePane(Case):
             stop.set()
             follow.join(10)
             pictures = [text_of(rows) for rows in painted]
-        self.assertEqual(self.message("owner"), "say Hallo aus dem Fenster: äöü ß € 漢字 und\nweiter\n")
+        self.assertEqual(self.message(), "say Hallo aus dem Fenster: äöü ß € 漢字 und\nweiter")
         self.assertTrue(any("› say Hallo" in picture for picture in pictures), "the line showed the text")
         self.assertTrue(any("sending to boat-1" in picture for picture in pictures))
         self.assertTrue(any("arrived on boat-1 at" in picture for picture in pictures))
@@ -1179,7 +1252,7 @@ class Answer(Case):
         self.assertEqual(fb_crew.answer("fix", "Blue,\nbecause $(it) is über")["question"], "question-1.md")
         with open(self.home("firstboat", "answer.md"), encoding="utf-8") as handle:
             self.assertEqual(handle.read(), "Blue,\nbecause $(it) is über\n")
-        self.until(lambda: "answer.md. Read it" in self.log("line")[-1]["text"], "told")
+        self.until(lambda: self.log("line")[-1]["text"] == fb_crew.ANSWERED + "Blue,\nbecause $(it) is über", "told")
         self.assertFalse(os.path.exists(self.home("firstboat", "question.md")))
         self.assertEqual(self.task()["state"], "working")
         self.say("ask And the size?")
@@ -1191,7 +1264,8 @@ class Answer(Case):
         self.assertTrue(fb_crew.answer("fix", "Blue")["restarted"])
         argv = self.log("start")[-1]["argv"]
         self.assertEqual(argv[0], "--continue")
-        self.assertTrue(argv[-1].endswith("answer.md. Read it and continue."))
+        self.assertTrue(argv[-1].startswith(": Firstboat instruction waiting:"))
+        self.assertEqual((self.message(), self.waiting()), (fb_crew.ANSWERED + "Blue", []))
         self.assertEqual((self.task()["state"], self.boat()["state"], len(self.calls("new"))), ("working", "running", 1))
 
     def test_a_repeated_answer_never_takes_the_next_question(self):
@@ -1202,12 +1276,12 @@ class Answer(Case):
 
         def cut(ident, script, timeout=60):
             out = real(ident, script, timeout)
-            if " Enter" in script and "send-keys" in script:
+            if " write --root" in script and "fb:missing" not in out[1]:
                 raise fb_boat.Unreachable("the reply is lost")
             return out
         client.exec = cut
-        self.refused(5, fb_crew.answer, "fix", "Blue", client=client)
-        self.until(lambda: "answer.md. Read it" in self.log("line")[-1]["text"], "told")
+        self.assertIn("it is not known whether", str(self.refused(5, fb_crew.answer, "fix", "Blue", client=client)))
+        self.assertEqual(self.waiting(), ["001.msg"], "tried twice, recorded once")
         self.put(self.home("firstboat", "question.md"), "Delete the old table?\n")
         self.put(self.home("firstboat", "answer.md"), "taken\n")
         for _ in range(2):
@@ -1555,7 +1629,7 @@ class Base(Case):
         newest = self.commit("b.txt", "base two\n")
         self.assertEqual(fb_crew.base("fix")["base"], newest)
         self.assertEqual(self.git("rev-parse", "laptop/main", cwd=self.work()), newest)
-        said = self.message("base")    # a crewmate must not skip the new text at the end of the brief
+        said = self.message()    # a crewmate must not skip the new text at the end of the brief
         self.assertIn("git merge laptop/main", said)
         self.assertIn("read the brief again from its end", said)
         self.assertIn("new sections there are part of the work", said)
@@ -1579,23 +1653,27 @@ class Base(Case):
                               "sleep 0.4; tmux send-keys -t =boat-1: -l %s; sleep 0.4" % shlex.quote("The base moved on. " * 20))
         self.assertTrue(fb_crew.base("fix")["sent"])
         self.assertEqual(len(self.log("line")), 1, "the draft was not sent")
-        self.assertIn("git merge laptop/main", self.message("base"))
+        self.assertIn("git merge laptop/main", self.message())
 
-    def test_sent_is_true_only_when_the_message_left_the_line(self):
+    def test_sent_is_true_only_when_the_message_is_in_the_inbox(self):
         self.start()
         self.commit("b.txt", "base two\n")
         before = self.task()["state"]
+        self.put(self.home("firstboat", "inbox"), "a file where the folder should be")
+        self.assertFalse(self.refused(5, fb_crew.base, "fix").extra["told"])
+        self.assertEqual((self.task()["state"], self.log("line")), (before, []))
+        os.remove(self.home("firstboat", "inbox"))
         self.put(self.home(".fake_claude", "lost-enter"), "")
         with mock.patch.object(fb_crew, "SEEN_TRIES", 2):
-            self.assertFalse(self.refused(5, fb_crew.base, "fix").extra["told"])
-        self.assertEqual((self.task()["state"], self.log("line")), (before, []))
+            result = fb_crew.base("fix")
+        self.assertEqual((result["sent"], result["doorbell"], self.waiting(), self.log("line")), (True, "failed", ["001.msg"], []))
         os.remove(self.home(".fake_claude", "lost-enter"))
         # one look says that Claude ended, the restart sees that it runs: that restart gave it no message, so it is told
         real, looks = fb_crew.pane_of, ["none"]
         with mock.patch.object(fb_crew, "pane_of", lambda *args: (looks.pop(), "") if looks else real(*args)):
             result = fb_crew.base("fix")
-        self.assertEqual((result["sent"], result["restarted"], len(self.log("line"))), (True, False, 1))
-        self.assertIn("git merge laptop/main", self.message("base"))
+        self.assertEqual((result["sent"], result["restarted"], len(self.log("line"))), (True, False, 2))
+        self.assertIn("git merge laptop/main", self.message())
 
     def test_a_project_no_longer_allowed_gets_no_base(self):
         self.start()

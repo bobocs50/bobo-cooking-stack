@@ -5,8 +5,9 @@
   python fb_crew.py send --task S              the project's committed base branch and the brief, nothing else
   python fb_crew.py work --task S              start Claude in tmux and pass the folder-trust question
   python fb_crew.py restart --boat B [--note T]  start Claude again after a resume or a crash, in the same conversation
-  python fb_crew.py tell --boat B --text T     clear the input line, type one line, send it, see that it arrived; a text of more than
-                                               36 columns goes as a file in ~/firstboat/messages, and the line points to it
+  python fb_crew.py tell --boat B --text T     put the text as a file into the crewmate's inbox, ~/firstboat/inbox/<task>/ on the boat, and ring:
+                                               clear the input line, type one fixed line that names the inbox, see that it arrived.
+                                               The file is the delivery; a doorbell that fails is rung again by fb_watch.py (fb_send.py)
   (the live view calls from_owner: what the owner types into a boat's pane goes the same way, and is kept for firstboat)
   python fb_crew.py question --task S          the question it wrote, plain text, logins hidden
   python fb_crew.py answer --task S --text T   answer the crewmate's question (resumes the boat when it is stopped)
@@ -37,6 +38,8 @@ import unicodedata
 
 import fb_boat
 import fb_common
+import fb_inbox_watch
+import fb_send
 import fb_task
 from fb_common import BAD_INPUT, BAD_STATE, REFUSED, UNREACHABLE, FirstboatError, git
 
@@ -47,15 +50,13 @@ SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 MODES = ("auto", "bypassPermissions")
 START_WAIT = 90.0    # seconds until Claude must show its screen
 POLL = 0.7
-TEXT_MAX = 36        # columns: what fits beside the mark in one line of a pane of 40; a longer message goes as a file (as_file)
 CLEAR_TRIES = 8
 KEY_TRIES = 5        # looks until the input box holds still between a look and the key press
 SEEN_TRIES = 8       # looks for the message after Enter, each about a second
 BRIEF_PROMPT = "Read and follow %s/brief.md. It is your whole task. Start now." % REMOTE
 BRIEF_END = "new sections there are part of the work. Write the report only when they are done."
 RESTART_PROMPT = ("The boat was restarted. Read %s/brief.md again, look at git status and git log, and continue." % REMOTE)
-MESSAGE_PROMPT = "New message from firstboat: read and follow %s now."    # fb_brief_template.md tells the crewmate about this line
-ANSWER_PROMPT = "The answer is in ~/firstboat/answer.md. Read it and continue."
+ANSWERED = "The answer to your question (it is also in ~/firstboat/answer.md). Read it and continue.\n\n"
 STYLE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "crew_style.md")
 STYLES = ("short", "normal")
 # Claude's tmux window. Claude Code 2.1.351 opens its diff panel by itself from 144 columns on (at 200 it stood at column 110 and the
@@ -675,11 +676,14 @@ def restart(name, note="", client=None):
     boat = running(fb_common.find_boat(state, name))
     sent_work(boat)
     text = fb_common.own_words("--note", note) if note else ""
-    note = message_line(text) if note else ""
+    if note:
+        message_line(text)
     client = client or fb_boat.Client()
     if pane_of(client, boat)[0] == "alive":
         return {"boat": name, "restarted": False, "why": "Claude still runs there; use tell", "desktop": show_on_desktop(client, boat)}
-    note = short_line(client, boat, text, note, "restart")
+    inbox = fb_send.BoatInbox(client, boat, boat["task"])
+    record = inbox.write(text) if note else None    # the new Claude starts with the doorbell as its prompt
+    note = inbox.doorbell() if note else ""
     mode = state["settings"]["mode"]
     continued = True
     python = python_step(client, boat)
@@ -691,8 +695,8 @@ def restart(name, note="", client=None):
         continued = False    # no conversation to continue: a fresh one
         confirmed = launch(client, boat, mode, (BRIEF_PROMPT + " " + note).strip(), False, *model_for(state, boat))
     restarts = save_claude(boat, mode, True)
-    return {"boat": name, "restarted": True, "continued": continued, "confirmed": confirmed, "restarts": restarts,
-            "python": python, "desktop": show_on_desktop(client, boat)}
+    return dict({"boat": name, "restarted": True, "continued": continued, "confirmed": confirmed, "restarts": restarts,
+                 "python": python, "desktop": show_on_desktop(client, boat)}, **{"record": record} if record else {})
 
 
 def input_box(styled):
@@ -712,6 +716,12 @@ def input_box(styled):
 def squeezed(text):
     """Without spaces and line breaks: the screen wraps a long line where it wants."""
     return re.sub(r"\s+", "", text)
+
+
+def holds(styled, text):
+    """Exactly this text stands in the input box. Of one too tall for the box (its top rows are left out) the rows that are seen decide."""
+    there, text = squeezed(input_box(styled) or ""), squeezed(text)
+    return there == text or there[:1] == "…" and len(there) > 20 and text.endswith(there[1:])
 
 
 # The screen with its colours, and a mark of what decides about a key: the input box, and whether a question stands below it.
@@ -744,7 +754,7 @@ def press_on(client, boat, look, text, keys, pause):
     """Press keys while exactly text stands in the input box and no question is open. Returns the last look."""
     for _ in range(KEY_TRIES):
         _, mark, styled = look
-        if screen(styled)[0] != "ready" or squeezed(input_box(styled)) != squeezed(text):
+        if screen(styled)[0] != "ready" or not holds(styled, text):
             break
         look = look_at(client, boat, pause, keys, mark)
         if look[0]:
@@ -793,27 +803,6 @@ def arrived(before, styled, text):
     return input_box(styled) == "" and any(not any(one.endswith(above) for one in old) for above in said(styled, text))
 
 
-def as_file(client, boat, text, kind):
-    """Put a long message on the boat as a file, messages/<time>-<kind>.md. Returns the short line that points to it."""
-    name = "messages/%s-%s.md" % (time.strftime("%m%d-%H%M%S"), kind)
-    run(client, boat, "mkdir -p %s/messages" % REMOTE, "making the folder for messages")
-    with transit(boat["name"] + ".message") as path:
-        fb_common.write_text(path, text.rstrip() + "\n")
-        client.put(boat["id"], path, "%s/%s" % (REMOTE, name))
-    return MESSAGE_PROMPT % ("~/firstboat/" + name)
-
-
-def columns(line):
-    """How many columns a terminal needs for this line."""
-    return sum(2 if unicodedata.east_asian_width(char) in "WF" else 1 for char in line)
-
-
-def short_line(client, boat, text, line, kind):
-    """What is typed for this message: the line itself when it is short or points to a file already, else a line that points to
-    its file. The live window can show Claude 46 columns wide and 20 rows high, where a long line is not seen whole."""
-    return line if columns(line) <= TEXT_MAX or line == ANSWER_PROMPT else as_file(client, boat, text, kind)
-
-
 def refuse_open_question(client, boat):
     """Only answer puts question.md aside: a question settled in any other way would stay open for the watcher."""
     if run(client, boat, "[ ! -f %s/question.md ] || echo open" % REMOTE, "looking for a question").strip():
@@ -825,33 +814,69 @@ def refuse_open_question(client, boat):
 TELL_WAIT = 90.0    # seconds a tell waits for another one to the same boat to end
 
 
-def tell(name, text, client=None, kind="tell"):
-    """Clear the input line, type, look that exactly this text stands there, press Enter, look that it arrived.
+def tell(name, text, client=None):
+    """Record the message in the crewmate's inbox on the boat, then ring the doorbell. What is refused is refused before the record;
+    once it is there the message is sent, and no doorbell changes that: the watcher rings again.
     One text at a time per boat, from firstboat and from the live view alike (fb_common.boat_lock)."""
     text = fb_common.own_words("--text", text)
-    line = message_line(text)
+    message_line(text)
     with fb_common.boat_lock(name, TELL_WAIT):
-        return typed(name, text, line, client, kind)
+        boat = running(fb_common.find_boat(fb_common.load(), name))
+        client = client or fb_boat.Client()
+        refuse_open_question(client, boat)
+        session, pane = pane_of(client, boat)
+        if session != "alive":
+            raise FirstboatError(REFUSED, "Claude does not run on %s; run fb_crew.py restart --boat %s" % (name, name), session=session)
+        refuse_question(boat, pane)
+        inbox = fb_send.BoatInbox(client, boat, boat["task"])
+        record = inbox.write(text)
+        return ring(client, boat, record, inbox.doorbell())
 
 
-def typed(name, text, line, client, kind):
-    boat = running(fb_common.find_boat(fb_common.load(), name))
-    client = client or fb_boat.Client()
-    refuse_open_question(client, boat)
-    session, pane = pane_of(client, boat)
-    if session != "alive":
-        raise FirstboatError(REFUSED, "Claude does not run on %s; run fb_crew.py restart --boat %s" % (name, name), session=session)
-    refuse_question(boat, pane)
-    line = short_line(client, boat, text, line, kind)
+def ring(client, boat, record, line):
+    """The first doorbell of a message that is recorded already: what became of it, never an error."""
+    result = {"boat": boat["name"], "told": True, "record": record}
+    try:
+        return dict(result, doorbell="rung", **typed(client, boat, line))
+    except FirstboatError as error:
+        skipped = bool(error.extra.get("dialog"))
+        why = cut(str(error), 300)
+        fb_inbox_watch.hold(fb_common.home(), boat["task"], record, why)
+        return dict(result, doorbell="skipped" if skipped else "failed", pane=error.extra.get("pane"),
+                    note=fb_send.ring_note(fb_send.SKIPPED if skipped else fb_send.FAILED, boat["name"], record, why))
+
+
+def ring_again(client, boat, line):
+    """The watcher's doorbell: (a code of fb_send, why). A draft in the input line is a person's, so it is left alone and the ring is
+    skipped; our own line that was never sent is sent now."""
+    try:
+        with fb_common.boat_lock(boat["name"], 0, "the doorbell"):
+            session, pane = pane_of(client, boat)
+            if session != "alive":
+                return fb_send.ENDED, "Claude has ended"
+            refuse_question(boat, pane)
+            styled = look_at(client, boat)[2]
+            if input_box(styled) != "" and not holds(styled, line):
+                return fb_send.SKIPPED, "the input line holds other text"
+            typed(client, boat, line)
+            return fb_send.RUNG, ""
+    except FirstboatError as error:
+        skipped = error.extra.get("dialog") or error.code == fb_common.LOCK_BUSY
+        return fb_send.SKIPPED if skipped else fb_send.FAILED, cut(str(error), 300)
+
+
+def typed(client, boat, line):
+    """Clear the input line, type, look that exactly this line stands there, press Enter, look that it arrived."""
+    name = boat["name"]
     removed, look = clear_input(client, boat)
     # tmux takes a ; at the very end of a word as its own separator, also with -l
     keys = line[:-1] + "\\;" if line.endswith(";") else line
     look = press_on(client, boat, look, "", ["-l -- " + quote(keys)], 0.4)
     refuse_question(boat, look[2])
-    if look[0] and squeezed(input_box(look[2]) or "") != squeezed(line):
+    if look[0] and not holds(look[2], line):
         look = look_at(client, boat, 1)
         refuse_question(boat, look[2])
-    if squeezed(input_box(look[2]) or "") != squeezed(line):
+    if not holds(look[2], line):
         with contextlib.suppress(FirstboatError):
             clear_input(client, boat)
         raise FirstboatError(UNREACHABLE, "the text does not stand in the input line on %s as it was typed; it was not sent" % name,
@@ -862,7 +887,7 @@ def typed(name, text, line, client, kind):
         if not look[0]:
             refuse_question(boat, look[2])
             raise FirstboatError(UNREACHABLE, "the input line changed before Enter; nothing was sent", told=False)
-        result = {"boat": name, "told": True, "removed": fb_common.scrub(removed or "") or None}
+        result = {"removed": fb_common.scrub(removed or "") or None}
         for _ in range(SEEN_TRIES):
             if arrived(before, look[2], line):
                 return result
@@ -875,8 +900,8 @@ def typed(name, text, line, client, kind):
     except FirstboatError as error:
         if error.extra.get("told") is False:
             raise
-        raise FirstboatError(error.code, "it is not known whether the message arrived on %s; look with read before you tell it again: %s" % (name, error))
-    raise FirstboatError(UNREACHABLE, "the message was not seen on the screen of %s after Enter; look with read before you tell it again" % name,
+        raise FirstboatError(error.code, "it is not known whether the doorbell arrived on %s: %s" % (name, error))
+    raise FirstboatError(UNREACHABLE, "the doorbell was not seen on the screen of %s after Enter" % name,
                          told=False, pane=shown(look[2]))
 
 
@@ -913,7 +938,7 @@ def from_owner(name, text, client=None):
     if why:
         raise FirstboatError(BAD_INPUT if "nothing was typed" in why or "starts with" in why or "control" in why else REFUSED, why, told=False)
     try:
-        result = tell(name, text, client=client, kind="owner")
+        result = tell(name, text, client=client)
     except FirstboatError as error:
         extra = error.extra
         if extra.get("dialog"):
@@ -933,13 +958,18 @@ def from_owner(name, text, client=None):
     return dict(result, id=row["id"], task=row["task"])
 
 
-def tell_or_restart(client, boat, text, kind):
+def tell_or_restart(client, boat, text):
     if pane_of(client, boat)[0] == "alive":
-        return tell(boat["name"], text, client=client, kind=kind)
+        return tell(boat["name"], text, client=client)
     done = restart(boat["name"], text, client=client)
     if done["restarted"]:
         return done
-    return tell(boat["name"], text, client=client, kind=kind)    # Claude runs after all: the restart gave it nothing
+    return tell(boat["name"], text, client=client)    # Claude runs after all: the restart gave it nothing
+
+
+def rang(told):
+    """What a caller hands on about the message: its record, and a doorbell that was not rung."""
+    return {key: told[key] for key in ("record", "doorbell", "note") if told.get(key)}
 
 
 def back_to_working(slug, note):
@@ -972,7 +1002,7 @@ def answer(slug, text, client=None):
         with fb_common.change() as state:
             fb_task.set_state(state, slug, "question")
     try:
-        told = tell_or_restart(client, boat, ANSWER_PROMPT, "answer")
+        told = tell_or_restart(client, boat, ANSWERED + text)
     except FirstboatError:
         if asked:
             with contextlib.suppress(FirstboatError):
@@ -981,7 +1011,7 @@ def answer(slug, text, client=None):
     with boat_row(boat) as (state, row):
         row["answering"] = None
         fb_task.set_state(state, slug, "working", "answered")
-    return {"task": slug, "boat": boat["name"], "question": asked or None, "restarted": bool(told.get("restarted"))}
+    return {"task": slug, "boat": boat["name"], "question": asked or None, "restarted": bool(told.get("restarted")), **rang(told)}
 
 
 def question(slug, client=None):
@@ -1342,12 +1372,12 @@ def base(slug, client=None):
     merge = "git merge " + quote("laptop/" + job["base"])
     told = tell_or_restart(client, boat, ("The base moved on. In the work folder run `%s`. No conflict: commit, run no test. Conflicts: solve them, "
                             "run only the tests of the files the merge touched, commit; firstboat runs the full proof. "
-                            "Then read the brief again from its end: %s Write a new full report as the last step.") % (merge, BRIEF_END), "base")
-    sent = bool(told.get("told") or told.get("restarted"))    # the crewmate knows: seen on its screen, or given to a new Claude
+                            "Then read the brief again from its end: %s Write a new full report as the last step.") % (merge, BRIEF_END))
+    sent = bool(told.get("told") or told.get("restarted"))    # recorded in its inbox, or given to a new Claude
     if not sent:
         raise FirstboatError(UNREACHABLE, "%s has the new base, but its crewmate was not told; run base again" % boat["name"], sent=False)
     back_to_working(slug, "got the newest base " + newest[:12])
-    return {"task": slug, "boat": boat["name"], "sent": sent, "base": newest, "restarted": bool(told.get("restarted"))}
+    return {"task": slug, "boat": boat["name"], "sent": sent, "base": newest, "restarted": bool(told.get("restarted")), **rang(told)}
 
 
 def dispatch(slug, client=None):
