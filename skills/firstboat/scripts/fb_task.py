@@ -48,6 +48,7 @@ import fb_brief_include
 import fb_common
 import fb_crew_dispatch
 import fb_harness
+import fc_lease_lib
 from fb_common import BAD_INPUT, BAD_STATE, REFUSED, FirstboatError
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fb_brief_template.md")
@@ -893,6 +894,7 @@ def main(argv=None):
     args = build_parser().parse_args(argv)
     if args.command in (None, "help"):   # /firstboat with nothing after it; help makes no file
         return cmd_help(args)
+    fc_lease_lib.guard_command("fb_task.py", args.command)
     fb_common.claim_session()
     if args.command not in ("next", "list", "board"):
         fb_common.refuse_at_night("fb_task.py " + args.command)

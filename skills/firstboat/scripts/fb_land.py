@@ -82,6 +82,7 @@ import fb_crew  # noqa: E402
 import fb_harness  # noqa: E402
 import fb_pull  # noqa: E402
 import fb_task  # noqa: E402
+import fc_lease_lib  # noqa: E402
 from fb_common import BAD_INPUT, BAD_STATE, REFUSED, FirstboatError, git  # noqa: E402
 
 WINDOWS = os.name == "nt"
@@ -1337,6 +1338,7 @@ def main(argv=None):
             part.add_argument("--words", required=True, help="the owner's yes, in the owner's words")
             part.add_argument("--commit", required=True, help="the task's commit the owner said yes to: \"tip\" in the output of check")
     args = parser.parse_args(argv)
+    fc_lease_lib.guard_command("fb_land.py", args.command)
     if args.command != "files":
         fb_common.refuse_at_night("fb_land.py " + args.command)
         fb_common.refuse_second_session("fb_land.py " + args.command)

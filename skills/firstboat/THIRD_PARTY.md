@@ -26,6 +26,8 @@ Parts of firstboat are ported from [firstmate](https://github.com/kunchenguid/fi
 | `scripts/fc_tangle_lib.py` | bin/fm-tangle-lib.sh |
 | `scripts/fb_afk_contract.py` | bin/fm-afk-contract.sh |
 | `scripts/fb_pipeline_spend.py` | bin/fm-pipeline-spend.sh |
+| `scripts/fc_lease_lib.py` | bin/fm-lease-lib.sh |
+| `scripts/fc_lease.py` | bin/fm-lease.sh |
 
 Each file above also carries the licence notice in its own header. The test files beside them (`test_fb_*.py` and `test_fc_*.py` of the same names, including `test_fc_launch_trust.py`) are ported from the matching firstmate tests and carry the same notice.
 

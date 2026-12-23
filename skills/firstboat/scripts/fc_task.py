@@ -94,6 +94,7 @@ import time
 HERE_TEXT = os.path.dirname(os.path.abspath(__file__))
 if HERE_TEXT not in sys.path:
     sys.path.insert(0, HERE_TEXT)
+import fc_lease_lib  # type: ignore[import-not-found]  # noqa: E402
 import fc_text  # type: ignore[import-not-found]  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -796,6 +797,9 @@ def main(argv=None):
     part.add_argument("--repo", required=True)
 
     args = parser.parse_args(argv)
+    refused = fc_lease_lib.refused_command("fc_task.py", args.command)
+    if refused:
+        return refused
     try:
         repo = os.path.abspath(args.repo)
         if not os.path.isdir(repo):

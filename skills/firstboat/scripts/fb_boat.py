@@ -57,6 +57,7 @@ import webbrowser
 
 import fb_common
 import fb_task
+import fc_lease_lib
 from fb_common import (BAD_INPUT, LIMIT_REACHED, MAX_REACHED, RATE_LIMITED, REFUSED, UNREACHABLE,
                        FirstboatError, find_boat, find_task)
 
@@ -2099,6 +2100,7 @@ READ_ONLY = ("settings", "projects", "list", "spend", "cost", "ready", "view")  
 def run(args):
     """The record of one command."""
     command = args.command
+    fc_lease_lib.guard_command("fb_boat.py", command, fb_common.home(), fc_lease_lib.task_of_boat(getattr(args, "boat", None)))
     if command not in READ_ONLY:
         fb_common.refuse_at_night("fb_boat.py " + command)
         if command != "order":   # an order takes the session lock itself

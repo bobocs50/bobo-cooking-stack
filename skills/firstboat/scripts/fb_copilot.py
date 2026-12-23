@@ -86,6 +86,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import fb_common  # noqa: E402
+import fc_lease_lib  # noqa: E402
 from fb_common import BAD_INPUT, BAD_STATE, OK, REFUSED, UNREACHABLE, FirstboatError  # noqa: E402
 
 WINDOWS = os.name == "nt"
@@ -2304,6 +2305,7 @@ def main(argv=None):
         args = parser().parse_args(argv)
     except SystemExit as leaving:
         return BAD_INPUT if leaving.code else OK
+    fc_lease_lib.guard_command("fb_copilot.py", args.command)
     if getattr(args, "all", False):
         args.names = []
     if args.command in ("start", "task", "tell", "answer", "wait", "stop", "ahoy"):

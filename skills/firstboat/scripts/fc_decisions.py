@@ -63,6 +63,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import fc_lease_lib  # type: ignore[import-not-found]  # noqa: E402
 import fc_text  # type: ignore[import-not-found]  # noqa: E402
 
 EXIT_OK = 0
@@ -344,6 +345,9 @@ def main(argv=None):
         part.add_argument("--repo", default=".", help="the repo root (default: the current folder)")
         part.add_argument("--time", help="YYYY-MM-DD HH:MM (default: now)")
     args = parser.parse_args(argv)
+    refused = fc_lease_lib.refused_command("fc_decisions.py", args.command)
+    if refused:
+        return refused
     try:
         if args.time is not None:
             now_or(args.time)

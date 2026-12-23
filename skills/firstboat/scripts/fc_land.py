@@ -74,6 +74,9 @@ import shutil
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import fc_lease_lib  # type: ignore[import-not-found]  # noqa: E402
+
 EXIT_OK = 0
 EXIT_NOT_LANDED = 1
 EXIT_BAD_INPUT = 2
@@ -706,6 +709,9 @@ def main(argv=None):
         if name == "cleanup":
             part.add_argument("--dry-run", action="store_true", help="print the steps, change nothing")
     args = parser.parse_args(argv)
+    refused = fc_lease_lib.refused_command("fc_land.py", args.command)
+    if refused:
+        return refused
     repo = os.path.abspath(args.repo)
     try:
         if args.command == "refresh":
