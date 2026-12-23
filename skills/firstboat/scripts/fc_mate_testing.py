@@ -56,6 +56,14 @@ def get(path):
     with open(path, encoding="utf-8", newline="") as handle:
         return handle.read()
 
+TERMINAL = "#!/bin/sh\nwhile [ \"$1\" != \"-e\" ]; do shift; done\nshift\nexec \"$@\"\n"
+CLAUDE = """#!%s
+import json, os, sys, time
+with open(os.environ["FAKE_CALLS"], "a", encoding="utf-8") as out:
+    out.write(json.dumps({"script": "claude", "argv": sys.argv[1:], "home": os.environ.get("FC_HOME", ""), "text": os.getcwd()}) + "\\n")
+time.sleep(120)
+""" % sys.executable
+
 
 class Bench(object):
     """A temp folder with a main home, the fakes, and a clean environment for the child processes."""
@@ -105,3 +113,44 @@ class Bench(object):
 
     def calls(self, script=None):
         return [call for call in map(json.loads, get(self.calls_file).splitlines()) if script in (None, call["script"])]
+
+    def git(self, folder, *args):
+        return subprocess.run(["git", "-C", folder] + list(args), env=self.env, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                              encoding="utf-8").stdout.strip()
+
+    def repo(self, name, files):
+        """A git repo with one commit."""
+        folder = self.path(name)
+        for path, text in files.items():
+            put(os.path.join(folder, path), text)
+        self.git(folder, "init", "-q", "-b", "main")
+        self.git(folder, "add", "-A")
+        self.git(folder, "commit", "-q", "-m", "start")
+        return folder
+
+    def skill(self):
+        """The repo secondmate homes are made from."""
+        folder = self.repo("code", {"skills/firstboat/SKILL.md": "the page\n"})
+        self.env["FC_ROOT_OVERRIDE"] = folder
+        return folder
+
+    def project(self, name, mode="direct-PR", remote=True):
+        """A registered project with an origin and a landing mode."""
+        source = self.repo("src-" + name, {"README.md": name + "\n"})
+        folder = self.path("work", name)
+        os.makedirs(os.path.dirname(folder), exist_ok=True)
+        subprocess.run(["git", "clone", "-q", source, folder], env=self.env, check=True)
+        if not remote:
+            self.git(folder, "remote", "remove", "origin")
+        if mode:
+            put(os.path.join(folder, ".firstclaude", "config.md"), "# Config\n\n| Key | Value |\n|---|---|\n| mode | %s |\n" % mode)
+        with open(os.path.join(self.main, "projects.md"), "a", encoding="utf-8") as handle:
+            handle.write("- %s `%s` - the %s app (added 2026-01-01)\n" % (name, folder, name))
+        return folder
+
+    def terminal(self):
+        """A fake xterm and a fake claude, first on PATH."""
+        folder = self.path("bin")
+        for name, text in (("xterm", TERMINAL), ("claude", CLAUDE)):
+            os.chmod(put(os.path.join(folder, name), text), 0o755)
+        self.env.update(PATH=folder + os.pathsep + self.env["PATH"], DISPLAY=":0")
