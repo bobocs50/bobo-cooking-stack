@@ -115,6 +115,23 @@ class Add(Case):
                      "- the server\n- the docs\n", "it works", "Proof: python3 test.py"):
             self.assertIn(part, text)
 
+    def test_the_standing_text_ends_every_brief(self):
+        for path, text in ((os.path.join(self.home, "config", "brief-include.md"), "Prefer {small} commits.\n"),
+                           (os.path.join(self.home, ".firstclaude", "brief-include.md"), "This project speaks German.\n")):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            fb_common.write_text(path, text)
+        for kind in ("ship", "scout"):
+            self.add(kind, kind=kind)
+            text = self.brief(kind)
+            self.assertIn("\n# Home brief additions\n", text)
+            self.assertTrue(text.endswith("conflicts.\nPrefer {small} commits.\n\nThis project speaks German.\n"), text[-300:])
+
+    def test_a_standing_text_that_cannot_be_used_adds_no_task(self):
+        os.makedirs(os.path.join(self.home, "config", "brief-include.md"))
+        self.assertIn("must be a readable regular file", self.add("one", code=2)["error"])
+        self.assertEqual(fb_common.load()["tasks"], [])
+        self.assertFalse(os.path.exists(fb_task.brief_path("one")))
+
     def test_owner_text_stays_unchanged(self):
         ask = "Zeile 1: Größe ändern, {slug} | {ask} {nope} {{x}}\n\n  %s \\1 | a | b |\n?ship not a marker\n\"quotes\" `ticks`"
         self.add("one", ask=ask)
