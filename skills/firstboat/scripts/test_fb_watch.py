@@ -627,6 +627,7 @@ class Timers(StandIn):
         self.assertRegex(line["evidence"]["lines"][0], "^check: open decision overdue: one key=D1 age=72..s$")
         self.assertEqual([(row["kind"], row["key"], row["payload"]) for row in fb_wake.read_rows(self.home)],
                          [("check", "open-decision:one:D1", line["evidence"]["lines"][0])])
+        self.assertEqual(line["evidence"]["keys"], ["open-decision:one:D1"], "the supervision host finds the row by it")
         self.assertEqual(self.logged()[-1]["event"], "check")
         self.assertEqual(self.run_watch()[0], 17, "told, so quiet until the next one is due")
 

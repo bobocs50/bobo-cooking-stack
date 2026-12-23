@@ -1985,7 +1985,8 @@ def case_timers():
             code, data, _ = run(repo)
             lines = data.get("evidence", {}).get("lines", [])
             check("exit 23, event check, the overdue decision", code == 23 and data.get("event") == "check" and data.get("slugs") == []
-                  and len(lines) == 1 and lines[0].startswith("check: open decision overdue: done key=D1 age=72"), (code, data))
+                  and len(lines) == 1 and lines[0].startswith("check: open decision overdue: done key=D1 age=72")
+                  and data["evidence"].get("keys") == ["open-decision:done:D1"], (code, data))
             check("one row in the queue, one line in events.log", [(row["kind"], row["key"]) for row in queue_rows(repo)] == [("check", "open-decision:done:D1")]
                   and log_events(repo)[-1]["event"] == "check", queue_rows(repo))
             code, data, _ = run(repo, "--max-minutes", "10")

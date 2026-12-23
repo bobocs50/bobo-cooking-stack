@@ -684,7 +684,7 @@ def watch(args):
             else:
                 lines = fb_watch_ticks.boats(watcher.saw)
                 lock.beat()
-                events = {"check": {"lines": lines}} if lines else {}
+                events = {"check": fb_watch_ticks.evidence(fb_common.home(), lines)} if lines else {}
             if not events and not left and not fb_watch_ticks.boats_keep():
                 events = {"nothing": {}}
             if not events and time.time() >= end:

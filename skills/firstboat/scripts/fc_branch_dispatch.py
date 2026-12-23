@@ -173,13 +173,23 @@ def scope_for_unread_wake(folder, heartbeat=False, afk=False):
             "unscoped": unscoped and bool(claimed), "decision_tasks": sorted(set(decision_tasks))}
 
 
+def split(one):
+    """One event as parts named like its rows in the queue. The rows of a `note` and of a `check` were there before the event, each under its own
+    key: without those names the host takes the event for one whose rows are gone, and drops it."""
+    evidence = one.get("evidence") or {}
+    if one["event"] == "note" and evidence.get("rows"):
+        return [{"kind": row["kind"], "names": names_of(row["key"]), "payload": row["payload"]} for row in evidence["rows"]]
+    names = list(one.get("slugs") or []) + list(one.get("boats") or []) + list(one.get("copilots") or [])
+    if one["event"] == "check":
+        names += [name for key in evidence.get("keys") or [] for name in names_of(key)]
+    return [{"kind": one["event"], "names": names, "payload": json.dumps(one)}]
+
+
 def parts_of(message):
     """The watcher's line as [{"kind", "names", "payload"}]: its event and every one under "other"."""
     try:
         record = json.loads(message.strip().splitlines()[-1])
-        events = [record] + list(record.get("other") or [])
-        return [{"kind": one["event"], "names": list(one.get("slugs") or []) + list(one.get("boats") or []) + list(one.get("copilots") or []),
-                 "payload": json.dumps(one)} for one in events]
+        return [part for one in [record] + list(record.get("other") or []) for part in split(one)]
     except (ValueError, IndexError, KeyError, TypeError, AttributeError):
         return []
 

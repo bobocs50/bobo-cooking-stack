@@ -55,7 +55,7 @@ Exit codes:
                      waiting for one then instead of ending with no-tasks
   23  check          a timer of fb_watch_ticks.py has something: an old open decision, an arrived
                      hold date, idle work, a usage warning; no slugs; evidence: lines (each is a
-                     row in the wake queue already). Only with its files in firstboat's config/
+                     row in the wake queue already) and keys, the keys of those rows. Only with its files in firstboat's config/
 
 The `pr` check runs `gh pr view <url> --json
 state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision` at most once every
@@ -2033,11 +2033,12 @@ def run_watch(args, repo, fc_dir, lock_path):
 
             lines = fb_watch_ticks.crew(repo, now)
             if lines:
-                append_event(fc_dir, {"event": "check", "time": stamp(now), "slugs": [], "evidence": {"lines": lines}, "watcher_pid": os.getpid()})
+                found = fb_watch_ticks.evidence(fc_dir, lines)
+                append_event(fc_dir, {"event": "check", "time": stamp(now), "slugs": [], "evidence": found, "watcher_pid": os.getpid()})
                 after = mail(fc_dir)
                 if after and all(row["kind"] == "check" for row in after["rows"]):
                     told(fc_dir, after)
-                return finish(now, "check", [], {"lines": lines}, [])
+                return finish(now, "check", [], found, [])
 
             if now - started >= max_s:
                 slugs = sorted(r["task"] for r in (watched or []) + open_prs)

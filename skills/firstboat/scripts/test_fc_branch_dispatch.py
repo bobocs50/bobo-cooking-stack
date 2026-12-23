@@ -146,6 +146,38 @@ def offers(tmp):
     check("a crew.md that is gone is unsafe", dispatch.scope_for_unread_wake(folder)["corrupted"])
 
 
+def merged(tmp):
+    """The events of the mailbox and of the timers: their rows were in the queue before the event, under keys of their own."""
+    import fb_watch_ticks
+    import fc_supervision_host
+    import fc_watch
+
+    def dropped(folder, line):
+        host = fc_supervision_host.Host.__new__(fc_supervision_host.Host)
+        host.state = folder
+        return host.handled_before(line)
+
+    def line(event, evidence):
+        return json.dumps({"event": event, "slugs": [], "evidence": evidence})
+
+    folder = repo(tmp)
+    seq = fb_wake.append(folder, "check", "progress-orphan:api", "progress-orphan api queued-ready")["seq"]
+    for event, evidence in (("check", fb_watch_ticks.evidence(folder, ["progress-orphan api queued-ready"])), ("note", fc_watch.mail(folder))):
+        text = line(event, evidence)
+        check("a check row in the event %s reaches main" % event, not dropped(folder, text) and not dispatch.branch_offer_for_wake(folder, text)["eligible"], text)
+    fb_wake.drain(folder, "captain")
+    fb_wake.ack(folder, "captain", [seq])
+    check("once it is acknowledged the event is old", dropped(folder, text))
+
+    folder = repo(tmp)
+    fb_wake.append(folder, "note", "20261223-a1", "hello")
+    text = line("note", fc_watch.mail(folder))
+    found = dispatch.branch_offer_for_wake(folder, text)
+    check("the event note with a note is the session's", not dropped(folder, text) and found["eligible"] and found["tasks"] == ["20261223-a1"], found)
+    fb_wake.append(folder, "check", "merged-api-1", "merge landed")
+    check("with an outcome beside it, the whole event is main's", not dispatch.branch_offer_for_wake(folder, line("note", fc_watch.mail(folder)))["eligible"])
+
+
 def texts(tmp):
     plain = dispatch.branch_wake_prompt("{...}\n", "the report command")
     check("the wake's text", plain == "FIRSTBOAT SUPERVISION WAKE: {...}\n\nHandle this per your operating procedure and finish with the report command.", plain)
@@ -205,7 +237,7 @@ def reporting(tmp):
 
 def main():
     with tempfile.TemporaryDirectory() as tmp:
-        for part in (offers, texts, reporting):
+        for part in (offers, merged, texts, reporting):
             part(tmp)
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all passed"))
     return 1 if FAILED else 0

@@ -307,6 +307,15 @@ def heartbeat_tick(folder, argv, now):
     return reason
 
 
+def evidence(folder, lines):
+    """What a `check` event carries: the lines, and the keys of the rows they are in the queue, by which the supervision host finds them."""
+    try:
+        rows, claims = fb_wake.read_rows(folder), fb_wake.read_claims(folder)
+    except (FirstboatError, OSError):
+        rows, claims = [], {}    # a damaged queue is told by the next drain
+    return {"lines": lines, "keys": [row["key"] for row in rows if row["kind"] == "check" and str(row["seq"]) not in claims]}
+
+
 def something_happened(folder):
     """Another event of the watcher sets the heartbeat back to its base pace."""
     path = os.path.join(folder, ".heartbeat-streak")
