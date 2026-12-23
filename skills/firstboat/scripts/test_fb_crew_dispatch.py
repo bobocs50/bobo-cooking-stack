@@ -199,6 +199,12 @@ class Choose(Case):
         with post("rule_1", 0.2):
             self.assertEqual(len(self.refused(REFUSED, "the resolver: ambiguous").extra["rules"]), 5)
 
+    def test_the_example_of_the_page_is_a_good_file(self):
+        with open(os.path.join(HERE, "..", "dispatch.md"), encoding="utf-8") as handle:
+            self.write(json.loads(handle.read().split("```json\n")[1].split("```")[0]))
+        self.assertEqual(self.choose(rule="2")[:2], ("opus", "xhigh"))
+        self.assertEqual(self.choose(rule="default")[:2], ("sonnet", None))
+
     def test_the_named_rule_gives_model_and_effort(self):
         self.write(RULES)
         self.assertEqual(self.choose(rule="1"), ("sonnet", "low", "rule 1 of " + self.file))

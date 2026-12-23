@@ -17,6 +17,7 @@ It follows [firstmate](https://github.com/kunchenguid/firstmate) (MIT, see [READ
 | [watch.md](watch.md) | when the watcher wakes you |
 | [landing.md](landing.md) | when a report is in |
 | [talk.md](talk.md) | once per session, before your first message |
+| [dispatch.md](dispatch.md) | when the user wants rules for model and effort or a text in every brief, and when a new task is refused with `rules` |
 | [copilot.md](copilot.md) | when a task needs content that only the owner's GitHub Copilot may read (laptop only) |
 | [night.md](night.md) | for `/night-boat`, for `/ahoy` or `/firstboat ahoy` when a night is given, or when the user says the laptop will be off |
 
@@ -78,8 +79,10 @@ Boat tasks are kept by `fb_task.py`, laptop tasks in the project's `.firstclaude
 
    ```
    fb_task.py add --task <name> --project <project> --kind ship|scout --ask "<the user's own words>"
-     --step "<concrete, with paths>" ... --out-of-scope "<what not to touch>" ... --done-when "<condition>" --proof "<command>" [--waits-on <name> ...] [--model sonnet|opus|fable] [--pull-request on|off]
+     --step "<concrete, with paths>" ... --out-of-scope "<what not to touch>" ... --done-when "<condition>" --proof "<command>" [--waits-on <name> ...] [--model sonnet|opus|fable] [--effort low|medium|high|xhigh|max] [--rule <n>|default] [--pull-request on|off]
    ```
+
+   The user's standing text, if there is one, goes to the end of every brief by itself ([dispatch.md](dispatch.md)).
 
    An order "as pull requests" (or "not as pull requests") gives each of its tasks `--pull-request on` (or `off`); "pull requests on for <project>" is `fb_boat.py pull-requests` ([landing.md](landing.md) "As a pull request").
 
@@ -88,7 +91,7 @@ Boat tasks are kept by `fb_task.py`, laptop tasks in the project's `.firstclaude
    The crewmate knows the brief and the project, nothing else. Put your own context into the steps, and name pieces for parallel work only where that makes the result better or faster. Two tasks that touch the same file: say so in both briefs; the one that lands second merges the first.
 4. The proof runs on the task's own boat, which has Linux ([landing.md](landing.md)); `--on laptop` runs it on the laptop when the owner asks, so it is one plain command, no `&&`, that works in both places. `python` and `python3` both work: the brief says `python3`, the only one a boat has. For a scout it is a sentence that says how the report shows it is complete; nothing runs it.
    A ship in a project with the glendonize harness (`fb_harness.py`): leave `--proof` out; its own free gate is the proof, the brief names it and the rule for the targeted drills, and the project's own rules decide which tests a change needs ([landing.md](landing.md) "With the glendonize harness").
-5. **Models.** Opus or Fable plan, split, write briefs, take design decisions and check a report. Building goes to Sonnet first, to Opus when the piece is hard or Sonnet failed at it once, to Fable last (fable < opus < sonnet for execution). A crewmate itself starts on the `--model` of `fb_task.py add` (`sonnet`, `opus` or `fable`; default sonnet for a ship, opus for a scout; name `--model opus` for a look or design task) and again on it at each restart. A used-up limit on a boat's own Claude wakes you as `usedup` ([watch.md](watch.md)).
+5. **Models.** Opus or Fable plan, split, write briefs, take design decisions and check a report. Building goes to Sonnet first, to Opus when the piece is hard or Sonnet failed at it once, to Fable last (fable < opus < sonnet for execution). A crewmate itself starts on the `--model` of `fb_task.py add` (`sonnet`, `opus` or `fable`; default sonnet for a ship, opus for a scout; name `--model opus` for a look or design task) and again on it at each restart, on `--effort` too when it is given. With a rules file of the user, leave `--model` out: the file picks both, and a refusal with `rules` (exit 3) means that you pick the one that fits and name it with `--rule` ([dispatch.md](dispatch.md)). A used-up limit on a boat's own Claude wakes you as `usedup` ([watch.md](watch.md)).
 
 ## Step 3: Send
 
