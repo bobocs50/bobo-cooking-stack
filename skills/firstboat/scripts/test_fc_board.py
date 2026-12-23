@@ -3,7 +3,7 @@
 
 Made-up project folders and a registry under a temp CLAUDE_CONFIG_DIR; fc_board.py
 is run as its own process from a folder that is no repo. The real ~/.claude is
-never read. No git, no Claude session. It also checks that the run changed no file.
+never read. No Claude session. It also checks that the run changed no file.
 """
 
 import json
@@ -221,6 +221,25 @@ def no_registry_checks(tmp):
               proc.returncode == 0 and "solo-task" in out and "alone" in out and not os.path.exists(os.path.join(config, "firstclaude")), "exit %d %s" % (proc.returncode, out[:200]))
 
 
+def tangle_checks(tmp):
+    print("-- a main checkout left on a task branch is warned about on the board")
+    root = os.path.join(tmp, "tangled")
+    repo = os.path.join(root, "proj")
+    write(os.path.join(repo, ".firstclaude", "crew.md"), crew_md([("t", "ship", "one", "working", stamp(5), "")], []))
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "commit", "-q", "--allow-empty", "-m", "init")
+    env = dict(os.environ, CLAUDE_CONFIG_DIR=os.path.join(root, "config"))
+
+    def run(*args):
+        return subprocess.run([sys.executable, BOARD, "--repo", repo] + list(args), env=env, cwd=root, capture_output=True, text=True, encoding="utf-8").stdout
+
+    check("no TANGLE line while it is on main", "TANGLE" not in run() and json.loads(run("--json"))["tangles"] == [])
+    git(repo, "checkout", "-q", "-b", "fc/t")
+    out = run()
+    check("on a task branch the line stands under the count line", out.splitlines()[1].startswith("TANGLE: primary checkout on feature branch 'fc/t' (expected 'main')"), out)
+    check("--json carries it under tangles", json.loads(run("--json"))["tangles"] == [out.splitlines()[1]])
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         config = os.path.join(tmp, "config")
@@ -352,6 +371,7 @@ def main():
         code, out, err = run()
         check("a registry that cannot be read: exit 4, a reason, no traceback", code == 4 and "cannot read" in out and "Traceback" not in err, "exit %d %s %s" % (code, out, err))
         no_registry_checks(tmp)
+        tangle_checks(tmp)
         health_checks(tmp)
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
