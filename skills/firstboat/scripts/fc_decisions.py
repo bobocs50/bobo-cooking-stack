@@ -5,7 +5,8 @@
                                [--state open|held] [--options <text>]
                                [--recommendation <text>] [--evidence <text>]
       a new row with the next id (D1, D2, ...; never reused), the time asked and
-      state open (held: noted while the user is away, ahoy.md step 6). With
+      state open (held: noted while the user is away, ahoy.md step 6; with an away
+      record it is also one escalation of fb_afk_start.py, for the return). With
       --options, --recommendation or --evidence also the block "## D<n>" of
       ahoy.md step 5 at the end of the file. The same question while it is still
       open or held is refused: one decision is counted once.
@@ -278,6 +279,18 @@ def read_away(path):
     return "", first
 
 
+def silent_tasks(repo):
+    """The tasks with an open or held decision while the user is away: nobody can go on with them, so no watcher tells of them until the
+    return. Empty while the user is there, and when a file cannot be read."""
+    try:
+        import fb_afk_contract  # type: ignore[import-not-found]
+        if read_away(away_path(repo)) is None and not fb_afk_contract.away_present():
+            return set()
+        return {row["task"] for row in load(path_of(repo))[2] if row["state"] in ("open", "held")} - {"-"}
+    except (DecisionError, OSError):
+        return set()
+
+
 def away(repo, action, note=None, stamp=None):
     path = away_path(repo)
     if not os.path.isdir(os.path.dirname(path)):
@@ -348,7 +361,13 @@ def main(argv=None):
         if args.time is not None:
             now_or(args.time)
         if args.command == "add":
-            emit(add(args.repo, args.question, args.task, args.state, args.options, args.recommendation, args.evidence, args.time))
+            record = add(args.repo, args.question, args.task, args.state, args.options, args.recommendation, args.evidence, args.time)
+            if args.state == "held":
+                import fb_afk_start  # type: ignore[import-not-found]
+                new = record["decision"]
+                fb_afk_start.escalate_while_away("%s %s: needs-decision [%s]: %s" % (
+                    os.path.basename(os.path.abspath(args.repo)), new["task"], new["id"], new["question"]))
+            emit(record)
         elif args.command == "state":
             emit(set_state(args.repo, args.id, args.to, args.answer, args.time))
         elif args.command == "away":

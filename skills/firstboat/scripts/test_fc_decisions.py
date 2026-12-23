@@ -45,7 +45,9 @@ def overlapped(path, argv, env, change):
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         config = os.path.join(tmp, "config")
-        env = dict(os.environ, CLAUDE_CONFIG_DIR=config)
+        home = os.path.join(tmp, "boats")
+        os.makedirs(home)
+        env = dict(os.environ, CLAUDE_CONFIG_DIR=config, FIRSTBOAT_HOME=home)
         repo = os.path.join(tmp, "tally")
         state = os.path.join(repo, ".firstclaude")
         os.makedirs(state)
@@ -79,6 +81,16 @@ def main():
               "Recommendation: yes, because the checks are green\nEvidence: https://example.test/pr/7\n", text())
         code, data, out, _ = run("fc_decisions.py", "add", "--repo", repo, "--question", "Keep the old flag?", "--state", "held", "--time", "2026-12-08 10:05")
         check("a second one while the user is away: D2, held, task -, no block", code == 0 and data["decision"]["id"] == "D2" and data["decision"]["state"] == "held" and data["decision"]["task"] == "-" and data["block"] is False, out)
+        check("no away record stands: nothing is escalated", not os.path.exists(os.path.join(home, ".subsuper-escalations")))
+        other = os.path.join(tmp, "other")
+        os.makedirs(os.path.join(other, ".firstclaude"))
+        fc_init.write_new(os.path.join(other, ".firstclaude", "decisions.md"), fc_init.DECISIONS)
+        with open(os.path.join(home, ".afk-contract"), "w") as fh:
+            fh.write("version: 2\nmode: away\n")
+        run("fc_decisions.py", "add", "--repo", other, "--question", "Blue?", "--task", "paint", "--state", "held")
+        with open(os.path.join(home, ".subsuper-escalations"), encoding="utf-8") as fh:
+            check("with an away record a held one is an escalation for the return", fh.read() == "other paint: needs-decision [D1]: Blue?\n")
+        os.remove(os.path.join(home, ".afk-contract"))
         check("its row goes into the table, above the D1 block", "| D2 | 2026-12-08 10:05 | - | Keep the old flag? | held |  |  |\n\n## D1" in text(), text())
         code, data, out, _ = run("fc_decisions.py", "add", "--repo", repo, "--question", "merge the flag pull request?")
         check("the same question while it is open: exit 3, counted once", code == 3 and "D1" in data.get("error", ""), out)
