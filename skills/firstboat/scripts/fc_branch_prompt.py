@@ -199,7 +199,8 @@ def main(argv=None):
     if sys.argv[1:] if argv is None else argv:
         sys.stdout.write(__doc__ or "")
         return 0
-    sys.stdout.write(build())
+    sys.stdout.buffer.write(build().encode("utf-8"))
+    sys.stdout.flush()
     return 0
 
 
