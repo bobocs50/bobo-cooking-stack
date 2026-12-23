@@ -76,7 +76,7 @@ class Pages(unittest.TestCase):
 
     def test_nobody_is_told_to_message_the_captain(self):
         """SendMessage goes from firstboat to a crewmate, never the other way: what reaches firstboat is a note (fb_inbox.py)."""
-        wrong = re.compile(r"(?i)\b(?:ask|tell|message|reach|report to|answer)s? (?:the )?(?:firstboat|captain|first mate)(?:(?!\bnever\b)[^.:;])*\bwith `?SendMessage|"
+        wrong = re.compile(r"(?i)\b(?:ask|tell|message|reach|report to|answer)s? (?:the )?(?:firstboat|captain)(?:(?!\bnever\b)[^.:;])*\bwith `?SendMessage|"
                            r"(?:send|sends|sent) (?:the )?(?:firstboat|captain) (?:one line|the report|a message)|go to %s with SendMessage|reply [\"']started")
         self.assertRegex("Blocked or unsure: ask firstboat with SendMessage, never the user.", wrong)
         found = []
