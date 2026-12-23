@@ -34,6 +34,8 @@ and the briefs cannot drift apart.
       Refused (exit 6, nothing written) when <repo>/.firstclaude/crew.md or
       config.md is missing: the error names the file and the fc_init.py call.
       A brief that is already there is never overwritten: exit 5.
+      The user's standing text, when there is one, is its last section
+      (fb_brief_include.py); a standing text that cannot be used is exit 2.
   python fc_brief.py check --repo <root> --slug <slug>   (or --file <path>)
       the required parts, each found or missing: the header lines Kind, Report to,
       Worktree, Branch, Brief; The ask; Done when with a proving command in
@@ -90,6 +92,7 @@ TEMPLATE = os.path.join(HERE, "fc_brief_template.md")
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import fb_brief_include  # noqa: E402
 import fb_harness  # noqa: E402
 import fc_config  # type: ignore[import-not-found]  # noqa: E402
 import fc_text  # type: ignore[import-not-found]  # noqa: E402
@@ -367,11 +370,16 @@ def new(args):
         "repo": repo,
         "skill": slash(SKILL_DIR),
     }
+    try:
+        include = fb_brief_include.read_brief_include(repo)
+    except fb_brief_include.IncludeError as error:
+        raise BriefError(EXIT_BAD_INPUT, str(error))
     text = "\n".join(render(template_lines(), conditions, fields)) + "\n"
     result = check_text(text)
     if not result["ok"]:
         raise BriefError(EXIT_BAD_INPUT, "the brief would fail its own check, missing %s; a line starting with '## ' in --ask "
                          "or --step ends a section: reword it" % ", ".join(result["missing"]))
+    text = fb_brief_include.append_brief_include(text, include)
     write_new(path, text)
     record = {"command": "new", "file": slash(path), "kind": kind, "branch": branch,
               "ship_command": bool(ship_command), "validate": len(validate) if kind == "ship" else 0}

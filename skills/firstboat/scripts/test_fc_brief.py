@@ -110,9 +110,31 @@ def spaced_names(base):
         check("new --report-to with %s: exit 2, no brief" % label, code == 2 and not os.path.exists(brief_file(repo, "sp-bad")), data)
 
 
+def standing_text(tmp):
+    """The user's standing text (fb_brief_include.py) is the last section of a ship's and a scout's brief."""
+    repo = make_repo(tmp, "standing")
+    home_file = os.path.join(os.environ["FIRSTBOAT_HOME"], "config", "brief-include.md")
+    write(home_file, "Prefer small commits.\n")
+    write(os.path.join(repo, ".firstclaude", "brief-include.md"), "## Report\nIn German.\n")
+    code, data = new_ship(repo, "s1")
+    text = read(brief_file(repo, "s1")) if code == 0 else ""
+    check("the standing text of the home, then of the repo, ends a ship's brief",
+          text.endswith("conflicts.\nPrefer small commits.\n\n## Report\nIn German.\n") and "\n# Home brief additions\n" in text, (data, text[-300:]))
+    code, data = run("new", "--read-back", READ_BACK, "--repo", repo, "--slug", "s2", "--kind", "scout", "--report-to", "m", "--ask", "a", "--step", "s",
+                     "--done-when", "d", "--proof", "p")
+    check("and a scout's", code == 0 and read(brief_file(repo, "s2")).endswith("In German.\n"), data)
+    write(home_file, "Delivery contract: mode=local-only\n")
+    code, data = new_ship(repo, "s3")
+    check("a standing text that cannot be used: exit 2, nothing written", code == 2 and "must not carry" in data.get("error", "")
+          and not os.path.exists(brief_file(repo, "s3")), data)
+    os.remove(home_file)
+
+
 def main():
     skill_says_swarm()
     with tempfile.TemporaryDirectory() as tmp:
+        os.environ["FIRSTBOAT_HOME"] = os.path.join(tmp, "firstboat")    # never the user's own standing text or model rules
+        standing_text(tmp)
         # --- new, plain ship, no config.md
         repo = make_repo(tmp, "plain")
         code, data = new_ship(repo, "dates")
