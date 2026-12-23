@@ -136,7 +136,7 @@ class Bench(object):
 
     def skill(self):
         """The repo secondmate homes are made from."""
-        folder = self.repo("code", {"skills/firstboat/SKILL.md": "the page\n"})
+        folder = self.repo("code", {"skills/firstboat/SKILL.md": "the page\n", ".gitignore": ".fc-secondmate-home\n.fc-secondmate-parent\n"})
         self.env["FC_ROOT_OVERRIDE"] = folder
         return folder
 

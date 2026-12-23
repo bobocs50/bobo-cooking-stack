@@ -1,3 +1,6 @@
 __pycache__/
 *.pyc
 .firstclaude/
+# a secondmate's home is a worktree of this repo (skills/firstboat/secondmates.md)
+.fc-secondmate-home
+.fc-secondmate-parent

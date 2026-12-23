@@ -22,7 +22,7 @@ SOFTWARE.
 test_fc_secondmate.py - registry, seed, launch, liveness and retire. Run: python test_fc_secondmate.py
 
 From tests/fm-secondmate-safety.test.sh, tests/fm-secondmate-lifecycle-e2e.test.sh and tests/fm-secondmate-liveness.test.sh.
-A case keeps its name; the one flow of the lifecycle test is test_lifecycle.
+A case keeps its name; the one flow of the lifecycle test is test_lifecycle. The local part of tests/fm-secondmate-sync.test.sh is the class Sync.
 No Claude session and no real terminal: xterm and claude are small scripts, the inbox and the wake queue are faked.
 
 Left out, with the reason:
@@ -38,6 +38,9 @@ Left out, with the reason:
     test_fresh_remote_*: remote. test_backlog_handoff_*: test_fc_backlog_handoff.py.
   liveness: test_tmux_*, test_herdr_*, test_agent_state_dispatcher_*, test_sweep_respawns_on_the_recorded_backend, _keeps_tmux_*, _pi_*,
     _unverified_harness_*, _durable_secondmate_account and all test_remote_*: terminals, other harnesses and remote homes.
+  sync: remote homes, the start-up sweep with its nudges and retry markers (no such sweep here), test_scratchpad2_* (a file of firstmate).
+  Whole files: fm-secondmate-harness (runtime pins and the config push), fm-spawn-secondmate-pool (treehouse pools),
+    fm-secondmate-busy-contract-live-e2e and fm-send-secondmate-marker-herdr-e2e (live panes), fm-remote-*.
 """
 
 import json
@@ -48,6 +51,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -454,6 +458,73 @@ class Launch(Session):
         self.bench.git(self.code, "commit", "-qam", "three")
         self.assertIn("changed files", self.launch()["note"])
         self.assertEqual(get(os.path.join(path, page)), "my own page\n")
+
+
+class Sync(Case):
+    """tests/fm-secondmate-sync.test.sh, the local part: a home follows the parent's commit, never by a fetch."""
+
+    PAGE = os.path.join("skills", "firstboat", "SKILL.md")
+
+    def setUp(self):
+        Case.setUp(self)
+        self.path = self.seed()
+        self.old = self.head()
+        put(os.path.join(self.code, self.PAGE), "page two\n")
+        self.bench.git(self.code, "commit", "-qam", "two")
+        self.new = self.bench.git(self.code, "rev-parse", "HEAD")
+
+    def head(self):
+        return self.bench.git(self.path, "rev-parse", "HEAD")
+
+    def sync(self):
+        with mock.patch.dict(os.environ, self.bench.env):
+            return fc_secondmate.bring_up_to_date(self.path)
+
+    def test_seed_marker_clean_when_gitignored(self):
+        self.assertEqual(self.bench.git(self.path, "status", "--porcelain"), "")
+        ours = os.path.join(HERE, "..", "..", "..", ".gitignore")
+        if not os.path.isfile(ours):
+            self.skipTest("an installed copy has no repo around it")
+        for name in (fc_home.MARKER, fc_home.PARENT_MARKER):
+            self.assertIn(name, get(ours).splitlines())
+
+    def test_ff_updated(self):
+        """also test_ff_current and test_seed_marker_does_not_mask_real_dirt"""
+        put(os.path.join(self.path, "data", "backlog.md"), "mine\n")
+        self.assertIn("moved to " + self.new[:12], self.sync())
+        self.assertEqual((self.head(), get(os.path.join(self.path, "data", "backlog.md"))), (self.new, "mine\n"))
+        self.assertIsNone(self.sync())
+
+    def test_ff_dirty(self):
+        put(os.path.join(self.path, self.PAGE), "mine\n")
+        self.assertIn("changed files", self.sync())
+        self.assertEqual((self.head(), get(os.path.join(self.path, self.PAGE))), (self.old, "mine\n"))
+
+    def test_ff_diverged(self):
+        put(os.path.join(self.path, self.PAGE), "mine\n")
+        self.bench.git(self.path, "commit", "-qam", "mine")
+        mine = self.head()
+        self.assertIn("not ahead of it", self.sync())
+        self.assertEqual(self.head(), mine)
+
+    def test_ff_inflight_feature_branch(self):
+        self.bench.git(self.path, "switch", "-q", "-c", "fc/work")
+        self.assertIn("on branch fc/work", self.sync())
+        self.assertEqual((self.head(), self.bench.git(self.path, "branch", "--show-current")), (self.old, "fc/work"))
+
+    def test_no_fetch_in_local_path(self):
+        """A clone that does not have the commit stays: nothing is fetched. Once it has it, its main branch moves."""
+        clone = self.bench.path("clone")
+        self.bench.git(self.bench.root, "clone", "-q", self.code, clone)
+        put(os.path.join(self.code, self.PAGE), "page three\n")
+        self.bench.git(self.code, "commit", "-qam", "three")
+        self.path = clone
+        self.assertIn("not ahead of it", self.sync())
+        self.assertEqual(self.head(), self.new)
+        self.bench.git(clone, "fetch", "-q")
+        self.assertIn("moved to", self.sync())
+        self.assertEqual(self.bench.git(clone, "branch", "--show-current"), "main")
+        self.assertEqual(self.head(), self.bench.git(self.code, "rev-parse", "HEAD"))
 
 
 class Liveness(Session):

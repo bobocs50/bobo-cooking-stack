@@ -703,9 +703,13 @@ def bring_up_to_date(path):
         return None
     if git(path, "status", "--porcelain", "--untracked-files=no").stdout.strip():
         return "home left at %s: it has changed files" % here[:12]
+    branch = git(path, "symbolic-ref", "--quiet", "--short", "HEAD").stdout.strip()
+    default = git(path, "symbolic-ref", "--quiet", "--short", "refs/remotes/origin/HEAD").stdout.strip().rpartition("/")[2] or "main"
+    if branch and branch != default:
+        return "home left at %s: it is on branch %s, work in flight" % (here[:12], branch)
     if git(path, "merge-base", "--is-ancestor", here, wanted).returncode != 0:
         return "home left at %s: %s is not ahead of it" % (here[:12], wanted[:12])
-    done = git(path, "checkout", "--quiet", "--detach", wanted)
+    done = git(path, "merge", "--quiet", "--ff-only", wanted) if branch else git(path, "checkout", "--quiet", "--detach", wanted)
     return "home left at %s: %s" % (here[:12], said(done)) if done.returncode else "home moved to %s" % wanted[:12]
 
 
