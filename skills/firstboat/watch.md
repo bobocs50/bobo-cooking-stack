@@ -23,6 +23,7 @@ It also watches the laptop's Copilots in the same sample ([copilot.md](copilot.m
 | 20 | `usedup`: the boat's own Claude printed that a model's limit is used up (`line` in `evidence`) | Restart it on the next model at once, Fable by Opus, Opus by Sonnet, and say so in the report: `fb_task.py` keeps the model with the task, so `fb_task.py model --task <name> --to <next>`, then restart as for exit 12. Tell the user in one line |
 | 22, 23 | `refused`, `blocked`: a Copilot's request was refused, or its turn kept ending on refusals | [copilot.md](copilot.md) "When a request is refused" |
 | 21 | `told`: the owner typed a message to a boat in the live view, and it arrived there (`messages` in `evidence`) | Nothing to send: the boat has it. `fb_task.py told` marks it read (the board shows it until then); it stands in the task's brief under "The owner told the boat directly", so check the report against it too. Tell the user in one line that you saw it |
+| 24 | `check`: a timer of yours found something (`lines` in `evidence`; each line is its own row in the wake queue, with key and payload) | "The timers" below, by the words of each line |
 | 17 | `timeout` | Start it again. No message |
 | 18 | `nothing` to watch | Go on with landing, or report |
 | 3 | another watcher runs | Nothing if you know it runs. If you stopped it or lost it: `--takeover` |
@@ -38,6 +39,28 @@ Every event the watcher prints is also one row in a queue on disk (`wake-queue.t
 3. A row whose event needs no action (a `timeout`, a repeat) is acknowledged at once.
 4. Notes from the mailbox arrive in the repo's own queue, not in this one: [laptop-watch.md](laptop-watch.md) "The mailbox".
 5. A second session that supervises the same crew (the night boat, later a headless session) uses its own name as `--actor`; rows shown to you are not shown to it. `fb_wake.py release --boats` gives every shown row back, and `--takeover` does it for you.
+
+## The timers
+
+Three things the watcher does by the clock, for the boats and for every laptop project. They come from [firstmate](https://github.com/kunchenguid/firstmate) and each one is off until its file is in `~/.claude/firstboat/config/`. Write or remove a file only on the user's words; nothing has to be restarted.
+
+| File | What it switches on |
+|---|---|
+| `progress-sweep` (empty) | Every 10 minutes, up to 2 hours apart while all is well, a look for tasks that stand still with no reason (`fb_progress_sweep.py`) |
+| `open-decision-reminders` (empty) | A decision open for 30 minutes is told again, then after 30 minutes, 1, 2 and every 4 hours. A hold in `data/backlog.md` with a date is told on that date (`fb_watch_ticks.py`) |
+| `usage-warner` (one `<window>:<percent>` per line, such as `five_hour:80`, `seven_day:90` or `model:fable:90`) | One warning when that much of the window is used, and again only after it was below. Needs `quota-axi` (npm) on this machine; without it only a limit that a boat's Claude reported counts, and the board says that nothing is read (`fb_usage_warner.py`) |
+
+With one of the first two files the watcher also stays while no boat runs, as long as a task is unfinished or a decision is open.
+
+| Line | What you do |
+|---|---|
+| `progress-orphan <task> <reason>` | Give the task what it lacks in this turn, then look at the whole board for more: one line can stand for several (`+2 more`; the queue has them all). `queued-ready`: dispatch it. `worker-dead`, `no-task-record`: exit 12 above. `worker-dead-after-done`, `ready-to-land`, `finished-needs-landing-call`: [landing.md](landing.md), or ask the user for the yes. `terminal-needs-decision`: answer the question or put it to the user. `stopped-parked`: a dialog waits for the user. `blocked-by-dropped`: ask the user what becomes of it. A refused cleanup or landing is never forced to make the line go away |
+| `open decision overdue: <task> key=<key> age=<seconds>s` | Put the decision to the user again, shortly, with your recommendation. `key=question`: the crewmate's question is still yours to answer |
+| `captain hold <task> recheck due <date>` | The date the user named is here: ask them |
+| `usage-warner: <window> at <n>%` | Tell the user in one line. Nothing is stopped or slowed for it |
+| `usage-warner: quota-axi ...`, `... failed: ...` | A timer cannot do its work: tell the user once what is missing |
+
+An orphan that stays one is told again at each look. A warning about usage also stands on top of `fb_task.py board` until the window is below again.
 
 ## A refused login
 
