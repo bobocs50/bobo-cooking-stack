@@ -22,6 +22,7 @@ import fb_boat   # noqa: E402
 import fb_common   # noqa: E402
 import fb_fake_boat   # noqa: E402
 import fb_land   # noqa: E402
+import fb_pipeline_spend   # noqa: E402
 import fb_task   # noqa: E402
 import run_tests   # noqa: E402
 
@@ -876,6 +877,20 @@ class Away(Case):
         self.away("--spend", "1")
         fb_boat.start_captain()
         self.assertEqual("2\n", fb_afk_contract.command("live-workers", []))
+
+
+class SpendRecord(Case):
+    def test_the_cleaning_after_a_landing_records_what_the_task_cost_once(self):
+        self.add_tasks("a")
+        fb_boat.start_boat("a")
+        self.age(1800)
+        fb_boat.stop_boat("boat-1")
+        with fb_common.change() as state:
+            fb_common.find_task(state, "a")["state"] = "landed"
+        fb_boat.housekeep()
+        fb_boat.housekeep()
+        [row] = fb_pipeline_spend.recorded()
+        self.assertEqual(("a", 0.5, 0.036), (row["task"], row["boat"]["hours"], round(row["boat"]["dollars"], 3)))   # large, half an hour
 
 
 class OnBoat(Case):

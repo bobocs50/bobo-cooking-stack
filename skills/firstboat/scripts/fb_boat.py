@@ -1441,7 +1441,14 @@ def sweep(client, only=None):
                 if error.code == fb_common.BAD_STATE:
                     raise
                 stay[row["token"]] = error.extra.get("group", LEFT_OVER), short(str(error))
+    _record_spend()
     return deleted, stay
+
+
+def _record_spend():
+    """What each task that is over cost goes into its record once (fb_pipeline_spend.py); this never raises."""
+    import fb_pipeline_spend
+    fb_pipeline_spend.record_over()
 
 
 def _sweep_one(client, row):
@@ -1770,7 +1777,10 @@ def housekeep(always=False):
     """clean() where nobody asked for it: whatever happens, the caller goes on. None when the ledger has nothing to delete."""
     try:
         state = fb_common.load()
-        return clean() if always or may_go(state) or to_wake(state) else None
+        if always or may_go(state) or to_wake(state):
+            return clean()
+        _record_spend()   # a landing that keeps its boat, or has none
+        return None
     except Exception as error:   # an order or a landing must not fail, or look failed, because of the cleaner
         return {"error": short("not cleaned: %s" % error), "deleted": getattr(error, "extra", {}).get("deleted", [])}
 

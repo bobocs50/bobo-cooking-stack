@@ -398,6 +398,8 @@ def cmd_state(args):
         changed = set_state(state, args.task, args.to, args.note)
     record = {"ok": True, "task": args.task, "state": args.to, "changed": changed}
     if changed and args.to in ("dropped", "landed"):
+        import fb_pipeline_spend
+        fb_pipeline_spend.record_over()   # never raises
         try:
             import fb_money
             ended = fb_money.end_of_order(fb_common.load(), args.task)
