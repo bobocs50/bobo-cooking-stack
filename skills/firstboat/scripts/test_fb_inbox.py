@@ -60,6 +60,18 @@ class Mailbox(unittest.TestCase):
         self.assertEqual([note["text"] for note in run("receipts", "--boats")[1]["pending"]], ["one digest"])
         self.assertEqual(run("reply", "--boats", made["id"], "seen")[0], 0)
 
+    def test_a_secondmates_home_keeps_its_mailbox_under_firstclaude_though_it_is_the_boats_folder_there(self):
+        home = os.path.join(self.repo, "mate-home")
+        os.makedirs(home)
+        with open(os.path.join(home, ".fc-secondmate-home"), "w", encoding="utf-8") as fh:
+            fh.write("ios\n")
+        env = dict(os.environ, FIRSTBOAT_HOME=home)
+        done = subprocess.run([sys.executable, INBOX, "note", "--repo", home, "--source", "firstboat", "new work"],
+                              capture_output=True, encoding="utf-8", timeout=60, env=env, cwd=home)
+        made = json.loads(done.stdout.strip().splitlines()[-1])
+        self.assertEqual([(row["kind"], row["key"]) for row in fb_wake.read_rows(os.path.join(home, ".firstclaude"))], [("note", made["id"])])
+        self.assertFalse(os.path.exists(os.path.join(home, "wake-queue.tsv")))
+
     def test_two_notes_are_two_notes_with_two_wakes(self):
         first = self.run_it("note", "one")[1]["id"]
         second = self.run_it("note", "one")[1]["id"]

@@ -55,9 +55,10 @@ PAGE = 20
 
 
 def fc_dir(repo):
-    """The folder with the inbox and its wake queue: <root>/.firstclaude, and the boats' folder itself."""
+    """The folder with the inbox and its wake queue: <root>/.firstclaude, and the boats' folder itself. A secondmate's home is a root, though fc_home.send sets FIRSTBOAT_HOME to it."""
     root = os.path.abspath(repo or ".")
-    return root if root == fb_common.home() else os.path.join(root, ".firstclaude")
+    boats = root == fb_common.home() and not os.path.lexists(os.path.join(root, ".fc-secondmate-home"))
+    return root if boats else os.path.join(root, ".firstclaude")
 
 
 def inbox_dir(repo):
