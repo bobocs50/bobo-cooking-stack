@@ -437,8 +437,9 @@ def ownership(tmp):
     bench = Bench(tmp, "slow").start()
     bench.close("stalled", "boat-1")
     until(lambda: bench.turns())
-    _, code = bench.stop()
+    (out, _), code = bench.stop()
     check("a host that is stopped in the middle of a turn takes all with it", code == 143 and bench.clean(), code)
+    check("and says which event it had in hand", json.loads(out.splitlines()[0])["event"] == "stalled" and "stopped before it had handled" in out, out)
     check("and the event is main's again", [row["kind"] for row in fb_wake.drain(bench.home, "captain")["rows"]] == ["stalled"])
 
     bench = Bench(tmp, "slow").start()

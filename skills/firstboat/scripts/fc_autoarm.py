@@ -26,6 +26,12 @@ target has a claim, <home>/autoarm.json or <repo>/.firstclaude/autoarm.json, rea
     --takeover, and the old one ends by itself without an event
 Two hooks in the same moment: the second finds the first one's claim, and the watcher's own lock stands behind that.
 
+The supervision host. When this home runs it (fc_supervision_engine_lib.py; it does unless the file supervision-host-off is there),
+claude is there, and this session holds or can take the home's session lock, the hook starts fc_supervision_host.py instead of the
+watcher. The host runs the watcher itself, handles routine events in a headless session of its own and ends only when this session
+is needed: with the watcher's line, with lines that begin "supervision-host:", or with both. In every other case, and when a host
+broke, the plain watcher runs and every event comes here.
+
 A quiet timeout of the watcher starts it again here, without a turn. Shortly before Claude Code would end the hook
 (its exit 2 would then be lost) the hook wakes the session once with one line, and the next Stop goes on. A watcher
 that fails is tried twice, then told once; the same failure is not told again until an event came through.
@@ -60,6 +66,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
+import contextlib
 import json
 import os
 import queue
@@ -110,6 +117,16 @@ class Target:
         else:
             found = [sys.executable, os.path.join(HERE, "fc_watch.py"), "--repo", self.repo]
         return found + ["--max-minutes", "%.2f" % minutes] + (["--takeover"] if takeover else [])
+
+    def host_command(self, takeover, seconds):
+        where = ["--repo", self.repo] if self.kind == "crew" else ["--boats"]
+        return [sys.executable, os.path.join(HERE, "fc_supervision_host.py"), "park"] + where + [
+            "--park-seconds", "%d" % max(1, seconds), "--owner", str(os.getpid())] + (["--takeover"] if takeover else [])
+
+    def left_by_a_host(self, pid):
+        """True when this watcher was started by a supervision host: nobody but that host would hear it."""
+        found = fc_watch_guard.read_json(os.path.join(self.folder, ".supervision-host")) or {}
+        return any(row and row[0] == pid for row in found.get("watchers") or [])
 
     def holder(self):
         """(pid of the live watcher or None, True when a dead one still holds the lock)."""
@@ -191,7 +208,7 @@ def take(target, session):
         if waits and old["session"] == session and fc_watch.task_pid_alive(old.get("hook"), old.get("token")):
             return None
         pid, dead = target.holder()
-        if pid and not (waits and old.get("watcher") == pid):
+        if pid and not (waits and old.get("watcher") == pid) and not target.left_by_a_host(pid):
             return None
         claim = {"session": session, "hook": os.getpid(), "token": fc_watch.process_token(os.getpid()), "watcher": None, "open": True,
                  "time": fb_common.stamp(), "told": old.get("told", "") if old and old["session"] == session else ""}
@@ -210,7 +227,33 @@ def update(target, claim, **changes):
         return True
 
 
+def host_runs():
+    """True when the supervision host takes the place of the watcher in this session."""
+    import fc_session_lock
+    import fc_supervision_engine_lib
+    if fc_supervision_engine_lib.fm_supervision_host_attended_ready():
+        return False
+    home = fb_common.home()
+    try:
+        return fc_session_lock.fm_session_lock_owned_by_self(home) or bool(fc_session_lock.fm_lock_acquire(home)[0])
+    except (OSError, ValueError):
+        return False
+
+
+def end_host(folder):
+    """End what a host that broke left running: its engine and its watcher."""
+    import fc_supervision_host
+    with contextlib.suppress(Exception):
+        fc_supervision_host.Host(Target("boats", folder)).end_predecessor()
+
+
 # ---------------------------------------------------------------- the watcher as a child of this hook
+
+def split_host(out):
+    """(the watcher's part of an output, the lines of the supervision host under it)."""
+    lines = out.strip().splitlines()
+    return "\n".join(line for line in lines if not line.startswith("supervision-host")), [line for line in lines if line.startswith("supervision-host")]
+
 
 def last_record(out):
     """The JSON object on the last line of a watcher's output, or None."""
@@ -226,14 +269,16 @@ def last_record(out):
 class Run:
     """The watcher of one target, and what its end means."""
 
-    def __init__(self, target, claim, takeover, ends, until):
+    def __init__(self, target, claim, takeover, ends, until, host=False):
+        self.host, self.broke = host, False
         self.target, self.claim, self.takeover, self.ends, self.until = target, claim, takeover, ends, until
         self.child, self.tries = None, 0
 
     def start(self):
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
         minutes = max(0.01, min(ROUND, (self.until - time.time()) / 60))
-        self.child = subprocess.Popen(self.target.command(self.takeover, minutes), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        command = self.target.host_command(self.takeover, self.until - time.time()) if self.host else self.target.command(self.takeover, minutes)
+        self.child = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE, encoding="utf-8", errors="replace", creationflags=flags)
         self.takeover = False
         threading.Thread(target=self.follow, args=(self.child,), daemon=True).start()
@@ -245,8 +290,18 @@ class Run:
 
     def judge(self, code, out, err):
         """("wake", text), ("quiet", ""), ("again", "") or ("fail", text) for a watcher that ended."""
+        out, lines = split_host(out)
+        if any(line.startswith("supervision-host stood down") for line in lines):
+            return "quiet", ""
         record = last_record(out)
         event = record.get("event") if record else None
+        if lines:
+            return "wake", "\n".join(([self.words(event, out)] if event else ["firstboat: the supervision host needs you. Do not start the watcher: this hook "
+                                                                              "starts it again when your turn ends."]) + lines)
+        if self.host and not event:
+            self.host, self.broke, self.takeover = False, True, True      # the plain watcher from now on, and every event comes to the chat
+            end_host(self.target.folder)
+            return "again", ""
         if event == "timeout":
             evidence = record.get("evidence") or {}
             if self.target.kind == "crew" and (evidence.get("past_expected") or evidence.get("prs_not_read")):
@@ -281,6 +336,10 @@ def stop(run):
     """End the child of this hook; what it had to say still arrives through its thread."""
     if run.child and run.child.poll() is None:
         try:
+            if run.host and os.name == "nt":        # Windows ends one process only; the host's engine and watcher have to go too
+                import fc_launch
+                fc_launch.kill_tree(run.child.pid)
+                return
             run.child.terminate()
         except OSError:
             pass
@@ -306,7 +365,8 @@ def hold(runs, ends):
                 continue
         left.remove(run)
         if wake and what != "wake":
-            update(run.target, run.claim, open=False)        # ended by stop() below: the next Stop starts it again
+            if not run.broke:       # else the claim stays open: the next watcher takes over and tells again what the host had in hand
+                update(run.target, run.claim, open=False)    # ended by stop() below: the next Stop starts it again
             continue
         told = run.claim["told"]
         if what == "fail":
@@ -328,6 +388,8 @@ def main(argv=None):
     if args not in (["boats"], ["crew"]):
         sys.stderr.write("usage: fc_autoarm.py boats|crew (a Stop hook of Claude Code, see --help)\n")
         return 1     # not 2: as a hook that would wake the session
+    if os.environ.get("FM_SUPERVISION_ACTOR"):
+        return 0     # the supervision host's own session has no watcher
     runs = []
     try:
         until = time.time() + HOOK_SECONDS - SPARE
@@ -340,7 +402,7 @@ def main(argv=None):
         for target in targets(args[0], event):
             taken = take(target, event["session_id"])
             if taken:
-                runs.append(Run(target, taken[0], taken[1], ends, until))
+                runs.append(Run(target, taken[0], taken[1], ends, until, host_runs()))
         wake = hold(runs, ends)
         if wake:
             sys.stderr.buffer.write(("\n".join(wake) + "\n").encode("utf-8"))

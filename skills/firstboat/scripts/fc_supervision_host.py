@@ -244,8 +244,8 @@ class Host:
         self.record["watchers"] = [[one.pid, one.identity] for one in rows]
         self.write_json("", self.record)
 
-    def activate(self):
-        """End what a predecessor left running, the predecessor first, then take the record."""
+    def end_predecessor(self):
+        """End what a predecessor left running, the predecessor first. The hook calls this too, when its host broke."""
         old = self.read_json("")
         pid, identity = (old.get("host") or [None, None])[:2]
         if pid != os.getpid():
@@ -258,10 +258,14 @@ class Host:
             self.takeover = True        # its lock may still look alive
         engine_lib.reap({int(pid): identity for pid, identity in (old.get("descendants") or {}).items()})
         self.remove("-turn")
+        self.release_leases()
+
+    def activate(self):
+        """Take the record after the predecessor."""
+        self.end_predecessor()
         self.record = {"host": [os.getpid(), engine_lib.identity_of(os.getpid())]}
         self.save_record()
         self.active = True
-        self.release_leases()
 
     def release_leases(self):
         """Everything the session claimed and did not give back."""
@@ -681,6 +685,11 @@ class Host:
                 self.run_once()
         except ToMain as end:
             return [line for line in end.lines if line], end.code
+        except SystemExit as stop:
+            line = self.pending[0]
+            if not line:
+                raise
+            return [line, "supervision-host: the host was stopped before it had handled this wake; this wake is yours"], stop.code
         except Exception as error:   # noqa: BLE001 - an event must not go down with its host
             self.log("broken", repr(error))
             line, code = self.pending

@@ -146,6 +146,7 @@ def main(names):
         print("no test found")
         return 2
     os.environ["BOAT_BIN"] = os.path.join(HERE, "fb_fake_boat.py")   # no test may find the real boat program: that costs money
+    os.environ["FM_SUPERVISION_ENGINE_CLAUDE_BIN"] = os.path.join(HERE, "no-claude-in-tests")   # nor start a real claude
     started = time.time()
     fc, errors = run_fc_tests.make_jobs(fc_files)
     for line in errors:
