@@ -22,7 +22,7 @@ SOFTWARE.
 test_fc_secondmate.py - registry, seed, launch, liveness and retire. Run: python test_fc_secondmate.py
 
 From tests/fm-secondmate-safety.test.sh, tests/fm-secondmate-lifecycle-e2e.test.sh and tests/fm-secondmate-liveness.test.sh.
-A case keeps its name; the requests of the lifecycle test are in test_fc_pending_reply.py, its hand-over in test_fc_backlog_handoff.py.
+A case keeps its name; the one flow of the lifecycle test is test_lifecycle.
 No Claude session and no real terminal: xterm and claude are small scripts, the inbox and the wake queue are faked.
 
 Left out, with the reason:
@@ -703,6 +703,46 @@ class Retire(Session):
         self.ok("retire", "ios", "--force")
         self.gone(path)
         self.assertEqual(os.listdir(os.path.join(self.state, "pending-replies")), [])
+
+
+class Lifecycle(Session):
+    def test_lifecycle(self):
+        """tests/fm-secondmate-lifecycle-e2e.test.sh: seed, launch, hand-over, request and answer, a captain hold, recovery, retirement.
+        Each outcome reaches the parent on the one status file, written by a script."""
+        self.bench.project("alpha")
+        self.assertEqual(self.bench.run("fc_crew.py", "set-cap", "5")[0], 0)
+        path = self.seed("ios", None, "alpha")
+        self.ok("launch", "ios")
+        put(os.path.join(self.main, "data", "backlog.md"), "## In flight\n\n## Queued\n- [ ] login - fix the login (repo: alpha)\n\n## Done\n")
+
+        def step(script, *args, home=self.main):
+            code, record, text = self.bench.run(script, *args, home=home)
+            self.assertEqual(code, 0, text)
+            return record
+
+        self.assertTrue(step("fc_backlog_handoff.py", "ios", "login")["woken"])
+        self.assertIn("] login ", get(os.path.join(path, "data", "backlog.md")))
+        corr = step("fc_pending_reply.py", "send", "ios", "is the login done?")["corr"]
+        status = os.path.join(self.state, "ios.status")
+        self.assertEqual(get(status), "")
+        step("fc_captain_hold.py", "hold", "login", "--reason", "which button?", home=path)
+        words = put(self.bench.path("words"), "the blue one\n")
+        step("fc_captain_hold.py", "answer", "login", "--decision-file", words, home=path)
+        self.refused("unresolved routed reply", "retire", "ios")
+        handed = step("fc_pending_reply.py", "list")["requests"]
+        self.assertEqual(len(handed), 2)
+        for row in handed:
+            step("fc_parent_channel.py", "report", "done", row["corr"], "all good", home=path)
+        self.assertIn(corr, [row["corr"] for row in handed])
+        self.assertEqual(step("fc_pending_reply.py", "list")["requests"], [])
+        self.assertEqual([line.split(" ", 1)[0].rstrip(":") for line in get(status).splitlines()], ["needs-decision", "resolved", "done", "done"])
+        self.kill()
+        self.assertEqual(self.ok("liveness")["secondmates"][0]["did"], "relaunched")
+        self.assertEqual(self.ok("list")["secondmates"][0]["state"], "alive")
+        self.ok("retire", "ios")
+        self.assertFalse(os.path.exists(path))
+        self.assertEqual(self.ok("list")["secondmates"], [])
+        self.assertIn("all good", get(os.path.join(self.main, "data", "ios", "status.log")))
 
 
 if __name__ == "__main__":
