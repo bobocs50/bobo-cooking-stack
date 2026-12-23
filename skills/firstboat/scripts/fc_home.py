@@ -305,7 +305,7 @@ def send(mate_home, text, request_id=None):
     script = os.environ.get("FC_INBOX_SCRIPT") or os.path.join(HERE, "fb_inbox.py")
     if not os.path.isfile(script):
         return False, "fb_inbox.py is not installed beside the secondmate scripts"
-    argv = [sys.executable, script, "note"] + (["--request-id", request_id] if request_id else []) + ["-"]
+    argv = [sys.executable, script, "note", "--repo", mate_home, "--source", "firstboat"] + (["--request-id", request_id] if request_id else []) + ["-"]
     env = {name: value for name, value in os.environ.items() if not (name.startswith("FC_") and name.endswith("_OVERRIDE"))}
     env.update(FC_HOME=mate_home, FIRSTBOAT_HOME=mate_home)
     try:
@@ -324,8 +324,13 @@ def first_line(text):
     return ""
 
 
+def queue_dir(home):
+    """The folder of a home's own wake queue and mailbox: <home>/.firstclaude, where fb_inbox.py note --repo <home> puts them too."""
+    return os.path.join(home, ".firstclaude")
+
+
 def ring(home, name, payload):
-    """Append one wake to the queue of the home that has to look: fb_wake.py append signal <name> <payload>.
+    """Append one wake to the queue of the home that has to look: fb_wake.py append --kind signal --key <name>.
 
     Best effort, as firstmate's doorbell is: the status line is already on disk and a missed ring loses nothing."""
     script = os.environ.get("FC_WAKE_SCRIPT") or os.path.join(HERE, "fb_wake.py")
@@ -334,7 +339,7 @@ def ring(home, name, payload):
     env = {key_: value for key_, value in os.environ.items() if not (key_.startswith("FC_") and key_.endswith("_OVERRIDE"))}
     env.update(FC_HOME=home, FIRSTBOAT_HOME=home)
     try:
-        return subprocess.run([sys.executable, script, "append", "signal", name, payload], stdin=subprocess.DEVNULL,
+        return subprocess.run([sys.executable, script, "append", "--dir", queue_dir(home), "--kind", "signal", "--key", name, "--payload=" + payload], stdin=subprocess.DEVNULL,
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, timeout=30).returncode == 0
     except (OSError, subprocess.SubprocessError):
         return False

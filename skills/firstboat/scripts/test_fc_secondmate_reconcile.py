@@ -21,8 +21,8 @@ SOFTWARE.
 
 test_fc_secondmate_reconcile.py - the cooldown-limited reconcile ask. Run: python3 test_fc_secondmate_reconcile.py
 
-The cases of tests/fm-secondmate-reconcile.test.sh, on temp homes. fb_inbox.py is a fake that writes down each note and,
-like the real one, keeps one note per --request-id.
+The cases of tests/fm-secondmate-reconcile.test.sh, on temp homes. The notes go through the real fb_inbox.py, which keeps one
+note per --request-id; a stand-in before it only slows a send down.
 
 Left out:
   test_a_markerless_remote_secondmate_is_nudged_once_per_window - remote homes are not ported.
@@ -51,21 +51,16 @@ from fc_mate_testing import Bench, get, put  # type: ignore[import-not-found]  #
 SCRIPT = "fc_secondmate_reconcile.py"
 
 INBOX = """
-import json, os, sys, time
-argv = sys.argv[1:]
-text = sys.stdin.buffer.read().decode("utf-8")
-ident = argv[argv.index("--request-id") + 1]
+import os, subprocess, sys, time
+text = sys.stdin.buffer.read()
 signal, release = os.environ.get("FAKE_SEND_SIGNAL"), os.environ.get("FAKE_SEND_RELEASE")
 if signal:
     open(signal, "w").close()
     while not os.path.exists(release):
         time.sleep(0.01)
 time.sleep(float(os.environ.get("FAKE_SEND_SLEEP", "0")))
-folder = os.path.join(os.environ["FC_HOME"], "inbox")
-os.makedirs(folder, exist_ok=True)
-with open(os.path.join(folder, ident), "w", encoding="utf-8") as out:
-    out.write(text)
-"""
+sys.exit(subprocess.run([sys.executable, %r] + sys.argv[1:], input=text).returncode)
+""" % os.path.join(HERE, "fb_inbox.py")
 
 
 def snapshot(*records):
@@ -109,8 +104,7 @@ class Reconcile(unittest.TestCase):
         return code, record.get("lines", [])
 
     def inbox(self, mate="mate"):
-        folder = self.bench.path(mate, "inbox")
-        return [get(os.path.join(folder, name)) for name in sorted(os.listdir(folder))] if os.path.isdir(folder) else []
+        return [note["text"] for note in self.bench.notes(self.bench.path(mate))]
 
     def nudge_file(self, mate="mate"):
         return os.path.join(self.state, mate + ".reconcile-nudged")
@@ -250,7 +244,7 @@ class Reconcile(unittest.TestCase):
     def test_the_parent_never_changes_the_mates_own_files(self):
         def tree():
             return {os.path.join(folder, name): get(os.path.join(folder, name))
-                    for folder, _, names in os.walk(self.mate) for name in names if os.path.basename(folder) != "inbox"}
+                    for folder, _, names in os.walk(self.mate) for name in names if ".firstclaude" not in folder}
 
         before = tree()
         self.assertTrue(before)

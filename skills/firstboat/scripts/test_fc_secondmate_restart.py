@@ -21,7 +21,7 @@ SOFTWARE.
 
 test_fc_secondmate_restart.py - restart secondmates, their open records first. Run: python test_fc_secondmate_restart.py
 
-From tests/fm-secondmate-restart.test.sh; a case keeps its name. xterm, claude, the inbox and the wake queue are faked; the
+From tests/fm-secondmate-restart.test.sh; a case keeps its name. xterm and claude are faked, the mailbox is the real one; the
 test itself writes the answer a mate would give, through fc_parent_channel.py.
 Left out: test_remote_* and test_unreachable_host_* (other machines); test_local_restart_uses_the_home_pin_* and
 test_native_ultra_* (runtime pins); test_already_current_* and test_t3_mate_* (fm-update.sh and other runtimes);
@@ -91,7 +91,7 @@ class Restart(unittest.TestCase):
         """The ids of the requests that reached this mate, once there are count."""
         deadline = time.time() + 30
         while True:
-            found = [call["argv"][2] for call in self.bench.calls("inbox.py") if call["home"] == self.bench.path(mate + "-home")]
+            found = [note["request_id"] for note in self.bench.notes(self.bench.path(mate + "-home"))]
             if len(found) >= count and pending.get(self.state, found[-1], "delivered_epoch"):
                 return found
             self.assertLess(time.time(), deadline)
@@ -108,7 +108,7 @@ class Restart(unittest.TestCase):
         self.assertEqual(row["result"], "nudged")
         self.assertIn("did not confirm within 2s", row["why"])
         self.assertEqual(self.pid(), before)
-        texts = [call["text"] for call in self.bench.calls("inbox.py")]
+        texts = [note["text"] for note in self.bench.notes(self.bench.path("ios-home"))]
         self.assertIn("persist the open work", texts[0])
         self.assertIn("Do NOT run the memory, learnings, or captain-preference sweeps", texts[0])
         self.assertIn("read skills/firstboat/SKILL.md", texts[1])
@@ -152,7 +152,7 @@ class Restart(unittest.TestCase):
         row = self.end(self.start("ios"), 3)["ios"]
         self.assertEqual(row["result"], "nudged")
         self.assertIn("no live session", row["why"])
-        self.assertEqual(len(self.bench.calls("inbox.py")), 1)
+        self.assertEqual(len(self.bench.notes(self.bench.path("ios-home"))), 1)
         fc_home.put(self.home.meta("ios"), harness="other")
         self.assertIn("runtime 'other'", self.end(self.start("ios"), 3)["ios"]["why"])
 

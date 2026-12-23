@@ -45,6 +45,7 @@ import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import fc_home  # noqa: E402
 import fc_parent_channel as channel  # noqa: E402
 from fc_mate_testing import Bench, get, put  # noqa: E402
 
@@ -176,8 +177,14 @@ class Channel(Case):
             self.assertEqual(self.bench.run(SCRIPT, "append", "done: shipped the login", home=self.mate)[0], 0)
         self.assertRegex(get(self.path), r"^done \[at=[0-9]+\]: shipped the login\n$")
         self.assertEqual(os.listdir(os.path.join(self.mate, "state")), [])
-        rings = self.bench.calls("wake.py")
-        self.assertEqual([(call["argv"][:3], call["home"]) for call in rings], [(["append", "signal", "ios"], self.bench.main)])
+        (kind, key, payload), = self.bench.rings(self.bench.main)
+        self.assertEqual((kind, key), ("signal", "ios"))
+        self.assertIn("shipped the login", payload)
+        self.assertEqual(self.bench.rings(self.mate), [])
+
+    def test_a_line_that_begins_like_an_option_still_rings(self):
+        self.assertTrue(fc_home.ring(self.bench.main, "ios", "--- done: x"))
+        self.assertEqual(self.bench.rings(self.bench.main), [("signal", "ios", "--- done: x")])
 
     def test_a_keyed_state_that_comes_back_is_delivered_again(self):
         for line in ("blocked: red", "blocked: red", "resolved: green", "blocked: red"):
