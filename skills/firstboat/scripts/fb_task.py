@@ -3,12 +3,14 @@
 
   python fb_task.py add --task S --project P --kind ship|scout (--ask T | --ask-file PATH) --step T [--step T ...]
                         [--out-of-scope T ...] --done-when T --proof T [--waits-on S ...] [--model sonnet|opus|fable]
-                        [--pull-request on|off]
+                        [--effort low|medium|high|xhigh|max] [--rule N|default] [--pull-request on|off]
       a new task in state waiting, and its brief, <home>/briefs/<slug>.md, from fb_brief_template.md
       its last section is the owner's standing text, when there is one (fb_brief_include.py)
       a ship in a project with the glendonize harness (fb_harness.py) may leave --proof out: its own free gate is the proof, and the
       brief names it with the rule for the targeted drills; a --proof that is not one of its own test commands is refused
-      --model is the crewmate's own Claude model, kept with the task: sonnet for a ship, opus for a scout
+      --model and --effort are the crewmate's own Claude, kept with the task. Without --model the owner's rules file picks both
+      (fb_crew_dispatch.py; --rule names the rule that fits; refused, with the rules, when neither says); no file: sonnet for a
+      ship, opus for a scout, and Claude's own effort
       --pull-request on|off: this task of the order ('as pull requests') lands as a pull request, or not, whatever its project says (fb_pull.py)
   python fb_task.py append --task S --heading H --text T    a dated section at the end of the brief (fb_crew.py send delivers it)
   python fb_task.py state --task S --to X [--note T]        move a task, only along NEXT; "order_cost" when a drop ends the order
@@ -44,6 +46,7 @@ import time
 
 import fb_brief_include
 import fb_common
+import fb_crew_dispatch
 import fb_harness
 from fb_common import BAD_INPUT, BAD_STATE, REFUSED, FirstboatError
 
@@ -69,7 +72,7 @@ def brief_path(slug):
     return os.path.join(fb_common.home(), "briefs", fb_common.check_slug(slug) + ".md")
 
 
-MODELS = ("sonnet", "opus", "fable")    # the aliases `claude --model` takes (claude --help)
+MODELS, EFFORTS = fb_crew_dispatch.MODELS, fb_crew_dispatch.EFFORTS    # what `claude --model` and `--effort` take (claude --help)
 
 
 def model_of(task):
@@ -341,11 +344,16 @@ def cmd_add(args):
         "steps": [fb_common.own_words("--step", step) for step in args.step],
         "out_of_scope": [fb_common.own_words("--out-of-scope", item) for item in args.out_of_scope],
         "done_when": fb_common.own_words("--done-when", args.done_when), "proof": None if args.proof is None else fb_common.own_words("--proof", args.proof),
-        "waits_on": list(dict.fromkeys(args.waits_on)), "model": args.model or model_of({"kind": args.kind}), "boat": None, "commit": None, "history": [],
+        "waits_on": list(dict.fromkeys(args.waits_on)), "model": None, "effort": None, "boat": None, "commit": None, "history": [],
         "created": fb_common.stamp()}
     if args.pull_request is not None:
         import fb_pull
         task["as_pull_request"] = fb_pull.order_value(args.pull_request)
+    before = fb_common.load()    # the choice may ask the owner's model provider, and no network call belongs inside change()
+    if args.project in before["projects"] and all(row["slug"] != slug for row in before["tasks"]):
+        chosen = fb_crew_dispatch.choose(args.kind, args.project, before["projects"][args.project].get("path"),
+                                         lambda: brief_text(dict(task, proof=task["proof"] or "")), args.model, args.effort, args.rule)
+        task.update(model=chosen["model"], effort=chosen["effort"])
     with fb_common.change() as state:
         if args.project not in state["projects"]:
             raise FirstboatError(REFUSED, "the project %s is not allowed: the owner allows it first (fb_boat.py allow)" % args.project)
@@ -377,7 +385,8 @@ def cmd_add(args):
         brief = brief_text(task, standing_text(state["projects"][args.project].get("path")))
         fb_common.write_text(brief_path(slug), brief)   # if this fails, no row is written
         state["tasks"].append(task)
-    record = {"ok": True, "task": slug, "state": "waiting", "brief": brief_path(slug)}
+    record = {"ok": True, "task": slug, "state": "waiting", "brief": brief_path(slug), "model": task["model"], "effort": task["effort"],
+              "picked_by": chosen["dispatch"]}
     fb_common.emit(dict(record, **login_warning(brief)))
     return 0
 
@@ -829,7 +838,7 @@ def build_parser():
     must, many = {"required": True}, {"nargs": "+", "action": "extend", "default": []}
     add = command("add", cmd_add, task=must, project=must, kind={"required": True, "choices": ("ship", "scout")},
                   step=dict(many, required=True), out_of_scope=many, done_when=must, proof={}, waits_on=many,
-                  model={"choices": MODELS}, pull_request={"choices": ("on", "off")})
+                  model={"choices": MODELS}, effort={"choices": EFFORTS}, rule={}, pull_request={"choices": ("on", "off")})
     ask = add.add_mutually_exclusive_group(required=True)
     ask.add_argument("--ask")
     ask.add_argument("--ask-file")
