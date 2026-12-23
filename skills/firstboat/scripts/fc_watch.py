@@ -1965,9 +1965,9 @@ def run_watch(args, repo, fc_dir, lock_path):
                                 st["wait_until"] = min(st.get("wait_until") or now, now)
                                 st["wait_open"] = False
                         fired.setdefault(name, {})[sample["slug"]] = evidence
-                    steers, told = fb_inbox_watch.check_laptop(
+                    steers, rung = fb_inbox_watch.check_laptop(
                         fc_dir, sample, lambda crewmate=sample["crewmate"]: session_written(crewmate), steer_log, now)
-                    marks.extend(told)
+                    marks.extend(rung)
                     for name, evidence in steers:
                         fired.setdefault(name, {})[sample["slug"]] = evidence
                     touch_lock()
