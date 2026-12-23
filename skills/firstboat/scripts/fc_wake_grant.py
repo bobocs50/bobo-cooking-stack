@@ -169,6 +169,8 @@ def main(argv=None):
             one.add_argument("seqs", type=int, nargs="+")
         fb_wake.add_where(one)
     args = parser.parse_args(argv)
+    import fc_lease_lib
+    fc_lease_lib.guard_command("fc_wake_grant.py", args.command)
     state = fb_wake.folder_of(args)
     if args.command == "activate":
         activate(state, args.pid, args.generation)

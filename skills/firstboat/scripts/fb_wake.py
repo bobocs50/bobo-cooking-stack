@@ -276,7 +276,11 @@ def build_parser():
 
 
 def main(argv=None):
+    import fc_lease_lib
     args = build_parser().parse_args(argv)
+    fc_lease_lib.guard_command("fb_wake.py", args.command)
+    if getattr(args, "actor", None) not in (None, HOST):
+        fc_lease_lib.fm_lease_forbid_branch("fb_wake.py %s --actor %s" % (args.command, args.actor))
     if getattr(args, "actor", None) is not None and not ACTOR.fullmatch(args.actor):
         raise FirstboatError(fb_common.BAD_INPUT, "--actor is letters, digits, . _ -, at most 40")
     folder = folder_of(args)

@@ -58,6 +58,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import fb_common  # noqa: E402
 import fb_wake  # noqa: E402
+import fc_lease_lib  # noqa: E402
 
 STORE = "branch-outcomes.jsonl"
 CURSOR = ".branch-outcomes-cursor"
@@ -315,6 +316,7 @@ def main(argv=None):
         if name == "lookup":
             one.add_argument("--seqs", required=True, type=lambda text: [seq_number(part) for part in text.split(",")])
     args = parser.parse_args(argv)
+    fc_lease_lib.guard_command("fc_branch_outcome.py", args.command)
     state = fb_wake.folder_of(args)
     rows = []
     if args.command == "append":

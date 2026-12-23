@@ -75,6 +75,8 @@ BRANCH_MAY = {
     "fc_task.py": ("list", "history"),
     "fc_decisions.py": ("list",),
     "fc_land.py": (),
+    "fc_branch_outcome.py": ("list", "lookup"),
+    "fc_wake_grant.py": (),
 }
 # The commands of both actors that change one task's crewmate: they look at the lease first.
 LEASED = {
