@@ -123,7 +123,7 @@ class Captain(unittest.TestCase):
 
     def env(self, home, **more):
         env = {name: value for name, value in os.environ.items() if not name.startswith(("FC_", "FIRSTBOAT_"))}
-        return dict(env, FC_HOME=home, CLAUDE_CONFIG_DIR=os.path.join(self.tmp, "claude"),
+        return dict(env, FC_HOME=home, FIRSTBOAT_HOME=os.path.join(self.tmp, "boats"), CLAUDE_CONFIG_DIR=os.path.join(self.tmp, "claude"),
                     FC_WAKE_SCRIPT=os.path.join(self.tmp, "no-wake.py"), **more)
 
     def argv(self, args, fault=""):
@@ -344,6 +344,10 @@ class Captain(unittest.TestCase):
         self.refused(*release, says="attended session")
         self.check("sample-widget", held=True)
         os.remove(afk)
+        record = self.write(self.tmp, "boats/.afk-contract", "version: 2\nmode: away\n")
+        self.refused(*release, says="attended session")
+        os.remove(record)
+        self.check("sample-widget", held=True)
         self.ok(*release)
         self.check("sample-widget", held=False, has=("Resolution mode: released",))
         self.ok("hold", "sample-widget", "--reason", "second captain go needed")

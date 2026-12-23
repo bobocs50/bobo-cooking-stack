@@ -139,6 +139,19 @@ def record_mode(path):
     return "quiet" if read_field(path, "mode") == "quiet" else "away"
 
 
+def away_present():
+    """An away record stands: the owner is away. A quiet record is an owner who is there; a record that cannot be read counts as away."""
+    path = contract_path()
+    if not os.path.isfile(path):
+        return False
+    try:
+        return record_mode(path) == "away"
+    except ContractError:   # archived in between
+        return False
+    except (OSError, UnicodeDecodeError):
+        return True
+
+
 def away_caps():
     """{"workers", "dollars" or None, "since"} of a valid away record, else None: no record, a quiet one, or a damaged one caps nothing."""
     path = contract_path()

@@ -24,6 +24,9 @@ session ends. A note is a file; the captain reads it when it drains the wake que
       what is happening, from records on disk only: pending notes, the wake queue, the open decisions, the tasks in
       .firstclaude/crew.md and the last line of events.log. It adds no wake and calls nothing.
 
+--boats instead of --repo, on every command: the mailbox and the queue of the boats' folder (FIRSTBOAT_HOME). The digests of an away
+session (fb_afk_start.py) lie there.
+
 Exit codes: 0 done, 2 bad input (empty text, a bad id), 3 refused (a second reply, no such note), 4 a file cannot be read,
 6 another writer holds the lock (nothing was changed; run it again).
 
@@ -52,7 +55,9 @@ PAGE = 20
 
 
 def fc_dir(repo):
-    return os.path.join(os.path.abspath(repo or "."), ".firstclaude")
+    """The folder with the inbox and its wake queue: <root>/.firstclaude, and the boats' folder itself."""
+    root = os.path.abspath(repo or ".")
+    return root if root == fb_common.home() else os.path.join(root, ".firstclaude")
 
 
 def inbox_dir(repo):
@@ -241,7 +246,9 @@ def build_parser():
     for name, text in (("note", "leave a note for the captain"), ("reply", "the captain's one answer to a note"),
                        ("receipts", "pending notes and the replies"), ("status", "what is happening, from disk only")):
         one = sub.add_parser(name, help=text)
-        one.add_argument("--repo", help="the repo root that holds .firstclaude/ (default: the current folder)")
+        where = one.add_mutually_exclusive_group()
+        where.add_argument("--repo", help="the repo root that holds .firstclaude/ (default: the current folder)")
+        where.add_argument("--boats", action="store_const", dest="repo", const=fb_common.home(), help="the boats' folder (FIRSTBOAT_HOME)")
         if name == "note":
             one.add_argument("--request-id", default="", help="the same id again returns the first note and queues nothing new")
             one.add_argument("--source", default="", help="who leaves the note, for example a crewmate's name")

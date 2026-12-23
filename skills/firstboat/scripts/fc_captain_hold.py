@@ -77,6 +77,7 @@ Away: the captain is away when one of these is there; what cannot be read counts
   <home>/.firstclaude/away.md           written by fc_decisions.py away on
   <home>/state/.afk                     unless its first line is "quiet"
   <parent home>/state/.afk              the same, when this home is a secondmate's
+  the away record of the boats' folder  fb_afk_contract.py, written by /afk; a quiet one does not count
 
 Parent channel: in a secondmate home a hold and its answer are published by this script itself, through
 fc_parent_channel.py, as "needs-decision [key=captain-hold-<task>-<n>]" and "resolved [key=...]". <n> is the number
@@ -105,6 +106,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
+import fb_afk_contract  # type: ignore[import-not-found]  # noqa: E402
 import fc_decisions  # type: ignore[import-not-found]  # noqa: E402
 import fc_home  # type: ignore[import-not-found]  # noqa: E402
 import fc_parent_channel  # type: ignore[import-not-found]  # noqa: E402
@@ -352,6 +354,8 @@ def afk(state):
 
 
 def attended(home):
+    if fb_afk_contract.away_present():
+        return False
     try:
         if fc_decisions.read_away(fc_decisions.away_path(home.path)) is not None:
             return False

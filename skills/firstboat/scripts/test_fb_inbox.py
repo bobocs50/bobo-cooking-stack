@@ -45,6 +45,21 @@ class Mailbox(unittest.TestCase):
         pending = self.run_it("receipts")[1]["pending"]
         self.assertEqual([(note["id"], note["source"], note["text"]) for note in pending], [(made["id"], "boat-1", "the build is red")])
 
+    def test_the_boats_folder_has_a_mailbox_of_its_own(self):
+        home = os.path.join(self.repo, "boats")
+        env = dict(os.environ, FIRSTBOAT_HOME=home)
+
+        def run(*args):
+            done = subprocess.run([sys.executable, INBOX] + list(args), capture_output=True, encoding="utf-8", timeout=60, env=env, cwd=self.repo)
+            return done.returncode, json.loads(done.stdout.strip().splitlines()[-1])
+
+        made = run("note", "--boats", "--source", "away-supervisor", "one digest")[1]
+        self.assertEqual([(row["kind"], row["key"]) for row in fb_wake.read_rows(home)], [("note", made["id"])])
+        self.assertTrue(os.path.isfile(os.path.join(home, "inbox", made["id"] + ".json")))
+        self.assertEqual(self.queued(), [], "the repo's own queue is not touched")
+        self.assertEqual([note["text"] for note in run("receipts", "--boats")[1]["pending"]], ["one digest"])
+        self.assertEqual(run("reply", "--boats", made["id"], "seen")[0], 0)
+
     def test_two_notes_are_two_notes_with_two_wakes(self):
         first = self.run_it("note", "one")[1]["id"]
         second = self.run_it("note", "one")[1]["id"]

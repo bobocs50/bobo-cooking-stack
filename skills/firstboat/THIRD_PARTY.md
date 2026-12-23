@@ -29,6 +29,9 @@ Parts of firstboat are ported from [firstmate](https://github.com/kunchenguid/fi
 | `scripts/fc_claude_trust.py` | bin/fm-claude-trust.sh, bin/fm-gate-refuse-lib.sh |
 | `scripts/fc_tangle_lib.py` | bin/fm-tangle-lib.sh |
 | `scripts/fb_afk_contract.py` | bin/fm-afk-contract.sh |
+| `scripts/fb_afk_start.py` | bin/fm-afk-start.sh, bin/fm-supervise-daemon.sh (the escalation buffer and its digest) |
+| `scripts/fb_afk_launch.py` | bin/fm-afk-launch.sh |
+| `scripts/fb_afk_return.py` | bin/fm-afk-return.sh |
 | `scripts/fb_pipeline_spend.py` | bin/fm-pipeline-spend.sh |
 | `scripts/fb_task_inbox.py` | bin/fm-task-inbox-lib.sh |
 | `scripts/fb_send.py` | bin/fm-send.sh (the record and the doorbell) |

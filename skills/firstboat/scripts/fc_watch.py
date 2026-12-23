@@ -25,6 +25,9 @@ Exit codes:
                      expected_minutes and past_expected from the brief's "Expected
                      minutes:" line, the crewmate's log lines and a fixed `check`
                      hint; a timeout names the tasks past their time under past_expected)
+                     While the user is away, a task with an open or held decision in
+                     decisions.md is silent: no stalled, long-running or never-started
+                     and no past_expected until the return (fc_decisions.silent_tasks)
   12  gone           the recorded pid is dead and there is no report file newer than the
                      row's time and the brief's last dated section ("Fix sent back")
   13  never-started  a sent task changed nothing for --start-grace minutes
@@ -120,9 +123,11 @@ HERE_TEXT = os.path.dirname(os.path.abspath(__file__))
 if HERE_TEXT not in sys.path:
     sys.path.insert(0, HERE_TEXT)
 import fc_text  # type: ignore[import-not-found]  # noqa: E402
+import fb_afk_start  # type: ignore[import-not-found]  # noqa: E402
 import fb_inbox_watch  # type: ignore[import-not-found]  # noqa: E402
 import fb_wake  # type: ignore[import-not-found]  # noqa: E402
 import fb_watch_ticks  # type: ignore[import-not-found]  # noqa: E402
+import fc_decisions  # type: ignore[import-not-found]  # noqa: E402
 
 EXIT = {
     "report": 10,
@@ -1929,6 +1934,8 @@ def run_watch(args, repo, fc_dir, lock_path):
                 append_event(fc_dir, rec)
                 return finish(now, "no-tasks", [], {}, [])
 
+            fb_afk_start.tick()   # the escalations of an away session, when their batch is due
+            silent = fc_decisions.silent_tasks(repo)
             fired = {}
             if watched or open_prs or letters:
                 state = load_json(state_path, {})
@@ -1962,6 +1969,8 @@ def run_watch(args, repo, fc_dir, lock_path):
                             },
                         )
                     for name, evidence in evaluate(repo, sample, st, now, stall_s, grace_s, settle_s, long_s, fc_dir):
+                        if name in ("stalled", "long-running", "never-started") and sample["slug"] in silent:
+                            continue
                         if name == "report" and report_ends_wait(repo, sample, evidence):
                             try:
                                 os.remove(wait_path(fc_dir, sample["slug"]))
@@ -2033,7 +2042,7 @@ def run_watch(args, repo, fc_dir, lock_path):
             if now - started >= max_s:
                 slugs = sorted(r["task"] for r in (watched or []) + open_prs)
                 evidence = {"minutes_watched": minutes(now - started)}
-                late = sorted(r["task"] for r in watched or [] if slow_facts(fc_dir, r["task"], now).get("past_expected"))
+                late = sorted(r["task"] for r in watched or [] if r["task"] not in silent and slow_facts(fc_dir, r["task"], now).get("past_expected"))
                 if late:
                     evidence["past_expected"] = late
                     evidence["check"] = SLOW_CHECK

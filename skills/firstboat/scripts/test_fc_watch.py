@@ -688,6 +688,24 @@ def write_wait(repo, slug, declared, until, reason="full test run"):
         json.dump({"slug": slug, "reason": reason, "declared": declared, "until": until}, fh)
 
 
+def case_held_while_away():
+    print("\n[held while away] a task that waits for the user is silent until they return (fake clock)")
+    import fc_decisions
+    repo = make_repo([("alpha", "ship", "working", True), ("beta", "ship", "sent", True)])
+    with open(fc(repo, "decisions.md"), "w", encoding="utf-8") as fh:
+        fh.write("# Decisions\n\n| Id | Asked | Task | Question | State | Answer | Closed |\n|---|---|---|---|---|---|---|\n")
+    for slug in ("alpha", "beta"):
+        fc_decisions.add(repo, "Which way for %s?" % slug, task=slug, state="held")
+    fc_decisions.away(repo, "on", "afk")
+    t0 = time.time()
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "40", clock=t0)
+    check("away: 40 quiet minutes are a timeout (15), no stalled and no never-started", code == 15, (code, data))
+    fc_decisions.away(repo, "off")
+    code, data, _ = run(repo, "--interval", "300", "--max-minutes", "40", clock=t0 + 41 * 60)
+    seen = sorted([data.get("event")] + [part["event"] for part in data.get("other", [])])
+    check("back: both are told again", seen == ["never-started", "stalled"], (code, data))
+
+
 def case_wait():
     print("")
     print("[wait] a declared wait holds off stalled and ends by itself (fake clock)")
@@ -2007,6 +2025,7 @@ def main():
         case_sheet_quoted()
         case_sheet_none()
         case_stalled()
+        case_held_while_away()
         case_wait()
         case_wait_cap()
         case_wait_script()

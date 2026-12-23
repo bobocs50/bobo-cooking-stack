@@ -77,7 +77,7 @@ $ python skills/firstboat/scripts/fc_sweep.py --repo . --base main
 | `/ahoy` (`/firstboat ahoy` works too) | For laptop and boats: where every task stands, then the open questions one by one |
 | `/night-boat [hours]` | Hands the crew to the night boat (default 10 hours); `/ahoy` takes the night back in the morning; `/night-boat help` explains it |
 | `/bearings` | The board fresh: boats, open questions, running and waiting tasks, the money; add `file` to save it, `include PRs` to list pull requests |
-| `/afk` | Away mode: the crew keeps working, decisions wait until you are back |
+| `/afk` | Away mode: the crew keeps working, decisions wait, and you get a return brief |
 | `/quiet` | Fewer routine updates; `/quiet off` ends it |
 | `/stow` | Saves what exists only in the chat, before a reset or the end of a session |
 | `/firstboat-view` | Opens the live window with one pane per running boat |

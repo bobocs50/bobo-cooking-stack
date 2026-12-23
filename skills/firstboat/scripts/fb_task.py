@@ -544,6 +544,8 @@ def cmd_ask(args):
         row = {"id": "D%d" % number, "task": args.task, "question": question, "recommendation": recommendation,
                "state": "open", "asked": fb_common.stamp(), "answer": "", "answered": ""}
         state["decisions"].append(row)
+    import fb_afk_start
+    fb_afk_start.escalate_while_away("%s: needs-decision [%s]: %s" % (args.task or "-", row["id"], question))
     fb_common.emit({"ok": True, "id": row["id"], "task": args.task})
     return 0
 
@@ -715,8 +717,18 @@ def board_lines(state, now):
 
 def cmd_board(args):
     state = fb_common.load()
-    print("\n".join(tangle_lines(state) + fb_usage_warner.board_lines() + board_lines(state, time.time()) + sweep_lines(state)), flush=True)
+    print("\n".join(catchup_lines() + tangle_lines(state) + fb_usage_warner.board_lines() + board_lines(state, time.time()) + sweep_lines(state)), flush=True)
     return 0
+
+
+def catchup_lines():
+    """The catch-up of the owner's return is not finished (fb_afk_return.py): it comes before everything else on the board."""
+    import fb_afk_return
+    found = fb_afk_return.catchup_summary()
+    if not found:
+        return []
+    why = "%d blocker(s) to repair or to put to the owner" % found[0] if found[0] else found[1] or "it was not finished"
+    return ["Return catch-up is pending: %s (fb_afk_return.py check)" % why, ""]
 
 
 def tangle_lines(state, more=()):

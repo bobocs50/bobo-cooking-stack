@@ -21,6 +21,8 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import fb_afk_contract
+import fb_afk_start
 import fb_boat
 import fb_common
 import fb_crew
@@ -312,6 +314,31 @@ class Events(StandIn):
         self.assertNotIn("abcdefgh12345678", json.dumps(lines))
         self.see(dirty=3)
         self.assertEqual(self.quiet(16)[0]["evidence"]["boat-1"]["repeat"], 1)
+
+    def test_a_task_that_waits_for_the_owner_is_silent_while_they_are_away(self):
+        with fb_common.change() as state:
+            state["decisions"] = [{"id": "D1", "task": "one", "question": "A or B?", "recommendation": "", "state": "open", "asked": "", "answer": "",
+                                   "answered": ""}]
+        fb_afk_contract.command("enter", [])
+        self.assertEqual(self.quiet(40), [])
+        with fb_common.change() as state:
+            state["decisions"][0]["task"] = "other"
+        self.assertEqual(self.quiet(1)[0]["event"], "stalled", "a task that waits for nobody is told, away or not")
+        with fb_common.change() as state:
+            state["decisions"][0]["task"] = "one"
+        self.assertEqual(self.quiet(20), [])
+        fb_afk_contract.command("archive", [])
+        self.assertEqual(self.quiet(1)[0]["event"], "stalled", "the owner is back: nothing is held silent")
+
+    def test_the_watcher_delivers_the_digest_of_an_away_session(self):
+        fb_afk_contract.command("enter", [])
+        fb_afk_start.escalate_add("one: blocked")
+        self.put([], [])
+        args = mock.Mock(interval=30, stall=15, max_minutes=1, takeover=False)
+        with mock.patch.dict(os.environ, FB_ESCALATE_BATCH_SECS="0"), mock.patch.object(fb_watch, "Watcher", return_value=self.watcher), \
+                contextlib.redirect_stdout(io.StringIO()):
+            fb_watch.watch(args)
+        self.assertEqual(len(fb_afk_start.delivered(None)), 1)
 
     def test_quiet_time_goes_on_over_a_restart(self):
         self.quiet(10)

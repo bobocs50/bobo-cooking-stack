@@ -527,6 +527,23 @@ class Decisions(Case):
         self.assertEqual((first["state"], first["answer"]), ("answered", words))
         self.assertTrue(first["answered"])
 
+    def test_a_question_while_the_owner_is_away_is_an_escalation(self):
+        import fb_afk_contract
+        import fb_afk_start
+        self.add("one")
+        self.run_task("ask", "--question", "While you are here?")
+        self.assertFalse(os.path.exists(fb_afk_start.buffer_path()))
+        fb_afk_contract.command("enter", [])
+        self.run_task("ask", "--question", "A or B?", "--task", "one")
+        self.assertEqual(fb_common.read_text(fb_afk_start.buffer_path()), "one: needs-decision [D2]: A or B?\n")
+
+    def test_the_board_opens_with_a_catch_up_that_is_not_finished(self):
+        import fb_afk_return
+        self.add("one")
+        self.assertEqual(fb_task.catchup_lines(), [])
+        fb_afk_return.write_gate("blocked", None, None, [["blocker", "one", "question", "waits"]])
+        self.assertTrue(self.raw("board").stdout.startswith(b"Return catch-up is pending: 1 blocker(s) to repair or to put to the owner"))
+
     def test_unknown_task(self):
         self.run_task("ask", "--question", "x?", "--task", "none", code=2)
         self.assertEqual(fb_common.load()["decisions"], [])
