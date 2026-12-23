@@ -197,6 +197,12 @@ def case_no_tasks_and_errors():
     check("missing crew.md: exit 4, event error", code == 4 and data.get("event") == "error", (code, data))
 
 
+def queue_rows(repo):
+    sys.path.insert(0, HERE)
+    import fb_wake
+    return fb_wake.read_rows(fc(repo, ""))
+
+
 def case_report_commit_and_restart():
     print("\n[report] a commit lands on the task branch; restart does not re-fire")
     repo = make_repo([("alpha", "ship", "working", True)])
@@ -211,6 +217,8 @@ def case_report_commit_and_restart():
     ev = data.get("evidence", {}).get("alpha", {})
     check("slug and old/new commit are the evidence", data.get("slugs") == ["alpha"] and ev.get("old_commit") == old and ev.get("new_commit") == new, data)
     check("events.log has one report line", [e["event"] for e in log_events(repo)] == ["report"])
+    queued = queue_rows(repo)
+    check("the wake queue holds that one report as a row, still unacknowledged", [(r["kind"], r["key"]) for r in queued] == [("report", "alpha")], queued)
     code, data, _ = run(repo, "--max-minutes", "0.02")
     check("restart: same commit not re-fired, ends in timeout (15)", code == 15 and data.get("event") == "timeout", (code, data))
     newer = commit_in(repo, "alpha", "three")
@@ -1568,6 +1576,8 @@ def case_lock():
     check("killed watcher left its lock behind", os.path.isfile(fc(repo, "watch.lock")))
     code, data, _ = run(repo, "--max-minutes", "0.02")
     check("stale lock (dead pid) is replaced: watcher runs to timeout", code == 15, (code, data))
+    import fb_wake
+    fb_wake.drain(fc(repo, ""), "captain")
     old = start(repo)
     wait_for(fc(repo, "watch.lock"))
     new = start(repo, "--takeover", "--interval", "1", "--max-minutes", "0.05")
@@ -1576,6 +1586,8 @@ def case_lock():
     check("--takeover: old watcher exits 5 (superseded), fires nothing", code_old == 5 and data_old.get("event") == "superseded", (code_old, data_old))
     check("--takeover: new watcher runs on (timeout 15)", code_new == 15, (code_new, data_new))
     check("superseded is not written to events.log", "superseded" not in [e["event"] for e in log_events(repo)])
+    check("--takeover gave back the row the captain was shown: it will be shown again", fb_wake.status(fc(repo, ""))["shown_to"] == {}, fb_wake.status(fc(repo, "")))
+    check("every timeout is a queued row", [r["kind"] for r in queue_rows(repo)] == ["timeout", "timeout"], queue_rows(repo))
 
 
 def case_create_lock():

@@ -72,6 +72,8 @@ declaration ends the wait: the watcher removes the wait file.
 
 Files it writes under <repo>/.firstclaude/ (it never writes anywhere else):
   events.log        one JSON line per event, appended
+  wake-queue.tsv    one row per event that wakes firstboat, kept until it is acknowledged (fb_wake.py);
+  wake-claims.json  with wake-queue.seq beside it. --takeover gives every shown row back.
   waits/<slug>.json removed when the task reports after declaring the wait
   watch-state.json  last sample and what was already reported, per task
   watch.lock        pid of the running watcher, removed on exit
@@ -95,6 +97,7 @@ HERE_TEXT = os.path.dirname(os.path.abspath(__file__))
 if HERE_TEXT not in sys.path:
     sys.path.insert(0, HERE_TEXT)
 import fc_text  # type: ignore[import-not-found]  # noqa: E402
+import fb_wake  # type: ignore[import-not-found]  # noqa: E402
 
 EXIT = {
     "report": 10,
@@ -1748,6 +1751,8 @@ def run_watch(args, repo, fc_dir, lock_path):
     if holder is not None:
         emit({"event": "locked", "pid": holder.get("pid"), "started": holder.get("started"), "repo": repo})
         return EXIT_LOCKED
+    if args.takeover:
+        fb_wake.release(fc_dir)
 
     state_path = os.path.join(fc_dir, "watch-state.json")
     # --test-clock: a fake clock for the tests; a sleep advances it at once.
@@ -1790,6 +1795,8 @@ def run_watch(args, repo, fc_dir, lock_path):
         }
         if other:
             record["other"] = other
+        for part in [{"event": primary, "slugs": slugs, "evidence": evidence}] + list(other):
+            fb_wake.append(fc_dir, part["event"], ",".join(part["slugs"]), json.dumps(part, sort_keys=True), now)
         emit(record)
         return EXIT[primary]
 

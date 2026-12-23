@@ -71,6 +71,24 @@ An open pull request keeps the watcher alive: with only `reported` rows waiting 
 
 A message from a crewmate also wakes you while the watcher is still running. Handle the message. Do not start a second watcher; if you try, the lock refuses it.
 
+## The wake queue
+
+Each event the watcher fires is also one row in `.firstclaude/wake-queue.tsv` (time, number, kind, key, payload). The exit wakes you; the row stays until you say it is handled. A wake-up your chat lost is still in the queue.
+
+1. On every wake-up, and first after `--takeover`: `fb_wake.py drain --actor captain --repo "<repo root>"`. It prints every row not yet handled and the open decisions. Handle each row by the table above.
+2. After a row is handled, not before: `fb_wake.py ack --actor captain --repo "<repo root>" --seq <number>` (`--seq` again for more rows). An unacknowledged row comes back at the next drain.
+3. A row that needs no action (`timeout`, a repeat) is acknowledged at once.
+4. Another session on the same repo uses its own `--actor`. `--takeover` gives every shown row back, so the next drain shows them again.
+
+## The mailbox
+
+A message to you with `SendMessage` is a turn in your chat and is lost with it. Crewmates, other sessions and the user leave a note instead: `fb_inbox.py note --repo "<repo root>" --source <name> <text>`. A note is a file in `.firstclaude/inbox/` and one `note` row in the wake queue, so it arrives with the next drain.
+
+1. You find a note in the drain. Read it, handle it, then answer it once: `fb_inbox.py reply --repo "<repo root>" <id> <text>`. A second reply to the same note is refused. Then acknowledge the queue row.
+2. `fb_inbox.py receipts --repo "<repo root>"` shows the notes without a reply and the replies, with `--after <number>` for only the newer ones. The writer of a note reads its answer there.
+3. A note sent again with the same `--request-id` is the same note: nothing new is queued.
+4. `fb_inbox.py status --repo "<repo root>"` answers "what is happening" from the files alone: it wakes nobody and calls nothing. Use it for a side question while a turn is busy.
+
 ## A slow task
 
 `stalled` and `long-running` carry `check` (this rule in one line), `minutes_since_dispatch` (from the task's first History line), and, when the brief was written with `--expect-minutes`, `expected_minutes` and `past_expected`. On these two events, on a `timeout` with `past_expected`, and whenever a task runs clearly past the time said at dispatch, you find what makes it slow and make it faster, unasked. Restarting the watcher is not an answer (2026-12-15: three designers queued an hour for one browser, under a limit set when memory was short and long since recovered; `long-running` fired twice, and the user had to ask).
@@ -132,6 +150,7 @@ Known limits. A wait holds off `stalled` only; the watcher does not check that t
 All under `.firstclaude/` in the repo:
 
 - `events.log`: every event as one JSON line, appended, with `time` in local time as `YYYY-MM-DD HH:MM:SS`. Never truncated by the watcher. Three kinds of line are notes and never a wake-up: `state-reset`, `wait`, and `note` (for example a damaged `watch.lock` taken as stale and replaced). You act on none of them; read them when a wake-up seems to be missing.
+- `wake-queue.tsv`, `wake-queue.seq`, `wake-claims.json`: the wake queue ([above](#the-wake-queue)), written by the watcher and `fb_wake.py`. Do not edit them. `inbox/`: the mailbox ([above](#the-mailbox)).
 - `waits/<slug>.json`: a crewmate's declared wait, written by `fc_wait.py`. The watcher only reads it, and removes it when the task reports after the declaration. A file left over after its time is harmless; the next `declare` replaces it.
 - `watch-state.json`: the last sample per task, when it last changed, and what was already reported. Because of it a restarted watcher does not fire the same commit, report file or dead pid twice, and quiet minutes keep counting across restarts. Do not edit it. Deleting it is safe: the next watcher reports commits that are ahead of the branch point once more. A damaged entry (a task's, or a pull request's under `_pr`) is reset for that slug with a `state-reset` line in `events.log`; the watcher does not crash on it, and that task's quiet clock starts again.
 - Known limits. The event is written to `events.log` before `watch-state.json` is saved, so a watcher killed between the two fires that event once more on the next start; handle it as a repeat. A pull request closed, reopened and closed again fires `CLOSED` only the first time, so a reopened pull request is checked by hand. On a file system without hard links the lock file is created empty and then written, and a second watcher may in that moment read it as damaged; between a watcher's last read of a stale lock and its removal, another watcher may have replaced it, and the fresh lock is then removed. Both need two watchers starting within the same second; the loser exits `5` at its next sample.
@@ -147,7 +166,7 @@ The watcher is a child of the hook, or of your session's background shell when y
 A restarted firstboat does this, in this order:
 
 1. With the hook: nothing to start. At the end of your first turn it takes over from what the old session left. Without it: start the watcher with `--takeover` added to the command in step 1, in the background. If an old watcher survived, it exits with code `5` and fires nothing; nobody was listening to it. If none survived, the flag changes nothing.
-2. Read `.firstclaude/events.log` as [laptop.md](laptop.md) step 8.2 says: take the newest History time as `YYYY-MM-DD HH:MM:00` and read every log line at or after it. Every such event may have been missed: handle it by the table above.
+2. Drain the wake queue ([above](#the-wake-queue)): every row not acknowledged is an event that may have been missed. Handle it by the table above. Then read `.firstclaude/events.log` as [laptop.md](laptop.md) step 8.2 says: take the newest History time as `YYYY-MM-DD HH:MM:00` and read every log line at or after it, for what the queue does not hold.
 3. Continue with the restart step in `laptop.md`.
 
 By hand, start the watcher first and read the log second. In the other order an old watcher could log an event between the two steps, and the new watcher would not repeat it.

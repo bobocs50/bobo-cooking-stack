@@ -6,7 +6,7 @@
 
 The hook knows you as the session that ran `fb_task.py` or `fb_crew.py` last. After a restart of your session, run `fb_task.py board`: the hook then takes over at the end of that turn and tells again what was not handled.
 
-Start it by hand only when the hook is not there (`fc_install.py install` prints `"watch_hook": "remind"` or `"guard": "off"`): `fb_watch.py` in the background after each dispatch and after each wake-up while a task is open, and `--takeover` after a restart of your session. "Start it again" in the table below is meant for that case; with the hook, end your turn.
+Start it by hand only when the hook is not there (`fc_install.py install` prints `"watch_hook": "remind"` or `"guard": "off"`): `fb_watch.py` in the background after each dispatch and after each wake-up while a task is open, and `--takeover` after a restart of your session (it also tells again what was not handled and gives the queue's rows back, see "The wake queue"). "Start it again" in the table below is meant for that case; with the hook, end your turn.
 
 It also watches the laptop's Copilots in the same sample ([copilot.md](copilot.md) "A Copilot as a crewmate"): their names stand under `copilots`, never under `boats`. It prints one JSON line: `event`, `boats`, `evidence`, and under `other` what else holds at the same moment. Handle all of them. What it says happened may have changed since: look (`fb_crew.py look --boat <boat>`; a stopped boat cannot be looked at) before you act.
 
@@ -28,6 +28,16 @@ It also watches the laptop's Copilots in the same sample ([copilot.md](copilot.m
 | 3 | another watcher runs | Nothing if you know it runs. If you stopped it or lost it: `--takeover` |
 | 4 | the state file cannot be read. The hook says it once: `the watcher does not run (exit 4: ...)` | [boats.md](boats.md) exit 4 |
 | 5 | another watcher took over | If you did not start it, another session took over: tell the user. Otherwise nothing |
+
+## The wake queue
+
+Every event the watcher prints is also one row in a queue on disk (`wake-queue.tsv` in the boats' folder), with a number. Your chat can lose a wake-up (a compaction, a restart); the queue cannot. A row leaves it only when you say you handled it.
+
+1. On every wake-up, and first after a restart: `fb_wake.py drain --boats --actor captain`. It prints every row not yet handled, and the open decisions. Handle the rows, oldest first, by the table above.
+2. After you handled a row, not before: `fb_wake.py ack --boats --actor captain --seq <number>`. Repeat `--seq` for several rows. A row you did not acknowledge comes back at the next drain.
+3. A row whose event needs no action (a `timeout`, a repeat) is acknowledged at once.
+4. Notes from the mailbox arrive in the repo's own queue, not in this one: [laptop-watch.md](laptop-watch.md) "The mailbox".
+5. A second session that supervises the same crew (the night boat, later a headless session) uses its own name as `--actor`; rows shown to you are not shown to it. `fb_wake.py release --boats` gives every shown row back, and `--takeover` does it for you.
 
 ## A refused login
 

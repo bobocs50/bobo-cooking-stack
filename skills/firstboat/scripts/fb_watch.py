@@ -20,6 +20,8 @@ What counts as a change (it restarts the quiet clock): the branch head, the numb
 text on Claude's screen WITHOUT spinner lines ("esc to interrupt"), retries ("attempt 3/10"), tips, the leading bullet, clock times,
 durations and token counts. So a long command that shows only a running clock does stall, and the pane lines in
 the evidence tell which it is. A commit is a change, never an event.
+Each event is also one row in the wake queue (wake-queue.tsv in the boats' folder, fb_wake.py): the row stays until the captain has
+handled it and acknowledged it. --takeover gives every shown row back, so the next drain shows the unhandled ones again.
 A new report or question is told when a second look 3 seconds later shows the same text (it may be half written).
 
 Before a new report of a boat is told, the watcher fetches it as `fb_crew.py fetch` does, which also stops the boat of finished work:
@@ -58,6 +60,7 @@ import fb_boat
 import fb_common
 import fb_crew
 import fb_task
+import fb_wake
 from fb_common import FirstboatError
 
 EXIT = {"report": 10, "question": 11, "gone": 12, "stopped": 13, "stalled": 14, "unreachable": 15, "limit": 16,
@@ -611,6 +614,8 @@ def speak(events, beat=lambda: None, save=lambda: None):
         line["other"] = parts[1:]
     beat()
     fb_common.log_event(line)
+    for part in parts:
+        fb_wake.append(fb_common.home(), part["event"], ",".join(part["boats"] + part.get("copilots", [])), json.dumps(part, sort_keys=True))
     save()
     fb_common.emit(line)
     return EXIT[names[0]]
@@ -622,6 +627,7 @@ def watch(args):
     try:
         watcher = Watcher(args.interval, args.stall, beat=lock.beat)
         if args.takeover:
+            fb_wake.release(fb_common.home())
             watcher.tell_again()
         end = time.time() + args.max_minutes * 60
         while True:
