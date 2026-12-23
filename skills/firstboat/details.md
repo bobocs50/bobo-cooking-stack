@@ -74,4 +74,6 @@ python scripts/run_tests.py
 
 They use a fake `boat` program, start nothing real and cost nothing. The tests that type into a boat need `bash` and `tmux`; on Windows, which has no `tmux`, they are skipped and the run says so.
 
+On a new machine, `python scripts/fc_selfcheck.py` runs them and a live check of the session lock, the Stop hook, the wake queue and the mailbox, one line each, green or red (`--live`: only the live checks, in seconds).
+
 Follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen (MIT); the files in `scripts/` that begin with "Ported from firstmate" are translations of its code and carry its notice; [THIRD_PARTY.md](THIRD_PARTY.md) lists them. MIT License ([LICENSE](../../LICENSE)).
