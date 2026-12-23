@@ -32,6 +32,7 @@ Parts of firstboat are ported from [firstmate](https://github.com/kunchenguid/fi
 | `scripts/fc_wake_grant.py` | bin/fm-wake-grant.sh |
 | `scripts/fc_branch_dispatch.py` | bin/fm-branch-dispatch.mjs and .pi/extensions/lib/fm-branch-dispatch.ts |
 | `scripts/fc_branch_report.py` | bin/fm-branch-report.sh |
+| `scripts/fc_supervision_engine_lib.py` | bin/fm-supervision-engine-lib.sh |
 
 Each file above also carries the licence notice in its own header. The test files beside them (`test_fb_*.py` and `test_fc_*.py` of the same names, including `test_fc_launch_trust.py`) are ported from the matching firstmate tests and carry the same notice.
 
