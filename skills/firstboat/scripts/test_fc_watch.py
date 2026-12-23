@@ -20,7 +20,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 WATCH = os.path.join(HERE, "fc_watch.py")
 WAIT = os.path.join(HERE, "fc_wait.py")
 FAILS = []
-ROOTS = []
+ROOTS = [tempfile.mkdtemp(prefix="fcwatch-home-")]
+os.environ["FIRSTBOAT_HOME"] = ROOTS[0]    # never the user's own config/: its files switch the timers on
 
 
 def check(label, ok, detail=""):
@@ -1879,6 +1880,44 @@ def cleanup():
         shutil.rmtree(root, onerror=on_error)
 
 
+def case_timers():
+    print("\n[check] fb_watch_ticks.py: a reminder, idle work, and a watcher that stays for them")
+    old = time.strftime("%Y-%m-%d %H:%M", time.localtime(time.time() - 7200))
+    repo = make_repo([("done", "ship", "landed", True)])
+    with open(fc(repo, "decisions.md"), "w", encoding="utf-8") as fh:
+        fh.write("# Decisions\n\n| Id | Asked | Task | Question | State | Answer | Closed |\n|---|---|---|---|---|---|---|\n| D1 | %s | done | q | open |  |  |\n" % old)
+    with tempfile.TemporaryDirectory(prefix="fcwatch-timers-") as home:
+        before = {name: os.environ.get(name) for name in ("FIRSTBOAT_HOME", "FC_HOME")}
+        os.environ.update(FIRSTBOAT_HOME=home, FC_HOME=os.path.join(home, "crew"))
+        try:
+            check("without the file: no-tasks, as before", run(repo)[0] == 14 and not os.path.exists(fc(repo, ".open-decision-reminders")))
+            os.remove(fc(repo, "wake-queue.tsv"))
+            os.makedirs(os.path.join(home, "config"))
+            open(os.path.join(home, "config", "open-decision-reminders"), "w").close()
+            code, data, _ = run(repo)
+            lines = data.get("evidence", {}).get("lines", [])
+            check("exit 20, event check, the overdue decision", code == 20 and data.get("event") == "check" and data.get("slugs") == []
+                  and len(lines) == 1 and lines[0].startswith("check: open decision overdue: done key=D1 age=72"), (code, data))
+            check("one row in the queue, one line in events.log", [(row["kind"], row["key"]) for row in queue_rows(repo)] == [("check", "open-decision:done:D1")]
+                  and log_events(repo)[-1]["event"] == "check", queue_rows(repo))
+            code, data, _ = run(repo, "--max-minutes", "10")
+            check("told: the watcher stays for the open decision and ends with timeout", code == 15, (code, data))
+            code, data, _ = run(repo)
+            check("half an hour later it is told again", code == 20 and "key=D1" in data["evidence"]["lines"][0], (code, data))
+            os.remove(os.path.join(home, "config", "open-decision-reminders"))
+            open(os.path.join(home, "config", "progress-sweep"), "w").close()
+            crew = "# Tasks\n\n| Task | Kind | Crewmate | Worktree | Branch | State | Time | PR |\n|---|---|---|---|---|---|---|---|\n"
+            for state, wanted in (("landed", 14), ("orphaned", 15)):
+                with open(fc(repo, "crew.md"), "w", encoding="utf-8") as fh:
+                    fh.write(crew + "| lost | ship | one |  |  | %s | 2026-01-01 10:00 |  |\n" % state)
+                check("a task that is %s: %s" % (state, wanted), run(repo, "--max-minutes", "5")[0] == wanted)
+            code, data, _ = run(repo, clock=time.time() + 7200)
+            check("a heartbeat later: the orphan", code == 20 and data["evidence"]["lines"] == ["check: progress-orphan lost worker-dead"], (code, data))
+        finally:
+            for name, value in before.items():
+                os.environ.pop(name, None) if value is None else os.environ.update({name: value})
+
+
 def main():
     started = time.time()
     print("fc_watch.py under test: %s" % WATCH)
@@ -1930,6 +1969,7 @@ def main():
         case_slug_paths()
         case_crew_turns_bad()
         case_crew_vanishes()
+        case_timers()
     finally:
         cleanup()
     print("\n%d failed, %.0f s" % (len(FAILS), time.time() - started))

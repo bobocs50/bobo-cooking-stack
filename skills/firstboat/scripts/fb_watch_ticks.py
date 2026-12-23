@@ -413,4 +413,4 @@ def crew_keep(repo):
                 return True
         return config_on("open-decision-reminders") and bool(repo_decisions(repo))
     except fb_progress_sweep.Unreadable:
-        return False
+        return True      # the sweep of the next heartbeat says what cannot be read
