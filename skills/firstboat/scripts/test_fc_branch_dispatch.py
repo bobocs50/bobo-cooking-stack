@@ -162,17 +162,17 @@ def merged(tmp):
 
     folder = repo(tmp)
     seq = fb_wake.append(folder, "check", "progress-orphan:api", "progress-orphan api queued-ready")["seq"]
-    for event, evidence in (("check", fb_watch_ticks.evidence(folder, ["progress-orphan api queued-ready"])), ("note", fc_watch.mail(folder))):
-        text = line(event, evidence)
-        check("a check row in the event %s reaches main" % event, not dropped(folder, text) and not dispatch.branch_offer_for_wake(folder, text)["eligible"], text)
+    for name, evidence in (("check", fb_watch_ticks.evidence(folder, ["progress-orphan api queued-ready"])), ("note", fc_watch.mail(folder))):
+        text = line(name, evidence)
+        check("a check row in the event %s reaches main" % name, not dropped(folder, text) and not dispatch.branch_offer_for_wake(folder, text)["eligible"], text)
     fb_wake.drain(folder, "captain")
     fb_wake.ack(folder, "captain", [seq])
     check("once it is acknowledged the event is old", dropped(folder, text))
 
     import fb_watch
-    known = dispatch.KINDS + dispatch.CHECKS + dispatch.DECISIONS + dispatch.INBOX + dispatch.OWN_ID + dispatch.IDLE + (dispatch.HEARTBEAT,)
+    known = dispatch.KINDS + dispatch.CHECKS + dispatch.DECISIONS + getattr(dispatch, "INBOX", ()) + dispatch.OWN_ID + dispatch.IDLE + (dispatch.HEARTBEAT,)
     check("every event of both watchers has its place", set(fc_watch.EXIT) | set(fb_watch.EXIT) <= set(known), sorted((set(fc_watch.EXIT) | set(fb_watch.EXIT)) - set(known)))
-    for kind in dispatch.INBOX:
+    for kind in ("doorbell", "unread"):
         folder = home(tmp)
         check("%s goes to main" % kind, not verdict(folder, event(kind, "boat-1"))["eligible"])
         found = verdict(folder, event("stalled", "boat-2"))
