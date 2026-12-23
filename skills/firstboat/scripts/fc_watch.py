@@ -40,9 +40,9 @@ Exit codes:
                      (GB, default 4; 0 = off); once per drop: again only after it was
                      LOW_MEMORY_REARM_GB above the threshold; no slugs; evidence: free_gb,
                      threshold_gb and a fixed `check` hint. The watcher stops nothing itself
-  20  unread         a message in the crewmate's inbox (.firstclaude/crew-inbox/<slug>/, fb_send.py)
+  21  unread         a message in the crewmate's inbox (.firstclaude/crew-inbox/<slug>/, fb_send.py)
                      stays unhandled: rung up to the limit, or its session is busy or has ended
-  21  doorbell       such a message is due another ring: evidence crewmate, record and doorbell,
+  22  doorbell       such a message is due another ring: evidence crewmate, record and doorbell,
                      the line firstboat sends to the crewmate with SendMessage (fb_inbox_watch.py)
 
   20  note           the wake queue holds a row nobody was shown yet that somebody else put there: a
@@ -50,6 +50,9 @@ Exit codes:
                      not be reported. Fires once per row; evidence: the rows and the drain command.
                      Such a row also counts while no task is open, and --mailbox keeps the watcher
                      waiting for one then instead of ending with no-tasks
+  23  check          a timer of fb_watch_ticks.py has something: an old open decision, an arrived
+                     hold date, idle work, a usage warning; no slugs; evidence: lines (each is a
+                     row in the wake queue already). Only with its files in firstboat's config/
 
 The `pr` check runs `gh pr view <url> --json
 state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision` at most once every
@@ -119,6 +122,7 @@ if HERE_TEXT not in sys.path:
 import fc_text  # type: ignore[import-not-found]  # noqa: E402
 import fb_inbox_watch  # type: ignore[import-not-found]  # noqa: E402
 import fb_wake  # type: ignore[import-not-found]  # noqa: E402
+import fb_watch_ticks  # type: ignore[import-not-found]  # noqa: E402
 
 EXIT = {
     "report": 10,
@@ -134,6 +138,7 @@ EXIT = {
     "note": 20,
     "unread": 21,
     "doorbell": 22,
+    "check": 23,
 }
 EXIT_LOCKED = 3
 EXIT_ERROR = 4
@@ -1873,7 +1878,9 @@ def run_watch(args, repo, fc_dir, lock_path):
         }
         if other:
             record["other"] = other
-        for part in [{"event": primary, "slugs": slugs, "evidence": evidence}] + list(other):
+        # the lines of a check are in the queue already: fb_watch_ticks.py has put each of them there
+        parts = [] if primary == "check" else [{"event": primary, "slugs": slugs, "evidence": evidence}]
+        for part in parts + list(other):
             if part["event"] == "note":
                 continue  # its rows stand in the queue already
             fb_wake.append(fc_dir, part["event"], ",".join(part["slugs"]), json.dumps(part, sort_keys=True), now)
@@ -1916,7 +1923,7 @@ def run_watch(args, repo, fc_dir, lock_path):
             if args.test_clock is None:
                 reconcile(repo)
             letters = mail(fc_dir)
-            if rows is not None and not watched and not open_prs and not letters and not args.mailbox:
+            if rows is not None and not watched and not open_prs and not letters and not args.mailbox and not fb_watch_ticks.crew_keep(repo):
                 rec = {"event": "no-tasks", "time": stamp(now), "slugs": [], "evidence": {}}
                 rec["watcher_pid"] = os.getpid()
                 append_event(fc_dir, rec)
@@ -2010,9 +2017,15 @@ def run_watch(args, repo, fc_dir, lock_path):
                     reconcile(repo)  # a merge just seen goes up before this watcher ends
 
             if fired:
+                fb_watch_ticks.something_happened(fc_dir)
                 order = [n for n in PRIORITY if n in fired]
                 other = [{"event": n, "slugs": slugs_of(n, fired[n]), "evidence": fired[n]} for n in order[1:]]
                 return finish(now, order[0], slugs_of(order[0], fired[order[0]]), fired[order[0]], other)
+
+            lines = fb_watch_ticks.crew(repo, now)
+            if lines:
+                append_event(fc_dir, {"event": "check", "time": stamp(now), "slugs": [], "evidence": {"lines": lines}, "watcher_pid": os.getpid()})
+                return finish(now, "check", [], {"lines": lines}, [])
 
             if now - started >= max_s:
                 slugs = sorted(r["task"] for r in (watched or []) + open_prs)
@@ -2083,7 +2096,7 @@ def main(argv=None):
         "line and a distinct exit code when a task needs firstboat.",
         epilog="Exit codes: 0 once, 3 locked, 4 no crew.md, 5 superseded, 10 report, "
         "11 stalled, 12 gone, 13 never-started, 14 no-tasks, 15 timeout, 16 pr (merged, closed, or open and red/conflict/changes-requested), "
-        "17 dialog, 18 long-running, 19 low-memory, 20 note, 21 unread, 22 doorbell.",
+        "17 dialog, 18 long-running, 19 low-memory, 20 note, 21 unread, 22 doorbell, 23 check.",
     )
     parser.add_argument("--repo", default=os.getcwd(), help="repo that holds .firstclaude/ (default: cwd)")
     parser.add_argument("--interval", type=float, default=30.0, help="seconds between samples (default 30)")

@@ -33,6 +33,7 @@ import fb_task
 import fb_task_inbox
 import fb_wake
 import fb_watch
+import fb_watch_ticks
 from fb_common import FirstboatError
 
 WATCH = os.path.join(HERE, "fb_watch.py")
@@ -568,6 +569,74 @@ class Told(StandIn):
         self.assertEqual([part["event"] for part in line["other"]], ["told"])
         self.assertLess(fb_watch.URGENCY.index("report"), fb_watch.URGENCY.index("told"))
         self.assertLess(fb_watch.URGENCY.index("told"), fb_watch.URGENCY.index("stalled"))
+
+
+class Timers(StandIn):
+    """fb_watch_ticks.py in the loop: test_fb_watch_ticks.py has its rules, here is what the watcher does with them."""
+
+    def setUp(self):
+        super().setUp()
+        self.patch(mock.patch.object(fb_boat, "Client", object))
+        self.flag("open-decision-reminders")
+
+    def flag(self, name):
+        fb_common.write_text(os.path.join(self.home, "config", name), "")
+
+    def ask_owner(self, seconds):
+        with fb_common.change() as state:
+            state["decisions"] = [{"id": "D1", "task": "one", "question": "which", "recommendation": "", "state": "open",
+                                   "asked": fb_common.stamp(time.time() - seconds), "answer": "", "answered": ""}]
+
+    def run_watch(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = fb_watch.watch(argparse.Namespace(interval=30, stall=15, max_minutes=0.0001, takeover=False))
+        return code, json.loads(out.getvalue())
+
+    def test_an_old_open_decision_ends_the_watcher_with_one_row(self):
+        self.ask_owner(7200)
+        code, line = self.run_watch()
+        self.assertEqual((code, line["event"], line["boats"]), (25, "check", []))
+        self.assertRegex(line["evidence"]["lines"][0], "^check: open decision overdue: one key=D1 age=72..s$")
+        self.assertEqual([(row["kind"], row["key"], row["payload"]) for row in fb_wake.read_rows(self.home)],
+                         [("check", "open-decision:one:D1", line["evidence"]["lines"][0])])
+        self.assertEqual(self.logged()[-1]["event"], "check")
+        self.assertEqual(self.run_watch()[0], 17, "told, so quiet until the next one is due")
+
+    def test_an_event_of_a_boat_goes_first_and_the_reminder_is_not_lost(self):
+        self.ask_owner(7200)
+        self.looks["boat-1"] = look(session="dead")
+        fb_common.write_text(os.path.join(self.home, ".heartbeat-streak"), "4\n")
+        self.assertEqual(self.run_watch()[1]["event"], "gone")
+        self.assertEqual(fb_common.read_text(os.path.join(self.home, ".heartbeat-streak")), "0\n", "the sweep is at its base pace again")
+        self.assertEqual(self.run_watch()[1]["event"], "check")
+
+    def test_the_sweep_is_told_what_this_sample_saw(self):
+        seen = []
+        self.patch(mock.patch.object(fb_watch_ticks, "boats", lambda looks: seen.append(looks) or []))
+        for answer, word in ((look(pane=WORKING), "working"), (look(pane=IDLE), "idle"), (look(session="dead"), "dead"), (FirstboatError(5, "no answer"), "unreadable")):
+            self.looks["boat-1"] = answer
+            self.watcher.sample()
+            self.assertEqual(self.watcher.saw, {"boat-1": word})
+        self.looks["boat-1"] = look(pane=WORKING)
+        self.assertEqual(self.run_watch()[0], 17)
+        self.assertEqual(seen[0], {"boat-1": "working"})
+
+    def test_with_no_boat_left_the_watcher_stays_only_for_a_timer_that_is_on(self):
+        self.put([], [task_row(state="waiting", boat=None)])
+        self.assertEqual(self.run_watch()[0], 18)
+        self.ask_owner(10)
+        self.assertEqual(self.run_watch()[0], 17, "an open decision is watched")
+        os.remove(os.path.join(self.home, "config", "open-decision-reminders"))
+        self.assertEqual(self.run_watch()[0], 18)
+        with fb_common.change() as state:
+            state["decisions"] = []
+        self.flag("progress-sweep")
+        self.assertEqual(self.run_watch()[0], 17, "a waiting task is watched")
+        fb_common.write_text(os.path.join(self.home, ".last-heartbeat"), "1\n")
+        with mock.patch.dict(os.environ, {"FB_PROGRESS_GRACE_SECS": "0"}):
+            code, line = self.run_watch()
+        self.assertEqual((code, line["evidence"]["lines"]), (24, ["check: progress-orphan one queued-ready"]))
 
 
 class Housekeeping(StandIn):

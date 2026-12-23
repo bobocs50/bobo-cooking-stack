@@ -48,6 +48,7 @@ import fb_brief_include
 import fb_common
 import fb_crew_dispatch
 import fb_harness
+import fb_usage_warner
 from fb_common import BAD_INPUT, BAD_STATE, REFUSED, FirstboatError
 
 TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fb_brief_template.md")
@@ -714,7 +715,7 @@ def board_lines(state, now):
 
 def cmd_board(args):
     state = fb_common.load()
-    print("\n".join(tangle_lines(state) + board_lines(state, time.time()) + sweep_lines(state)), flush=True)
+    print("\n".join(tangle_lines(state) + fb_usage_warner.board_lines() + board_lines(state, time.time()) + sweep_lines(state)), flush=True)
     return 0
 
 

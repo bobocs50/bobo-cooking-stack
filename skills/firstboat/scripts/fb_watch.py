@@ -14,7 +14,8 @@ Exit codes: 10 report, 11 question, 12 gone (the boat vanished or is broken, or 
 20 usedup (the boat's own Claude prints "You've hit your Fable limit, resets ...": firstboat restarts it on the next model,
 Fable by Opus, Opus by Sonnet), 21 told (the owner typed a message to a boat in the live view and it arrived there: the evidence
 holds each message; fb_task.py told reads them), 24 unread (a message to the crewmate stays unhandled in its inbox: rung again up to
-the limit, or its Claude is busy or has ended; "reason" says which). Others: 0 --once, 2 bad input,
+the limit, or its Claude is busy or has ended; "reason" says which). 25 check (a timer of fb_watch_ticks.py has something: an old open
+decision, idle work, a usage warning; the evidence holds the lines, each is a row in the wake queue already). Others: 0 --once, 2 bad input,
 3 another watcher runs, 4 the state cannot be read, 5 another watcher took over.
 
 What counts as a change (it restarts the quiet clock): the branch head, the number of uncommitted files, or the
@@ -63,10 +64,11 @@ import fb_crew
 import fb_inbox_watch
 import fb_task
 import fb_wake
+import fb_watch_ticks
 from fb_common import FirstboatError
 
 EXIT = {"report": 10, "question": 11, "gone": 12, "stopped": 13, "stalled": 14, "unreachable": 15, "limit": 16,
-        "timeout": 17, "nothing": 18, "login": 19, "usedup": 20, "told": 21, "refused": 22, "blocked": 23, "unread": 24}
+        "timeout": 17, "nothing": 18, "login": 19, "usedup": 20, "told": 21, "refused": 22, "blocked": 23, "unread": 24, "check": 25}
 URGENCY = ("gone", "login", "question", "blocked", "usedup", "limit", "stopped", "report", "refused", "told", "unread", "stalled", "unreachable")
 # A Copilot of the laptop (fb_copilot.py) is watched in the same sample, by its own background process, never by a boat call:
 # its event in the words of this watcher. Its name stands under "copilots" ("copilot <name>"), never under "boats".
@@ -124,6 +126,13 @@ def works(task, boat, entry, look, now):
     rules = [index for index, line in enumerate(lines) if RULE.search(line)]
     footer = "\n".join(lines[rules[-1] + 1:] if rules else lines[-2:])    # below the input line, never the talk above it
     return fb_common.claude_now(lines) == fb_common.WORKS or bool(HELPERS.search(footer) and now - entry["changed"] < BACKGROUND)
+
+
+def seen(working, look):
+    """What this look says about the worker, in the words of fb_progress_sweep.py --looks."""
+    if isinstance(look, Exception):
+        return "unreadable"
+    return "dead" if look["session"] != "alive" else "working" if working else "idle"
 
 
 def at_work(look):
@@ -328,7 +337,7 @@ class Watcher:
         self.last, self.boats = read_memory()
         self.told = read_told()
         self.first = True
-        self.events = {}
+        self.events, self.saw = {}, {}   # saw: {boat: what the last sample saw of its Claude}, for the sweep of idle work
         self.second = False   # a report or question was seen for the first time: look again soon
         self.steers = []      # the unread messages of this sample, to be marked as told once they are queued
         self.swept = {}   # {token: when the cleaner last looked at this boat}
@@ -413,6 +422,7 @@ class Watcher:
         if listed:
             self.clean(now)
         self.owner_told(state)
+        self.saw = {boat["name"]: seen(works(task, boat, entry, looks[boat["id"]], now), looks[boat["id"]]) for task, boat, entry in running}
         copilots = self.copilots()
         # kept while the boat is there, also when its task is checked: it may be sent back
         there = {boat.get("id") for boat in state["boats"] if boat["state"] != "deleted"}
@@ -634,7 +644,7 @@ def speak(events, beat=lambda: None, save=lambda: None):
     names = [name for name in URGENCY if name in events] or list(events)
     parts = []
     for name in names:
-        part = {"event": name, "boats": sorted(one for one in events[name] if not one.startswith(LAPTOP_CREW)), "evidence": events[name]}
+        part = {"event": name, "boats": [] if name == "check" else sorted(one for one in events[name] if not one.startswith(LAPTOP_CREW)), "evidence": events[name]}
         copilots = sorted(one for one in events[name] if one.startswith(LAPTOP_CREW))
         parts.append(dict(part, copilots=copilots) if copilots else part)
     line = dict({"ok": True}, **parts[0])
@@ -643,6 +653,8 @@ def speak(events, beat=lambda: None, save=lambda: None):
     beat()
     fb_common.log_event(line)
     for part in parts:
+        if part["event"] == "check":
+            continue    # fb_watch_ticks.py has queued each of its lines
         fb_wake.append(fb_common.home(), part["event"], ",".join(part["boats"] + part.get("copilots", [])), json.dumps(part, sort_keys=True))
     save()
     fb_common.emit(line)
@@ -661,7 +673,13 @@ def watch(args):
         while True:
             lock.beat()
             events, left = watcher.sample()
-            if not events and not left:
+            if events:
+                fb_watch_ticks.something_happened(fb_common.home())
+            else:
+                lines = fb_watch_ticks.boats(watcher.saw)
+                lock.beat()
+                events = {"check": {"lines": lines}} if lines else {}
+            if not events and not left and not fb_watch_ticks.boats_keep():
                 events = {"nothing": {}}
             if not events and time.time() >= end:
                 events = {"timeout": {}}

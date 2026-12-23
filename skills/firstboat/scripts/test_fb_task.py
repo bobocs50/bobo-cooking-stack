@@ -537,6 +537,18 @@ class Board(Case):
         done = self.raw("board")
         self.assertEqual((done.returncode, done.stdout.decode().splitlines()), (0, ["No boat, no task and no open question."]))
 
+    def test_a_usage_warning_stands_on_top_while_it_holds(self):
+        def put(name, text):
+            path = os.path.join(fb_common.home(), name)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as handle:
+                handle.write(text)
+        put(".usage-warner", "fb-usage-warner-v2\nreported=\nnotified-begin\nfive_hour:80\nnotified-end\n")
+        self.assertEqual(self.raw("board").stdout.decode().splitlines()[0], "No boat, no task and no open question.", "off without its file")
+        put("config/usage-warner", "five_hour:80\nseven_day:90\n")
+        self.assertEqual(self.raw("board").stdout.decode().splitlines()[:2],
+                         ["Claude usage: five_hour is at 80% or more", "No boat, no task and no open question."])
+
     def fill(self):
         for slug, to in (("run", "working"), ("rep", "reported"), ("chk", "checked"), ("fin", "landed"), ("gone", "dropped"), ("free", "waiting")):
             self.add(slug, ask="Größe von %s → ändern\nzweite Zeile \x1b[31m" % slug)
