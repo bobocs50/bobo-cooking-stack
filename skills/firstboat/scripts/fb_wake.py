@@ -24,7 +24,7 @@ shown it acknowledges that row after handling it. "Told" is not "handled".
       counts only; changes nothing.
 
 where, one of: --dir <folder>; --boats (the boats' folder, FIRSTBOAT_HOME); --repo <root> (default: the current
-folder; the queue is in <root>/.firstclaude/). The files are wake-queue.tsv (one tab-separated row a line),
+folder; the queue is in <root>/.firstclaude/; in the supervision host's session its own folder). The files are wake-queue.tsv (one tab-separated row a line),
 wake-queue.seq (the last number, never reused while the file is there; the highest number in the queue wins when it
 is lost) and wake-claims.json (which actor was shown which row).
 
@@ -65,7 +65,17 @@ def folder_of(args):
         return os.path.abspath(args.dir)
     if getattr(args, "boats", False):
         return fb_common.home()
+    if not getattr(args, "repo", None) and os.environ.get("FM_STATE_OVERRIDE"):
+        return os.path.abspath(os.environ["FM_STATE_OVERRIDE"])      # the supervision host's session: its own queue
     return os.path.join(os.path.abspath(getattr(args, "repo", None) or "."), ".firstclaude")
+
+
+def add_where(parser):
+    """The options every command on a queue's folder shares."""
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument("--dir", help="the folder of the queue")
+    where.add_argument("--boats", action="store_true", help="the boats' folder (FIRSTBOAT_HOME)")
+    where.add_argument("--repo", help="the repo root; the queue is in <root>/.firstclaude/ (default: the current folder)")
 
 
 def path_of(folder, name=QUEUE):
@@ -245,10 +255,7 @@ def build_parser():
                        ("ack", "remove rows after they were handled"), ("release", "give back the rows shown to an actor"),
                        ("status", "counts only")):
         one = sub.add_parser(name, help=text)
-        where = one.add_mutually_exclusive_group()
-        where.add_argument("--dir", help="the folder of the queue")
-        where.add_argument("--boats", action="store_true", help="the boats' folder (FIRSTBOAT_HOME)")
-        where.add_argument("--repo", help="the repo root; the queue is in <root>/.firstclaude/ (default: the current folder)")
+        add_where(one)
         if name == "append":
             one.add_argument("--kind", required=True, help="the event name, for example report")
             one.add_argument("--key", required=True, help="what it is about, for example a boat or a task slug")
