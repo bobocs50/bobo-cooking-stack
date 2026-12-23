@@ -28,6 +28,7 @@ import fb_fake_boat
 import fb_fake_claude
 import fb_land
 import fb_task
+import fb_wake
 import fb_watch
 from fb_common import FirstboatError
 
@@ -163,6 +164,18 @@ class Events(StandIn):
         self.assertEqual([self.see(), self.see()], [{}, {}])
         self.assertEqual([self.see(report="r-2"), self.see()["event"]], [{}, "report"])
         self.assertEqual(self.task_state(), "working")
+
+    def test_every_event_is_a_queued_row_that_stays_until_acknowledged_and_a_takeover_shows_it_again(self):
+        self.see(report="r-full")
+        line = self.see()
+        rows = fb_wake.drain(self.home, "captain")["rows"]
+        self.assertEqual([(row["kind"], row["key"]) for row in rows], [("report", "boat-1")])
+        self.assertEqual(json.loads(rows[0]["payload"])["event"], line["event"])
+        self.assertEqual(self.logged()[-1]["event"], "report", "events.log is kept as it was")
+        fb_wake.release(self.home)
+        self.assertEqual(len(fb_wake.drain(self.home, "night")["rows"]), 1, "released at a takeover: any actor is shown it again")
+        self.assertEqual(fb_wake.ack(self.home, "night", [rows[0]["seq"]])["acked"], [rows[0]["seq"]])
+        self.assertEqual(fb_wake.status(self.home)["queued"], 0)
 
     def test_a_finished_report_is_told_after_a_second_look_3_seconds_later(self):
         sleeps = []
