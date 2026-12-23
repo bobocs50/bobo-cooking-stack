@@ -23,7 +23,7 @@ test_fc_secondmate.py - registry, seed, launch, liveness and retire. Run: python
 
 From tests/fm-secondmate-safety.test.sh, tests/fm-secondmate-lifecycle-e2e.test.sh and tests/fm-secondmate-liveness.test.sh.
 A case keeps its name; the one flow of the lifecycle test is test_lifecycle. The local part of tests/fm-secondmate-sync.test.sh is the class Sync.
-No Claude session and no real terminal: xterm and claude are small scripts, the inbox and the wake queue are faked.
+No Claude session and no real terminal: xterm and claude are small scripts; the mailbox and the wake queue are the real ones.
 
 Left out, with the reason:
   safety: test_home_seed_uses_treehouse_acquired_home, _returns_treehouse_acquired_home_*, _warns_when_acquired_home_return_fails and

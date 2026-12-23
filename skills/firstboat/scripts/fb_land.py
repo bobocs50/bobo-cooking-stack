@@ -1347,7 +1347,7 @@ def main(argv=None):
         return 0
     if args.command == "look":
         rows, landed = fb_pull.look(args.task)
-        record = {"pull_requests": rows}
+        record = {"pull_requests": rows, "parent": fb_task.tell_parent(landed)}
         if landed:
             record["cleaned"] = tidy_up(whole)   # a merged pull request: its boat goes as after a landing
             record["swept"] = sweep_project(landed[-1])
@@ -1385,6 +1385,9 @@ def main(argv=None):
         raise
     except KeyboardInterrupt as stop:
         refuse("stopped before the end; run %s again" % args.command, **getattr(stop, "extra", {}))
+    parent = fb_task.tell_parent([args.task])
+    if parent:
+        record["parent"] = parent
     if args.command == "land" and record.get("pull_request"):
         record["boat"] = stop_for_pull_request(whole, args.task)
     elif args.command == "land":

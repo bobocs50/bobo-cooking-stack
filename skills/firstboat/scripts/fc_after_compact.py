@@ -37,6 +37,7 @@ import fc_text  # type: ignore[import-not-found]  # noqa: E402
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import fc_digest  # noqa: E402
 
+INBOX = os.path.join(HERE_TEXT, "fb_inbox.py").replace("\\", "/")
 OPEN_STATES = ("sent", "working")
 
 
@@ -127,7 +128,8 @@ def reminder(event):
             "Read this brief again from the top: %s" % brief,
             "Check %s and %s before you continue; start any other command with %s."
             % (code('git -C "%s" status --short' % where), code('git -C "%s" log --oneline -5' % where), code('cd "%s" &&' % where)),
-            "Questions and the final report go to %s with SendMessage." % boss,
+            "Questions and the final report go to %s as a note in its mailbox, never with SendMessage: %s. The answers: %s."
+            % (boss, code('python "%s" note --repo "%s" --source %s "<text>"' % (INBOX, repo, slug)), code('python "%s" receipts --repo "%s"' % (INBOX, repo))),
         ]
     )
 

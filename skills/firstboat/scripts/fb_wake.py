@@ -216,6 +216,11 @@ def ack(folder, actor, seqs):
             for seq in acked:
                 claims.pop(str(seq), None)
             write_claims(folder, claims)
+    told = [row["key"].partition(":")[2] for row in rows if row["seq"] in acked and row["kind"] == "check" and row["key"].startswith("inactive-outcome:")]
+    if told:
+        import fc_inactive_reconcile   # the captain was told: the outcome's record is presented
+        for fingerprint in told:
+            fc_inactive_reconcile.acknowledge(folder, fingerprint)
     return {"acked": acked, "already": already, "refused": refused}
 
 

@@ -17,6 +17,7 @@ These are the crew's own words. Toward the user, say what they mean instead:
 | a row state (`sent`, `working`, `reported`, `landed`, `orphaned`, `taken back`, `dropped`) | "sent to <crewmate>", "being built", "ready and checked", "merged", "its terminal is gone", "taken back", "dropped" |
 | `crew.md`, `decisions.md`, `config.md`, `away.md` | "my notes", "the open question", "your landing choice" |
 | proving command | the check |
+| the mailbox, a note, a receipt, the wake queue | "<crewmate> asks", "<crewmate> says", or nothing |
 | fill, `fresh-at` | "that terminal's memory is 70% full" |
 
 Words that stay as they are, because the user chose them or uses them: crewmate, firstboat, scout, captain, the names of the user's terminals, pull request, merge, commit.

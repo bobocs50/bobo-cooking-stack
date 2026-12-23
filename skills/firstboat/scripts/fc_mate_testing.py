@@ -21,9 +21,10 @@ SOFTWARE.
 
 fc_mate_testing.py - what the secondmate tests share (from tests/secondmate-helpers.sh). Holds no test itself.
 
-fb_inbox.py and fb_wake.py are faked by a script that writes down each call, since other work owns the real ones:
-CALLS is one JSON line per call, {"script", "argv", "home", "text"}. FAKE_INBOX_FAILS=1 makes the inbox refuse,
-FAKE_INBOX_WAITS=<file> makes it wait until that file is there.
+fb_inbox.py and fb_wake.py are the real ones: Bench.notes() and Bench.rings() read what they left on disk. Only a test that
+needs a broken delivery puts a stand-in before the inbox (Bench.broken): FAKE_INBOX_FAILS=1 makes it refuse,
+FAKE_INBOX_WAITS=<file> lets the real inbox take the note and then waits until that file is there.
+CALLS is one JSON line per start of the fake claude, {"script", "argv", "home", "text"}.
 """
 
 import json
@@ -32,21 +33,23 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-FAKE = """
-import json, os, sys
-argv = sys.argv[1:]
-text = sys.stdin.buffer.read().decode("utf-8", "replace") if argv[-1:] == ["-"] else ""
-with open(os.environ["FAKE_CALLS"], "a", encoding="utf-8") as out:
-    out.write(json.dumps({"script": os.path.basename(sys.argv[0]), "argv": argv, "home": os.environ.get("FC_HOME", ""), "text": text}) + "\\n")
-hold = os.environ.get("FAKE_INBOX_WAITS")
-if os.path.basename(sys.argv[0]) == "inbox.py" and hold:
-    import time
-    while not os.path.exists(hold):
-        time.sleep(0.02)
-if os.path.basename(sys.argv[0]) == "inbox.py" and os.environ.get("FAKE_INBOX_FAILS"):
+if HERE not in sys.path:
+    sys.path.insert(0, HERE)
+import fb_wake  # type: ignore[import-not-found]  # noqa: E402
+
+BROKEN = """
+import os, subprocess, sys, time
+text, hold, fails = sys.stdin.buffer.read(), os.environ.get("FAKE_INBOX_WAITS"), os.environ.get("FAKE_INBOX_FAILS")
+code = 0
+if hold or not fails:
+    code = subprocess.run([sys.executable, %r] + sys.argv[1:], input=text).returncode
+while hold and not os.path.exists(hold):
+    time.sleep(0.02)
+if fails:
     print("inbox refused")
-    sys.exit(1)
-"""
+    code = 1
+sys.exit(code)
+""" % os.path.join(HERE, "fb_inbox.py")
 
 
 def put(path, text):
@@ -80,8 +83,6 @@ class Bench(object):
         self.main = self.home("main")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("FC_")}
         self.env.update(CLAUDE_CONFIG_DIR=os.path.join(self.root, "claude"), FAKE_CALLS=self.calls_file, GIT_CONFIG_GLOBAL=os.devnull,
-                        FC_INBOX_SCRIPT=put(os.path.join(self.root, "fakes", "inbox.py"), FAKE),
-                        FC_WAKE_SCRIPT=put(os.path.join(self.root, "fakes", "wake.py"), FAKE),
                         GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
 
     def path(self, *parts):
@@ -116,6 +117,20 @@ class Bench(object):
         except (ValueError, IndexError):
             record = None
         return done.returncode, record, out + done.stderr.decode("utf-8", "replace")
+
+    def broken(self, **env):
+        """The environment for a delivery that fails or hangs: FAKE_INBOX_FAILS, FAKE_INBOX_WAITS."""
+        return dict(env, FC_INBOX_SCRIPT=put(os.path.join(self.root, "fakes", "inbox.py"), BROKEN))
+
+    def notes(self, home):
+        """The notes in the mailbox of a home, oldest first, as fb_inbox.py saved them."""
+        folder = os.path.join(home, ".firstclaude", "inbox")
+        names = sorted(name for name in os.listdir(folder) if name.endswith(".json")) if os.path.isdir(folder) else []
+        return [json.loads(get(os.path.join(folder, name))) for name in names]
+
+    def rings(self, home):
+        """[(kind, key, payload)] of the rows in a home's wake queue."""
+        return [(row["kind"], row["key"], row["payload"]) for row in fb_wake.read_rows(os.path.join(home, ".firstclaude"))]
 
     def calls(self, script=None):
         return [call for call in map(json.loads, get(self.calls_file).splitlines()) if script in (None, call["script"])]

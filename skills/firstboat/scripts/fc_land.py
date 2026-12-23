@@ -558,6 +558,12 @@ def remove_byte_code(worktree, paths):
                 pass
 
 
+def undelivered(repo, slug):
+    """In a secondmate's home: why the task's records and worktree stay until its outcome reached the parent channel, or None."""
+    import fc_inactive_reconcile  # not at the top: it reads tables with the scripts that use this one
+    return fc_inactive_reconcile.undelivered(repo, slug)
+
+
 def cleanup(repo, slug, dry_run=False, use_gh=True, gh_override=None):
     record, task = check(repo, slug, use_gh=use_gh, gh_override=gh_override)
     out = {
@@ -581,6 +587,10 @@ def cleanup(repo, slug, dry_run=False, use_gh=True, gh_override=None):
     branch = task["branch"]
     tip = record["tip"]
     mode = task["config"]["mode"]
+    owed = None if dry_run else undelivered(repo, slug)
+    if owed:
+        out["refused"] = owed
+        return out, EXIT_REFUSED
 
     # 1. the worktree
     worktree = task["worktree"]

@@ -7,6 +7,8 @@ no Claude session, nothing outside the temp folder is written.
 
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -110,6 +112,28 @@ def spaced_names(base):
         check("new --report-to with %s: exit 2, no brief" % label, code == 2 and not os.path.exists(brief_file(repo, "sp-bad")), data)
 
 
+def mailbox(tmp):
+    """The commands a brief prints are run as they stand there: the note arrives, and the answer is where the brief says."""
+    repo = make_repo(tmp, "with space")
+    code, data = new_ship(repo, "m1")
+    text = read(brief_file(repo, "m1")) if code == 0 else ""
+    check("no brief tells a crewmate to message firstboat", code == 0 and "never with SendMessage" in text and text.count("SendMessage") == 1, data)
+    commands = [line for line in re.findall(r"`(python [^`]*fb_inbox\.py[^`]*)`", text)]
+    check("the brief holds the note command and the receipts command", len(commands) == 2, commands)
+    argv = [shlex.split(one) for one in commands]
+
+    def call(words):
+        done = subprocess.run([sys.executable] + words[1:], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        return json.loads(done.stdout.decode("utf-8").splitlines()[-1])
+
+    made = call([word if word != "<text>" else "which port?" for word in argv[0]])
+    notes = json.loads(read(os.path.join(repo, ".firstclaude", "inbox", made.get("id", "none") + ".json")))
+    check("the note is saved under the task's name", made.get("outcome") == "created" and notes["source"] == "m1", (made, notes))
+    subprocess.run([sys.executable, os.path.join(HERE, "fb_inbox.py"), "reply", "--repo", repo, made["id"], "8080"], stdout=subprocess.DEVNULL, check=True)
+    handled = call(argv[1])["handled"]
+    check("the receipts show the answer at the note's id", [(one["id"], one["reply"]) for one in handled] == [(made["id"], "8080")], handled)
+
+
 def standing_text(tmp):
     """The user's standing text (fb_brief_include.py) is the last section of a ship's and a scout's brief."""
     repo = make_repo(tmp, "standing")
@@ -155,6 +179,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         os.environ["FIRSTBOAT_HOME"] = os.path.join(tmp, "firstboat")    # never the user's own standing text or model rules
         standing_text(tmp)
+        mailbox(tmp)
         model_rules(tmp)
         # --- new, plain ship, no config.md
         repo = make_repo(tmp, "plain")
@@ -201,13 +226,13 @@ def main():
         check("ship-command: added as the last step", "3. When the work is committed and the proving command passes, run `python ship.py`" in text)
         check("validate rows: the commit-everything rule names them", "(`python -m pytest`; `ruff check .`)" in text)
         check("dialog rule: a dialog only the user can answer goes to firstboat at once, with the recommended choice",
-              "only the user can answer" in text and "send firstboat one line at once: what it asks and the choice you recommend" in text, text)
+              "only the user can answer" in text and "leave firstboat a note of one line at once: what it asks and the choice you recommend" in text, text)
         check("ask rule: a crewmate never opens a question dialog for the user; firstboat asks",
               "Never ask the user with a question dialog (AskUserQuestion)" in text and "firstboat asks the user" in text, text)
         check("hand-back rule: an irreversible act (a delete, a user-setting edit) goes back to firstboat, not done or asked",
               "hand it back to firstboat" in text and "a delete outside your worktree, an edit to a user setting" in text, text)
         check("dialog rule: the dialog line is one of the messages a crewmate sends",
-              'Send four kinds of message only: "started", a question, a dialog line, the final report.' in text, text)
+              'Leave four kinds of note only: "started" (as soon as you have read this brief), a question, a dialog line, the final report.' in text, text)
         check("a subagent of the crewmate is told the brief's limits word for word in its own prompt", "word for word into its own prompt" in text, text)
         check_swarm("ship", text)
         check("memory rule: the crewmate follows the user's memory index while it works",
@@ -317,8 +342,8 @@ def main():
         code, data = run("check", "--repo", hand, "--slug", "old")
         missing = data.get("missing", [])
         check("check on a short brief: exit 1", code == 1, data)
-        check("it names Report to, the proving command, the AGENTS.md line, the re-read line, the dialog line, the Report section",
-              set(missing) == {"report to", "done when with a proving command", "the AGENTS.md line", "the re-read line", "the dialog line", "the Report section"}, missing)
+        check("it names Report to, the proving command, the AGENTS.md line, the re-read line, the dialog line, the mailbox line, the Report section",
+              set(missing) == {"report to", "done when with a proving command", "the AGENTS.md line", "the re-read line", "the dialog line", "the mailbox line", "the Report section"}, missing)
         code, data = run("check", "--repo", hand, "--slug", "none")
         check("check on a missing brief: exit 3", code == 3, data)
 

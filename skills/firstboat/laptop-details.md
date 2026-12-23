@@ -20,17 +20,18 @@ Work no terminal has yet waits in a backlog and goes out as soon as a crewmate i
 ## What needs you
 
 - **Choosing the crew.** Your open terminals are the crew. It opens terminals itself only if you have none open, ask for more hands, or allowed it with a cap (`Launch up to <N>`, default 0).
-- **Permission prompts.** A crewmate's prompts are clicked in that terminal's tab. The trust question for a new worktree folder does not appear in a terminal that firstboat opens, because the folder is registered as trusted first ([launch.md](launch.md)); in one you open in a worktree yourself, you answer it. Firstboat cannot, and never answers one. A crewmate at a dialog sends firstboat one line with what it asks and its recommendation, and firstboat tells you at once which terminal waits on you.
+- **Permission prompts.** A crewmate's prompts are clicked in that terminal's tab. The trust question for a new worktree folder does not appear in a terminal that firstboat opens, because the folder is registered as trusted first ([launch.md](launch.md)); in one you open in a worktree yourself, you answer it. Firstboat cannot, and never answers one. A crewmate at a dialog leaves firstboat a note of one line with what it asks and its recommendation, and firstboat tells you at once which terminal waits on you.
 - **Pushes a repo guards.** If your repo pushes only through its own pipeline, or only you may run it, firstboat hands you the command ([laptop-landing.md](laptop-landing.md), [validate.md](validate.md)).
 - **The hooks.** It offers them once; you switch them on in `~/.claude/settings.json`: a start-up digest for firstboat, a reminder after a crewmate's compaction ([compaction.md](compaction.md)), a dialog hook that tells the watcher when a crewmate waits on you ([laptop-watch.md](laptop-watch.md)). The install adds one itself: a guard that holds a turn ending with an open task and no watcher ([launch.md](launch.md); `--no-guard` leaves it out).
 - **Decisions.** Anything only you can decide is written to `.firstclaude/decisions.md` before it is asked.
 
 ## Limits
 
-- **Less than firstmate.** [PARITY.md](PARITY.md) compares row by row: of 132 rows, 23 match as before, 28 were built in this round, 22 are partly there, 46 are not built yet, 7 cannot be built with these tools and 6 do not apply.
+- **Less than firstmate.** [PARITY.md](PARITY.md) compares row by row: of 134 rows, 23 match as before, 36 were built in this round, 31 are partly there, 31 are not built yet, 7 cannot be built with these tools and 6 do not apply.
 - **Seen in a real session so far:** the watcher guard staying silent for a crewmate, and one terminal opened by firstboat. **Not seen yet:** a real compaction bringing a crewmate back, the digest printing for a firstboat session, a pull request landed by it, and `fc_install.py` run against a real config folder.
 - **One machine.** The crew is the Claude Code sessions on this machine. A message to a busy crewmate waits until its turn ends.
 - **No shared context.** A crewmate knows only its brief and the repo.
+- **Crewmates never message firstboat.** They leave notes in its mailbox, which survive a compaction and wake it. Firstboat uses `SendMessage` only to hand over a brief and to say that an answer is there.
 - **Needs `ListAgents` and `SendMessage`.** Without them it says so and stops. Watching pull requests needs `gh`.
 
 ## Install from a checkout

@@ -2,7 +2,8 @@
 """fc_autoarm.py - a Stop hook that starts firstboat's watcher itself and wakes the idle session with its event.
 
   python fc_autoarm.py boats   (as a Stop hook, JSON on stdin) runs fb_watch.py for the boats and Copilots
-  python fc_autoarm.py crew    (as a Stop hook, JSON on stdin) runs fc_watch.py for each repo of the laptop crew
+  python fc_autoarm.py crew    (as a Stop hook, JSON on stdin) runs fc_watch.py for each repo of the laptop crew, and for the
+                               home of a secondmate, or of a firstboat with secondmates, so that a message wakes it when idle
 
 fc_install.py registers both in settings.json with "asyncRewake": true and "timeout": 28800. Claude Code then starts
 them in the background at the end of every turn. Exit 0 is silent. Exit 2 wakes the session, also an idle one, and
@@ -12,11 +13,13 @@ ends in a Stop, which starts the next watcher. Nobody has to remember it.
 Who may start one (everybody else gets exit 0 without a word: a crewmate, a subagent, another project's session):
   crew   the session whose name stands on the "First mate:" line of crew.md, as fc_watch_guard.py finds it, for the
          repo it sits in, or for every registered project when it sits outside every repo
+         in a secondmate's home: the session named fc-<its id>, for the home itself and for the projects in it
+  home   (part of crew) that secondmate; and in the main home, once a secondmate was launched, firstboat itself
   boats  the session that ran fb_task.py or fb_crew.py last (fb_common.claim_session keeps its id in
          <home>/session.json), or the one of a crew.md whose open row names a Copilot or a Codex
 
 When one is needed: an open task with a boat and no night boat on duty; an open row for a Copilot; a crew.md row that
-fc_watch.py watches. When the watcher itself says that nothing is left (no-tasks, nothing), the hook ends in silence.
+fc_watch.py watches, or a note nobody has read; a home always, because an idle secondmate waits for its next message. When the watcher itself says that nothing is left (no-tasks, nothing), the hook ends in silence.
 
 One watcher, never two. Claude Code runs this hook again at each Stop, also while the last one still waits. So each
 target has a claim, <home>/autoarm.json or <repo>/.firstclaude/autoarm.json, read and written under a lock:
@@ -60,6 +63,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 """
 
+import glob
 import json
 import os
 import queue
@@ -74,6 +78,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import fb_common  # noqa: E402
+import fc_home  # noqa: E402
 import fc_watch  # noqa: E402
 import fc_watch_guard  # noqa: E402
 
@@ -100,21 +105,23 @@ class Target:
 
     def __init__(self, kind, folder, repo=None):
         self.kind, self.repo, self.folder = kind, repo, folder
-        self.claim = os.path.join(folder, "autoarm.json")
+        self.claim = os.path.join(folder, "autoarm-home.json" if kind == "home" else "autoarm.json")
         self.log = os.path.join(folder, "events.log")
-        self.page = "watch.md" if kind == "boats" else "laptop-watch.md"
+        self.page = {"boats": "watch.md", "home": "secondmates.md"}.get(kind, "laptop-watch.md")
 
     def command(self, takeover, minutes):
         if self.kind == "boats":
             found = [sys.executable, os.path.join(HERE, "fb_watch.py")]
+        elif self.kind == "home":
+            found = [sys.executable, os.path.join(HERE, "fc_watch.py"), "--home", self.repo]
         else:
             found = [sys.executable, os.path.join(HERE, "fc_watch.py"), "--repo", self.repo]
         return found + ["--max-minutes", "%.2f" % minutes] + (["--takeover"] if takeover else [])
 
     def holder(self):
         """(pid of the live watcher or None, True when a dead one still holds the lock)."""
-        if self.kind == "crew":
-            row = fc_watch.lock_holder(os.path.join(self.folder, "watch.lock"))
+        if self.kind != "boats":
+            row = fc_watch.lock_holder(os.path.join(self.folder, "home-watch.lock" if self.kind == "home" else "watch.lock"))
             return (row["pid"] if row else None), False      # fc_watch.py replaces a dead one's lock by itself
         import fb_watch
         row = fb_watch.Lock(30).holder()
@@ -137,9 +144,35 @@ def mine(repos, name):
 
 
 def crew_open(repo):
-    """True when fc_watch.py has something to watch in this repo, or a row to complain about."""
+    """True when fc_watch.py has something to watch in this repo, a note to tell, or a row to complain about."""
     rows, watched = fc_watch.read_watched(repo, os.path.join(repo, ".firstclaude"))
-    return bool(watched or fc_watch.pr_rows(rows) or fc_watch.refused_slugs(rows))
+    return bool(watched or fc_watch.pr_rows(rows) or fc_watch.refused_slugs(rows) or fc_watch.mail(os.path.join(repo, ".firstclaude")))
+
+
+def mate_home(start, name):
+    """The secondmate's home the folder lies in, when this session is that secondmate (fc_secondmate.py names it fc-<id>), else None.
+    A crewmate of the secondmate works in a worktree inside the same home, so the folder alone says nothing."""
+    folder = os.path.abspath(start)
+    while True:
+        marker = os.path.join(folder, fc_home.MARKER)
+        if os.path.lexists(marker):
+            return folder if fc_home.regular(marker) and name == "fc-" + fc_home.read(marker).strip() else None
+        if os.path.dirname(folder) == folder:
+            return None
+        folder = os.path.dirname(folder)
+
+
+def repos_of(home):
+    """The projects of a secondmate: its clones, and its home itself for a domain without clones."""
+    return [repo for repo in sorted(glob.glob(os.path.join(glob.escape(home), "projects", "*"))) + [home]
+            if os.path.isfile(os.path.join(repo, ".firstclaude", "crew.md"))]
+
+
+def main_home():
+    """The main firstboat's home when it has launched a secondmate, else None: only then somebody rings it."""
+    home = os.path.join(os.path.abspath(fc_home.fc_projects.config_dir()), "firstclaude")
+    metas = glob.glob(os.path.join(glob.escape(home), "state", "*.meta"))
+    return home if any(fc_home.get(meta, "kind") == "secondmate" for meta in metas) else None
 
 
 def copilot_open(rows):
@@ -162,10 +195,14 @@ def targets(kind, event):
         return []
     start = event.get("cwd") or os.getcwd()
     name = fc_watch_guard.session_name(session)
+    home = mate_home(native(start), name) if isinstance(start, str) and name else None
     repo = fc_watch_guard.find_repo_upward(native(start)) if isinstance(start, str) else None
-    crews = mine([repo] if repo else fc_watch_guard.registered_repos() if name else [], name)
+    crews = mine(repos_of(home) if home else [repo] if repo else fc_watch_guard.registered_repos() if name else [], name)
     if kind == "crew":
-        return [Target("crew", os.path.join(one, ".firstclaude"), one) for one, _ in crews if crew_open(one)]
+        if not home and (crews or fb_common.claimed_session() == session):
+            home = main_home()
+        return ([Target("crew", os.path.join(one, ".firstclaude"), one) for one, _ in crews if crew_open(one)]
+                + ([Target("home", fc_home.queue_dir(home), home)] if home else []))
     need = fb_common.claimed_session() == session and boats_open()
     if not need and any(copilot_open(rows) for _, rows in crews):
         need = True      # at night fb_watch.py refuses by itself, which is silence

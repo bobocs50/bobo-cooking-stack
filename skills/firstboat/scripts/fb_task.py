@@ -414,10 +414,25 @@ def cmd_append(args):
     return 0
 
 
+def tell_parent(slugs):
+    """In a secondmate's home: what became of these tasks goes to the parent channel now (fc_inactive_reconcile.py). None, or what did
+    not arrive; the outcome itself is written, and the watcher tries again."""
+    import fc_inactive_reconcile
+    state, failed = fb_common.load(), []
+    for slug in slugs:
+        project = state["projects"].get(fb_common.find_task(state, slug)["project"]) or {}
+        why = fc_inactive_reconcile.published(project["path"], slug) if project.get("path") else None
+        failed += [why] if why else []
+    return "; ".join(failed) or None
+
+
 def cmd_state(args):
     with fb_common.change() as state:
         changed = set_state(state, args.task, args.to, args.note)
     record = {"ok": True, "task": args.task, "state": args.to, "changed": changed}
+    parent = tell_parent([args.task])
+    if parent:
+        record["parent"] = parent
     if changed and args.to in ("dropped", "landed"):
         import fb_pipeline_spend
         fb_pipeline_spend.record_over()   # never raises

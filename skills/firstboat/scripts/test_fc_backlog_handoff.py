@@ -21,7 +21,8 @@ SOFTWARE.
 
 test_fc_backlog_handoff.py - hand-over of backlog items to a secondmate. Run: python test_fc_backlog_handoff.py
 
-From tests/fm-backlog-handoff.test.sh; a case keeps its name. The inbox and the wake queue are faked. A crash is a process
+From tests/fm-backlog-handoff.test.sh; a case keeps its name. The mailbox and the wake queue are the real
+fb_inbox.py and fb_wake.py; a stand-in comes before the inbox only where a delivery has to fail or hang. A crash is a process
 that ends itself at the named step. Left out: test_handoff_warns_when_a_moved_item_still_owes_a_public_reply and
 test_handoff_is_silent_about_public_commitments_without_the_relay (no public relay here). The doorbell of the original is
 part of the inbox call here, so test_known_receiver_failure_remains_retryable_after_grace covers a refused inbox, and
@@ -112,7 +113,7 @@ class Case(unittest.TestCase):
         self.assertEqual(subprocess.run(argv, env=dict(self.bench.env, FC_HOME=self.main), stdout=subprocess.PIPE).returncode, 9)
 
     def sent(self):
-        return [call["text"] for call in self.bench.calls("inbox.py")]
+        return [note["text"] for note in self.bench.notes(self.mate)]
 
     def until(self, what):
         deadline = time.time() + 20
@@ -128,6 +129,9 @@ class Wake(Case):
         self.assertIn("wake-item", get(self.sub))
         self.assertEqual(len(self.sent()), 1)
         self.assertIn("New routed work is in your backlog", self.sent()[0])
+        (kind, key, _), = self.bench.rings(self.mate)
+        self.assertEqual((kind, key), ("note", self.bench.notes(self.mate)[0]["id"]))
+        self.assertEqual(self.bench.rings(self.main), [])
         self.assertTrue(self.sent()[0].startswith(fc_home.FROM_FIRSTBOAT))
         self.assertEqual(self.ok("wake-item"), {"ok": True, "mate": "design", "backlog": self.sub, "moved": [], "already_present": ["wake-item"], "woken": False})
         self.assertEqual(len(self.sent()), 1)
@@ -146,7 +150,7 @@ class Wake(Case):
 
     def test_known_receiver_failure_remains_retryable_after_grace(self):
         self.item("known-fail")
-        self.refused("receiver was not woken: .*inbox refused", "known-fail", FAKE_INBOX_FAILS="1")
+        self.refused("receiver was not woken: .*inbox refused", "known-fail", **self.bench.broken(FAKE_INBOX_FAILS="1"))
         self.assertIn("known-fail", get(self.sub))
         corr = get(self.marker).strip().split(":")[1]
         self.assertFalse(pending.unresolved_attempt(self.home.state, corr))
@@ -157,7 +161,7 @@ class Wake(Case):
     def test_known_failure_restores_retry_after_reconciliation_race(self):
         self.item("race")
         release = self.bench.path("release")
-        running = self.start("race", FAKE_INBOX_WAITS=release, FAKE_INBOX_FAILS="1")
+        running = self.start("race", **self.bench.broken(FAKE_INBOX_WAITS=release, FAKE_INBOX_FAILS="1"))
         self.until(self.sent)
         corr = get(self.marker).strip().split(":")[1]
         put(pending.confirmation(self.home.state, corr), "attempted=1\n")
@@ -219,7 +223,7 @@ class Wake(Case):
     def test_concurrent_local_handoffs_serialize_move_and_wake(self):
         release = self.bench.path("release")
         self.item("concurrent-a")
-        first = self.start("concurrent-a", FAKE_INBOX_WAITS=release)
+        first = self.start("concurrent-a", **self.bench.broken(FAKE_INBOX_WAITS=release))
         self.until(self.sent)
         self.item("concurrent-b")
         second = self.start("concurrent-b")
@@ -240,7 +244,7 @@ class Wake(Case):
     def test_local_teardown_waits_for_handoff_wake(self):
         argv, release = self.retire(), self.bench.path("release")
         self.item("teardown-race")
-        first = self.start("teardown-race", FAKE_INBOX_WAITS=release)
+        first = self.start("teardown-race", **self.bench.broken(FAKE_INBOX_WAITS=release))
         self.until(self.sent)
         teardown = subprocess.Popen(argv, env=self.bench.env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
         time.sleep(1)

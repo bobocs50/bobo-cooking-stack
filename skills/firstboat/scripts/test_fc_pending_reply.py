@@ -64,15 +64,16 @@ class Requests(unittest.TestCase):
     def test_exact_secondmate_task_id_is_marked(self):
         """also test_secondmate_target_is_marked and test_fm_send_marked_secondmate_creates_pending_and_embeds_corr"""
         corr = self.send()["corr"]
-        call = self.bench.calls("inbox.py")[0]
-        self.assertEqual((call["argv"], call["home"]), (["note", "--request-id", corr, "-"], self.mate))
-        self.assertEqual(call["text"], "[fc-from-firstboat]\u2063corr=%s how far is the login?" % corr)
+        note, = self.bench.notes(self.mate)
+        self.assertEqual((note["request_id"], note["source"]), (corr, "firstboat"))
+        self.assertEqual([row[:2] for row in self.bench.rings(self.mate)], [("note", note["id"])])
+        self.assertEqual(note["text"], "[fc-from-firstboat]\u2063corr=%s how far is the login?" % corr)
 
     def test_crewmate_target_is_not_marked(self):
         put(os.path.join(self.state, "fix.meta"), "kind=ship\n")
         self.send(mate="fix", code=1)
         self.send(mate="nobody", code=1)
-        self.assertEqual(self.bench.calls("inbox.py"), [])
+        self.assertEqual(self.bench.notes(self.mate), [])
 
     def test_marker_transformation_is_idempotent(self):
         """also test_marker_is_label_plus_invisible_separator and test_marked_send_preserves_trailing_newlines"""
@@ -109,7 +110,7 @@ class Requests(unittest.TestCase):
         self.assertEqual(self.open(), [corr])
 
     def test_failed_send_discards_undelivered_expectation(self):
-        self.send(code=1, FAKE_INBOX_FAILS="1")
+        self.send(code=1, **self.bench.broken(FAKE_INBOX_FAILS="1"))
         self.assertEqual(pending.records(self.state), [])
 
     def test_a_missing_inbox_is_a_failed_send(self):
