@@ -360,7 +360,7 @@ class Windows(Case):
             self.session("S2" if pid else None, pid)
             return self.acquire()
         done, text = attempt("win:7204", WIN_TABLE + "\n" + SECOND)
-        self.assertEqual((False, "error: another live firstmate session holds the lock (pid win:7204, session S1); operate read-only until "
+        self.assertEqual((False, "error: another live firstboat session holds the lock (pid win:7204, session S1); operate read-only until "
                                  "resolved", "win:7204"), (done, text, self.get(".lock")))
         done, text = attempt("win:7204", WIN_TABLE, pid=None, fails=True, ppid=700)
         self.assertEqual((False, "win:7204"), (done, self.get(".lock")), text)
@@ -416,7 +416,7 @@ class Windows(Case):
         self.assertEqual((True, "lock acquired: harness pid win:7204"), self.acquire())
         self.session("S2", "7300")
         self.assertEqual("win:7204", self.foreign())
-        self.assertIn("another live firstmate session holds the lock (pid win:7204, session S1)", self.acquire()[1])
+        self.assertIn("another live firstboat session holds the lock (pid win:7204, session S1)", self.acquire()[1])
         del live["7204"]
         self.assertTrue(self.acquire()[0])
         self.put(".lock", "7204\n")
@@ -582,7 +582,7 @@ class PsDenied(Case):
         self.assertEqual("unreadable", lib.fm_session_lock_pid_verdict("600")[0])
         done, text = self.acquire()
         self.assertEqual((False, "600"), (done, self.get(".lock")))
-        self.assertIn("another live firstmate session", text)
+        self.assertIn("another live firstboat session", text)
 
     def test_owner_that_cannot_be_signalled_is_unknown_and_reclaimable(self):
         self.patch("ps", table({"600": ("claude", "claude", 1)}))
@@ -623,9 +623,9 @@ class Steps(Case):
 
     def test_live_owner_is_refused_with_and_without_its_session(self):
         self.put(".lock", "600\n")
-        self.assertEqual("error: another live firstmate session holds the lock (pid 600); operate read-only until resolved", self.acquire()[1])
+        self.assertEqual("error: another live firstboat session holds the lock (pid 600); operate read-only until resolved", self.acquire()[1])
         self.put(".lock-session", "S1\n")
-        self.assertEqual("error: another live firstmate session holds the lock (pid 600, session S1); operate read-only until resolved",
+        self.assertEqual("error: another live firstboat session holds the lock (pid 600, session S1); operate read-only until resolved",
                          self.acquire()[1])
         self.assertEqual(("600", "S1", []), (self.get(".lock"), self.get(".lock-session"), self.left()))
 
@@ -717,7 +717,7 @@ class Steps(Case):
             self.put(".lock-session", "OTHER\n")
         done, text = self.contended(other)
         self.assertFalse(done)
-        self.assertIn("another live firstmate session holds the lock (pid 600, session OTHER)", text)
+        self.assertIn("another live firstboat session holds the lock (pid 600, session OTHER)", text)
         self.assertEqual(("600", "OTHER"), (self.get(".lock"), self.get(".lock-session")))
 
     def test_reanchor_moves_line_1_to_the_model_loop(self):
@@ -779,7 +779,7 @@ class Real(Case):
             first, out = self.start(self.TAKE, program, "S1")
             self.assertEqual("lock acquired: harness pid %d\nrc=0\n" % first.pid, out)
             _, out = self.start(self.TAKE, None, "S2")
-            self.assertEqual("error: another live firstmate session holds the lock (pid %d, session S1); operate read-only until resolved\nrc=1\n"
+            self.assertEqual("error: another live firstboat session holds the lock (pid %d, session S1); operate read-only until resolved\nrc=1\n"
                              % first.pid, out)
             self.assertEqual((str(first.pid), "S1"), (self.get(".lock"), self.get(".lock-session")))
             self.stop()
@@ -839,7 +839,7 @@ class Real(Case):
         self.assertEqual((str(first.pid), "S1"), (self.get(".lock"), self.get(".lock-session")))
         with open(os.path.join(self.home, "state.json"), "rb") as handle:
             before = handle.read()
-        why = "another live firstmate session holds the lock (pid %d, session S1); operate read-only until resolved" % first.pid
+        why = "another live firstboat session holds the lock (pid %d, session S1); operate read-only until resolved" % first.pid
         _, out = self.start(digest, None, "S2")
         self.assertIn("\nSession lock: error: %s\n" % why, out)
         self.assertIn("this session is read-only", out)

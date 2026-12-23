@@ -791,7 +791,7 @@ class Confirmed(Exception):
 
 def live_owner_text(state, pid):
     recorded = fm_session_lock_recorded_session_id(state)
-    return ("another live firstmate session holds the lock (pid %s%s); operate read-only until resolved"
+    return ("another live firstboat session holds the lock (pid %s%s); operate read-only until resolved"
             % (pid, ", session " + recorded if recorded else ""))
 
 
