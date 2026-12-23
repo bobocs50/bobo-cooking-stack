@@ -230,7 +230,8 @@ def choose(kind, project, repo, brief, model=None, effort=None, rule=None):
         if rule is not None:
             raise FirstboatError(BAD_INPUT, "--rule: there is no rules file (%s)" % os.path.join(config_dir(), NAME))
         return {"model": own, "effort": effort, "dispatch": "firstboat's default"}
-    cfg = load_rules(path)
+    import fb_dispatch_resolve    # here, not above: it reads this module
+    cfg = load_rules(path, fb_dispatch_resolve.typed_active())
     rules, default = cfg.get("rules", []), profiles(cfg.get("default"))
     if rule is None and rules:
         found, source = resolved(cfg, path, project, repo, brief())
@@ -246,17 +247,26 @@ def choose(kind, project, repo, brief, model=None, effort=None, rule=None):
 
 
 def resolved(cfg, path, project, repo, brief):
+    """The resolver's clear answer; anything else is firstboat's to judge, with the rules in front of it."""
+    import fb_dispatch_resolve
+    result = fb_dispatch_resolve.resolve(brief, project, repo, (cfg, path))
+    if result["status"] == "clear":
+        source = "rule " + result["source"][len("rule_"):] if result["source"].startswith("rule_") else result["source"]
+        return claude_profile([result["chosen"]["profile"]], "the resolver's choice, %s of %s," % (source, path)), source + ", by the resolver,"
+    said = {"resolver": fb_dispatch_resolve.render(result)} if "rule" in result else {}
     raise FirstboatError(REFUSED, "%s is active: choose the rule that fits this task best and name it with --rule, or name --model "
-                         "(so the rules are never silently skipped)" % path, rules=rule_rows(cfg))
+                         "(so the rules are never silently skipped); the resolver: %s (%s)" % (path, result["status"], result["reason"]),
+                         rules=rule_rows(cfg), **said)
 
 
 def main(argv=None):
+    import fb_dispatch_resolve
     parser = argparse.ArgumentParser(prog="fb_crew_dispatch.py", description="The rules file that picks model and effort per task.")
     part = parser.add_subparsers(dest="command", required=True).add_parser("check", help="the rules that count, or what is wrong with them")
     part.add_argument("--repo", help="the project's root (default: only the home's file)")
     args = parser.parse_args(argv)
     path = rules_path(args.repo)
-    fb_common.emit({"ok": True, "file": path, "rules": rule_rows(load_rules(path)) if path else []})
+    fb_common.emit({"ok": True, "file": path, "rules": rule_rows(load_rules(path, fb_dispatch_resolve.typed_active())) if path else []})
     return 0
 
 

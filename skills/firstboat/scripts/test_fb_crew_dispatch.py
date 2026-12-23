@@ -169,10 +169,35 @@ class Choose(Case):
 
     def test_rules_are_never_silently_skipped(self):
         self.write(RULES)
-        error = self.refused(REFUSED, "is active")
+        error = self.refused(REFUSED, "is active: choose the rule")
         self.assertEqual([row["rule"] for row in error.extra["rules"]], ["1", "2", "3", "4", "default"])
         self.assertEqual(error.extra["rules"][1], {"rule": "2", "when": "A big or ambiguous feature.", "use": ["codex/gpt-5.5", "claude/opus/xhigh"],
                                                    "approval": "captain"})
+
+    def test_the_resolvers_clear_answer_picks(self):
+        import fb_dispatch_resolve
+        self.write(dict(RULES, shared_quota=True))
+        os.environ["TYPESAFE_API_KEY"] = "x"
+        sent = []
+
+        def post(choice, confidence=0.9):
+            chances = {name: 0.96 if name == choice else 0.01 for name in ("rule_1", "rule_2", "rule_3", "rule_4", "default")}
+            reply = json.dumps({"model": "m", "answers": {"rule": {"choice": choice, "confidence": confidence, "probabilities": chances}}}).encode()
+            return mock.patch.object(fb_dispatch_resolve, "post", lambda *args: sent.append(args) or (200, reply))
+
+        with post("rule_1"):
+            self.assertEqual(self.choose(), ("sonnet", "low", "rule 1, by the resolver, of " + self.file))
+            self.assertEqual(self.choose(effort="max")[:2], ("sonnet", "max"))
+            self.assertEqual(self.choose(rule="2")[0], "opus", "a named rule asks nobody")
+        self.assertEqual(len(sent), 2)
+        with post("default"):
+            self.assertEqual(self.choose()[:2], ("sonnet", "medium"))
+        with post("rule_3"):
+            self.refused(REFUSED, "no profile with the harness claude")
+        with post("rule_2"):
+            self.assertIn("captain's explicit approval", self.refused(REFUSED, "the resolver: escalate").extra["resolver"])
+        with post("rule_1", 0.2):
+            self.assertEqual(len(self.refused(REFUSED, "the resolver: ambiguous").extra["rules"]), 5)
 
     def test_the_named_rule_gives_model_and_effort(self):
         self.write(RULES)
