@@ -323,10 +323,10 @@ def oldest_unhandled(root, task):
     return next((path for path in records(inbox_dir(root, task)) if not is_fire_and_forget(path)), None)
 
 
-def doorbell_line(record):
+def doorbell_line(record, short=True):
     """The constant self-describing line for the inbox that holds a record. The leading `: ` is the shell's no-op, so the line typed
-    into a bare shell runs nothing. The home folder is written as ~, so on a boat its length never grows. None for an inbox name with
-    control characters: they never reach a terminal."""
+    into a bare shell runs nothing. short: the home folder is written as ~, so on a boat the line fits a narrow input box. None for an
+    inbox name with control characters: they never reach a terminal."""
     folder = os.path.dirname(os.path.abspath(record))
     if os.path.basename(folder) == "handled":
         folder = os.path.dirname(folder)
@@ -334,10 +334,14 @@ def doorbell_line(record):
         return None
     home = os.path.realpath(os.path.expanduser("~"))
     real = os.path.realpath(folder)
-    if real.startswith(home + os.sep):
+    if short and real.startswith(home + os.sep):
         shown = "~/" + shlex.quote(real[len(home) + 1:].replace("\\", "/"))
     else:
         shown = shlex.quote(folder.replace("\\", "/"))
+    return doorbell_text(shown)
+
+
+def doorbell_text(shown):
     return "%s list %s/*.msg, read and act on each in numeric order, then mv each into its handled/." % (DOORBELL_HEAD, shown)
 
 
