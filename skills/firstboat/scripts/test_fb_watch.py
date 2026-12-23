@@ -636,7 +636,7 @@ class Timers(StandIn):
         fb_common.write_text(os.path.join(self.home, ".last-heartbeat"), "1\n")
         with mock.patch.dict(os.environ, {"FB_PROGRESS_GRACE_SECS": "0"}):
             code, line = self.run_watch()
-        self.assertEqual((code, line["evidence"]["lines"]), (24, ["check: progress-orphan one queued-ready"]))
+        self.assertEqual((code, line["evidence"]["lines"]), (25, ["check: progress-orphan one queued-ready"]))
 
 
 class Housekeeping(StandIn):

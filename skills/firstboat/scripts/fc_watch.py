@@ -2025,6 +2025,9 @@ def run_watch(args, repo, fc_dir, lock_path):
             lines = fb_watch_ticks.crew(repo, now)
             if lines:
                 append_event(fc_dir, {"event": "check", "time": stamp(now), "slugs": [], "evidence": {"lines": lines}, "watcher_pid": os.getpid()})
+                after = mail(fc_dir)
+                if after and all(row["kind"] == "check" for row in after["rows"]):
+                    told(fc_dir, after)
                 return finish(now, "check", [], {"lines": lines}, [])
 
             if now - started >= max_s:
