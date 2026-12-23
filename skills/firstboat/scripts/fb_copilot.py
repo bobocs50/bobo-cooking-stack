@@ -1766,6 +1766,11 @@ def cmd_task(args):
         promises="\n".join("- " + path for path in promises) or "- none named",
         kind_rules="- Commit your work on your branch with git add and git commit; never push, never change another branch.\n"
         if args.kind == "ship" else "- Change no code and commit nothing.\n")
+    import fb_brief_include
+    try:
+        text = fb_brief_include.append_brief_include(text, fb_brief_include.read_brief_include(repo))
+    except fb_brief_include.IncludeError as error:
+        raise FirstboatError(BAD_INPUT, str(error))
     fb_common.write_text(brief, text)
     try:
         start = argparse.Namespace(name=name, folder=folder, task=text, task_file=None, read=reads, write=write_roots, allow_shell=shells,
