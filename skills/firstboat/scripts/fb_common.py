@@ -227,6 +227,28 @@ def folder(name):
     return path
 
 
+def session_path():
+    return os.path.join(home(), "session.json")
+
+
+def claimed_session():
+    """The id of the Claude session that ran fb_task.py or fb_crew.py last: firstboat. "" when none did."""
+    try:
+        found = json.loads(read_text(session_path()))["session"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    return found if isinstance(found, str) else ""
+
+
+def claim_session():
+    """Keep the id of the Claude session this command runs in, so that the Stop hook (fc_autoarm.py) wakes that one and no other.
+    Claude Code gives it to its Bash tool; a command typed in a plain terminal has none and changes nothing."""
+    session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
+    if re.fullmatch(r"[A-Za-z0-9._-]{1,100}", session) and session != claimed_session():
+        with contextlib.suppress(OSError):
+            write_text(session_path(), json.dumps({"session": session, "time": stamp()}) + "\n")
+
+
 def state_path():
     return os.path.join(home(), "state.json")
 

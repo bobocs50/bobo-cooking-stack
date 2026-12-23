@@ -1,6 +1,12 @@
 # Watch
 
-`fb_watch.py` looks at every running boat twice a minute without a model call, moves the automatic stop of boats that work to one hour from now ([boats.md](boats.md) "Money"), and exits when you are needed. One watcher for all boats, in the background; a second one is refused (exit 3). Start it after each dispatch and after each wake-up while a task is open. After a restart of your own session: `--takeover`, which also tells again what was not handled.
+`fb_watch.py` looks at every running boat twice a minute without a model call, moves the automatic stop of boats that work to one hour from now ([boats.md](boats.md) "Money"), and exits when you are needed. One watcher for all boats, in the background; a second one is refused (exit 3).
+
+**The hook starts it, not you.** `scripts/fc_autoarm.py`, a Stop hook ([launch.md](launch.md) "The watcher hook"), looks at the end of each of your turns. When a task with a boat is open and no watcher runs, it starts one, waits for its end and wakes you with the event, also when you are idle. So you end your turn, and that is all. The message begins with `firstboat: the watcher ended with the event` and holds the JSON line below. Handle it and end your turn; the next watcher starts by itself. A quiet timeout never reaches you.
+
+The hook knows you as the session that ran `fb_task.py` or `fb_crew.py` last. After a restart of your session, run `fb_task.py board`: the hook then takes over at the end of that turn and tells again what was not handled.
+
+Start it by hand only when the hook is not there (`fc_install.py install` prints `"watch_hook": "remind"` or `"guard": "off"`): `fb_watch.py` in the background after each dispatch and after each wake-up while a task is open, and `--takeover` after a restart of your session. "Start it again" in the table below is meant for that case; with the hook, end your turn.
 
 It also watches the laptop's Copilots in the same sample ([copilot.md](copilot.md) "A Copilot as a crewmate"): their names stand under `copilots`, never under `boats`. It prints one JSON line: `event`, `boats`, `evidence`, and under `other` what else holds at the same moment. Handle all of them. What it says happened may have changed since: look (`fb_crew.py look --boat <boat>`; a stopped boat cannot be looked at) before you act.
 
@@ -20,7 +26,7 @@ It also watches the laptop's Copilots in the same sample ([copilot.md](copilot.m
 | 17 | `timeout` | Start it again. No message |
 | 18 | `nothing` to watch | Go on with landing, or report |
 | 3 | another watcher runs | Nothing if you know it runs. If you stopped it or lost it: `--takeover` |
-| 4 | the state file cannot be read | [boats.md](boats.md) exit 4 |
+| 4 | the state file cannot be read. The hook says it once: `the watcher does not run (exit 4: ...)` | [boats.md](boats.md) exit 4 |
 | 5 | another watcher took over | If you did not start it, another session took over: tell the user. Otherwise nothing |
 
 ## A refused login
@@ -41,4 +47,4 @@ The event comes again after each new refusal. It reads the last line Claude wrot
 - Only a boat where Claude is seen at work is renewed: a running turn, or helpers in the background that still change something. One that is idle, asked or is done stops by itself when its time is up, and keeps its files: within the hour, or within the hours of the order (`--hours 10`: up to 10). That is meant. A boat whose finished work is fetched is stopped by the fetch, and the watcher makes that fetch itself when it sees a new report, before it exits: no session has to be awake for it. It waits up to 2 minutes for the end of the crewmate's turn first; a boat where Claude still works after that is fetched and runs on (`why_running`). A refused fetch is not tried again by itself: only a report with a new text, or `--takeover`, brings the next try.
 - The watcher also does the housekeeping ([boats.md](boats.md) "Housekeeping"): a boat whose task is over and that holds nothing unfetched is deleted at its next look, with one line in `events.log` and no event. A boat that has to stay is looked at again every 10 minutes.
 - Waiting is silent: a timeout or a restart of the watcher is no message to the user.
-- The watcher runs inside your session. If the laptop sleeps or closes, the crew works on until the automatic stop, and nothing is lost.
+- The watcher runs inside your session, as a child of the hook or of your background shell. If the laptop sleeps or closes, the crew works on until the automatic stop, and nothing is lost.

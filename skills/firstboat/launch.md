@@ -90,11 +90,33 @@ A launched crewmate that died (the `gone` row of [laptop-watch.md](laptop-watch.
 5. Uncommitted work in the worktree is kept. It belongs to the task, and the new session is told to continue from it.
 6. `python <skill>/scripts/fc_task.py state --repo "<repo root>" --slug <slug> --to working --note relaunched` (a row still `working`: `history --line relaunched`), so the watcher sees the task again (it watches only `sent` and `working`). Three relaunches of one task without progress: stop, and take the question to the user.
 
-## The watcher guard (added by `fc_install.py install`)
+## The watcher hook (added by `fc_install.py install`)
 
-Without a watcher nothing wakes you, and the watcher runs only if you start it after every dispatch and every event ([laptop-watch.md](laptop-watch.md)). `scripts/fc_watch_guard.py` takes the remembering away: as a Stop hook of your session it looks at the end of each of your turns, and when a task is `sent` or `working` (or a `reported` row has a pull request URL) and no live watcher holds `.firstclaude/watch.lock`, it keeps the turn from ending and tells you to start the watcher, with the command. Start it in the background as it says, then end the turn.
+Without a watcher nothing wakes you. `scripts/fc_autoarm.py` starts it, so nobody has to remember it: as a Stop hook of your session it runs in the background at the end of each of your turns, starts the watcher when something is open and none runs, and wakes you with the watcher's event ([watch.md](watch.md), [laptop-watch.md](laptop-watch.md)). The next turn end starts the next one.
 
-`fc_install.py install` adds it to the config folder's `settings.json` as a Stop hook, beside the hooks already there, after a backup; `--no-guard` leaves it out. It writes `python`, or `python3` on a machine that has only that. A hand copy of the skill, and a copy that came as a plugin (the plugin ships no hook), needs this entry by hand; where `python --version` fails and `python3 --version` works (plain Ubuntu or Debian, macOS), write `python3` in place of `python` in it:
+`fc_install.py install` adds it to the config folder's `settings.json`, beside the hooks already there, after a backup; `--no-guard` leaves it out. It writes `python`, or `python3` on a machine that has only that. A hand copy of the skill, and a copy that came as a plugin (the plugin ships no hook), needs these entries by hand; where `python --version` fails and `python3 --version` works (plain Ubuntu or Debian, macOS), write `python3` in place of `python` in them:
+
+```json
+{"hooks": {"Stop": [
+  {"hooks": [
+    {"type": "command", "command": "python \"<firstboat folder>/scripts/fc_autoarm.py\" boats", "asyncRewake": true, "timeout": 28800},
+    {"type": "command", "command": "python \"<firstboat folder>/scripts/fc_autoarm.py\" crew", "asyncRewake": true, "timeout": 28800}
+  ]}
+]}}
+```
+
+What it does and does not do:
+
+1. One watcher, never two. Claude Code starts the hook at every turn end, also while the last one still waits. A claim file (`autoarm.json`) and the watcher's own lock let only one through. A watcher left over by a dead hook or an old session is replaced with `--takeover`, because nobody would hear it.
+2. It acts only for you. For the laptop crew that is the session whose name is the one on the `First mate:` line of `crew.md`; for the boats the session that ran `fb_task.py` or `fb_crew.py` last. A crewmate, a subagent and any other session get silence. At user level it is therefore safe for every terminal of the user.
+3. It ends by itself after almost 8 hours without an event and wakes you with one line; end the turn, and it goes on.
+4. A watcher that fails is tried twice and told once. Any error of the hook itself is silence.
+5. Claude Code stops waking after 8 wakes in a row in which you call no tool (`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP`). Handling an event calls tools, so this does not come up in normal work.
+6. A turn that ends in an API error is no Stop, so the hook does not run then. A watcher that runs already goes on; if none does, the next turn that ends well starts one.
+
+### The plain guard
+
+A Claude Code older than 2.1.287 does not know `asyncRewake` and would hold your turn until the watcher ends. There, and when the version of the `claude` on PATH cannot be read, the install registers `scripts/fc_watch_guard.py` instead (`"watch_hook": "remind"`, with the reason beside it). It covers the laptop crew only: a turn that would end with an open task and no watcher is held once, with the command to start it. Start it in the background as it says, then end the turn. If the watcher must not run now, say why in one line. `--watch-hook start` or `--watch-hook remind` names the hook yourself; one replaces the other, never both. By hand it is one entry, without `asyncRewake`:
 
 ```json
 {"hooks": {"Stop": [
@@ -102,13 +124,7 @@ Without a watcher nothing wakes you, and the watcher runs only if you start it a
 ]}}
 ```
 
-What it does and does not do:
-
-1. It asks once per turn. Claude Code marks a turn that is already continuing because of a stop hook (`stop_hook_active`), and then the guard is silent, so it cannot loop. If the watcher must not run now, say why in one line and end the turn.
-2. It speaks only to the first mate: the session whose name is the one on the `First mate:` line of `crew.md`. A crewmate, a subagent, a session in a folder without `.firstclaude/crew.md` and a session whose name it cannot find all get silence. At user level it is therefore safe for every terminal of the user.
-3. It starts nothing, calls no git and never fails a session: any error or unreadable file is silence. It adds about 20 ms to the start of Python at each turn end.
-
-Not verified on this machine: the hook was never installed in a real session. The script and its test (`scripts/test_fc_watch_guard.py`) follow Claude Code's hooks reference (https://code.claude.com/docs/en/hooks.md, read 2026-12-08) for the Stop hook's input and for `{"decision": "block", "reason": "..."}`. Two things only a live session shows: that firstboat's name is in `~/.claude/sessions/*.json` under the session id the hook receives (the folder is not documented; without the name the guard stays silent and you start the watcher yourself as before), and that the reason reaches you as the reference says.
+Checked on 2026-12-23 in a real session (Claude Code 2.1.357, Linux) with a laptop crew: an idle session was woken by the event, and the next watcher started at the end of that turn without a word from anyone, twice in a row. `/exit` ended the hook and the watcher. Not checked: Windows, a real boat, and a hook that runs into its 8 hours. The plain guard was never installed in a real session.
 
 ## State added to `.firstclaude/`
 

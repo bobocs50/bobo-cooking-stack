@@ -74,4 +74,4 @@ python scripts/run_tests.py
 
 They use a fake `boat` program, start nothing real and cost nothing. The tests that type into a boat need `bash` and `tmux`; on Windows, which has no `tmux`, they are skipped and the run says so.
 
-Follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen (MIT); no firstmate code or text is included. MIT License ([LICENSE](../../LICENSE)).
+Follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen (MIT). `scripts/fc_autoarm.py` is ported from it and carries its notice; no other firstmate code or text is included. MIT License ([LICENSE](../../LICENSE)).

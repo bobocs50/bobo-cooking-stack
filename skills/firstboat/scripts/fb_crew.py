@@ -1442,6 +1442,7 @@ def main(argv=None):
         commands.choices[name].add_argument("--text", required=True)
     commands.add_parser("style").add_argument("--set", required=True, choices=STYLES)
     args = parser.parse_args(argv)
+    fb_common.claim_session()
     if args.command not in ("read", "question", "look", "style"):
         fb_common.refuse_at_night("fb_crew.py " + args.command)
     if args.command == "read":

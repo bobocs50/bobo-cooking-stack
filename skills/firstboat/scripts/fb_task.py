@@ -837,9 +837,10 @@ def build_parser():
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
-    if args.command is None:   # /firstboat with nothing after it
+    if args.command in (None, "help"):   # /firstboat with nothing after it; help makes no file
         return cmd_help(args)
-    if args.command not in ("next", "list", "board", "help"):
+    fb_common.claim_session()
+    if args.command not in ("next", "list", "board"):
         fb_common.refuse_at_night("fb_task.py " + args.command)
     return args.function(args)
 

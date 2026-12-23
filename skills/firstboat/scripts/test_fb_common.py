@@ -23,6 +23,29 @@ class Base(unittest.TestCase):
         self.addCleanup(lambda: os.environ.pop("FIRSTBOAT_HOME") if before is None else os.environ.update(FIRSTBOAT_HOME=before))
 
 
+class Session(Base):
+    def claim(self, value):
+        before = os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+        try:
+            if value is not None:
+                os.environ["CLAUDE_CODE_SESSION_ID"] = value
+            common.claim_session()
+            return common.claimed_session()
+        finally:
+            os.environ.pop("CLAUDE_CODE_SESSION_ID", None)
+            if before is not None:
+                os.environ["CLAUDE_CODE_SESSION_ID"] = before
+
+    def test_the_last_claude_session_is_kept_and_a_plain_terminal_changes_nothing(self):
+        self.assertEqual(self.claim(None), "")
+        self.assertEqual(self.claim("s-1"), "s-1")
+        self.assertEqual(self.claim("s-2"), "s-2")
+        for other in (None, "", "not an id\n"):
+            self.assertEqual(self.claim(other), "s-2")
+        common.write_text(common.session_path(), "[1]")
+        self.assertEqual(common.claimed_session(), "", "a damaged file is no session")
+
+
 class State(Base):
     def test_fresh_then_changed(self):
         self.assertEqual(common.load()["settings"]["max"], 3)
