@@ -13,7 +13,7 @@ Every script prints one JSON line. The home is `--home`, else the variable `FC_H
 3. A scope fits: the work goes there, unless it is blocked or the captain says otherwise. No scope fits: do it here, or ask the captain whether a new secondmate should own such work.
 4. Work in a `local-only` project stays here.
 
-An idle secondmate is healthy. The Stop hook ([laptop-watch.md](laptop-watch.md) "The hook starts it") keeps a watcher on the wake queue of its home, so a message wakes it; your own home gets one too once you have launched a secondmate, so its line wakes you: `drain` with `--repo "<home>"`, read `state/<id>.status`, act, `ack`. It acts only on work you send, and you never read its chat or steer its crewmates.
+An idle secondmate is healthy. The Stop hook ([laptop-watch.md](laptop-watch.md) "The hook starts it") keeps a watcher on the wake queue of its home, so a message wakes it; your own home gets one too once you have launched a secondmate, so its line wakes you, never the supervision host's session: `drain` with `--repo "<home>"`, read `state/<id>.status`, act, `ack`. It acts only on work you send, and you never read its chat or steer its crewmates.
 
 ## The registry
 

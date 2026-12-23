@@ -9,13 +9,15 @@ You start nothing. The Stop hook ([launch.md](launch.md) "The watcher hook") run
 | Event | The user is here | The user is away (`/afk`) |
 |---|---|---|
 | `report`, `gone`, `stopped`, `stalled`, `never-started`, `long-running`, `unreachable`, `login`, `usedup`, `refused`, `blocked`, `told` | the session | the session |
-| a note in the mailbox, a second mate's signal | the session | the session |
+| a note in a project's mailbox | the session | the session |
 | a `timeout` with tasks past their time | the session | the session |
-| `question`, `dialog`, a signal that asks for a decision, any event of a task with an open question or decision | you | the session, which only reports it |
-| `pr`, `limit`, `low-memory`, a `timeout` with a pull request that could not be read | you | the session, which only reports it |
+| `question`, `dialog`, any event of a task with an open question or decision | you | the session, which only reports it |
+| `pr`, `limit`, `low-memory`, `check`, a merge or an outcome the scripts report, a `timeout` with a pull request that could not be read | you | the session, which only reports it |
+| `doorbell`, `unread` | you | you |
+| everything in the queue of a home: a second mate's line, a message to a second mate ([secondmates.md](secondmates.md)) | you | you |
 | an event that names no known task, or a queue that cannot be read | you | you |
 
-One event with a part that is yours comes to you whole.
+One event with a part that is yours comes to you whole. The note from `away-supervisor` goes to nobody: the return brief shows it. `doorbell` and `unread` are always yours, because a ring takes `SendMessage`, which the session does not have.
 
 The session does what [watch.md](watch.md) and [laptop-watch.md](laptop-watch.md) say for a routine event, through the same scripts: it looks, nudges, resumes, restarts, moves a crewmate to the next model, looks whether a login works again, answers a note from the records. The scripts refuse it everything else: it never checks, merges or lands, never starts a boat, a crewmate or a task, never answers a question or a decision, never stops or deletes a boat, and never talks to the user.
 

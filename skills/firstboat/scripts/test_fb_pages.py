@@ -87,6 +87,33 @@ class Pages(unittest.TestCase):
                         found += ["%s: %s" % (name, hit.group(0)) for hit in wrong.finditer(fh.read())]
         self.assertEqual(found, [])
 
+    def test_the_watch_pages_name_the_exit_codes_of_the_scripts(self):
+        import fb_watch
+        import fc_watch
+        text = read(os.path.join(SKILL, "laptop-watch.md"))
+        listed = dict(re.findall(r"`(\d\d)` ([a-z-]+)\.", next(line for line in text.splitlines() if line.startswith("Exit codes:"))))
+        self.assertEqual({str(code): name for name, code in fc_watch.EXIT.items()}, listed)
+        rows = {row.group(1): row.group(0) for row in re.finditer(r"^\| `([a-z-]+)` \|.*$", text, re.M)}
+        self.assertEqual(set(fc_watch.EXIT), set(rows), "one row for each event")
+        for name, row in rows.items():
+            self.assertLessEqual(set(re.findall(r"Exit (\d+)", row)), {str(fc_watch.EXIT[name])}, name)
+        found = {}
+        for codes, names in re.findall(r"^\| (\d\d(?:, \d\d)*) \| ((?:`[a-z]+`(?:, )?)+)", read(os.path.join(SKILL, "watch.md")), re.M):
+            found.update(zip(re.findall(r"[a-z]+", names), map(int, codes.split(", "))))
+        self.assertEqual(fb_watch.EXIT, found)
+
+    def test_the_pages_send_each_event_where_the_dispatch_does(self):
+        import fc_branch_dispatch as dispatch
+        table = [[cell.strip() for cell in line.strip("|").split("|")] for line in read(os.path.join(SKILL, "supervision.md")).splitlines() if line.startswith("| ")][1:]
+        here = {name: (row[1], row[2]) for row in table for name in re.findall(r"`([a-z-]+)`", row[0]) if name != "timeout"}
+        self.assertEqual({name for name, (now, _) in here.items() if now == "the session"}, set(dispatch.KINDS))
+        self.assertEqual({name for name, (now, _) in here.items() if now == "you"}, set(dispatch.CHECKS + dispatch.DECISIONS + dispatch.INBOX))
+        self.assertEqual({name for name, (_, away) in here.items() if away == "you"}, set(dispatch.INBOX))
+        for page, mine in (("watch.md", ("question", "limit", "unread", "check")), ("laptop-watch.md", ("dialog", "pr", "low-memory", "doorbell", "unread", "check"))):
+            line = next(line for line in read(os.path.join(SKILL, page)).splitlines() if "supervision host takes the routine events first" in line)
+            for name in mine:
+                self.assertIn("`%s`" % name, line, page)
+
     def test_links(self):
         for page in PAGES:
             for target in re.findall(r"\]\((?!https?:)([^)#]+)", read(page)):

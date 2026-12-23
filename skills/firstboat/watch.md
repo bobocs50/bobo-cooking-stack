@@ -2,9 +2,9 @@
 
 `fb_watch.py` looks at every running boat twice a minute without a model call, moves the automatic stop of boats that work to one hour from now ([boats.md](boats.md) "Money"), and exits when you are needed. One watcher for all boats, in the background; a second one is refused (exit 3).
 
-**The hook starts it, not you.** `scripts/fc_autoarm.py`, a Stop hook ([launch.md](launch.md) "The watcher hook"), looks at the end of each of your turns. When a task with a boat is open and no watcher runs, it starts one, waits for its end and wakes you with the event, also when you are idle. So you end your turn, and that is all. The message begins with `firstboat: the watcher ended with the event` and holds the JSON line below. Handle it and end your turn; the next watcher starts by itself. A quiet timeout never reaches you.
+**The hook starts it, not you.** `scripts/fc_autoarm.py`, a Stop hook ([launch.md](launch.md) "The watcher hook"), looks at the end of each of your turns. When a task with a boat is open, or a timer has a reason to stay ("The timers" below), and no watcher runs, it starts one, waits for its end and wakes you with the event, also when you are idle. So you end your turn, and that is all. The message begins with `firstboat: the watcher ended with the event` and holds the JSON line below. Handle it and end your turn; the next watcher starts by itself. A quiet timeout never reaches you.
 
-**The supervision host takes the routine events first** ([supervision.md](supervision.md)): `report`, `gone`, `stopped`, `stalled`, `unreachable`, `login`, `usedup`, `refused`, `blocked`, `told`. You see the event itself only when it is not routine (`question`, `limit`, a task with an open decision) or the host could not handle it. Otherwise you get its outcome: nothing for a routine one, a `supervision-host: branch-outcome:` line for one that needs you. The table below is for both of you.
+**The supervision host takes the routine events first** ([supervision.md](supervision.md)): `report`, `gone`, `stopped`, `stalled`, `unreachable`, `login`, `usedup`, `refused`, `blocked`, `told`. You see the event itself only when it is not routine (`question`, `limit`, `unread`, `check`, a task with an open decision) or the host could not handle it. Otherwise you get its outcome: nothing for a routine one, a `supervision-host: branch-outcome:` line for one that needs you. The table below is for both of you.
 
 The hook knows you as the session that ran `fb_task.py` or `fb_crew.py` last. After a restart of your session, run `fb_task.py board`: the hook then takes over at the end of that turn and tells again what was not handled.
 
@@ -40,7 +40,7 @@ Every event the watcher prints is also one row in a queue on disk (`wake-queue.t
 1. On every wake-up, and first after a restart: `fb_wake.py drain --boats --actor captain`. It prints every row not yet handled, and the open decisions. Handle the rows, oldest first, by the table above. `branch_outcomes` is what the supervision host leaves for you ([supervision.md](supervision.md)).
 2. After you handled a row, not before: `fb_wake.py ack --boats --actor captain --seq <number>`. Repeat `--seq` for several rows. A row you did not acknowledge comes back at the next drain. A `note` row from `away-supervisor` holds what the user hears when they return: leave it, `fb_afk_return.py` shows it.
 3. A row whose event needs no action (a `timeout`, a repeat) is acknowledged at once.
-4. Notes from the mailbox arrive in the repo's own queue, not in this one: [laptop-watch.md](laptop-watch.md) "The mailbox".
+4. Notes from crewmates and other sessions arrive in the repo's own queue, not in this one: [laptop-watch.md](laptop-watch.md) "The mailbox". The only note here is the one from `away-supervisor` (point 2).
 5. A second session that supervises the same crew (the night boat, the supervision host as `host`) uses its own name as `--actor`; rows shown to you are not shown to it. `fb_wake.py release --boats` gives every shown row back, and `--takeover` does it for you.
 
 ## The timers
