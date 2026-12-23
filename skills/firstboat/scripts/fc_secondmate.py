@@ -34,6 +34,9 @@ bin/fm-teardown.sh. Every fm- name is fc- here.
       <that repo>.secondmates/<id>. All or nothing: a refusal takes back whatever this run made
   fc_secondmate.py launch   <id> [--permission-mode <m>] [--model <m>] [--allow-once] [--dry-run]
       opens its terminal through fc_launch.py, under the same launch cap as a crewmate's
+  fc_secondmate.py restart  <id>
+      ends the live session and opens a new one in its place; the chat is lost. Use fc_secondmate_restart.py, which
+      first has the secondmate write down what only its chat holds
   fc_secondmate.py liveness [--check]
       every launched secondmate: one whose session is proven gone is launched again; --check only looks
   fc_secondmate.py retire   <id> [--force]
@@ -383,14 +386,25 @@ def rmtree(path):
     """Remove a folder tree, read-only git files on Windows included."""
 
     def again(call, target, _):
-        os.chmod(target, stat.S_IWRITE)
+        os.chmod(target, os.lstat(target).st_mode | stat.S_IWRITE)
         call(target)
 
     shutil.rmtree(path, onerror=again)
 
 
-def remove_home(path):
-    """Take a home away: git gives back its own worktree, any other folder is deleted. Raises Refused when it stays."""
+def remove_home(path, mate):
+    """Take a home away. When a part of it stays, its marker stays too, so that a second retirement may go on."""
+    try:
+        _remove_home(path)
+    except Refused:
+        if os.path.isdir(path):
+            with contextlib.suppress(OSError):
+                fc_home.write(os.path.join(path, fc_home.MARKER), mate + "\n")
+        raise
+
+
+def _remove_home(path):
+    """Git gives back its own worktree, any other folder is deleted. Raises Refused when it stays."""
     root = code_root()[0]
     if any(fc_home.same(tree, path) for tree in worktrees(root)):
         done = git(root, "worktree", "remove", "--force", path)
@@ -601,7 +615,7 @@ def _seed(home, mate, folder, sources, no_projects, charter, scope, undo):
         raise Refused("secondmate home cannot contain ; ) or a line break: " + path)
     assignment(home, mate, path)
     if not os.path.lexists(path):
-        undo.add(lambda: os.path.lexists(path) and remove_home(path))
+        undo.add(lambda: os.path.lexists(path) and _remove_home(path))
         add_worktree(path)
     elif not os.path.isdir(path):
         raise Refused("%s exists and is not a directory" % path)
@@ -659,7 +673,7 @@ def _seed(home, mate, folder, sources, no_projects, charter, scope, undo):
 
 
 def check_seeded(home, mate, path):
-    """The home of a registered secondmate, fit to run in."""
+    """The home of a registered secondmate, fit to take work (validate_secondmate_home)."""
     if not os.path.isdir(path):
         raise Refused("secondmate home does not exist: " + path)
     check_home_path(home, path)
@@ -671,6 +685,9 @@ def check_seeded(home, mate, path):
         raise Refused("firstboat home %s is marked for secondmate %s, expected %s" % (path, marked or "unknown", mate))
     if not os.path.isfile(os.path.join(path, SKILL_PAGE)):
         raise Refused("%s is not a firstboat home (missing %s)" % (path, SKILL_PAGE.replace(os.sep, "/")))
+
+
+def check_charter(path):
     charter = os.path.join(path, "data", "charter.md")
     if not fc_home.regular(charter):
         raise Refused("secondmate home %s has no charter at %s" % (path, charter))
@@ -712,20 +729,28 @@ def start_command(mate, path, permission_mode, model):
     return shlex.join(fc_launch.build_claude_argv(shutil.which("claude") or "claude", "fc-" + mate, prompt, permission_mode, False, model))
 
 
-def _launch(home, mate, permission_mode=None, model=None, allow_once=False, dry_run=False):
+def _launch(home, mate, permission_mode=None, model=None, allow_once=False, dry_run=False, replaces=False):
     entry = next(entry for entry in bindings(home.registry, mate) if entry["id"] == mate)
     path = fc_home.resolved(entry["home"])
-    charter = check_seeded(home, mate, path)
+    check_seeded(home, mate, path)
+    charter = check_charter(path)
     meta = home.meta(mate)
     if os.path.lexists(meta) and fc_home.get(meta, "kind") != "secondmate":
         raise Refused("%s belongs to another task" % meta)
-    note = None if dry_run else bring_up_to_date(path)
-    # the terminal inherits this environment; the mate finds its own home from its folder
-    for name in ("FC_HOME", "FC_DATA_OVERRIDE", "FC_STATE_OVERRIDE", "FC_CONFIG_OVERRIDE", "FC_ROOT_OVERRIDE"):
-        os.environ.pop(name, None)
+    command, note = start_command(mate, path, permission_mode, model), None
     try:
-        result = fc_launch.spawn(home.state, mate, path, charter, command=start_command(mate, path, permission_mode, model),
-                                 allow_once=allow_once, dry_run=dry_run)
+        if replaces:  # every refusal comes before the stop, so a refused restart leaves the session running
+            fc_launch.spawn(home.state, mate, path, charter, command=command, relaunch=True, replaces=True, preflight=True)
+            fc_launch.stop(home.state, mate)
+        if not dry_run:
+            note = bring_up_to_date(path)
+        # the terminal inherits this environment; the mate finds its own home from its folder
+        away = {name: os.environ.pop(name) for name in list(os.environ) if name == "FC_HOME" or (name.startswith("FC_") and name.endswith("_OVERRIDE"))}
+        try:
+            result = fc_launch.spawn(home.state, mate, path, charter, command=command, allow_once=allow_once, dry_run=dry_run,
+                                     relaunch=replaces, replaces=replaces)
+        finally:
+            os.environ.update(away)
     except fc_launch.LaunchError as error:
         raise Refused(error.message, error.code)
     if not dry_run:
@@ -744,6 +769,18 @@ def launch(home, mate, **options):
         except fc_home.Busy:
             raise Refused("another launch, check or retirement of %s is in progress" % mate)
         return _launch(home, mate, **options)
+
+
+def restart(home, mate):
+    """Replace the live session with a new one, with its recorded settings (fm-control.sh <id> relaunch)."""
+    try:
+        with fc_home.lock(fc_home.liveness_lock(home.state, mate), 0):
+            meta, state = home.meta(mate), session_state(home, mate)
+            if state != "alive":
+                raise Refused("%s has no live session to replace (%s)" % (mate, state))
+            return _launch(home, mate, fc_home.get(meta, "permission_mode") or None, fc_home.get(meta, "model") or None, replaces=True)
+    except fc_home.Busy:
+        raise Refused("another launch, check or retirement of %s is in progress" % mate)
 
 
 def ledger(home, mate):
@@ -928,7 +965,7 @@ def _retire(home, mate, force):
     if there:
         if force:
             discard_children(home, path, found)
-        remove_home(path)
+        remove_home(path, mate)
     # the home is gone: only now the records that a retry would need
     for corr in pending.records(home.state, mate):
         fc_home.remove(pending.confirmation(home.state, corr))
@@ -952,10 +989,10 @@ def _retire(home, mate, force):
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="fc_secondmate.py", description="A firstboat in its own home folder.")
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("list", "validate", "brief", "seed", "launch", "liveness", "retire"):
+    for name in ("list", "validate", "brief", "seed", "launch", "restart", "liveness", "retire"):
         one = commands.add_parser(name)
         one.add_argument("--home")
-        if name in ("brief", "seed", "launch", "retire"):
+        if name in ("brief", "seed", "launch", "restart", "retire"):
             one.add_argument("id")
         if name == "seed":
             one.add_argument("folder")
@@ -986,6 +1023,8 @@ def main(argv=None):
     if given.command == "launch":
         return fc_home.run(launch, home, given.id, permission_mode=given.permission_mode, model=given.model, allow_once=given.allow_once,
                            dry_run=given.dry_run)
+    if given.command == "restart":
+        return fc_home.run(restart, home, given.id)
     if given.command == "liveness":
         return fc_home.run(liveness, home, given.check)
     return fc_home.run(retire, home, given.id, given.force)

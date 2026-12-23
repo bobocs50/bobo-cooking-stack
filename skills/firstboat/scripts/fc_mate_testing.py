@@ -22,7 +22,8 @@ SOFTWARE.
 fc_mate_testing.py - what the secondmate tests share (from tests/secondmate-helpers.sh). Holds no test itself.
 
 fb_inbox.py and fb_wake.py are faked by a script that writes down each call, since other work owns the real ones:
-CALLS is one JSON line per call, {"script", "argv", "home", "text"}. FAKE_INBOX_FAILS=1 makes the inbox refuse.
+CALLS is one JSON line per call, {"script", "argv", "home", "text"}. FAKE_INBOX_FAILS=1 makes the inbox refuse,
+FAKE_INBOX_WAITS=<file> makes it wait until that file is there.
 """
 
 import json
@@ -37,6 +38,11 @@ argv = sys.argv[1:]
 text = sys.stdin.buffer.read().decode("utf-8", "replace") if argv[-1:] == ["-"] else ""
 with open(os.environ["FAKE_CALLS"], "a", encoding="utf-8") as out:
     out.write(json.dumps({"script": os.path.basename(sys.argv[0]), "argv": argv, "home": os.environ.get("FC_HOME", ""), "text": text}) + "\\n")
+hold = os.environ.get("FAKE_INBOX_WAITS")
+if os.path.basename(sys.argv[0]) == "inbox.py" and hold:
+    import time
+    while not os.path.exists(hold):
+        time.sleep(0.02)
 if os.path.basename(sys.argv[0]) == "inbox.py" and os.environ.get("FAKE_INBOX_FAILS"):
     print("inbox refused")
     sys.exit(1)

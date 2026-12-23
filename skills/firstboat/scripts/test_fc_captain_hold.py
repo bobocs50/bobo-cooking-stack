@@ -854,4 +854,7 @@ fc_tasks_axi.update, fc_tasks_axi.show = update, show""")
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) > 1:
+        unittest.main()
+    import run_tests
+    sys.exit(run_tests.in_parts(4))

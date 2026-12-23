@@ -274,6 +274,8 @@ def send(home, mate, request, corr=None):
         corr = create(home, mate, request)
     elif not reusable(home.state, corr, mate):
         raise fc_home.Refused("the request id %s cannot be sent again to %s" % (corr, mate))
+    elif unresolved_attempt(home.state, corr):
+        raise fc_home.Refused("delivery for %s is unresolved; refusing to resend correlation %s" % (mate, corr))
     prepare(home.state, corr)
     sent, said = fc_home.send(target, embed(request, corr), corr)
     if not sent:

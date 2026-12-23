@@ -706,4 +706,7 @@ class Retire(Session):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    if len(sys.argv) > 1:
+        unittest.main()
+    import run_tests
+    sys.exit(run_tests.in_parts(6))
