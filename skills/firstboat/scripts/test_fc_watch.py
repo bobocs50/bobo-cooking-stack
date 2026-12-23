@@ -228,6 +228,76 @@ def case_report_commit_and_restart():
     check("events.log order: report, timeout, report", [e["event"] for e in log_events(repo)] == ["report", "timeout", "report"])
 
 
+def leave_note(repo, text, *extra):
+    done = subprocess.run([sys.executable, os.path.join(HERE, "fb_inbox.py"), "note", "--repo", repo, "--source", "one"] + list(extra) + [text],
+                          stdout=subprocess.PIPE, check=True)
+    return json.loads(done.stdout.decode("utf-8"))["id"]
+
+
+def case_note():
+    print("\n[note] a note in the mailbox wakes the captain, once, through its one queue row")
+    sys.path.insert(0, HERE)
+    import fb_wake
+    repo = make_repo([("alpha", "ship", "working", True)])
+    proc = start(repo)
+    wait_for(fc(repo, "watch-state.json"))
+    check("asleep before the note", proc.poll() is None)
+    ident = leave_note(repo, "which port may I use?")
+    code, data, _ = finish(proc, WAIT_LIMIT)
+    row = (data.get("evidence", {}).get("rows") or [{}])[0]
+    check("exit 20, event note, the row names the note and its text", code == 20 and data.get("event") == "note" and data.get("slugs") == []
+          and row.get("key") == ident and "which port" in row.get("payload", ""), (code, data))
+    check("the event adds no second row", [(r["kind"], r["key"]) for r in queue_rows(repo)] == [("note", ident)], queue_rows(repo))
+    code, data, _ = run(repo, "--max-minutes", "0.5")
+    check("the same note does not wake again, read or not", code == 15, (code, data))
+    code, data, _ = run(repo, "--max-minutes", "0.5", "--takeover")
+    check("--takeover, nobody heard the last one: it wakes again", code == 20, (code, data))
+    fb_wake.drain(fc(repo), "captain")
+    code, data, _ = run(repo, "--max-minutes", "0.5", "--takeover")
+    check("--takeover gives back a row that was shown and not acknowledged", code == 20, (code, data))
+    fb_wake.drain(fc(repo), "captain")
+    second = leave_note(repo, "started")
+    code, data, _ = run(repo, "--max-minutes", "0.5")
+    check("the next note wakes, with that note only", code == 20 and [r["key"] for r in data["evidence"]["rows"]] == [second], (code, data))
+
+    quiet = make_repo([("alpha", "ship", "landed", False)])
+    check("no open task and no note: no-tasks", run(quiet)[0] == 14)
+    leave_note(quiet, "hello")
+    check("no open task but a note: note", run(quiet)[0] == 20)
+    check("told: no-tasks again", run(quiet)[0] == 14)
+    proc = start(quiet, "--mailbox")
+    wait_for(fc(quiet, "watch.lock"))
+    time.sleep(0.6)
+    check("--mailbox waits with no open task", proc.poll() is None)
+    leave_note(quiet, "I am one, here")
+    check("and ends with the note", finish(proc, WAIT_LIMIT)[0] == 20)
+    commit_in(repo, "alpha", "two")
+    leave_note(repo, "report is in")
+    code, data, _ = run(repo, "--max-minutes", "0.5")
+    check("a note and a report in one sample: both are told, the note first", code == 20 and [o["event"] for o in data.get("other", [])] == ["report"], (code, data))
+
+
+def case_home():
+    print("\n[home] --home waits on the queue of a home and on nothing else")
+    home = tempfile.mkdtemp(prefix="fcwatch-")
+    ROOTS.append(home)
+    command = [sys.executable, WATCH, "--home", home, "--interval", "0.2"]
+
+    def begin(*extra):
+        return subprocess.Popen(command + list(extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    first = begin()
+    check("it takes home-watch.lock, not the lock of a repo watcher", wait_for(fc(home, "home-watch.lock")) and not os.path.exists(fc(home, "watch.lock")))
+    check("a second one is refused with 3", finish(begin(), WAIT_LIMIT)[0] == 3)
+    sys.path.insert(0, HERE)
+    import fc_home
+    check("a ring arrives", fc_home.ring(home, "ios", "done: shipped"))
+    code, data, _ = finish(first, WAIT_LIMIT)
+    check("exit 20 with the ring's row", code == 20 and [(r["kind"], r["key"]) for r in data["evidence"]["rows"]] == [("signal", "ios")], (code, data))
+    check("and the lock is gone", not os.path.exists(fc(home, "home-watch.lock")))
+    check("nothing new: timeout", finish(begin("--max-minutes", "0.01"), WAIT_LIMIT)[0] == 15)
+
+
 def case_report_before_first_watch():
     print("\n[report] commit already on the branch before any watcher saw the task")
     repo = make_repo([("beta", "ship", "working", True)])
@@ -1913,6 +1983,8 @@ def main():
         case_report_refire()
         case_dialog()
         case_dialog_before_working()
+        case_note()
+        case_home()
         case_pr()
         case_health_pure()
         case_pr_health()

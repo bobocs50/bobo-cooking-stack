@@ -228,6 +228,43 @@ def boats_part(tmp, config):
           and targets_in(config, "crew", event_for(repo)) == [])
 
 
+def home_part(tmp, config):
+    print("-- the home of a secondmate")
+    home, main = os.path.join(tmp, "mate-home"), os.path.join(config, "firstclaude")
+    write(os.path.join(home, ".fc-secondmate-home"), "ios\n")
+    write(os.path.join(config, "sessions", "3.json"), json.dumps({"sessionId": "s-ios", "name": "fc-ios"}))
+    write(os.path.join(config, "sessions", "4.json"), json.dumps({"sessionId": "s-hand", "name": "fc-login"}))
+    project = make_repo(home, os.path.join("projects", "app"), [("login", "working", "")], False, "fc-ios")
+    calm = make_repo(home, os.path.join("projects", "web"), [("old", "landed", "")], False, "fc-ios")
+
+    def kinds(event):
+        return [(target.kind, target.repo) for target in targets_in(config, "crew", event)]
+
+    check("the secondmate, sitting in its home: its home, and its project with an open task", kinds(event_for(home, session="s-ios")) == [("crew", project), ("home", home)],
+          str(kinds(event_for(home, session="s-ios"))))
+    check("a crewmate of it, in a worktree inside that home: nothing", kinds(event_for(os.path.join(home, "projects", "app"), session="s-hand")) == [])
+    done = subprocess.run([sys.executable, os.path.join(HERE, "fb_inbox.py"), "note", "--repo", calm, "hello"], stdout=subprocess.DEVNULL)
+    check("a note in a project without open tasks: that one too", done.returncode == 0 and ("crew", calm) in kinds(event_for(home, session="s-ios")))
+    subprocess.run([sys.executable, os.path.join(HERE, "fb_wake.py"), "drain", "--actor", "captain", "--repo", calm], stdout=subprocess.DEVNULL)
+
+    os.remove(os.path.join(project, ".firstclaude", "crew.md"))
+    hook = begin(config, "crew", event_for(home, session="s-ios"))
+    until = time.time() + 20
+    lock = os.path.join(home, ".firstclaude", "home-watch.lock")
+    while time.time() < until and not os.path.exists(lock):
+        time.sleep(0.05)
+    check("with no task at all the idle secondmate keeps a watcher", hook.poll() is None and os.path.exists(lock))
+    check("the firstboat's message is saved in its mailbox", fc_autoarm.fc_home.send(home, "new work", "r1")[0])
+    code, out, err = end(hook)
+    check("and wakes it: exit 2, the event note, and the page", code == 2 and " event note" in err and "secondmates.md" in err and "new work" in err, str((code, err))[:300])
+
+    calm_repo = make_repo(tmp, "mains", [("alpha", "landed", "")], False)
+    check("a main firstboat without secondmates: nothing", kinds(event_for(calm_repo)) == [])
+    write(os.path.join(main, "state", "ios.meta"), "kind=secondmate\n")
+    check("once it has launched one: its own home", kinds(event_for(calm_repo)) == [("home", main)])
+    check("but not for a crewmate in the same repo", kinds(event_for(calm_repo, session="s-one")) == [])
+
+
 def targets_in(config, kind, event):
     before = dict(os.environ)
     os.environ.update(CLAUDE_CONFIG_DIR=config, FIRSTBOAT_HOME=os.path.join(config, "firstboat"))
@@ -304,6 +341,7 @@ def main():
         try:
             crew_part(tmp, config)
             boats_part(tmp, config)
+            home_part(tmp, config)
             judged(tmp)
             code, _, err = end(begin(config, "both", {}))
             check("a wrong argument never ends with 2, which would wake the session", code == 1 and "usage" in err)

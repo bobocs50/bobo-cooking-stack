@@ -41,6 +41,12 @@ Exit codes:
                      LOW_MEMORY_REARM_GB above the threshold; no slugs; evidence: free_gb,
                      threshold_gb and a fixed `check` hint. The watcher stops nothing itself
 
+  20  note           the wake queue holds a row nobody was shown yet that somebody else put there: a
+                     note in the mailbox (fb_inbox.py), a secondmate's line, an outcome that could
+                     not be reported. Fires once per row; evidence: the rows and the drain command.
+                     Such a row also counts while no task is open, and --mailbox keeps the watcher
+                     waiting for one then instead of ending with no-tasks
+
 The `pr` check runs `gh pr view <url> --json
 state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision` at most once every
 --pr-interval seconds per row. MERGED and CLOSED fire once each. While the pull
@@ -77,6 +83,11 @@ Files it writes under <repo>/.firstclaude/ (it never writes anywhere else):
   waits/<slug>.json removed when the task reports after declaring the wait
   watch-state.json  last sample and what was already reported, per task
   watch.lock        pid of the running watcher, removed on exit
+  wake-told.json    the highest row number a `note` event has told, so that a row wakes once
+
+--home <home> watches a secondmate's home, or the home of a firstboat that has secondmates, in place of a
+repo: only the wake queue in <home>/.firstclaude/ (event note), until --max-minutes. Its lock is
+home-watch.lock there, so it runs beside the watchers of the home's projects.
 
 Standard library only. Runs on Windows, macOS and Linux.
 """
@@ -110,12 +121,16 @@ EXIT = {
     "dialog": 17,
     "long-running": 18,
     "low-memory": 19,
+    "note": 20,
 }
 EXIT_LOCKED = 3
 EXIT_ERROR = 4
 EXIT_SUPERSEDED = 5
-PRIORITY = ["dialog", "report", "gone", "pr", "never-started", "stalled", "long-running", "low-memory"]
+PRIORITY = ["dialog", "note", "report", "gone", "pr", "never-started", "stalled", "long-running", "low-memory"]
 WATCHED_STATES = ("sent", "working")
+# Rows that others put into the wake queue; every other kind is an event of a watcher, which wakes by its own exit.
+MAIL_KINDS = ("note", "signal", "check")
+TOLD = "wake-told.json"
 PR_STATE = "reported"
 PR_DONE = ("MERGED", "CLOSED")
 PR_FIELDS = "state,mergeable,mergeStateStatus,statusCheckRollup,reviewDecision"
@@ -1467,6 +1482,37 @@ def release_lock(lock_path):
 # ---------------------------------------------------------------- modes
 
 
+def told_seq(fc_dir):
+    data = load_json(os.path.join(fc_dir, TOLD), {})
+    seq = data.get("seq") if isinstance(data, dict) else 0
+    return seq if isinstance(seq, int) else 0
+
+
+def mail(fc_dir):
+    """The evidence of a `note` event: the rows others queued that no actor was shown and no watcher told, or None."""
+    try:
+        rows, claims = fb_wake.read_rows(fc_dir), fb_wake.read_claims(fc_dir)
+    except fb_wake.FirstboatError:
+        return None  # a damaged queue is told by the next drain
+    told = told_seq(fc_dir)
+    new = [row for row in rows if row["kind"] in MAIL_KINDS and row["seq"] > told and str(row["seq"]) not in claims]
+    if not new:
+        return None
+    return {"rows": [{"seq": row["seq"], "kind": row["kind"], "key": row["key"], "payload": row["payload"][:300]} for row in new],
+            "check": 'the line is only the doorbell: fb_wake.py drain --actor captain --dir "%s", then act on the record it names' % fc_dir}
+
+
+def told(fc_dir, evidence):
+    save_json(os.path.join(fc_dir, TOLD), {"seq": max(row["seq"] for row in evidence["rows"])})
+
+
+def takeover(fc_dir):
+    """Nobody heard the watcher before this one: its rows are shown again, and their notes wake again."""
+    fb_wake.release(fc_dir)
+    if told_seq(fc_dir):
+        save_json(os.path.join(fc_dir, TOLD), {"seq": 0})
+
+
 def read_watched(repo, fc_dir, errors=None):
     """Return (all rows, rows in a watched state), or (None, None) without a table.
 
@@ -1752,7 +1798,7 @@ def run_watch(args, repo, fc_dir, lock_path):
         emit({"event": "locked", "pid": holder.get("pid"), "started": holder.get("started"), "repo": repo})
         return EXIT_LOCKED
     if args.takeover:
-        fb_wake.release(fc_dir)
+        takeover(fc_dir)
 
     state_path = os.path.join(fc_dir, "watch-state.json")
     # --test-clock: a fake clock for the tests; a sleep advances it at once.
@@ -1777,7 +1823,7 @@ def run_watch(args, repo, fc_dir, lock_path):
     low_gb = args.low_memory if args.low_memory is not None else low_memory_gb(fc_dir)
 
     def slugs_of(name, found):
-        return [] if name == "low-memory" else sorted(found)
+        return [] if name in ("low-memory", "note") else sorted(found)
 
     def touch_lock():
         try:
@@ -1796,6 +1842,8 @@ def run_watch(args, repo, fc_dir, lock_path):
         if other:
             record["other"] = other
         for part in [{"event": primary, "slugs": slugs, "evidence": evidence}] + list(other):
+            if part["event"] == "note":
+                continue  # its rows stand in the queue already
             fb_wake.append(fc_dir, part["event"], ",".join(part["slugs"]), json.dumps(part, sort_keys=True), now)
         emit(record)
         return EXIT[primary]
@@ -1831,14 +1879,15 @@ def run_watch(args, repo, fc_dir, lock_path):
                 emit(problem)
                 return EXIT_ERROR
             open_prs = pr_rows(rows)
-            if rows is not None and not watched and not open_prs:
+            letters = mail(fc_dir)
+            if rows is not None and not watched and not open_prs and not letters and not args.mailbox:
                 rec = {"event": "no-tasks", "time": stamp(now), "slugs": [], "evidence": {}}
                 rec["watcher_pid"] = os.getpid()
                 append_event(fc_dir, rec)
                 return finish(now, "no-tasks", [], {}, [])
 
             fired = {}
-            if watched or open_prs:
+            if watched or open_prs or letters:
                 state = load_json(state_path, {})
                 if not isinstance(state, dict):
                     state = {}
@@ -1895,6 +1944,8 @@ def run_watch(args, repo, fc_dir, lock_path):
                 memory = low_memory(state, free_memory_gb()[0] if args.test_free_gb is None else args.test_free_gb, low_gb)
                 if memory:
                     fired["low-memory"] = memory
+                if letters:
+                    fired["note"] = letters
                 if fired and not lock_is_mine(lock_path):
                     emit({"event": "superseded", "time": stamp(time.time())})
                     return EXIT_SUPERSEDED
@@ -1911,6 +1962,8 @@ def run_watch(args, repo, fc_dir, lock_path):
                             },
                         )
                 save_json(state_path, state)
+                if letters:
+                    told(fc_dir, letters)
 
             if fired:
                 order = [n for n in PRIORITY if n in fired]
@@ -1940,13 +1993,51 @@ def run_watch(args, repo, fc_dir, lock_path):
         release_lock(lock_path)
 
 
+def run_home(args, home):
+    """Wait for a row in the home's own wake queue. One JSON line, as run_watch."""
+    fc_dir = os.path.join(home, ".firstclaude")
+    lock_path = os.path.join(fc_dir, "home-watch.lock")
+    os.makedirs(fc_dir, exist_ok=True)
+    holder = acquire_lock(lock_path, args.interval, args.takeover)
+    if holder is not None:
+        emit({"event": "locked", "pid": holder.get("pid"), "started": holder.get("started"), "home": home})
+        return EXIT_LOCKED
+    started = time.time()
+
+    def finish(event, evidence):
+        record = {"event": event, "time": stamp(time.time()), "slugs": [], "evidence": evidence, "home": home, "watcher_pid": os.getpid()}
+        append_event(fc_dir, record)
+        emit(record)
+        return EXIT[event]
+
+    try:
+        if args.takeover:
+            takeover(fc_dir)
+        while True:
+            if not lock_is_mine(lock_path):
+                emit({"event": "superseded", "time": stamp(time.time())})
+                return EXIT_SUPERSEDED
+            letters = mail(fc_dir)
+            if letters:
+                told(fc_dir, letters)
+                return finish("note", letters)
+            if time.time() - started >= args.max_minutes * 60.0:
+                return finish("timeout", {"minutes_watched": minutes(time.time() - started)})
+            os.utime(lock_path, None)
+            time.sleep(args.interval)
+    except KeyboardInterrupt:
+        return 130
+    finally:
+        release_lock(lock_path)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Watch the firstclaude crew without a model call. Exits with one JSON "
         "line and a distinct exit code when a task needs firstboat.",
         epilog="Exit codes: 0 once, 3 locked, 4 no crew.md, 5 superseded, 10 report, "
         "11 stalled, 12 gone, 13 never-started, 14 no-tasks, 15 timeout, 16 pr (merged, closed, or open and red/conflict/changes-requested), "
-        "17 dialog, 18 long-running, 19 low-memory.",
+        "17 dialog, 18 long-running, 19 low-memory, 20 note.",
     )
     parser.add_argument("--repo", default=os.getcwd(), help="repo that holds .firstclaude/ (default: cwd)")
     parser.add_argument("--interval", type=float, default=30.0, help="seconds between samples (default 30)")
@@ -1971,9 +2062,13 @@ def main(argv=None):
     parser.add_argument("--gh-command", type=json.loads, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--test-clock", type=float, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--once", action="store_true", help="print the current sample and exit; writes nothing")
+    parser.add_argument("--mailbox", action="store_true", help="with no task open, wait for a note instead of ending with no-tasks")
+    parser.add_argument("--home", help="watch the wake queue of this firstboat home and no repo")
     parser.add_argument("--takeover", action="store_true", help="replace a running watcher; the old one exits with 5")
     args = parser.parse_args(argv)
 
+    if args.home:
+        return run_home(args, os.path.abspath(args.home))
     repo = os.path.abspath(args.repo)
     fc_dir = os.path.join(repo, ".firstclaude")
     lock_path = os.path.join(fc_dir, "watch.lock")
