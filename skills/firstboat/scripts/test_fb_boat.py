@@ -207,7 +207,7 @@ class Pure(Case):
         self.assertEqual(found, order(self.project), "the allowed project is not named twice")
         git(other, "checkout", "-q", "-b", "fc/more")
         self.assertEqual(2, len(order(other)))
-        shutil.rmtree(self.project)
+        self.assertTrue(fb_land.remove_folder(self.project))   # git's objects are read-only: on Windows a plain rmtree fails
         self.assertEqual(1, len(order(other)), "a project whose folder is gone does not stop the order")
 
     def test_a_missing_boat_program_names_where_to_get_it(self):
