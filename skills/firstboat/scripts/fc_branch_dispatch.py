@@ -26,6 +26,7 @@ THE OFFER RULE. The host asks about every event a watcher ended with; these answ
   - main-only: pull requests, a limit that was reached, low memory, a "check" row. firstmate calls them check rows. They stay the
     captain's, and so does the event that names one, whatever else is queued. They never stop the other rows.
   - decision-owned: a question, a dialog, a signal that asks for a decision, and every row of a task with an open decision.
+  - the digest of an away session: nobody's until the return brief has shown it.
   - heartbeat: the watcher's timeout with tasks past their expected time. Only a heartbeat wake takes such a row, unscoped.
   - everything else (KINDS below) is the session's, when its key resolves to a task.
   - a message in a crewmate's inbox that nobody read (doorbell, unread): the captain's in both postures, because ringing takes
@@ -131,6 +132,15 @@ def is_check(part):
     return part["kind"] in CHECKS or (part["kind"] == HEARTBEAT and "prs_not_read" in part["payload"])
 
 
+def waits_for_return(row):
+    """True for the digest of what the away session escalated (fb_afk_start.py): the return brief shows it, nobody handles it before."""
+    import fb_afk_start
+    try:
+        return row["kind"] == "note" and json.loads(row["payload"]).get("source") == fb_afk_start.SOURCE
+    except (ValueError, AttributeError):
+        return False
+
+
 UNSAFE = {"status": "unsafe", "corrupted": True, "rows": [], "tasks": [], "unscoped": False, "decision_tasks": []}
 
 
@@ -150,7 +160,7 @@ def scope_for_unread_wake(folder, heartbeat=False, afk=False):
     claimed, tasks, decision_tasks, unscoped = [], [], [], bool(heartbeat)
     for row in rows:
         kind = row["kind"]
-        if kind in IDLE:
+        if kind in IDLE or waits_for_return(row):
             continue
         if kind in INBOX:
             if afk:

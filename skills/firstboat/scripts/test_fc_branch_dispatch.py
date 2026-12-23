@@ -179,6 +179,15 @@ def merged(tmp):
         check("%s in the queue does not stop another event" % kind, found["eligible"] and found["rows"] == [2], found)
         check("%s goes to main while the user is away too" % kind, dispatch.scope_for_unread_wake(folder, afk=True)["corrupted"])
 
+    import fb_afk_start
+    folder = home(tmp)
+    fb_afk_start.inject("Supervisor escalate (1 event(s)): login refused", "x1")
+    found = dispatch.scope_for_unread_wake(folder, afk=True)
+    check("the away session's own digest waits for the return: nothing to claim, and nobody is woken", found["rows"] == [] and not found["corrupted"], found)
+    queue(folder, event("stalled", "boat-1"))
+    found = dispatch.scope_for_unread_wake(folder, afk=True)
+    check("the other rows are taken beside it", found["rows"] == [2] and found["tasks"] == ["parser"], found)
+
     folder = repo(tmp)
     fb_wake.append(folder, "note", "20261223-a1", "hello")
     text = line("note", fc_watch.mail(folder))
