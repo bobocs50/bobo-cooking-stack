@@ -28,6 +28,7 @@ Parts of firstboat are ported from [firstmate](https://github.com/kunchenguid/fi
 | `scripts/fb_pipeline_spend.py` | bin/fm-pipeline-spend.sh |
 | `scripts/fb_task_inbox.py` | bin/fm-task-inbox-lib.sh |
 | `scripts/fb_send.py` | bin/fm-send.sh (the record and the doorbell) |
+| `scripts/fb_inbox_watch.py` | bin/fm-watch.sh (the steering inbox check) |
 | `scripts/fb_wedge_alarm.py` | bin/fm-supervise-daemon.sh (`inject_wedge_alarm`), docs/wedge-alarm.md |
 
 Each file above also carries the licence notice in its own header. The test files beside them (`test_fb_*.py` and `test_fc_*.py` of the same names, including `test_fc_launch_trust.py`) are ported from the matching firstmate tests and carry the same notice.
