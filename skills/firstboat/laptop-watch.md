@@ -1,10 +1,21 @@
 # Watch: sleep on the crew, wake on an event
 
-`scripts/fc_watch.py` watches the open tasks without a model call. It runs as a background command and exits only when a task needs you. A background command that exits re-invokes your session, so its exit is your wake-up. While it sleeps, you spend no tokens.
+`scripts/fc_watch.py` watches the open tasks without a model call. It exits only when a task needs you, and its exit is your wake-up. While it sleeps, you spend no tokens.
 
 Exit codes: `0` `--once` finished. `2` bad arguments. `3` refused, another watcher holds the lock. `4` no `.firstclaude/crew.md`, one that is not UTF-8 (a UTF-16 file from PowerShell, a stray Latin-1 byte; the line says why), or no Tasks table, at start and while it runs (a `crew.md` that turns unreadable mid-watch ends it with exit 4 too), or an open row whose slug breaks the slug rule, named under `refused` (`--once` exits 4 too, after printing its sample): tell the user which file or row, and start the watcher again once it is fixed; `5` superseded by `--takeover`. `10` report. `11` stalled. `12` gone. `13` never-started. `14` no-tasks. `15` timeout. `16` pr. `17` dialog. `18` long-running. `19` low-memory.
 
-## Start it
+## The hook starts it
+
+`scripts/fc_autoarm.py`, a Stop hook ([launch.md](launch.md) "The watcher hook"), looks at the end of each of your turns. When a task is `sent` or `working`, or a `reported` row has a pull request URL in its PR cell, and no watcher runs for that repo, it starts one, waits for its end and wakes you with the event, also when you are idle. You start nothing and restart nothing: handle the event, end your turn. The message begins with `firstboat: the watcher in <repo> ended with the event`, and the watcher's JSON line stands under it. Where a page says "start the watcher" or "restart the watcher", ending your turn does it.
+
+- One hook covers every project whose `crew.md` names you. An event in one project ends the watchers of the others for the length of your turn; what they had seen is in `watch-state.json`.
+- A `timeout` with nothing in it starts the watcher again without waking you. One with `past_expected` or `prs_not_read` wakes you.
+- A watcher that you started by hand and that still runs is left alone; its own end wakes you.
+- `the watcher ... does not run (exit 4: ...)`: the hook tried and the watcher refused, for example a `crew.md` that is not UTF-8. It is said once. Exit codes above.
+
+## Start it by hand
+
+Only when the hook is not there (`fc_install.py install` prints `"watch_hook": "remind"` or `"guard": "off"`).
 
 1. Start it after every dispatch, and again after every wake-up while any task is `sent` or `working`, or a `reported` row has a pull request URL in its PR cell. Use the Bash tool with `run_in_background: true` and this command, with absolute paths:
 
@@ -124,21 +135,22 @@ All under `.firstclaude/` in the repo:
 - `waits/<slug>.json`: a crewmate's declared wait, written by `fc_wait.py`. The watcher only reads it, and removes it when the task reports after the declaration. A file left over after its time is harmless; the next `declare` replaces it.
 - `watch-state.json`: the last sample per task, when it last changed, and what was already reported. Because of it a restarted watcher does not fire the same commit, report file or dead pid twice, and quiet minutes keep counting across restarts. Do not edit it. Deleting it is safe: the next watcher reports commits that are ahead of the branch point once more. A damaged entry (a task's, or a pull request's under `_pr`) is reset for that slug with a `state-reset` line in `events.log`; the watcher does not crash on it, and that task's quiet clock starts again.
 - Known limits. The event is written to `events.log` before `watch-state.json` is saved, so a watcher killed between the two fires that event once more on the next start; handle it as a repeat. A pull request closed, reopened and closed again fires `CLOSED` only the first time, so a reopened pull request is checked by hand. On a file system without hard links the lock file is created empty and then written, and a second watcher may in that moment read it as damaged; between a watcher's last read of a stale lock and its removal, another watcher may have replaced it, and the fresh lock is then removed. Both need two watchers starting within the same second; the loser exits `5` at its next sample.
+- `autoarm.json`: which session and which hook process hold the watcher of this repo, written by `fc_autoarm.py`. Do not edit it.
 - `watch.lock`: the running watcher's pid. Removed on exit. A lock whose pid is dead, or that was not touched for five sample intervals (at least 2 minutes), is stale and the next watcher replaces it. The lock is created whole in one step. If two watchers start at the same moment over a stale lock, both can run for up to one interval; the one that lost the lock then exits `5` and fires nothing.
 
 The watcher reads the Tasks table of `crew.md` (the table under the heading `# Tasks`) by its header, case ignored: `Task` (the slug), `Kind`, `Crewmate`, `Worktree`, `Branch`, `State` and `PR`. A column it does not know, such as `Time`, is ignored; the order of the columns does not matter.
 
 ## When your own session ends
 
-The watcher is a child of your session's background shell. Whether it dies with the session is not verified (it would take ending a real session); treat both cases as possible. Either way nothing is lost: what it saw is in `events.log`, and what it had already reported is in `watch-state.json`.
+The watcher is a child of the hook, or of your session's background shell when you started it by hand. A `/exit` ended the hook and its watcher with it (seen on 2026-12-23 on Linux, Claude Code 2.1.357). Whether a watcher started by hand, or one on Windows, dies with the session is not verified; treat both cases as possible. Either way nothing is lost: what it saw is in `events.log`, and what it had already reported is in `watch-state.json`.
 
 A restarted firstboat does this, in this order:
 
-1. Start the watcher with `--takeover` added to the command in step 1, in the background. If an old watcher survived, it exits with code `5` and fires nothing; nobody was listening to it. If none survived, the flag changes nothing.
+1. With the hook: nothing to start. At the end of your first turn it takes over from what the old session left. Without it: start the watcher with `--takeover` added to the command in step 1, in the background. If an old watcher survived, it exits with code `5` and fires nothing; nobody was listening to it. If none survived, the flag changes nothing.
 2. Read `.firstclaude/events.log` as [laptop.md](laptop.md) step 8.2 says: take the newest History time as `YYYY-MM-DD HH:MM:00` and read every log line at or after it. Every such event may have been missed: handle it by the table above.
 3. Continue with the restart step in `laptop.md`.
 
-Start the watcher first and read the log second. In the other order an old watcher could log an event between the two steps, and the new watcher would not repeat it.
+By hand, start the watcher first and read the log second. In the other order an old watcher could log an event between the two steps, and the new watcher would not repeat it.
 
 ## Dialogs
 
