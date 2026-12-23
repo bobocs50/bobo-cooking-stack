@@ -413,21 +413,21 @@ def host_part(tmp):
 
     write(os.path.join(home, "stub-mode"), "slow")
     hook = begin(config, "crew", event_for(calm), **env)
-    pid = lock_pid(calm, other=pid)
+    lock_pid(calm, other=pid)
     note(calm, "n-2")
     until = time.time() + 30
     while time.time() < until and not record(calm).get("engine"):
         time.sleep(0.05)
     left = record(calm)
     os.kill(left["host"][0], signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
-    new = lock_pid(calm, other=pid)
-    check("a host killed in the middle of a turn: its engine and its watcher are ended, the plain watcher runs", left.get("engine") and new and new != pid and gone([pid, left["engine"][0]]) and hook.poll() is None,
-          "%s -> %s" % (pid, new))
-    finish(hook)
-    gone([new])
+    code, _, err = end(hook)
+    check("a host killed in the middle of a turn: its engine and its watchers are ended", left.get("engine") and gone([left["engine"][0]] + [row[0] for row in left["watchers"]]), str(left))
+    check("and the plain watcher tells the note it had in hand", code == 2 and " event note" in err and "n-2" in err and "supervision-host" not in err, err[:400])
+    seqs = [row["seq"] for row in fb_wake.drain(os.path.join(calm, ".firstclaude"), "captain")["rows"]]
+    fb_wake.ack(os.path.join(calm, ".firstclaude"), "captain", seqs)
 
     hook = begin(config, "crew", event_for(calm), **env)
-    newest = lock_pid(calm, other=new)
+    newest = lock_pid(calm)
     host = record(calm)["host"][0]
     if os.name != "nt":
         hook.kill()
