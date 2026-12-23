@@ -8,6 +8,7 @@ Exit codes: `0` `--once` finished. `2` bad arguments. `3` refused, another watch
 
 `scripts/fc_autoarm.py`, a Stop hook ([launch.md](launch.md) "The watcher hook"), looks at the end of each of your turns. When a task is `sent` or `working`, or a `reported` row has a pull request URL in its PR cell, and no watcher runs for that repo, it starts one, waits for its end and wakes you with the event, also when you are idle. You start nothing and restart nothing: handle the event, end your turn. The message begins with `firstboat: the watcher in <repo> ended with the event`, and the watcher's JSON line stands under it. Where a page says "start the watcher" or "restart the watcher", ending your turn does it.
 
+- The supervision host takes the routine events first ([supervision.md](supervision.md)): `report`, `stalled`, `gone`, `never-started`, `long-running`, a `timeout` with slow tasks, notes in the mailbox and a second mate's signals. `dialog`, `pr`, `low-memory` and every event of a task with an open question or decision come to you. What it did and what it leaves for you stands under `branch_outcomes` in the drain.
 - One hook covers every project whose `crew.md` names you. An event in one project ends the watchers of the others for the length of your turn; what they had seen is in `watch-state.json`.
 - A `timeout` with nothing in it starts the watcher again without waking you. One with `past_expected` or `prs_not_read` wakes you.
 - A watcher that you started by hand and that still runs is left alone; its own end wakes you.
@@ -82,7 +83,7 @@ Each event the watcher fires is also one row in `.firstclaude/wake-queue.tsv` (t
 
 ## The mailbox
 
-A message to you with `SendMessage` is a turn in your chat and is lost with it. Crewmates, other sessions and the user leave a note instead: `fb_inbox.py note --repo "<repo root>" --source <name> <text>`. A note is a file in `.firstclaude/inbox/` and one `note` row in the wake queue, so it arrives with the next drain.
+A message to you with `SendMessage` is a turn in your chat and is lost with it. Crewmates, other sessions and the user leave a note instead: `fb_inbox.py note --repo "<repo root>" --source <name> <text>`. A note is a file in `.firstclaude/inbox/` and one `note` row in the wake queue, so it arrives with the next drain. While the supervision host runs, it looks for new notes every 10 seconds and answers those that the records answer; one that needs you or the user wakes you.
 
 1. You find a note in the drain. Read it, handle it, then answer it once: `fb_inbox.py reply --repo "<repo root>" <id> <text>`. A second reply to the same note is refused. Then acknowledge the queue row.
 2. `fb_inbox.py receipts --repo "<repo root>"` shows the notes without a reply and the replies, with `--after <number>` for only the newer ones. The writer of a note reads its answer there.

@@ -114,10 +114,15 @@ Without a watcher nothing wakes you. `scripts/fc_autoarm.py` starts it, so nobod
 {"hooks": {"Stop": [
   {"hooks": [
     {"type": "command", "command": "python \"<firstboat folder>/scripts/fc_autoarm.py\" boats", "asyncRewake": true, "timeout": 28800},
-    {"type": "command", "command": "python \"<firstboat folder>/scripts/fc_autoarm.py\" crew", "asyncRewake": true, "timeout": 28800}
+    {"type": "command", "command": "python \"<firstboat folder>/scripts/fc_autoarm.py\" crew", "asyncRewake": true, "timeout": 28800},
+    {"type": "command", "command": "python \"<firstboat folder>/scripts/fc_host_mirror.py\" hook", "timeout": 15}
   ]}
+], "UserPromptSubmit": [
+  {"hooks": [{"type": "command", "command": "python \"<firstboat folder>/scripts/fc_host_mirror.py\" hook", "timeout": 15}]}
 ]}}
 ```
+
+The hook starts the supervision host in the place of the watcher, and the host runs the watcher ([supervision.md](supervision.md)); `fc_host_mirror.py` gives the host the user's words. When the host is off, cannot run or breaks, the hook runs the watcher itself.
 
 What it does and does not do:
 
