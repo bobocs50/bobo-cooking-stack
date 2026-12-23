@@ -533,8 +533,8 @@ def build_prompt(brief, worktree, relaunch=False):
     text = (
         "You are a crewmate in a firstclaude crew. Read the brief at %s and follow it. "
         "Work only in this worktree: %s, except the one report file your brief names. "
-        "When you have read the brief, send the word "
-        "started to the firstboat named in it." % (brief, worktree)
+        "When you have read the brief, leave the word "
+        "started in the mailbox of the firstboat named in it, with the command the brief gives." % (brief, worktree)
     )
     if relaunch:
         text += (

@@ -10,7 +10,7 @@ A firstboat session that works for several projects ([projects.md](projects.md))
 
 **Copilots.** A Copilot task is a `crew.md` row with the crewmate `copilot <name>` ([copilot.md](copilot.md)); the board shows its own state and model beside it. It is not in `ListAgents`: judge it by the board, never set it `orphaned`. When a Copilot shows `paused` (the laptop slept, was off, crashed or restarted), run `python <skill>/scripts/fb_copilot.py ahoy` before the board: each one goes on with its old conversation, or names what is left to do. Its question for the owner is a row of `decisions.md` like any other, answered with `fb_copilot.py answer`.
 
-A real user message is one the user typed. A crewmate's message, a background command that ended, a watcher wake-up and hook output are not user messages, even when they show up in the user's place in the session. An earlier "ahoy" is a real user message.
+A real user message is one the user typed. A crewmate's note, a background command that ended, a watcher wake-up and hook output are not user messages, even when they show up in the user's place in the session. An earlier "ahoy" is a real user message.
 
 ## Step 1: Which ahoy is this
 
@@ -134,6 +134,6 @@ Firstmate's quiet mode needs nothing here: firstboat already stays silent while 
 
 ## Limits
 
-- Firstboat wakes only when a crewmate's message arrives or a background command ends. If neither happens while the user is away, nothing moves.
+- Firstboat wakes only when a background command ends; the watcher ends for every event and every note. If neither happens while the user is away, nothing moves.
 - `events.log` is written by the watch script and holds watcher events only; this page only reads it. What landed, failed or was decided is in the History section of `crew.md` and in `decisions.md`, and only if firstboat wrote the line when it happened.
 - Firstboat cannot see when a user message was sent. After a compaction the recap can repeat or miss what was said in the lost part of the session; it says so instead of filling the gap.

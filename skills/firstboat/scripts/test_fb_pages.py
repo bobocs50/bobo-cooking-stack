@@ -74,6 +74,19 @@ class Pages(unittest.TestCase):
                     self.fail("%s: a command for the laptop says python3: %s" % (os.path.relpath(page, skills), command))
         self.assertGreater(len(seen), 10)
 
+    def test_nobody_is_told_to_message_the_captain(self):
+        """SendMessage goes from firstboat to a crewmate, never the other way: what reaches firstboat is a note (fb_inbox.py)."""
+        wrong = re.compile(r"(?i)\b(?:ask|tell|message|reach|report to|answer)s? (?:the )?(?:firstboat|captain|first mate)(?:(?!\bnever\b)[^.:;])*\bwith `?SendMessage|"
+                           r"(?:send|sends|sent) (?:the )?(?:firstboat|captain) (?:one line|the report|a message)|go to %s with SendMessage|reply [\"']started")
+        self.assertRegex("Blocked or unsure: ask firstboat with SendMessage, never the user.", wrong)
+        found = []
+        for folder, _, names in os.walk(SKILL):
+            for name in names:
+                if name.endswith(".md") or (name.endswith(".py") and not name.startswith("test_")):
+                    with open(os.path.join(folder, name), encoding="utf-8") as fh:
+                        found += ["%s: %s" % (name, hit.group(0)) for hit in wrong.finditer(fh.read())]
+        self.assertEqual(found, [])
+
     def test_links(self):
         for page in PAGES:
             for target in re.findall(r"\]\((?!https?:)([^)#]+)", read(page)):

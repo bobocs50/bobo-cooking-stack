@@ -116,6 +116,7 @@ CONDITIONS = ("ship", "scout", "ship-command", "no-ship-command", "validate", "m
 AGENTS_LINE = "Read AGENTS.md and CLAUDE.md in "
 REREAD_LINE = "read this brief again from the top"
 DIALOG_LINE = "only the user can answer"
+MAILBOX_LINE = "fb_inbox.py\" note --repo"
 READ_BACK_NOTE = ("Put this line, word for word, in the same message to the user as the dispatch, "
                   "so a wrong reading is corrected before work starts.")
 
@@ -447,6 +448,7 @@ def check_text(text):
     parts["the AGENTS.md line"] = AGENTS_LINE in text
     parts["the re-read line"] = REREAD_LINE in text
     parts["the dialog line"] = DIALOG_LINE in text
+    parts["the mailbox line"] = MAILBOX_LINE in text
     parts["the Report section"] = section(text, "Report") is not None
     missing = [name for name, ok in parts.items() if not ok]
     return {"missing": missing, "ok": not missing}
