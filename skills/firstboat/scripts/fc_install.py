@@ -39,9 +39,13 @@ Each file is written to a temp file beside it and renamed over the old one, so
 a failed write leaves the old file whole, never a cut one; the temp file is
 removed. A failure stops the install with exit 4: skills before it are done.
 
-Installing firstboat also registers scripts/fc_watch_guard.py as a Stop hook in
-<config dir>/settings.json ("guard": "added", "updated" when an entry named an
-older path, "present", "skipped" with "guard_reason", or "off" with --no-guard).
+Installing firstboat also registers the watcher's Stop hook in <config dir>/settings.json
+("guard": "added", "updated" when an entry of ours was there in another form,
+"present", "skipped" with "guard_reason", or "off" with --no-guard). "watch_hook"
+says which one, "watch_hook_reason" why: "start" is scripts/fc_autoarm.py, which runs
+the watcher itself (two entries, boats and crew, with asyncRewake); "remind" is the
+plain scripts/fc_watch_guard.py, for a Claude Code older than 2.1.287 or one whose
+version cannot be read. --watch-hook names one. One replaces the other, never both.
 Other keys and hooks are kept; a backup settings.json.fc-backup-<time> is written
 before a change; a settings.json that is not valid JSON or has an unexpected
 hooks/Stop shape is left alone. With --to the file is the config dir's only when
@@ -202,15 +206,79 @@ def rewrite_old_hooks(hooks):
     return changed
 
 
-def sync_settings(target, guard=True):
-    """Merge the Stop hook for fc_watch_guard.py into the config dir's settings.json and rewrite the old hand-written hooks:
-    (state, reason, hooks rewritten). With guard False the guard is left alone (state "off")."""
+# asyncRewake: named in Claude Code's changelog since 2.1.287, which also reports a missing script once instead of in a loop.
+# An older version does not know the word and would hold every turn until the watcher ends.
+REWAKE_SINCE = (2, 1, 287)
+HOOK_TIMEOUT = 28800     # fc_autoarm.HOOK_SECONDS
+OURS = re.compile(r"fc_(?:watch_guard|autoarm)\.py")
+
+
+def claude_version():
+    """(2, 1, 357) of the claude on PATH, or None."""
+    program = shutil.which("claude")
+    if not program:
+        return None
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+    try:
+        out = subprocess.run([program, "--version"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=30, creationflags=flags).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = re.match(r"\s*(\d+)\.(\d+)\.(\d+)", out.decode("utf-8", "replace"))
+    return tuple(int(part) for part in found.groups()) if found else None
+
+
+def choose_hook(asked="auto"):
+    """("start" or "remind", why): start is fc_autoarm.py, remind the plain fc_watch_guard.py."""
+    if asked != "auto":
+        return asked, "asked for with --watch-hook"
+    version = claude_version()
+    if version is None:
+        return "remind", "the version of Claude Code could not be read; with %d.%d.%d or newer: --watch-hook start" % REWAKE_SINCE
+    said = "Claude Code %d.%d.%d" % version
+    return ("start", said) if version >= REWAKE_SINCE else ("remind", said + " is older than %d.%d.%d and has no asyncRewake" % REWAKE_SINCE)
+
+
+def wanted_hooks(target, kind, old):
+    """The hook entries this install wants in settings.json; the plain guard keeps what the user changed on it."""
+    script = python_word() + ' "%s"' % os.path.join(target, "firstboat", "scripts", "fc_autoarm.py" if kind == "start" else "fc_watch_guard.py")
+    if kind == "start":
+        return [{"type": "command", "command": script + " " + what, "asyncRewake": True, "timeout": HOOK_TIMEOUT} for what in ("boats", "crew")]
+    guard = next((hook for hook in old if "fc_watch_guard.py" in hook["command"]), {"type": "command", "timeout": 10})
+    return [dict(guard, command=script)]
+
+
+def put_hooks(stops, target, kind):
+    """Put our Stop hooks into the list, in the place of the old ones: "added", "updated" or "present". Every other hook stays."""
+    def ours(hook):
+        return bool(OURS.search(str(hook.get("command", ""))))
+
+    old = [hook for item in stops for hook in item.get("hooks", []) if ours(hook)]
+    wanted = wanted_hooks(target, kind, old)
+    if old == wanted:
+        return "present"
+    if not old:
+        stops.append({"hooks": wanted})
+        return "added"
+    left = wanted
+    for item in list(stops):
+        hooks = item.get("hooks", [])
+        if any(ours(hook) for hook in hooks):
+            at = next(index for index, hook in enumerate(hooks) if ours(hook))
+            item["hooks"] = hooks[:at] + left + [hook for hook in hooks[at:] if not ours(hook)]
+            left = []
+            if not item["hooks"]:
+                stops.remove(item)
+    return "updated"
+
+
+def sync_settings(target, guard=True, kind="remind"):
+    """Merge our Stop hooks (kind: see choose_hook) into the config dir's settings.json and rewrite the old hand-written hooks:
+    (state, reason, hooks rewritten). With guard False our Stop hooks are left alone (state "off")."""
     try:
         config = config_dir()
         if os.path.normcase(os.path.realpath(os.path.dirname(target))) != os.path.normcase(os.path.realpath(config)):
             return "skipped", "%s is not <config dir>/skills, so its settings.json is not known" % target, 0
         path = os.path.join(config, "settings.json")
-        command = python_word() + ' "%s"' % os.path.join(target, "firstboat", "scripts", "fc_watch_guard.py")
         settings = {}
         if os.path.exists(path):
             with open(path, encoding="utf-8") as handle:
@@ -220,17 +288,10 @@ def sync_settings(target, guard=True):
         if not isinstance(stops, list) or any(not isinstance(item, dict) or not isinstance(item.get("hooks", []), list) or any(not isinstance(hook, dict) for hook in item.get("hooks", [])) for item in stops):
             return "skipped", "%s has no hooks/Stop list of the usual shape" % path, 0
         rewritten = rewrite_old_hooks(hooks)
-        state = "added" if guard else "off"
-        if guard:
-            for item in stops:
-                for hook in item.get("hooks", []):
-                    if "fc_watch_guard.py" in str(hook.get("command", "")):
-                        state = "present" if hook["command"] == command else "updated"
-                        hook["command"] = command
+        state = put_hooks(stops, target, kind) if guard else "off"
         if state in ("present", "off") and not rewritten:
             return state, "", 0
         if state == "added":
-            stops.append({"hooks": [{"type": "command", "command": command, "timeout": 10}]})
             settings.setdefault("hooks", {})["Stop"] = stops
         if os.path.exists(path):
             shutil.copyfile(path, "%s.fc-backup-%s" % (path, time.strftime("%Y%m%d-%H%M%S")))
@@ -242,13 +303,13 @@ def sync_settings(target, guard=True):
         return "skipped", "settings.json not changed: %s" % error, 0
 
 
-def add_guard(target):
-    """The Stop hook for fc_watch_guard.py (and the old hooks rewritten with it): (state, reason)."""
-    state, reason, _ = sync_settings(target, True)
+def add_guard(target, kind="remind"):
+    """Our Stop hooks (and the old hooks rewritten with them): (state, reason)."""
+    state, reason, _ = sync_settings(target, True, kind)
     return state, reason
 
 
-def install(source, commit="HEAD", target=None, skills=None, keep=None, guard=True):
+def install(source, commit="HEAD", target=None, skills=None, keep=None, guard=True, watch_hook="auto"):
     if not source or not os.path.isdir(source):
         raise InstallError(EXIT_BAD_INPUT, "no such folder: %s" % source)
     source = os.path.abspath(source)
@@ -348,11 +409,14 @@ def install(source, commit="HEAD", target=None, skills=None, keep=None, guard=Tr
                            "kept": kept, "keep_list": kept_list})
     except OSError as error:
         raise InstallError(EXIT_FAILED, "could not write into %s: %s" % (target, error))
+    kind = why = ""
     if "firstboat" in files:
-        state, reason, rewritten = sync_settings(target, guard)
+        if guard:
+            kind, why = choose_hook(watch_hook)
+        state, reason, rewritten = sync_settings(target, guard, kind)
     else:
         state, reason, rewritten = ("off" if not guard else "skipped"), ("" if not guard else "firstboat is not among the installed skills"), 0
-    return {"command": "install", "commit": full, "date": date, "source": top, "target": target, "skills": report, "guard": state, "guard_reason": reason, "hooks_rewritten": rewritten,
+    return {"command": "install", "commit": full, "date": date, "source": top, "target": target, "skills": report, "guard": state, "guard_reason": reason, "watch_hook": kind, "watch_hook_reason": why, "hooks_rewritten": rewritten,
             "note": "copied over, nothing deleted; 'left' counts files in the target that the commit does not hold"}
 
 
@@ -365,7 +429,9 @@ def main(argv=None):
     part.add_argument("--commit", default="HEAD", help="the commit to install (default HEAD)")
     part.add_argument("--to", dest="target", help="the skills folder to write into (default <config dir>/skills)")
     part.add_argument("--skill", action="append", help="install only this skill folder; may be given more than once")
-    part.add_argument("--no-guard", action="store_true", help="do not register the watcher guard as a Stop hook in settings.json")
+    part.add_argument("--no-guard", action="store_true", help="do not register the watcher's Stop hook in settings.json")
+    part.add_argument("--watch-hook", choices=("auto", "start", "remind"), default="auto",
+                      help="start: the Stop hook runs the watcher itself (needs Claude Code %d.%d.%d); remind: it only asks for the watcher; auto: by the version of claude on PATH" % REWAKE_SINCE)
     part.add_argument("--keep", action="append", help="<skill>/<path>: never write over this installed file, now and in later installs (added to the skill's KEEP file)")
     part = sub.add_parser("version", help="print the commit this copy of the skill was installed from")
     part.add_argument("--skill-dir", help="the skill folder to ask (default: the one this script sits in)")
@@ -379,7 +445,7 @@ def main(argv=None):
         print("%s %s, installed %s" % (os.path.basename(folder), version_text(version), version.get("installed", "?")))
         return EXIT_OK
     try:
-        record = install(args.source, args.commit, args.target, args.skill, args.keep, not args.no_guard)
+        record = install(args.source, args.commit, args.target, args.skill, args.keep, not args.no_guard, args.watch_hook)
     except InstallError as error:
         print(json.dumps({"command": "install", "error": error.message, "exit": error.code}))
         return error.code

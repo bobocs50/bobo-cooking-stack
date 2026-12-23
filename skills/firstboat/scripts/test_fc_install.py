@@ -265,7 +265,7 @@ def main():
 
         def guard_run(cfg, *extra):
             env2 = dict(env, CLAUDE_CONFIG_DIR=cfg)
-            proc = subprocess.run([sys.executable, INSTALL, "install", "--from", src, "--skill", "firstboat"] + list(extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env2, cwd=tmp)
+            proc = subprocess.run([sys.executable, INSTALL, "install", "--from", src, "--skill", "firstboat", "--watch-hook", "remind"] + list(extra), stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env2, cwd=tmp)
             out = proc.stdout.decode("utf-8", "replace").strip()
             try:
                 data = json.loads(out)
@@ -375,6 +375,38 @@ def main():
         code, data, out = guard_run(cfg, "--to", os.path.join(elsewhere, "skills"))
         check("--to a folder whose parent is not the config dir: guard skipped with a reason, no settings.json guessed anywhere",
               code == 0 and data.get("guard") == "skipped" and data.get("guard_reason") and not os.path.exists(os.path.join(elsewhere, "settings.json")) and not os.path.exists(os.path.join(cfg, "settings.json")), out[:300])
+        print("-- the hook that starts the watcher itself")
+        base = os.path.join(tmp, "start-word")
+        script = os.path.join(base, "skills", "firstboat", "scripts", "fc_autoarm.py")
+        entries = [{"type": "command", "command": '%s "%s" %s' % (word, script, what), "asyncRewake": True, "timeout": 28800} for what in ("boats", "crew")]
+        settings_file = os.path.join(base, "settings.json")
+        code, data, out = guard_run(base, "--watch-hook", "start")
+        check("start: two entries, boats and crew, with asyncRewake and eight hours", code == 0 and data.get("guard") == "added" and data.get("watch_hook") == "start"
+              and json.loads(read(settings_file)) == {"hooks": {"Stop": [{"hooks": entries}]}}, out[-300:] + read(settings_file))
+        once = read(settings_file)
+        code, data, out = guard_run(base, "--watch-hook", "start")
+        check("a second install changes nothing", data.get("guard") == "present" and read(settings_file) == once and backups(base) == [])
+        stranger = {"type": "command", "command": "echo mine"}
+        write(settings_file, json.dumps({"hooks": {"Stop": [{"hooks": [stranger, {"type": "command", "command": 'python "C:\\\\old\\\\firstboat\\\\scripts\\\\fc_watch_guard.py"', "timeout": 10}]}]}}))
+        code, data, out = guard_run(base, "--watch-hook", "start")
+        check("the plain guard with a Windows path is replaced in its place, the user's own hook stays", data.get("guard") == "updated" and len(backups(base)) == 1
+              and json.loads(read(settings_file))["hooks"]["Stop"] == [{"hooks": [stranger] + entries}], read(settings_file))
+        code, data, out = guard_run(base)
+        check("remind takes the two entries out again: never both", data.get("guard") == "updated" and data.get("watch_hook") == "remind"
+              and stop_commands(json.loads(read(settings_file))) == ["echo mine", word + ' "%s"' % script.replace("fc_autoarm", "fc_watch_guard")]
+              and "asyncRewake" not in read(settings_file), read(settings_file))
+        real_version = fc_install.claude_version
+        try:
+            for version, kind in (((2, 1, 357), "start"), ((2, 1, 287), "start"), ((3, 0, 0), "start"), ((2, 1, 286), "remind"), ((1, 9, 999), "remind"), (None, "remind")):
+                fc_install.claude_version = lambda version=version: version
+                got = fc_install.choose_hook()
+                check("Claude Code %s: %s, with the reason" % (version, kind), got[0] == kind and got[1], str(got))
+            fc_install.claude_version = lambda: None
+            check("a hook that was asked for wins", fc_install.choose_hook("start")[0] == "start")
+        finally:
+            fc_install.claude_version = real_version
+        import fc_autoarm  # type: ignore[import-not-found]
+        check("the installer and the hook agree on the eight hours", fc_install.HOOK_TIMEOUT == fc_autoarm.HOOK_SECONDS)
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 
