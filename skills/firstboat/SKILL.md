@@ -18,6 +18,7 @@ It follows [firstmate](https://github.com/kunchenguid/firstmate) (MIT, see [READ
 | [landing.md](landing.md) | when a report is in |
 | [talk.md](talk.md) | once per session, before your first message |
 | [copilot.md](copilot.md) | when a task needs content that only the owner's GitHub Copilot may read (laptop only) |
+| [secondmates.md](secondmates.md) | when `fc_secondmate.py list` shows a secondmate whose scope fits, and before you create, message, restart or retire one |
 | [night.md](night.md) | for `/night-boat`, for `/ahoy` or `/firstboat ahoy` when a night is given, or when the user says the laptop will be off |
 
 **Where each goes:** `<order>` (with `max N boats:` or `max N:` in front or not, with `on the laptop` or `on boats` or not) is Step 1. `ahoy` is Step 6. `help`, or nothing at all: run `python "<skill>/scripts/fb_task.py" help` and show its text as it is, nothing more; it reads only, also while the night boat is on duty. `cost`: run `python "<skill>/scripts/fb_boat.py" cost` and show its text as it is; it reads only and asks Boat for its own numbers.
@@ -35,6 +36,8 @@ It follows [firstmate](https://github.com/kunchenguid/firstmate) (MIT, see [READ
 - While the night boat is on duty the acting commands refuse (exit 3); only `/ahoy` or `/firstboat ahoy` (`fb_night.py take`) ends that.
 
 ## Where each task runs
+
+**Secondmates first.** `fc_secondmate.py list` shows the registered ones: work that fits a `scope` goes to that secondmate ([secondmates.md](secondmates.md)). No scope fits: do it here, or ask the owner whether to create one.
 
 The user's words decide first:
 - `/firstboat <order> on the laptop`: every task runs in the user's other terminals. No boat is started and no `fb_boat.py` is called. Follow [laptop.md](laptop.md) for the whole order.
