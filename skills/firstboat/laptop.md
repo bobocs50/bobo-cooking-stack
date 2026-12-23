@@ -125,7 +125,9 @@ It fills the header and the Rules and Report blocks from one template, [scripts/
 - `--ask` holds the user's request in their own words (`--ask-file` for a long one); your context goes into the steps, so the crewmate can tell the ask from your reading of it. In a `--step`, name pieces for parallel work only where that makes the result better or faster, with the files each one writes.
 - The lines of `preferences.md` and `learned.md` that bind this task become a `--step` or an `--out-of-scope` ([memory.md](memory.md)). A file another task also touches: `--out-of-scope "Risk: <file> is also changed by <slug>"`.
 
-When the user changes the ask mid-task, or a fix goes back to the crewmate: `fc_brief.py append --repo "<repo root>" --slug <slug> --heading "<The ask changed, or Fix sent back>" --text "<their words or the failing output>"`, which keeps everything above, then send one line that the brief changed.
+When the user changes the ask mid-task, or a fix goes back to the crewmate: `fc_brief.py append --repo "<repo root>" --slug <slug> --heading "<The ask changed, or Fix sent back>" --text "<their words or the failing output>"`, which keeps everything above, then send a message that the brief changed.
+
+**A message to a crewmate** that holds a task (a fix, a changed brief, an answer, a nudge) is a file first: `python <skill>/scripts/fb_send.py --repo "<repo root>" --task <slug> --text "<text>"` (`--text -` reads a long one from standard input). It writes the text into `.firstclaude/crew-inbox/<slug>/` and prints `to` and `doorbell`: send exactly that `doorbell` line to `to` with `SendMessage`, nothing else. The crewmate moves the file into `handled/` when it has read it. Until then the watcher wakes you to ring again ([laptop-watch.md](laptop-watch.md) `doorbell`). An error means that nothing was sent: run it again. The first dispatch below needs none of this, its brief is the file.
 
 ## Step 5: Dispatch
 
