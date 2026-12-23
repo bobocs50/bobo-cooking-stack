@@ -145,4 +145,4 @@ Firstboat runs up to 3 boats at once unless you name a number, at most 30 per or
 
 Plugin install: [root README](../../README.md#install). More: [details.md](details.md) (keys, guards, tests), [laptop-details.md](laptop-details.md), [boats.md](boats.md) (boats and money), [PARITY.md](PARITY.md), [SKILL.md](SKILL.md) (the rules).
 
-Follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen. Parts are ported from firstmate under its MIT license: the wake queue (`fb_wake.py`) and the mailbox (`fb_inbox.py`); the notice is in [THIRD_PARTY.md](THIRD_PARTY.md). [MIT License](../../LICENSE).
+Follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen (MIT); ported files: [THIRD_PARTY.md](THIRD_PARTY.md). [MIT License](../../LICENSE).
