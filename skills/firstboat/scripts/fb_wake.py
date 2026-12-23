@@ -14,6 +14,9 @@ shown it acknowledges that row after handling it. "Told" is not "handled".
   python fb_wake.py drain --actor <name> [where]
       every row not yet acknowledged that no other actor was shown, then the open decisions. The rows are now this
       actor's: another actor's drain does not show them. The same actor's next drain shows them again until acked.
+      The actor "host" (the session of fc_supervision_host.py) is shown exactly the rows its host granted, and nobody
+      else sees those meanwhile (fc_wake_grant.py). Every other actor also gets "branch_outcomes": what that session
+      recorded, captain outcomes again at each drain until they are acknowledged (fc_branch_outcome.py).
   python fb_wake.py ack --actor <name> --seq <n> [--seq <m> ...] [where]
       removes exactly those rows, only if this actor was shown them. A row already gone is "already"; a row shown to
       another actor, or to nobody, is "refused" and stays.
@@ -53,6 +56,7 @@ CLAIMS = "wake-claims.json"
 KIND = re.compile(r"[a-z][a-z0-9-]{0,31}")
 ACTOR = re.compile(r"[A-Za-z0-9._-]{1,40}")
 CELL = 4000
+HOST = "host"      # the actor of the supervision host's session: it is shown the rows its host granted, and no other
 
 
 def clean(value):
@@ -185,14 +189,16 @@ def open_decisions(folder):
 
 def drain(folder, actor):
     """The rows this actor may see, now claimed by it, and the open decisions."""
+    import fc_wake_grant
     with Locked(folder):
         rows = read_rows(folder)
         claims = read_claims(folder)
+        granted = fc_wake_grant.granted(folder)
         shown = []
         changed = False
         for row in rows:
             owner = claims.get(str(row["seq"]))
-            if owner not in (None, actor):
+            if owner not in (None, actor) or (row["seq"] in granted) != (actor == HOST):
                 continue
             if owner is None:
                 claims[str(row["seq"])] = actor
@@ -277,7 +283,16 @@ def main(argv=None):
     if args.command == "append":
         fb_common.emit(dict({"ok": True, "command": "append", "dir": folder}, **append(folder, args.kind, args.key, args.payload)))
     elif args.command == "drain":
-        fb_common.emit(dict({"ok": True, "command": "drain", "dir": folder}, **drain(folder, args.actor)))
+        record = dict({"ok": True, "command": "drain", "dir": folder}, **drain(folder, args.actor))
+        newest = None
+        if args.actor != HOST:
+            import fc_branch_outcome
+            record["branch_outcomes"], newest = fc_branch_outcome.for_drain(folder)
+            if record["branch_outcomes"] is None:
+                del record["branch_outcomes"]
+        fb_common.emit(record)
+        if newest:      # shown first, then marked: a drain that could not print shows them again
+            fc_branch_outcome.mark_read(folder, newest)
     elif args.command == "ack":
         done = ack(folder, args.actor, args.seq)
         fb_common.emit(dict({"ok": not done["refused"], "command": "ack", "actor": args.actor}, **done))

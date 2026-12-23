@@ -67,6 +67,7 @@ KEYS = {"seq", "epoch", "task", "wake", "verdict", "summary", "silent"}
 VALID_ID = re.compile(r"[A-Za-z0-9._-]+")
 UNPROCESSED_ROWS = 32
 SUMMARY_SHOWN = 1024
+ROUTINE_SHOWN = 10
 LOCK_TRIES = 60
 
 
@@ -211,6 +212,39 @@ def present(state):
         cursor, processed = marks(state, rows, "presentation")
     return [dict(row, unread=row["seq"] > cursor, **({"recordedAgo": recorded_ago(row)} if row["verdict"] == "captain" else {}))
             for row in rows if row["seq"] > cursor or (row["verdict"] == "captain" and row["seq"] > processed)]
+
+
+def for_drain(state):
+    """(what the captain's drain shows of the store, or None; the seq to mark read after it was printed, or None).
+
+    firstmate's BRANCH OUTCOMES section (bin/fm-wake-drain.sh): captain outcomes oldest first, one entry per task with its newest
+    words, at most UNPROCESSED_ROWS rows at a time; routine ones once, the newest ROUTINE_SHOWN; silent ones never."""
+    if not os.path.exists(os.path.join(state, STORE)):
+        return None, None
+    try:
+        rows = present(state)
+    except fb_common.FirstboatError as error:
+        return {"skipped": "%s; repair the store before relying on this section" % error}, None
+    owed = [row for row in rows if row["verdict"] == "captain"]
+    shown, tasks = owed[:UNPROCESSED_ROWS], {}
+    for row in shown:
+        older = tasks.pop(row["task"], None)
+        text = row["summary"] if len(row["summary"]) <= SUMMARY_SHOWN else row["summary"][:SUMMARY_SHOWN] + "... (lookup --seqs %d)" % row["seq"]
+        tasks[row["task"]] = {"seq": row["seq"], "task": row["task"], "summary": text, "recorded_ago": row["recordedAgo"]}
+        if older:
+            tasks[row["task"]]["older"] = older.get("older", []) + [older["seq"]]
+    routine = [row for row in rows if row["verdict"] == "routine" and not row["silent"]]
+    found = {}
+    if shown:
+        found = {"captain": list(tasks.values()), "note": "each says what was true when it was recorded: look at the task first, then act on it",
+                 "acknowledge": 'fc_branch_outcome.py mark-processed --dir "%s" --through %d' % (state, shown[-1]["seq"])}
+        if len(owed) > len(shown):
+            found["held_back"] = len(owed) - len(shown)
+    if routine:
+        found["routine"] = [{"seq": row["seq"], "task": row["task"], "summary": row["summary"][:300]} for row in routine[-ROUTINE_SHOWN:]]
+        if len(routine) > ROUTINE_SHOWN:
+            found["routine_not_shown"] = len(routine) - ROUTINE_SHOWN
+    return found or None, max([row["seq"] for row in rows if row["unread"]], default=None)
 
 
 def mark_processed(state, through):
