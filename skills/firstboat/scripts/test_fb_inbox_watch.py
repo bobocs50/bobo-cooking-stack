@@ -335,10 +335,10 @@ class LaptopWatcher(Case):
         self.assertEqual((sent["to"], sent["record"]), ("edat-72", self.path("001.msg")))
         for _ in range(3):
             code, line = self.watch()
-            self.assertEqual((code, line["event"], line["slugs"]), (21, "doorbell", ["t1"]))
+            self.assertEqual((code, line["event"], line["slugs"]), (22, "doorbell", ["t1"]))
             self.assertEqual(line["evidence"]["t1"], {"crewmate": "edat-72", "record": sent["record"], "doorbell": sent["doorbell"]})
         code, line = self.watch()
-        self.assertEqual((code, line["event"]), (20, "unread"))
+        self.assertEqual((code, line["event"]), (21, "unread"))
         self.assertIn("after 3 doorbell delivery attempts", line["evidence"]["t1"]["reason"])
         self.assertEqual(self.watch()[1]["event"], "timeout", "told once")
         self.assertEqual([row["kind"] for row in fb_wake.read_rows(self.fc)][-2:], ["unread", "timeout"])
