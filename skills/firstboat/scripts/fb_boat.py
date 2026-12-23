@@ -2106,6 +2106,10 @@ def run(args):
         running = sum(boat["state"] in COUNTED for boat in state["boats"])
         record = {"max": state["settings"]["max"], "limit": state["settings"]["limit"],
                   "hours": round(state["settings"]["ttl"] / 3600, 2), "running": running, "cleaned": cleaned}
+        import fb_money
+        away = fb_money.away_line(state)
+        if away:   # the caps of the away record hold beside --max and --limit until it is archived
+            record["away"] = away + ". An order comes from the owner, so they are back: run `fb_afk_contract.py archive`, or its caps still hold."
         if not program:
             record["boat"] = None
             record["why"] = why

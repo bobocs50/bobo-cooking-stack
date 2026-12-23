@@ -14,9 +14,12 @@ from unittest import mock
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
+import fb_afk_contract  # noqa: E402
 import fb_boat  # noqa: E402
 import fb_common  # noqa: E402
 import fb_money  # noqa: E402
+import fb_pipeline_spend  # noqa: E402
+import fb_task  # noqa: E402
 
 BOAT = os.path.join(HERE, "fb_boat.py")
 FAKE = os.path.join(HERE, "fb_fake_boat.py")
@@ -112,6 +115,47 @@ class Ledger(Case):
 
     def test_no_night_no_line(self):
         self.assertNotIn("Night", self.page())
+
+
+class Away(Case):
+    def test_the_page_the_board_and_an_order_name_the_caps(self):
+        self.assertEqual("", fb_money.away_line(fb_common.load(), NOW))
+        now = time.time()
+        live = dict(row("boat-1", "one", [], state="running"), runs=[{"from": now + 1, "until": None, "deadline": now + H}])
+        self.put(tasks=[task("one", -1, "working")], boats=[live])
+        fb_afk_contract.command("enter", ["--spend", "2", "--limit", "1.50"])
+        line = "Away since %s: at most 2 boats at once, 1 now; $0.04 of the $1.50 for this away period" % fb_common.stamp(fb_afk_contract.away_caps()["since"])
+        self.assertIn("  " + line, self.page(now + H))
+        self.assertEqual(line, fb_money.away_line(fb_common.load(), now + H))
+        self.assertTrue(any(said.startswith("Away since ") for said in fb_task.board_lines(fb_common.load(), now)))
+        self.assertIn("An order comes from the owner, so they are back", json.loads(self.cli("order", "--max", "2").stdout)["away"])
+        fb_afk_contract.command("archive", [])
+        self.assertNotIn("away", json.loads(self.cli("order", "--max", "2").stdout))
+
+
+class Records(Case):
+    def test_the_page_and_the_board_show_the_record_of_each_task(self):
+        self.assertNotIn("Finished tasks", self.page())
+        self.put(tasks=[task("one", -5), task("two", -5), task("open", -5, "waiting")],
+                 boats=[row("boat-1", "one", [run(-4, -1)]), row("boat-2", "two", [run(-4, -1)], size="giant")])
+        self.assertEqual(["one", "two"], fb_pipeline_spend.record_over())
+        self.assertIn("  one  %s  $0.11\n  two  %s  cost not known" % ((time.strftime("%Y-%m-%d", time.gmtime()),) * 2),
+                      self.page().split("Finished tasks")[1])
+        self.assertIn("Finished tasks", self.cli("cost").stdout)
+        done = "\n".join(fb_task.board_lines(dict(fb_common.load(), boats=[]), NOW)).split("Done")[1]
+        self.assertRegex(done, r"one +landed, \$0\.11 ")
+        self.assertRegex(done, r"two +landed, cost not known ")
+
+    def test_only_the_newest_ten_are_named(self):
+        self.put(tasks=[task("t%d" % n, -5) for n in range(12)])
+        fb_pipeline_spend.record_over()
+        part = self.page().split("Finished tasks")[1]
+        self.assertNotIn("  t1 ", part)
+        self.assertIn("  and 2 older in ", part)
+
+    def test_tokens_of_a_pipeline_are_shown_as_a_lower_bound_when_some_are_unknown(self):
+        found = {"boat": {"dollars": 0.5}, "total": {"input_tokens": {"total": 400, "unknown": 0}, "output_tokens": {"total": 40, "unknown": 1}}}
+        self.assertEqual("$0.50, pipeline tokens: 400 in, at least 40 out", fb_money.recorded_cost(found))
 
 
 class CommandLine(Case):

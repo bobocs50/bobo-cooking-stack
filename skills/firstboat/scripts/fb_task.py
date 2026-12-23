@@ -577,9 +577,20 @@ def money_line(state):
         import fb_boat
     except ImportError:
         return []
-    spend = fb_boat.spend(state)
-    return ["Money: $%.2f spent in the last %d hours, $%.2f with what is running, limit $%.2f"
+    import fb_money
+    spend, away = fb_boat.spend(state), fb_money.away_line(state)
+    return ([away] if away else []) + ["Money: $%.2f spent in the last %d hours, $%.2f with what is running, limit $%.2f"
             % (spend["spent"], spend["window_hours"], spend["committed"], spend["limit"])]
+
+
+def recorded_costs():
+    """{(task, when it was added): what it cost, in a few words} of every task that has its cost record."""
+    try:
+        import fb_money
+        import fb_pipeline_spend
+    except ImportError:
+        return {}
+    return {(row.get("task"), row.get("spawn_gen")): fb_money.recorded_cost(row) for row in fb_pipeline_spend.recorded()}
 
 
 def waiting_reasons(state):
@@ -617,12 +628,14 @@ def board_lines(state, now):
     reasons = waiting_reasons(state)
     owner = [place([row["id"], row["task"] or "-", short(row["question"]) + recommended(row["recommendation"])], boat_place(row["task"]), 2)
              for row in questions]
+    costs = recorded_costs()
     running, waiting, done = [], [], []
     for task in state["tasks"]:
         slug, ask = task["slug"], short(task["ask"])
         where = boat_place(slug)
         if is_over(task):
-            done.append(place([slug, task["state"], ask], where))
+            cost = costs.get((slug, task.get("created")))
+            done.append(place([slug, task["state"] + (", " + cost if cost else ""), ask], where))
         elif task["state"] == "waiting":
             waiting.append(place([slug, reasons.get(slug, "waits for a free place"), ask], where))
         elif task["state"] == "checked" and pr_open(task):
