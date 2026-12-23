@@ -62,6 +62,7 @@ FM_SUPERVISION_ENGINES_VERIFIED = ("claude",)
 DEFAULT_MODEL = {"claude": "sonnet"}
 FM_SUPERVISION_HOST_COOLDOWN = 300       # seconds of the latch's first pause; each failed probe doubles it
 TIMED_OUT, CANNOT_RUN = 124, 127
+STOP_GRACE = 5           # seconds an engine gets when its host is stopped: the user's chat waits for that
 BRANCH_SCRIPTS = ("fb_wake.py", "fb_inbox.py", "fb_crew.py", "fb_boat.py", "fb_task.py", "fb_copilot.py", "fc_launch.py", "fc_task.py",
                   "fc_decisions.py", "fc_lease.py", "fc_branch_report.py", "fc_branch_outcome.py")
 RELAUNCHED = re.compile(r"fc_launch\.py\W+_run\b")
@@ -297,7 +298,7 @@ def fm_supervision_engine_turn(engine, model, prompt_file, message, session, mod
             return child.returncode
         finally:        # also when a signal ends the host in the middle of the turn
             if child.poll() is None:
-                stop_engine(child, ledger, grace)
+                stop_engine(child, ledger, min(grace, STOP_GRACE))
             reap(ledger)
 
 

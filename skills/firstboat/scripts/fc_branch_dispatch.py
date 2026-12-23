@@ -88,7 +88,7 @@ def afk_posture_record_present():
         return False
     try:
         return fb_afk_contract.record_mode(path) != "quiet"
-    except (OSError, ValueError, fb_common.FirstboatError):
+    except Exception:   # noqa: BLE001 - fb_afk_contract.ContractError and its like
         return True
 
 

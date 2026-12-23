@@ -39,6 +39,7 @@ Parts of firstboat are ported from [firstmate](https://github.com/kunchenguid/fi
 | `scripts/supervision/stuck-crewmate-recovery.md` | .agents/skills/stuck-crewmate-recovery/SKILL.md |
 | `scripts/supervision/scout-completion.md` | .agents/skills/scout-completion/SKILL.md |
 | `scripts/supervision/captain-hold-lifecycle.md` | .agents/skills/captain-hold-lifecycle/SKILL.md |
+| `scripts/fc_supervision_host.py` | bin/fm-supervision-host.sh |
 
 Each file above also carries the licence notice in its own header. The test files beside them (`test_fb_*.py` and `test_fc_*.py` of the same names, including `test_fc_launch_trust.py`) are ported from the matching firstmate tests and carry the same notice.
 
