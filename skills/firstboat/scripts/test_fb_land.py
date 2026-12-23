@@ -196,6 +196,36 @@ class Case(unittest.TestCase):
             self.assertEqual(self.row(slug), state)
 
 
+class SecondmateHome(Case):
+    """The project lies in a secondmate's home: a landing tells the parent by itself."""
+
+    folder = os.path.join("ios-home", "projects", "shop")
+
+    def test_checked_and_landed_reach_the_parent(self):
+        import fc_home
+        import fc_parent_channel
+        home, main = os.path.join(self.root, "ios-home"), os.path.join(self.root, "main-home")
+        fc_home.write(os.path.join(home, fc_home.MARKER), "ios\n")
+        fc_parent_channel.write_parent_record(home, main)
+        status = os.path.join(main, "state", "ios.status")
+        self.task("fix", {"b.txt": "new\n"})
+        code, record = self.check("fix")
+        self.assertEqual((code, record.get("parent")), (0, None), record)
+        os.rename(status, status + ".kept")
+        os.makedirs(status)
+        code, record = self.land("fix")
+        self.assertEqual((code, self.row("fix")["state"]), (0, "landed"))
+        self.assertIn("did not reach the parent channel", record["parent"])
+        os.rmdir(status)
+        os.rename(status + ".kept", status)
+        import fc_inactive_reconcile
+        fc_inactive_reconcile.scan(home)
+        lines = fc_home.lines(status)
+        self.assertEqual(len(lines), 2, lines)
+        self.assertIn("child fix done: checked; ", lines[0])
+        self.assertIn("child fix done: landed; ", lines[1])
+
+
 class Landing(Case):
     def test_check_fast_forward(self):
         tip = self.task("one", {"b.txt": "b\n"})
