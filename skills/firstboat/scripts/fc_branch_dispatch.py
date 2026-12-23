@@ -28,9 +28,12 @@ THE OFFER RULE. The host asks about every event a watcher ended with; these answ
   - decision-owned: a question, a dialog, a signal that asks for a decision, and every row of a task with an open decision.
   - heartbeat: the watcher's timeout with tasks past their expected time. Only a heartbeat wake takes such a row, unscoped.
   - everything else (KINDS below) is the session's, when its key resolves to a task.
+  - a message in a crewmate's inbox that nobody read (doorbell, unread): the captain's in both postures, because ringing takes
+    SendMessage, which the session does not have. Like a check row it does not stop the other rows while the user is here; while the
+    user is away the whole look goes to main, which would not see the row otherwise.
   - an unknown kind, or a key that names no known task, is a queue nobody can judge: the whole look is unsafe, and main gets it.
 While the user is away (fb_afk_contract.py: a record that is not quiet mode's) the captain is parked, so the session takes every
-row; only the unsafe look still goes to main. Its role limits stay the same in both postures: unlike firstmate, it never merges,
+row but those of the inbox; they and an unsafe look still go to main. Its role limits stay the same in both postures: unlike firstmate, it never merges,
 starts or answers for the user.
 
 Usage (where: --dir <folder>, --boats or --repo <root>, as in fb_wake.py):
@@ -56,6 +59,7 @@ import fb_wake  # noqa: E402
 HEARTBEAT = "timeout"
 CHECKS = ("pr", "limit", "low-memory", "check")
 DECISIONS = ("question", "dialog")
+INBOX = ("doorbell", "unread")
 KINDS = ("report", "gone", "stopped", "stalled", "never-started", "long-running", "unreachable", "login", "usedup", "refused", "blocked", "told")
 OWN_ID = ("note", "signal")          # the key is a note's id or a second mate's name, not a task of this crew
 IDLE = ("nothing", "no-tasks")       # the watcher had nothing to watch: no event for anybody
@@ -148,6 +152,10 @@ def scope_for_unread_wake(folder, heartbeat=False, afk=False):
         kind = row["kind"]
         if kind in IDLE:
             continue
+        if kind in INBOX:
+            if afk:
+                return dict(UNSAFE)
+            continue
         if is_check(row):
             if afk:
                 claimed.append(row["seq"])
@@ -211,7 +219,7 @@ def branch_offer_for_wake(folder, message, afk=False):
         return dict(scope, eligible=False, heartbeat=False)
     if afk:
         return dict(scope, eligible=scope["status"] == "safe", heartbeat=heartbeat)
-    mine = any(is_check(part) or part["kind"] in DECISIONS for part in parts)
+    mine = any(is_check(part) or part["kind"] in DECISIONS + INBOX for part in parts)
     if not mine and scope["decision_tasks"]:
         try:
             index = task_index(folder)

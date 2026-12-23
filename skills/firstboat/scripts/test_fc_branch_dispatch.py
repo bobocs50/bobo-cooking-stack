@@ -169,6 +169,16 @@ def merged(tmp):
     fb_wake.ack(folder, "captain", [seq])
     check("once it is acknowledged the event is old", dropped(folder, text))
 
+    import fb_watch
+    known = dispatch.KINDS + dispatch.CHECKS + dispatch.DECISIONS + dispatch.INBOX + dispatch.OWN_ID + dispatch.IDLE + (dispatch.HEARTBEAT,)
+    check("every event of both watchers has its place", set(fc_watch.EXIT) | set(fb_watch.EXIT) <= set(known), sorted((set(fc_watch.EXIT) | set(fb_watch.EXIT)) - set(known)))
+    for kind in dispatch.INBOX:
+        folder = home(tmp)
+        check("%s goes to main" % kind, not verdict(folder, event(kind, "boat-1"))["eligible"])
+        found = verdict(folder, event("stalled", "boat-2"))
+        check("%s in the queue does not stop another event" % kind, found["eligible"] and found["rows"] == [2], found)
+        check("%s goes to main while the user is away too" % kind, dispatch.scope_for_unread_wake(folder, afk=True)["corrupted"])
+
     folder = repo(tmp)
     fb_wake.append(folder, "note", "20261223-a1", "hello")
     text = line("note", fc_watch.mail(folder))
