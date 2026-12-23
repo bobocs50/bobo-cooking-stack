@@ -414,6 +414,29 @@ def refuse_at_night(command):
                              night=row.get("status"))
 
 
+def second_session():
+    """firstmate's diagnostic when another live firstboat session holds this home's session lock, else None. Takes nothing.
+    A window the owner opened, or any process that is under no Claude, is no second session."""
+    import fc_session_lock
+    owner = fc_session_lock.fm_session_lock_foreign_owner_live(home())
+    return fc_session_lock.live_owner_text(home(), owner) if owner else None
+
+
+def refuse_second_session(command):
+    """A second firstboat session on the same home is read-only: its acting commands refuse, the board, help and cost work."""
+    text = second_session()
+    if text:
+        raise FirstboatError(REFUSED, "%s is refused: %s" % (command, text))
+
+
+def take_session_lock(command):
+    """This session becomes the one firstboat of this home (fc_session_lock.py), or the command refuses with the diagnostic."""
+    import fc_session_lock
+    done, text = fc_session_lock.fm_lock_acquire(home())
+    if not done:
+        raise FirstboatError(REFUSED, "%s is refused: %s" % (command, text))
+
+
 def log_event(record):
     """Append one scrubbed JSON line to events.log."""
     path = os.path.join(folder(""), "events.log")

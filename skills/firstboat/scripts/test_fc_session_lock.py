@@ -30,6 +30,7 @@ the others run real process trees whose "claude" is a link to bash, cut off from
 
 import contextlib
 import io
+import json
 import os
 import shutil
 import subprocess
@@ -192,6 +193,12 @@ class Ancestry(Case):
         self.patch("ps", table({ME: ("python3", "python3 /home/u/.claude/x.py", 630), "630": own, "640": under(650),
                                 "650": ("claude", "claude", 1)}))
         self.assertEqual(["650"], lib.fm_harness_ancestry_pids())
+
+    def test_a_process_under_no_claude_is_no_second_session(self):
+        """The owner's own terminal and windows: a live owner stands in the lock, but this ancestry proves nothing."""
+        self.put(".lock", "600\n")
+        self.patch("ps", table({"600": ("claude", "claude", 1), "650": ("bash", "-bash", 1)}, under(650)))
+        self.assertIsNone(self.foreign())
 
     def background(self, daemon=False):
         """The hook runs under `claude bg-spare` (710) under `claude bg-pty-host` (720). Without the daemon (730) the pty-host
@@ -814,6 +821,38 @@ class Real(Case):
         first, out = self.start(self.TAKE)
         self.assertEqual("lock acquired: harness pid %d\nrc=0\n" % first.pid, out)
         self.assertIn("(pid %d)" % first.pid, self.start(self.TAKE)[1])
+
+    def test_a_second_firstboat_gets_the_diagnostic_and_stays_read_only(self):
+        """The three places that take the lock, and what works without it."""
+        repo = os.path.join(self.root, "repo")
+        os.makedirs(os.path.join(repo, ".firstclaude"))
+        with open(os.path.join(repo, ".firstclaude", "crew.md"), "w") as handle:
+            handle.write("# Crew\n\nFirst mate: mate\n")
+        with open(os.path.join(self.root, "event.json"), "w") as handle:
+            json.dump({"session_name": "mate", "source": "startup", "cwd": repo}, handle)
+        self.clean.update(BOAT_BIN=os.path.join(self.root, "none"), HERE=HERE)
+        digest = '"$PY" "$DIGEST" < "$ROOT/event.json"; '
+        first, out = self.start(digest + '"$PY" "$BOAT" order --max 2; echo "rc=$?"', None, "S1")
+        self.assertIn("firstclaude digest: you are firstboat mate", out)
+        self.assertNotIn("Session lock:", out)
+        self.assertRegex(out, r'"max": 2.*\nrc=0')
+        self.assertEqual((str(first.pid), "S1"), (self.get(".lock"), self.get(".lock-session")))
+        with open(os.path.join(self.home, "state.json"), "rb") as handle:
+            before = handle.read()
+        why = "another live firstmate session holds the lock (pid %d, session S1); operate read-only until resolved" % first.pid
+        _, out = self.start(digest, None, "S2")
+        self.assertIn("\nSession lock: error: %s\n" % why, out)
+        self.assertIn("this session is read-only", out)
+        for command in ("fb_boat.py order --max 9", "fb_boat.py set max 9", "fb_boat.py sync", "fb_boat.py clean", "fb_task.py note --task x --text y",
+                        "fb_crew.py fetch --task x", "fb_crew.py style --set short", "fb_land.py check --task x --proof true", "fb_night.py take"):
+            _, out = self.start('"$PY" "$HERE"/%s; echo "rc=$?"' % command, None, "S2")
+            self.assertTrue(why in out and "rc=3" in out, (command, out))
+        for command in ("fb_boat.py settings", "fb_boat.py cost", "fb_task.py board", "fb_task.py help", "fb_task.py next"):
+            _, out = self.start('"$PY" "$HERE"/%s; echo "rc=$?"' % command, None, "S2")
+            self.assertTrue(out.endswith("rc=0\n"), (command, out))
+        with open(os.path.join(self.home, "state.json"), "rb") as handle:
+            self.assertEqual(before, handle.read())
+        self.assertEqual((str(first.pid), "S1"), (self.get(".lock"), self.get(".lock-session")))
 
     def test_thread_id_of_a_live_process_is_not_a_lock_owner(self):
         ready, stop, tids = threading.Event(), threading.Event(), []

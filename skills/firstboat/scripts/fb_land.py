@@ -1339,6 +1339,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.command != "files":
         fb_common.refuse_at_night("fb_land.py " + args.command)
+        fb_common.refuse_second_session("fb_land.py " + args.command)
     whole = dict(os.environ)
     if args.command == "files":
         hold_back()

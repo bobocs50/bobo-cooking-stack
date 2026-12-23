@@ -789,6 +789,12 @@ class Confirmed(Exception):
     """exit 0: this session holds the lock already."""
 
 
+def live_owner_text(state, pid):
+    recorded = fm_session_lock_recorded_session_id(state)
+    return ("another live firstmate session holds the lock (pid %s%s); operate read-only until resolved"
+            % (pid, ", session " + recorded if recorded else ""))
+
+
 def _remove(path):
     with contextlib.suppress(OSError):
         os.remove(path)
@@ -925,9 +931,7 @@ class Acquire:
             self.claim.fm_lock_release()
 
     def refuse_live_owner(self, pid):
-        recorded = fm_session_lock_recorded_session_id(self.state)
-        raise Refused("error: another live firstmate session holds the lock (pid %s%s); operate read-only until resolved"
-                      % (pid, ", session " + recorded if recorded else ""))
+        raise Refused("error: " + live_owner_text(self.state, pid))
 
     def take(self):
         lock, me = self.lock, self.me

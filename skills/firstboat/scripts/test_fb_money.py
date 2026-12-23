@@ -17,6 +17,7 @@ sys.path.insert(0, HERE)
 import fb_boat  # noqa: E402
 import fb_common  # noqa: E402
 import fb_money  # noqa: E402
+import fc_lock_fixture  # noqa: E402
 
 BOAT = os.path.join(HERE, "fb_boat.py")
 FAKE = os.path.join(HERE, "fb_fake_boat.py")
@@ -44,7 +45,8 @@ class Case(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
         self.home, self.fake = os.path.join(self.root, "home"), os.path.join(self.root, "fake")
         os.makedirs(self.fake)
-        patched = mock.patch.dict(os.environ, FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.fake, BOAT_BIN=FAKE)
+        patched = mock.patch.dict(os.environ, FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.fake, BOAT_BIN=FAKE,
+                                  PATH=fc_lock_fixture.path_with_claude(os.path.join(self.root, "bin")))
         patched.start()
         self.addCleanup(patched.stop)
 
