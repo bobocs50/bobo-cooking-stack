@@ -53,6 +53,7 @@ import webbrowser
 
 import fb_common
 import fb_task
+import fc_tangle_lib
 from fb_common import (BAD_INPUT, LIMIT_REACHED, MAX_REACHED, RATE_LIMITED, REFUSED, UNREACHABLE,
                        FirstboatError, find_boat, find_task)
 
@@ -1830,6 +1831,17 @@ def check_worktree(repo, path, base):
                                  path, own or "it", base["base"] or "its base branch"))
 
 
+def tangles(state):
+    """The warning of each main checkout left on a task branch: the allowed projects, and the repo this command runs in (at a
+    first order it is not allowed yet). Reads only; a project that cannot be read is no reason to stop an order."""
+    folders = [row["path"] for row in state["projects"].values() if isinstance(row, dict) and row.get("path")]
+    with contextlib.suppress(FirstboatError, OSError):
+        here = main_checkout(fb_common.git(os.getcwd(), "rev-parse", "--show-toplevel"))
+        if not any(_same_path(here, folder) for folder in folders):
+            folders.append(here)
+    return [line for line in map(fc_tangle_lib.tangle_line, folders) if line]
+
+
 def allow(repo, words, name=None):
     if not words.strip():
         raise FirstboatError(BAD_INPUT, "--words needs the owner's words that allow this project")
@@ -2063,6 +2075,9 @@ def run(args):
         running = sum(boat["state"] in COUNTED for boat in state["boats"])
         record = {"max": state["settings"]["max"], "limit": state["settings"]["limit"],
                   "hours": round(state["settings"]["ttl"] / 3600, 2), "running": running, "cleaned": cleaned}
+        left_on_a_branch = tangles(state)
+        if left_on_a_branch:
+            record["tangles"] = left_on_a_branch
         if not program:
             record["boat"] = None
             record["why"] = why
