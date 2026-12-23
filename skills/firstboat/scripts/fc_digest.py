@@ -13,8 +13,8 @@ compaction (Claude Code keeps only the start of a long skill), open tasks with s
 scouts that reported (their end state) as one line, the
 Backlog count, open or held decisions, away mode, whether a watcher lives, and the
 crewmates whose recorded fill is at or above fresh-at or fresh-hard. Before that the
-session takes the home's session lock (fc_session_lock.py); refused, its second and third
-line are the diagnostic and what a read-only session may do.
+session takes the home's session lock (fc_session_lock.py); refused, the
+diagnostic and what a read-only session may do stand below the line about SKILL.md.
 
 The crew is the repo's own Crew table, or, when its crew.md holds none, the one crew
 across all projects in <config dir>/firstclaude/crew.md (fc_fill.py).
@@ -432,7 +432,7 @@ def registry_message(event, now=None):
     if not parts:
         return None
     out = ["firstclaude: you are firstboat %s for %d registered project(s): %s. Name the project in every message to the user and pass --repo on every script call.%s"
-           % (me, len(parts), ", ".join(name for name, _ in parts), version_note())] + lock_lines() + [reread_line()]
+           % (me, len(parts), ", ".join(name for name, _ in parts), version_note()), reread_line()] + lock_lines()
     for name, text in parts:
         out.append("")
         out.append("Project %s" % name)
@@ -471,7 +471,9 @@ def message(event, now=None):
     me = session_name(event)
     if me and me == first_mate:
         parts = lines_of(digest(repo, me, lines, now or datetime.datetime.now()))
-        parts[1:1] = ([FORK_LINE] if event.get("source") == "fork" else []) + lock_lines()
+        parts[2:2] = lock_lines()   # below the line to read SKILL.md again
+        if event.get("source") == "fork":
+            parts.insert(1, FORK_LINE)
         return "\n".join(parts)
     if event.get("source") == "fork":
         return None
