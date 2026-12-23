@@ -156,6 +156,7 @@ def tail(out):
 
 def main(names):
     os.environ.setdefault("BOAT_BIN", os.path.join(HERE, "fb_fake_boat.py"))   # no test may find the real boat program: that costs money
+    os.environ["FM_SUPERVISION_ENGINE_CLAUDE_BIN"] = os.path.join(HERE, "no-claude-in-tests")   # nor start a real claude
     files = sorted(glob.glob(os.path.join(TEST_DIR, "test_fc_*.py")))
     if names:
         files = [path for path in files if os.path.basename(path)[len("test_fc_"):-len(".py")] in names]

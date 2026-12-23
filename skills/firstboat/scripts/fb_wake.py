@@ -14,6 +14,9 @@ shown it acknowledges that row after handling it. "Told" is not "handled".
   python fb_wake.py drain --actor <name> [where]
       every row not yet acknowledged that no other actor was shown, then the open decisions. The rows are now this
       actor's: another actor's drain does not show them. The same actor's next drain shows them again until acked.
+      The actor "host" (the session of fc_supervision_host.py) is shown exactly the rows its host granted, and nobody
+      else sees those meanwhile (fc_wake_grant.py). Every other actor also gets "branch_outcomes": what that session
+      recorded, captain outcomes again at each drain until they are acknowledged (fc_branch_outcome.py).
   python fb_wake.py ack --actor <name> --seq <n> [--seq <m> ...] [where]
       removes exactly those rows, only if this actor was shown them. A row already gone is "already"; a row shown to
       another actor, or to nobody, is "refused" and stays.
@@ -24,7 +27,7 @@ shown it acknowledges that row after handling it. "Told" is not "handled".
       counts only; changes nothing.
 
 where, one of: --dir <folder>; --boats (the boats' folder, FIRSTBOAT_HOME); --repo <root> (default: the current
-folder; the queue is in <root>/.firstclaude/). The files are wake-queue.tsv (one tab-separated row a line),
+folder; the queue is in <root>/.firstclaude/; in the supervision host's session its own folder). The files are wake-queue.tsv (one tab-separated row a line),
 wake-queue.seq (the last number, never reused while the file is there; the highest number in the queue wins when it
 is lost) and wake-claims.json (which actor was shown which row).
 
@@ -53,6 +56,7 @@ CLAIMS = "wake-claims.json"
 KIND = re.compile(r"[a-z][a-z0-9-]{0,31}")
 ACTOR = re.compile(r"[A-Za-z0-9._-]{1,40}")
 CELL = 4000
+HOST = "host"      # the actor of the supervision host's session: it is shown the rows its host granted, and no other
 
 
 def clean(value):
@@ -65,7 +69,17 @@ def folder_of(args):
         return os.path.abspath(args.dir)
     if getattr(args, "boats", False):
         return fb_common.home()
+    if not getattr(args, "repo", None) and os.environ.get("FM_STATE_OVERRIDE"):
+        return os.path.abspath(os.environ["FM_STATE_OVERRIDE"])      # the supervision host's session: its own queue
     return os.path.join(os.path.abspath(getattr(args, "repo", None) or "."), ".firstclaude")
+
+
+def add_where(parser):
+    """The options every command on a queue's folder shares."""
+    where = parser.add_mutually_exclusive_group()
+    where.add_argument("--dir", help="the folder of the queue")
+    where.add_argument("--boats", action="store_true", help="the boats' folder (FIRSTBOAT_HOME)")
+    where.add_argument("--repo", help="the repo root; the queue is in <root>/.firstclaude/ (default: the current folder)")
 
 
 def path_of(folder, name=QUEUE):
@@ -175,14 +189,16 @@ def open_decisions(folder):
 
 def drain(folder, actor):
     """The rows this actor may see, now claimed by it, and the open decisions."""
+    import fc_wake_grant
     with Locked(folder):
         rows = read_rows(folder)
         claims = read_claims(folder)
+        granted = fc_wake_grant.granted(folder)
         shown = []
         changed = False
         for row in rows:
             owner = claims.get(str(row["seq"]))
-            if owner not in (None, actor):
+            if owner not in (None, actor) or (row["seq"] in granted) != (actor == HOST):
                 continue
             if owner is None:
                 claims[str(row["seq"])] = actor
@@ -250,10 +266,7 @@ def build_parser():
                        ("ack", "remove rows after they were handled"), ("release", "give back the rows shown to an actor"),
                        ("status", "counts only")):
         one = sub.add_parser(name, help=text)
-        where = one.add_mutually_exclusive_group()
-        where.add_argument("--dir", help="the folder of the queue")
-        where.add_argument("--boats", action="store_true", help="the boats' folder (FIRSTBOAT_HOME)")
-        where.add_argument("--repo", help="the repo root; the queue is in <root>/.firstclaude/ (default: the current folder)")
+        add_where(one)
         if name == "append":
             one.add_argument("--kind", required=True, help="the event name, for example report")
             one.add_argument("--key", required=True, help="what it is about, for example a boat or a task slug")
@@ -268,14 +281,27 @@ def build_parser():
 
 
 def main(argv=None):
+    import fc_lease_lib
     args = build_parser().parse_args(argv)
+    fc_lease_lib.guard_command("fb_wake.py", args.command)
+    if getattr(args, "actor", None) not in (None, HOST):
+        fc_lease_lib.fm_lease_forbid_branch("fb_wake.py %s --actor %s" % (args.command, args.actor))
     if getattr(args, "actor", None) is not None and not ACTOR.fullmatch(args.actor):
         raise FirstboatError(fb_common.BAD_INPUT, "--actor is letters, digits, . _ -, at most 40")
     folder = folder_of(args)
     if args.command == "append":
         fb_common.emit(dict({"ok": True, "command": "append", "dir": folder}, **append(folder, args.kind, args.key, args.payload)))
     elif args.command == "drain":
-        fb_common.emit(dict({"ok": True, "command": "drain", "dir": folder}, **drain(folder, args.actor)))
+        record = dict({"ok": True, "command": "drain", "dir": folder}, **drain(folder, args.actor))
+        newest = None
+        if args.actor != HOST:
+            import fc_branch_outcome
+            record["branch_outcomes"], newest = fc_branch_outcome.for_drain(folder)
+            if record["branch_outcomes"] is None:
+                del record["branch_outcomes"]
+        fb_common.emit(record)
+        if newest:      # shown first, then marked: a drain that could not print shows them again
+            fc_branch_outcome.mark_read(folder, newest)
     elif args.command == "ack":
         done = ack(folder, args.actor, args.seq)
         fb_common.emit(dict({"ok": not done["refused"], "command": "ack", "actor": args.actor}, **done))

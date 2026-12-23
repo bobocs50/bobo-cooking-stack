@@ -243,6 +243,8 @@ def claimed_session():
 def claim_session():
     """Keep the id of the Claude session this command runs in, so that the Stop hook (fc_autoarm.py) wakes that one and no other.
     Claude Code gives it to its Bash tool; a command typed in a plain terminal has none and changes nothing."""
+    if os.environ.get("FM_SUPERVISION_ACTOR"):
+        return      # the supervision host's session acts for firstboat and is not it
     session = os.environ.get("CLAUDE_CODE_SESSION_ID", "")
     if re.fullmatch(r"[A-Za-z0-9._-]{1,100}", session) and session != claimed_session():
         with contextlib.suppress(OSError):
@@ -439,7 +441,10 @@ def refuse_at_night(command):
 def second_session():
     """firstmate's diagnostic when another live firstboat session holds this home's session lock, else None. Takes nothing.
     A window the owner opened, or any process that is under no Claude, is no second session."""
+    import fc_lease_lib
     import fc_session_lock
+    if fc_lease_lib.branch_of_this_home():
+        return None     # the supervision host's session works for the session that holds the lock
     owner = fc_session_lock.fm_session_lock_foreign_owner_live(home())
     return fc_session_lock.live_owner_text(home(), owner) if owner else None
 

@@ -40,6 +40,20 @@ Parts of firstboat are ported from [firstmate](https://github.com/kunchenguid/fi
 | `scripts/fb_progress_sweep.py` | bin/fm-progress-sweep.sh, bin/fm-classify-lib.sh (the declared wait) |
 | `scripts/fb_usage_warner.py` | bin/fm-usage-warner.sh, bin/fm-timeout-lib.sh (`fm_run_timed`) |
 | `scripts/fb_watch_ticks.py` | bin/fm-watch.sh (the open-decision and captain-hold ticks, the heartbeat, the check cadence) |
+| `scripts/fc_lease_lib.py` | bin/fm-lease-lib.sh |
+| `scripts/fc_lease.py` | bin/fm-lease.sh |
+| `scripts/fc_branch_outcome.py` | bin/fm-branch-outcome.sh |
+| `scripts/fc_wake_grant.py` | bin/fm-wake-grant.sh |
+| `scripts/fc_branch_dispatch.py` | bin/fm-branch-dispatch.mjs and .pi/extensions/lib/fm-branch-dispatch.ts |
+| `scripts/fc_branch_report.py` | bin/fm-branch-report.sh |
+| `scripts/fc_supervision_engine_lib.py` | bin/fm-supervision-engine-lib.sh |
+| `scripts/fc_host_mirror.py` | bin/fm-host-mirror.sh |
+| `scripts/fc_branch_prompt.py` | bin/fm-branch-prompt.sh |
+| `scripts/supervision/ask-user-authority.md` | .agents/skills/ask-user-authority/SKILL.md |
+| `scripts/supervision/stuck-crewmate-recovery.md` | .agents/skills/stuck-crewmate-recovery/SKILL.md |
+| `scripts/supervision/scout-completion.md` | .agents/skills/scout-completion/SKILL.md |
+| `scripts/supervision/captain-hold-lifecycle.md` | .agents/skills/captain-hold-lifecycle/SKILL.md |
+| `scripts/fc_supervision_host.py` | bin/fm-supervision-host.sh |
 
 Each file above also carries the licence notice in its own header. The test files beside them (`test_fb_*.py` and `test_fc_*.py` of the same names, including `test_fc_launch_trust.py`) are ported from the matching firstmate tests and carry the same notice.
 

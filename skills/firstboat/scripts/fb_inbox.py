@@ -269,6 +269,8 @@ def body_of(words):
 
 def main(argv=None):
     args = build_parser().parse_args(argv)
+    import fc_lease_lib
+    fc_lease_lib.guard_command("fb_inbox.py", args.command)
     if args.command == "note":
         fb_common.emit(dict({"ok": True, "command": "note"}, **note(args.repo, body_of(args.text), args.source, args.request_id)))
     elif args.command == "reply":

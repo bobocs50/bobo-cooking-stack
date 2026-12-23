@@ -43,8 +43,9 @@ def make_repo(tmp, name, rows, loud, first_mate="mate"):
 def begin(config, kind, event, **more):
     env = {key: value for key, value in os.environ.items() if key != "CLAUDE_CODE_SESSION_ID"}
     env.update({"CLAUDE_CONFIG_DIR": config, "FIRSTBOAT_HOME": os.path.join(config, "firstboat"), "BOAT_BIN": os.path.join(HERE, "fb_fake_boat.py"),
-                "FAKE_BOAT_DIR": os.path.join(config, "fake")}, **more)
-    proc = subprocess.Popen([sys.executable, SCRIPT, kind], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tempfile.gettempdir())
+                "FAKE_BOAT_DIR": os.path.join(config, "fake"), "FM_SUPERVISION_ENGINE_CLAUDE_BIN": os.path.join(config, "no-claude")})
+    env.update(more)
+    proc = subprocess.Popen([sys.executable, env.get("TEST_HOOK", SCRIPT), kind], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=tempfile.gettempdir())
     STARTED.append(proc)
     proc.stdin.write(event if isinstance(event, bytes) else json.dumps(event).encode("utf-8"))
     proc.stdin.close()
@@ -340,6 +341,101 @@ def judged(tmp):
     check("no shell, no tmux, no bash", "shell=True" not in source and "tmux" not in source and "os.system" not in source)
 
 
+# The hook and the host in one file: the session lock is this session's, and the host is started through this file too.
+HOSTED = r'''
+import os, sys
+sys.path.insert(0, os.environ["TEST_SCRIPTS"])
+import fc_autoarm, fc_session_lock, fc_supervision_host, fb_common
+fc_session_lock.fm_session_lock_owned_by_self = lambda state: True
+fc_supervision_host.SLOW_LOOK = 0.3
+if sys.argv[1] == "park":
+    if os.path.exists(os.path.join(fb_common.home(), "host-breaks")):
+        sys.exit(2)
+    sys.exit(fb_common.run_main(lambda argv=None: fc_supervision_host.main(sys.argv[1:])))
+real = fc_autoarm.Target.host_command
+fc_autoarm.Target.host_command = lambda self, takeover, seconds: [sys.executable, os.path.abspath(__file__)] + real(self, takeover, seconds)[2:]
+sys.exit(fc_autoarm.main())
+'''
+
+
+def host_part(tmp):
+    print("-- the supervision host in the place of the watcher")
+    from test_fc_supervision_host import STUB
+    from fc_supervision_engine_lib import fm_supervision_host_main_key
+    import fb_wake
+    config = os.path.join(tmp, "hosted")
+    home = os.path.join(config, "firstboat")
+    write(os.path.join(config, "sessions", "1.json"), json.dumps({"sessionId": "s-mate", "name": "mate"}))
+    write(os.path.join(tmp, "hosted.py"), HOSTED)
+    write(os.path.join(tmp, "stub.py"), STUB)
+    write(os.path.join(home, ".lock"), "%d\n" % os.getpid())
+    write(os.path.join(home, "stub-mode"), "captain")
+    write(os.path.join(home, ".host-mirror.jsonl"), json.dumps({"seq": 1, "epoch": 1, "key": fm_supervision_host_main_key(home), "id": "1", "tag": "captain", "text": "go on"}) + "\n")
+    env = {"TEST_HOOK": os.path.join(tmp, "hosted.py"), "TEST_SCRIPTS": HERE, "STUB_SCRIPTS": HERE, "FM_SUPERVISION_ENGINE_CLAUDE_BIN": os.path.join(tmp, "stub.py")}
+
+    def record(repo):
+        return fc_autoarm.fc_watch_guard.read_json(os.path.join(repo, ".firstclaude", ".supervision-host")) or {}
+
+    def note(repo, name="n-1"):
+        fb_wake.append(os.path.join(repo, ".firstclaude"), "note", name, json.dumps({"id": name, "text": "hello"}))
+
+    def gone(pids, seconds=30):
+        until = time.time() + seconds
+        while time.time() < until and any(fc_watch.pid_alive(pid) for pid in pids):
+            time.sleep(0.1)
+        return not any(fc_watch.pid_alive(pid) for pid in pids)
+
+    loud = make_repo(tmp, "hosted loud", [("alpha", "working", "")], True)
+    code, out, err = end(begin(config, "crew", event_for(loud), **env))
+    check("an event the host does not take wakes the session exactly as without a host", code == 2 and out == "" and len(err.splitlines()) == 2 and "low-memory" in err.splitlines()[0]
+          and "supervision-host" not in err, err[:300])
+    log = os.path.join(loud, ".firstclaude", ".supervision-host.log")
+    check("and it went through the host", os.path.exists(log) and "pass-through" in fb_common.read_text(log))
+    write(os.path.join(home, "supervision-host-off"), "")
+    loud = make_repo(tmp, "hosted off", [("alpha", "working", "")], True)     # low memory is told once in a project
+    log = os.path.join(loud, ".firstclaude", ".supervision-host.log")
+    check("supervision-host-off: the plain watcher", end(begin(config, "crew", event_for(loud), **env))[0] == 2 and not os.path.exists(log))
+    os.remove(os.path.join(home, "supervision-host-off"))
+    write(os.path.join(home, "host-breaks"), "")
+    loud = make_repo(tmp, "hosted broken", [("alpha", "working", "")], True)
+    code, _, err = end(begin(config, "crew", event_for(loud), **env))
+    check("a host that does not start: the plain watcher brings the event", code == 2 and "low-memory" in err and "does not run" not in err, err[:300])
+    os.remove(os.path.join(home, "host-breaks"))
+    silent("the host's own session has no watcher", end(begin(config, "crew", event_for(loud), FM_SUPERVISION_ACTOR="branch", **env)))
+
+    calm = make_repo(tmp, "hosted calm", [("alpha", "working", "")], False)
+    hook = begin(config, "crew", event_for(calm), **env)
+    pid = lock_pid(calm)
+    note(calm)
+    code, out, err = end(hook)
+    check("a captain outcome of the host wakes the session, and says where to look", code == 2 and "supervision host needs you" in err and "supervision-host: branch-outcome:" in err and "--actor captain" in err, err[:400])
+    check("no watcher is left and the claim is closed", gone([pid]) and claim_of(calm).get("open") is False)
+
+    write(os.path.join(home, "stub-mode"), "slow")
+    hook = begin(config, "crew", event_for(calm), **env)
+    pid = lock_pid(calm, other=pid)
+    note(calm, "n-2")
+    until = time.time() + 30
+    while time.time() < until and not record(calm).get("engine"):
+        time.sleep(0.05)
+    left = record(calm)
+    os.kill(left["host"][0], signal.SIGTERM if os.name == "nt" else signal.SIGKILL)
+    new = lock_pid(calm, other=pid)
+    check("a host killed in the middle of a turn: its engine and its watcher are ended, the plain watcher runs", left.get("engine") and new and new != pid and gone([pid, left["engine"][0]]) and hook.poll() is None,
+          "%s -> %s" % (pid, new))
+    finish(hook)
+    gone([new])
+
+    hook = begin(config, "crew", event_for(calm), **env)
+    newest = lock_pid(calm, other=new)
+    host = record(calm)["host"][0]
+    if os.name != "nt":
+        hook.kill()
+        hook.wait()
+        check("a hook killed outright: its host notices and ends with its watcher", gone([host, newest]), str((host, newest)))
+    finish(hook)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         config = os.path.join(tmp, "config")
@@ -350,6 +446,7 @@ def main():
             boats_part(tmp, config)
             home_part(tmp, config)
             judged(tmp)
+            host_part(tmp)
             code, _, err = end(begin(config, "both", {}))
             check("a wrong argument never ends with 2, which would wake the session", code == 1 and "usage" in err)
         finally:

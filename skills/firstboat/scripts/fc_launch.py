@@ -104,6 +104,7 @@ HERE_TEXT = os.path.dirname(os.path.abspath(__file__))
 if HERE_TEXT not in sys.path:
     sys.path.insert(0, HERE_TEXT)
 import fc_claude_trust  # type: ignore[import-not-found]  # noqa: E402
+import fc_lease_lib  # type: ignore[import-not-found]  # noqa: E402
 import fc_text  # type: ignore[import-not-found]  # noqa: E402
 
 EXIT_OK = 0
@@ -1246,10 +1247,14 @@ def main(argv=None):
     if getattr(args, "repo", None):
         args.state = os.path.join(os.path.abspath(args.repo), ".firstclaude")
     if args.action == "_run":
+        fc_lease_lib.forget_the_host()
         if not SLUG_RE.fullmatch(args.slug):
             print("fc_launch: bad slug %r; nothing started" % args.slug)
             return EXIT_BAD_INPUT
         return run_wrapper(args.state, args.slug, number=args.launch)
+    refused = fc_lease_lib.refused_command("fc_launch.py", args.action, os.path.abspath(args.state), args.slug)
+    if refused:
+        return refused
     try:
         check_slug(args.slug)
         if args.action == "spawn":

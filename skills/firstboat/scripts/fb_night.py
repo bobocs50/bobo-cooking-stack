@@ -46,6 +46,7 @@ import fb_crew  # noqa: E402
 import fb_land  # noqa: E402
 import fb_task  # noqa: E402
 import fb_watch  # noqa: E402
+import fc_lease_lib  # noqa: E402
 from fb_common import BAD_INPUT, BAD_STATE, REFUSED, UNREACHABLE, FirstboatError, git  # noqa: E402
 
 # the only rights the night key gets, in Boat's words: look, run a command, read files, write files, stop. No action for create, wake,
@@ -1522,6 +1523,7 @@ def main(argv=None):
     loop.add_argument("--interval", type=float, default=float(os.environ.get("FIRSTBOAT_NIGHT_INTERVAL", INTERVAL)))
     loop.add_argument("--steps", type=int)
     args = parser.parse_args(argv)
+    fc_lease_lib.guard_command("fb_night.py", args.command)
     if args.command == "help":
         print(help_page(), flush=True)
         return 0

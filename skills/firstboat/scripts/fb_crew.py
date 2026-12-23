@@ -41,6 +41,7 @@ import fb_common
 import fb_inbox_watch
 import fb_send
 import fb_task
+import fc_lease_lib
 from fb_common import BAD_INPUT, BAD_STATE, REFUSED, UNREACHABLE, FirstboatError, git
 
 REMOTE = "/home/user/firstboat"
@@ -1475,6 +1476,8 @@ def main(argv=None):
         commands.choices[name].add_argument("--text", required=True)
     commands.add_parser("style").add_argument("--set", required=True, choices=STYLES)
     args = parser.parse_args(argv)
+    task = getattr(args, "task", None) or fc_lease_lib.task_of_boat(getattr(args, "boat", None))
+    fc_lease_lib.guard_command("fb_crew.py", args.command, fb_common.home(), task)
     fb_common.claim_session()
     if args.command not in ("read", "question", "look", "style"):
         fb_common.refuse_at_night("fb_crew.py " + args.command)
