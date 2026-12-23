@@ -12,6 +12,10 @@ Parts of firstboat are ported from [firstmate](https://github.com/kunchenguid/fi
 | `scripts/fc_secondmate_reconcile.py` | bin/fm-secondmate-reconcile.sh |
 | `scripts/fc_secondmate_restart.py` | bin/fm-secondmate-restart.sh, bin/fm-secondmate-restart-lib.sh |
 | `scripts/fc_parent_channel.py` | bin/fm-parent-channel-lib.sh, bin/fm-secondmate-parent-lib.sh, bin/fm-classify-lib.sh |
+| `scripts/fc_inactive_reconcile.py` | bin/fm-inactive-reconcile.sh, bin/fm-pr-check.sh (the ready line), bin/fm-teardown.sh (the refusal) |
+| `scripts/fc_merge_outcome.py` | bin/fm-merge-outcome-lib.sh |
+| `scripts/test_fc_inactive_reconcile.py` | tests/fm-inactive-reconcile.test.sh |
+| `scripts/test_fc_merge_outcome.py` | tests/fm-pr-check-security.test.sh (the merge outcome cases) |
 | `scripts/fc_backlog_handoff.py` | bin/fm-backlog-handoff.sh |
 | `scripts/fc_captain_hold.py` | bin/fm-captain-hold.sh, bin/fm-hold-reason-lib.sh |
 | `scripts/fc_pending_reply.py` | bin/fm-pending-reply-lib.sh |

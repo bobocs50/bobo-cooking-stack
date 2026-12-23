@@ -13,7 +13,7 @@ Every script prints one JSON line. The home is `--home`, else the variable `FC_H
 3. A scope fits: the work goes there, unless it is blocked or the captain says otherwise. No scope fits: do it here, or ask the captain whether a new secondmate should own such work.
 4. Work in a `local-only` project stays here.
 
-An idle secondmate is healthy. It acts only on work you send, and you never read its chat or steer its crewmates.
+An idle secondmate is healthy. The Stop hook ([laptop-watch.md](laptop-watch.md) "The hook starts it") keeps a watcher on the wake queue of its home, so a message wakes it; your own home gets one too once you have launched a secondmate, so its line wakes you: `drain` with `--repo "<home>"`, read `state/<id>.status`, act, `ack`. It acts only on work you send, and you never read its chat or steer its crewmates.
 
 ## The registry
 
@@ -70,8 +70,12 @@ Nobody reads a secondmate's chat. What it has to say reaches you in one file, `s
 |---|---|
 | A decision held for the captain, and its answer | `fc_captain_hold.py hold` and `answer` |
 | The answer to a request of yours | `fc_parent_channel.py report`, with the id of the request |
-| A task that is done, failed or landed | the secondmate, with `fc_parent_channel.py append`: the landing scripts do not write it yet |
+| A crewmate's task that is reported, landed or dropped, and an open pull request | `fc_task.py` and `fb_land.py` (`fb_task.py`) in the moment they write it, through `fc_inactive_reconcile.py` |
+| A merged pull request | the same scripts, or the watcher that sees it, through `fc_merge_outcome.py`: one line for one merge |
+| A task that ended while nobody moved its row for 15 minutes | the watcher, once: `inactive terminal child=<task>` |
 | What exists only in its reasoning: a recommendation, a blocker | the secondmate, with `append` |
+
+A line that could not be written is not lost: the script says so under `parent`, the secondmate's own queue gets one `check` row, and every poll of the watcher tries again. Until it has arrived, `fc_land.py cleanup`, the sweep and `retire` leave the task's worktree and the home where they are.
 
 A line is added once, however often a script runs. The home knows its own channel, so nobody names a path. A decision of a secondmate is shown to the captain like one of yours; the captain's words go back with `send`.
 
@@ -97,4 +101,4 @@ It refuses while the home has open tasks, live sessions, worktrees or secondmate
 
 ## Not here
 
-Homes on another machine, preferences pushed to secondmates, the automatic repeat of an unanswered request, and landing scripts that write the parent channel themselves. A secondmate shares the Claude config folder with you, so its projects are kept in its own `data/projects.md`, and it uses `--repo` paths.
+Homes on another machine, preferences pushed to secondmates, and the automatic repeat of an unanswered request. A secondmate shares the Claude config folder with you, so its projects are kept in its own `data/projects.md`, and it uses `--repo` paths.

@@ -6,7 +6,7 @@ Exit codes: `0` `--once` finished. `2` bad arguments. `3` refused, another watch
 
 ## The hook starts it
 
-`scripts/fc_autoarm.py`, a Stop hook ([launch.md](launch.md) "The watcher hook"), looks at the end of each of your turns. When a task is `sent` or `working`, or a `reported` row has a pull request URL in its PR cell, and no watcher runs for that repo, it starts one, waits for its end and wakes you with the event, also when you are idle. You start nothing and restart nothing: handle the event, end your turn. The message begins with `firstboat: the watcher in <repo> ended with the event`, and the watcher's JSON line stands under it. Where a page says "start the watcher" or "restart the watcher", ending your turn does it.
+`scripts/fc_autoarm.py`, a Stop hook ([launch.md](launch.md) "The watcher hook"), looks at the end of each of your turns. When a task is `sent` or `working`, or a `reported` row has a pull request URL in its PR cell, or a note waits in the mailbox, and no watcher runs for that repo, it starts one, waits for its end and wakes you with the event, also when you are idle. You start nothing and restart nothing: handle the event, end your turn. The message begins with `firstboat: the watcher in <repo> ended with the event`, and the watcher's JSON line stands under it. Where a page says "start the watcher" or "restart the watcher", ending your turn does it.
 
 - One hook covers every project whose `crew.md` names you. An event in one project ends the watchers of the others for the length of your turn; what they had seen is in `watch-state.json`.
 - A `timeout` with nothing in it starts the watcher again without waking you. One with `past_expected` or `prs_not_read` wakes you.
