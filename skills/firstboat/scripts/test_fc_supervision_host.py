@@ -191,7 +191,8 @@ class Bench:
 
     def start(self, *args):
         self.proc = subprocess.Popen([sys.executable, os.path.join(self.files, "host.py"), HERE, self.home, os.path.join(self.files, "watcher.py"), "park", "--boats"] + list(args),
-                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", env=self.env)
+                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", env=self.env,
+                                     creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0))
         until(lambda: self.watchers(), 20)
         return self
 
@@ -209,7 +210,7 @@ class Bench:
 
     def stop(self):
         if self.proc.poll() is None:
-            self.proc.send_signal(signal.SIGTERM)
+            self.proc.send_signal(getattr(signal, "CTRL_BREAK_EVENT", signal.SIGTERM))
         return self.proc.communicate(timeout=40), self.proc.returncode
 
     def lines(self, name):
