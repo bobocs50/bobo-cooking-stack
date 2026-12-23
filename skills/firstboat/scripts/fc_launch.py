@@ -113,14 +113,17 @@ SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 ALLOWED_PERMISSION_MODES = ("manual", "plan", "acceptEdits", "auto")
 # the aliases `claude --model` takes (claude --help); a launched crewmate starts on the model its brief names
 MODELS = ("sonnet", "opus", "fable")
+# the levels `claude --effort` takes (claude --help)
+EFFORTS = ("low", "medium", "high", "xhigh", "max")
 MODEL_LINE = re.compile(r"^Model: (\S+)\s*$", re.M)
+EFFORT_LINE = re.compile(r"^Effort: (\S+)\s*$", re.M)
 
 
-def brief_model(brief):
-    """The model named in the brief's header, or None for a brief without one."""
+def brief_model(brief, line=MODEL_LINE):
+    """The model (with EFFORT_LINE: the effort) named in the brief's header, or None for a brief without one."""
     try:
         with open(brief, encoding="utf-8") as handle:
-            found = MODEL_LINE.search(handle.read(4000))
+            found = line.search(handle.read(4000).split("\n## ", 1)[0])
     except OSError:
         return None
     return found.group(1) if found else None
@@ -533,7 +536,7 @@ def build_prompt(brief, worktree, relaunch=False):
     return text
 
 
-def build_claude_argv(claude, name, prompt, permission_mode=None, continue_session=False, model=None):
+def build_claude_argv(claude, name, prompt, permission_mode=None, continue_session=False, model=None, effort=None):
     """argv for the Claude Code session. Flags as in `claude --help` 2.1.339."""
     if permission_mode is not None and permission_mode not in ALLOWED_PERMISSION_MODES:
         raise LaunchError(
@@ -543,11 +546,15 @@ def build_claude_argv(claude, name, prompt, permission_mode=None, continue_sessi
         )
     if model is not None and model not in MODELS:
         raise LaunchError(EXIT_BAD_INPUT, "model %r is refused; allowed: %s" % (model, ", ".join(MODELS)))
+    if effort is not None and effort not in EFFORTS:
+        raise LaunchError(EXIT_BAD_INPUT, "effort %r is refused; allowed: %s" % (effort, ", ".join(EFFORTS)))
     argv = [claude, "--name", name]
     if permission_mode:
         argv += ["--permission-mode", permission_mode]
     if model:
         argv += ["--model", model]
+    if effort:
+        argv += ["--effort", effort]
     if continue_session:
         argv.append("--continue")
     argv.append(prompt)
@@ -594,11 +601,11 @@ def program_kind(program):
 
 
 def check_claude_flags(argv):
-    """Only what build_claude_argv writes: --name, --permission-mode, --model, --continue, the prompt."""
+    """Only what build_claude_argv writes: --name, --permission-mode, --model, --effort, --continue, the prompt."""
     i = 1
     while i < len(argv):
         token = argv[i]
-        if token in ("--name", "--permission-mode", "--model"):
+        if token in ("--name", "--permission-mode", "--model", "--effort"):
             if i + 1 >= len(argv):
                 refuse("%s needs a value" % token)
             value = argv[i + 1]
@@ -607,6 +614,9 @@ def check_claude_flags(argv):
             elif token == "--model":
                 if value not in MODELS:
                     refuse("model %r; allowed: %s" % (value, ", ".join(MODELS)))
+            elif token == "--effort":
+                if value not in EFFORTS:
+                    refuse("effort %r; allowed: %s" % (value, ", ".join(EFFORTS)))
             elif value not in ALLOWED_PERMISSION_MODES:
                 refuse("permission mode %r; allowed: %s" % (value, ", ".join(ALLOWED_PERMISSION_MODES)))
             i += 2
@@ -832,7 +842,7 @@ def spawn(
     else:
         claude = which("claude") or "claude"
         prompt = build_prompt(brief, worktree, relaunch=relaunch)
-        argv = build_claude_argv(claude, name, prompt, permission_mode, continue_session, brief_model(brief))
+        argv = build_claude_argv(claude, name, prompt, permission_mode, continue_session, brief_model(brief), brief_model(brief, EFFORT_LINE))
         check_argv(argv)
         shown = argv
 

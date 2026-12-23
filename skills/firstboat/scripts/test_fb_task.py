@@ -115,6 +115,41 @@ class Add(Case):
                      "- the server\n- the docs\n", "it works", "Proof: python3 test.py"):
             self.assertIn(part, text)
 
+    def test_the_standing_text_ends_every_brief(self):
+        for path, text in ((os.path.join(self.home, "config", "brief-include.md"), "Prefer {small} commits.\n"),
+                           (os.path.join(self.home, ".firstclaude", "brief-include.md"), "This project speaks German.\n")):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            fb_common.write_text(path, text)
+        for kind in ("ship", "scout"):
+            self.add(kind, kind=kind)
+            text = self.brief(kind)
+            self.assertIn("\n# Home brief additions\n", text)
+            self.assertTrue(text.endswith("conflicts.\nPrefer {small} commits.\n\nThis project speaks German.\n"), text[-300:])
+
+    def test_a_standing_text_that_cannot_be_used_adds_no_task(self):
+        os.makedirs(os.path.join(self.home, "config", "brief-include.md"))
+        self.assertIn("must be a readable regular file", self.add("one", code=2)["error"])
+        self.assertEqual(fb_common.load()["tasks"], [])
+        self.assertFalse(os.path.exists(fb_task.brief_path("one")))
+
+    def test_the_rules_file_picks_model_and_effort(self):
+        rules = {"rules": [{"when": "A typo fix.", "use": {"harness": "claude", "model": "opus", "effort": "low"}}], "default": {"harness": "claude", "effort": "high"}}
+        os.makedirs(os.path.join(self.home, "config"), exist_ok=True)
+        fb_common.write_text(os.path.join(self.home, "config", "crew-dispatch.json"), json.dumps(rules))
+        for name in ("TYPESAFE_API_KEY", "FM_DISPATCH_PROVIDER"):
+            self.env.pop(name, None)
+        refused = self.add("one", code=3)
+        self.assertEqual([row["rule"] for row in refused["rules"]], ["1", "default"])
+        self.assertEqual(fb_common.load()["tasks"], [])
+        answer = self.add("one", "--rule", "1")
+        self.assertEqual((answer["model"], answer["effort"], answer["picked_by"].split(" of ")[0]), ("opus", "low", "rule 1"))
+        self.add("two", "--rule", "default")
+        self.add("three", "--model", "fable", "--effort", "max")
+        self.assertEqual([(self.task(s)["model"], self.task(s)["effort"]) for s in ("one", "two", "three")], [("opus", "low"), ("sonnet", "high"), ("fable", "max")])
+        fb_common.write_text(os.path.join(self.home, "config", "crew-dispatch.json"), json.dumps({"default": rules["default"]}))
+        self.assertEqual(self.add("four")["effort"], "high", "a file with only a default needs no --rule")
+        self.assertIn("one", self.add("one", code=3)["error"])
+
     def test_owner_text_stays_unchanged(self):
         ask = "Zeile 1: Größe ändern, {slug} | {ask} {nope} {{x}}\n\n  %s \\1 | a | b |\n?ship not a marker\n\"quotes\" `ticks`"
         self.add("one", ask=ask)
@@ -139,6 +174,9 @@ class Add(Case):
             self.run_task(*args)
             self.assertIn("\nProof: %s\n" % on_the_boat, self.brief("t%d" % number))
             self.assertEqual(self.task("t%d" % number)["proof"], proof)
+
+    def test_an_effort_claude_does_not_take_is_refused(self):
+        self.add("one", "--effort", "ultra", code=2)
 
     def test_the_model_is_kept_with_the_task_and_defaults_by_kind(self):
         self.add("ship-default")

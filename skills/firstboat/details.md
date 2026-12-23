@@ -64,7 +64,7 @@ Tested on Windows 11 and on Boat's Ubuntu. macOS is not tested.
 
 ## Short writing
 
-Opus or Fable plan and check, Sonnet builds first (then Opus, then Fable); each crewmate starts on the model its task names, `--model` of `fb_task.py add`. Crewmates answer concisely on their screen ([boats.md](boats.md) "How a crewmate writes"). The idea came from [caveman](https://github.com/JuliusBrussee/caveman) by Julius Brussee; none of its text or code is used here. In a small test of ours (short sessions, 9 to 18 for each rule) its voice saved nothing for us, and the plain sentence "Answer concisely." saved about 7 percent of the output tokens.
+Opus or Fable plan and check, Sonnet builds first (then Opus, then Fable); each crewmate starts on the model its task names, `--model` of `fb_task.py add`, or on the one the user's own rules pick ([dispatch.md](dispatch.md)). Crewmates answer concisely on their screen ([boats.md](boats.md) "How a crewmate writes"). The idea came from [caveman](https://github.com/JuliusBrussee/caveman) by Julius Brussee; none of its text or code is used here. In a small test of ours (short sessions, 9 to 18 for each rule) its voice saved nothing for us, and the plain sentence "Answer concisely." saved about 7 percent of the output tokens.
 
 ## Tests
 
@@ -74,4 +74,4 @@ python scripts/run_tests.py
 
 They use a fake `boat` program, start nothing real and cost nothing. The tests that type into a boat need `bash` and `tmux`; on Windows, which has no `tmux`, they are skipped and the run says so.
 
-Follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen (MIT). `scripts/fc_autoarm.py` is ported from it and carries its notice; no other firstmate code or text is included. MIT License ([LICENSE](../../LICENSE)).
+Follows [firstmate](https://github.com/kunchenguid/firstmate) by Kun Chen (MIT); the files in `scripts/` that begin with "Ported from firstmate" are translations of its code and carry its notice; [THIRD_PARTY.md](THIRD_PARTY.md) lists them. MIT License ([LICENSE](../../LICENSE)).

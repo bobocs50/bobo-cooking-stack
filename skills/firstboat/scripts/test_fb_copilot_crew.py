@@ -148,6 +148,14 @@ class Give(Case):
         self.assertIn("Fix the date.", prompt["text"], "Copilot gets the brief")
         self.assertEqual(self.wait("fix")[0], 10)
 
+    def test_the_standing_text_ends_the_brief(self):
+        os.makedirs(os.path.join(self.repo, ".firstclaude"), exist_ok=True)
+        with open(os.path.join(self.repo, ".firstclaude", "brief-include.md"), "w", encoding="utf-8") as handle:
+            handle.write("Write in German.\n")
+        record = self.task("fix", "ship", "Fix the date.\nsay working on it")
+        with open(record["brief"], encoding="utf-8") as handle:
+            self.assertTrue(handle.read().endswith("conflicts.\nWrite in German.\n"))
+
     def test_a_scout_runs_on_opus_and_the_board_shows_it_with_its_state(self):
         record = self.task("specs", "scout", "Read the specs.\nsay reading", "--write", self.notes())
         self.assertEqual(record["model"], "opus")

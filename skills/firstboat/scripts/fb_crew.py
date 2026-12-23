@@ -460,7 +460,7 @@ def python_step(client, boat):
     return said[-1] if said else "not provided: " + (cut(err or out or "", 200) or "exit %s" % code)
 
 
-def launch(client, boat, mode, prompt, resume, model="sonnet"):
+def launch(client, boat, mode, prompt, resume, model="sonnet", effort=None):
     """Start tmux with Claude in the work folder; a dead session of that name is used again, a living one is left alone."""
     if mode not in MODES:
         raise FirstboatError(BAD_INPUT, "the setting mode is %r; it must be one of %s" % (mode, ", ".join(MODES)))
@@ -468,8 +468,11 @@ def launch(client, boat, mode, prompt, resume, model="sonnet"):
         prompt = " " + prompt    # never an option or a subcommand of claude
     if model not in fb_task.MODELS:
         raise FirstboatError(BAD_INPUT, "the model is %r; it must be one of %s" % (model, ", ".join(fb_task.MODELS)))
-    claude = "exec claude %s--permission-mode %s --name %s --model %s %s%s" % (
-        "--continue " if resume else "", quote(mode), quote(boat["name"]), quote(model), style_option(client, boat), quote(prompt))
+    if effort is not None and effort not in fb_task.EFFORTS:
+        raise FirstboatError(BAD_INPUT, "the effort is %r; it must be one of %s" % (effort, ", ".join(fb_task.EFFORTS)))
+    claude = "exec claude %s--permission-mode %s --name %s --model %s %s%s%s" % (
+        "--continue " if resume else "", quote(mode), quote(boat["name"]), quote(model), "--effort %s " % quote(effort) if effort else "",
+        style_option(client, boat), quote(prompt))
     name, folder = quote("=" + boat["name"]), quote(sent_work(boat)["dir"])
     # A dead session is filled again, never killed: the server ends with its last session, and a new one can hit the ending server.
     script = ("test -d {folder} || {{ echo 'the work folder is gone' >&2; exit 1; }}; "
@@ -642,11 +645,11 @@ def is_ancestor(repo, old, new):
 # ---------------------------------------------------------------- Claude on the boat
 
 def model_for(state, boat):
-    """The model kept with the boat's task, at every start and restart of its Claude."""
+    """(model, effort) kept with the boat's task, at every start and restart of its Claude; effort None: Claude's own."""
     for task in state["tasks"]:
         if task["slug"] == boat.get("task"):
-            return fb_task.model_of(task)
-    return fb_task.model_of({"kind": "ship"})
+            return fb_task.model_of(task), task.get("effort")
+    return fb_task.model_of({"kind": "ship"}), None
 
 
 def work(slug, client=None):
@@ -660,7 +663,7 @@ def work(slug, client=None):
         return restart(boat["name"], client=client)
     mode = state["settings"]["mode"]
     python = python_step(client, boat)    # before Claude starts, so its first hook already finds python
-    confirmed = wait_for_claude(client, boat) if alive else launch(client, boat, mode, BRIEF_PROMPT, False, model_for(state, boat))
+    confirmed = wait_for_claude(client, boat) if alive else launch(client, boat, mode, BRIEF_PROMPT, False, *model_for(state, boat))
     if not boat.get("claude"):
         save_claude(boat, mode, False)
     return {"boat": boat["name"], "task": slug, "started": not alive, "confirmed": confirmed, "python": python,
@@ -681,12 +684,12 @@ def restart(name, note="", client=None):
     continued = True
     python = python_step(client, boat)
     try:
-        confirmed = launch(client, boat, mode, note or RESTART_PROMPT, True, model_for(state, boat))
+        confirmed = launch(client, boat, mode, note or RESTART_PROMPT, True, *model_for(state, boat))
     except FirstboatError as error:
         if not error.extra.get("ended"):
             raise
         continued = False    # no conversation to continue: a fresh one
-        confirmed = launch(client, boat, mode, (BRIEF_PROMPT + " " + note).strip(), False, model_for(state, boat))
+        confirmed = launch(client, boat, mode, (BRIEF_PROMPT + " " + note).strip(), False, *model_for(state, boat))
     restarts = save_claude(boat, mode, True)
     return {"boat": name, "restarted": True, "continued": continued, "confirmed": confirmed, "restarts": restarts,
             "python": python, "desktop": show_on_desktop(client, boat)}
