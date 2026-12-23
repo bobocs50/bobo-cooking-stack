@@ -266,7 +266,8 @@ def update(target, claim, **changes):
 
 
 def host_runs():
-    """True when the supervision host takes the place of the watcher in this session."""
+    """True when the supervision host takes the place of the watcher in this session. Never for a home's own queue: the host
+    watches the boats or one project, and what a home is told is for its own session."""
     import fc_session_lock
     import fc_supervision_engine_lib
     if fc_supervision_engine_lib.fm_supervision_host_attended_ready():
@@ -440,7 +441,7 @@ def main(argv=None):
         for target in targets(args[0], event):
             taken = take(target, event["session_id"])
             if taken:
-                runs.append(Run(target, taken[0], taken[1], ends, until, host_runs()))
+                runs.append(Run(target, taken[0], taken[1], ends, until, target.kind != "home" and host_runs()))
         wake = hold(runs, ends)
         if wake:
             sys.stderr.buffer.write(("\n".join(wake) + "\n").encode("utf-8"))

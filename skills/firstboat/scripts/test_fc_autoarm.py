@@ -403,6 +403,17 @@ def host_part(tmp):
     os.remove(os.path.join(home, "host-breaks"))
     silent("the host's own session has no watcher", end(begin(config, "crew", event_for(loud), FM_SUPERVISION_ACTOR="branch", **env)))
 
+    mate = os.path.join(tmp, "hosted-mate")
+    write(os.path.join(mate, ".fc-secondmate-home"), "ios\n")
+    write(os.path.join(config, "sessions", "3.json"), json.dumps({"sessionId": "s-ios", "name": "fc-ios"}))
+    hook = begin(config, "crew", event_for(mate, session="s-ios"), **env)
+    until, lock = time.time() + 20, os.path.join(mate, ".firstclaude", "home-watch.lock")
+    while time.time() < until and hook.poll() is None and not os.path.exists(lock):
+        time.sleep(0.05)
+    fb_wake.append(os.path.join(mate, ".firstclaude"), "note", "n-0", "new work")
+    code, _, err = end(hook)
+    check("a home keeps its plain watcher, for the host knows the boats and the projects only", code == 2 and " event note" in err and "secondmates.md" in err, str((code, err))[:300])
+
     calm = make_repo(tmp, "hosted calm", [("alpha", "working", "")], False)
     hook = begin(config, "crew", event_for(calm), **env)
     pid = lock_pid(calm)
