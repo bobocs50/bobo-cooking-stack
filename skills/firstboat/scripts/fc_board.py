@@ -26,7 +26,11 @@ its "First mate:" line, as the start-up digest does. A project that could not
 be read has no such line to go by and stays on the board with its row.
 
 Type is task, backlog, decision or project. --json prints one JSON line instead:
-{"projects": [...], "rows": [...], "counts": {...}}.
+{"projects": [...], "rows": [...], "counts": {...}, "tangles": [...]}.
+
+Under the count line stands one TANGLE line for each project whose main checkout
+was left on a task branch (fc_tangle_lib.py): the branch, the one it should be on,
+the command that restores it, and the branch a boat would get from it.
 
 --health is a second board: is each task's crewmate alive? One line per task in state
 sent, working or orphaned (a reported row waits on firstboat, not on its
@@ -63,8 +67,9 @@ what could not be read: a worktree that is gone, a refused slug or name. Shared
 signs: rows on the same branch and worktree share commit and files, so for them
 fill and report are the ones that tell the crewmates apart.
 
-Read-only: it writes nothing, runs no git and starts nothing; --health runs only
-git log and git status, reading, and messages nobody. A missing or broken
+Read-only: it writes nothing and starts nothing; it asks git only for the branch
+of each main checkout, and --health runs only git log and git status, reading,
+and messages nobody. A missing or broken
 project never stops the board; it gets its row.
 
 Exit codes:
@@ -89,6 +94,7 @@ if HERE not in sys.path:
 import fc_digest  # type: ignore[import-not-found]  # noqa: E402
 import fc_fill  # type: ignore[import-not-found]  # noqa: E402
 import fc_projects  # type: ignore[import-not-found]  # noqa: E402
+import fc_tangle_lib  # type: ignore[import-not-found]  # noqa: E402
 import fc_text  # type: ignore[import-not-found]  # noqa: E402
 import fc_watch  # type: ignore[import-not-found]  # noqa: E402
 
@@ -183,9 +189,10 @@ def board(now=None, first_mate=None, repo=None):
         decisions += its_decisions
         if row:
             trouble.append(row)
+    tangles = [line for line in (fc_tangle_lib.tangle_line(project["path"]) for project in listed if project["status"] != "missing") if line]
     counts = {"projects": len(listed), "tasks": len(tasks), "backlog": len(backlog), "decisions": len(decisions),
               "missing": sum(1 for p in listed if p["status"] == "missing"), "broken": sum(1 for p in listed if p["status"] == "broken")}
-    return {"projects": listed, "rows": tasks + backlog + decisions + trouble, "counts": counts, "registered": len(projects), "first_mate": first_mate}
+    return {"projects": listed, "rows": tasks + backlog + decisions + trouble, "counts": counts, "tangles": tangles, "registered": len(projects), "first_mate": first_mate}
 
 
 # The states where a crewmate is meant to be at work; a reported row waits on firstboat.
@@ -324,7 +331,7 @@ def render(data):
         head += " Only the projects of firstboat %s (%d registered)." % (data["first_mate"], data.get("registered", counts["projects"]))
     if counts["missing"] or counts["broken"]:
         head += " Not readable: %d missing, %d broken." % (counts["missing"], counts["broken"])
-    out = [head, "", "| Project | Type | Item | Kind | State | Crewmate | Age | Note |", "|---|---|---|---|---|---|---|---|"]
+    out = [head] + data["tangles"] + ["", "| Project | Type | Item | Kind | State | Crewmate | Age | Note |", "|---|---|---|---|---|---|---|---|"]
     for row in data["rows"]:
         out.append("| " + " | ".join(cell(row[column]) for column in COLUMNS) + " |")
     return "\n".join(out)

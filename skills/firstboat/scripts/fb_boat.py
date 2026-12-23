@@ -1831,6 +1831,15 @@ def check_worktree(repo, path, base):
                                  path, own or "it", base["base"] or "its base branch"))
 
 
+def tangles(state):
+    """The warning of each main checkout left on a task branch: the projects of both crews, and the repo this command runs in
+    (at a first order it is not allowed yet)."""
+    here = []
+    with contextlib.suppress(FirstboatError, OSError):   # no repo here: nothing more to look at
+        here = [main_checkout(fb_common.git(os.getcwd(), "rev-parse", "--show-toplevel"))]
+    return fb_task.tangle_lines(state, here)
+
+
 def allow(repo, words, name=None):
     if not words.strip():
         raise FirstboatError(BAD_INPUT, "--words needs the owner's words that allow this project")
@@ -2067,6 +2076,9 @@ def run(args):
         running = sum(boat["state"] in COUNTED for boat in state["boats"])
         record = {"max": state["settings"]["max"], "limit": state["settings"]["limit"],
                   "hours": round(state["settings"]["ttl"] / 3600, 2), "running": running, "cleaned": cleaned}
+        left_on_a_branch = tangles(state)
+        if left_on_a_branch:
+            record["tangles"] = left_on_a_branch
         if not program:
             record["boat"] = None
             record["why"] = why

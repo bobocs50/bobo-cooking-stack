@@ -181,6 +181,32 @@ class Pure(Case):
         self.assertEqual({"max": 5, "limit": 10.0, "hours": 10.0}, out["previous"])
         self.assertIn("were running under max 5", out["warning"])
 
+    def test_an_order_warns_of_a_main_checkout_left_on_a_task_branch(self):
+        def order(folder):
+            done = subprocess.run([sys.executable, SCRIPT, "order", "--max", "2"], cwd=folder, capture_output=True, encoding="utf-8", timeout=60)
+            self.assertEqual(0, done.returncode, done.stderr)
+            return json.loads(done.stdout).get("tangles", [])
+
+        def git(folder, *args):
+            fb_common.git(folder, "-c", "user.name=t", "-c", "user.email=t@t", *args)
+
+        other = self.path("other")   # a repo that is not allowed yet: the first order in it
+        os.makedirs(other)
+        for folder in (self.project, other):
+            git(folder, "init", "-q", "-b", "main")
+            git(folder, "commit", "-q", "--allow-empty", "-m", "start")
+        self.assertEqual([], order(other))
+        git(self.project, "checkout", "-q", "-b", "fb/left")
+        found = order(self.root)
+        self.assertEqual(1, len(found), found)
+        self.assertIn("feature branch 'fb/left' (expected 'main')", found[0])
+        self.assertIn("A boat gets the branch the main checkout is on: now 'fb/left'", found[0])
+        self.assertEqual(found, order(self.project), "the allowed project is not named twice")
+        git(other, "checkout", "-q", "-b", "fc/more")
+        self.assertEqual(2, len(order(other)))
+        shutil.rmtree(self.project)
+        self.assertEqual(1, len(order(other)), "a project whose folder is gone does not stop the order")
+
     def test_a_missing_boat_program_names_where_to_get_it(self):
         with mock.patch.object(fb_boat.shutil, "which", return_value=None), \
                 mock.patch.dict(os.environ, {"HOME": self.path("nohome"), "USERPROFILE": self.path("nohome")}), \

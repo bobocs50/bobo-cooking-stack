@@ -666,6 +666,20 @@ class LaptopBoard(Case):
         self.assertEqual([row["slug"] for row in listed["laptop"]], ["login-fix", "env-look", "old-fix", "ready-fix"])
         self.assertEqual(listed["tasks"][0]["slug"], "api")
 
+    def test_the_board_warns_of_a_main_checkout_left_on_a_task_branch(self):
+        def git(*args):
+            subprocess.run(["git", "-C", self.home, "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                            "-c", "commit.gpgsign=false"] + list(args), check=True, capture_output=True)
+
+        git("init", "-q", "-b", "main")
+        git("commit", "-q", "--allow-empty", "-m", "base")
+        self.crew([("open-fix", "ship", "edat-71", "working")])   # the project is allowed, a laptop project and the cwd: one line
+        self.assertNotIn("TANGLE", self.raw("board").stdout.decode("utf-8"))
+        git("checkout", "-q", "-b", "fc/open-fix")
+        lines = self.raw("board").stdout.decode("utf-8").splitlines()
+        self.assertTrue(lines[0].startswith("TANGLE: primary checkout on feature branch 'fc/open-fix' (expected 'main')"), lines[0])
+        self.assertEqual(1, sum(line.startswith("TANGLE") for line in lines))
+
     def test_the_board_sweeps_the_finished_worktrees(self):
         git = lambda folder, *args: subprocess.run(["git", "-C", folder, "-c", "user.name=t", "-c", "user.email=t@example.invalid",  # noqa: E731
                                                     "-c", "commit.gpgsign=false"] + list(args), check=True, capture_output=True)

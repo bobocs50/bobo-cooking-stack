@@ -53,6 +53,13 @@ into that crew file (fc_crew.py add); a row that is there keeps its other cells.
 A failure there is a note in the result, "crew_note", not a failed launch.
 Like the pointer, no row is written for a state dir not named .firstclaude.
 
+Before a claude session starts, spawn registers its worktree and the repo's main
+checkout as trusted in the user's own .claude.json (fc_claude_trust.py, from
+firstmate), so that Claude Code's trust question does not hold the crewmate
+before it reads its brief. A registration that is refused is a refused launch,
+exit 10. relaunch registers before it stops the live session. A --command that
+is not claude needs no trust, and a dry run registers nothing.
+
 Exit codes:
   0  done (status: read the "state" field: alive, gone or unknown)
   2  bad input: missing worktree or brief, bad slug, refused permission mode
@@ -67,6 +74,7 @@ Exit codes:
   9  the launch cap is reached, or there is none (no "Launch up to" line, or 0)
      and no --allow-once, or the repo's crew.md that would hold it cannot be read;
      nothing was launched
+  10 the worktree could not be registered as trusted; nothing was launched
 
 How the pid is obtained: the terminal does not run `claude` directly. It runs
 this file's hidden `_run` subcommand, which reads the record, starts the
@@ -95,6 +103,7 @@ import time
 HERE_TEXT = os.path.dirname(os.path.abspath(__file__))
 if HERE_TEXT not in sys.path:
     sys.path.insert(0, HERE_TEXT)
+import fc_claude_trust  # type: ignore[import-not-found]  # noqa: E402
 import fc_text  # type: ignore[import-not-found]  # noqa: E402
 
 EXIT_OK = 0
@@ -106,6 +115,7 @@ EXIT_STOP_FAILED = 6
 EXIT_CONFLICT = 7
 EXIT_POINTER = 8
 EXIT_CAP = 9
+EXIT_TRUST = 10
 
 SLUG_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 # bypassPermissions and dontAsk are never passed. auto is allowed because it is only
@@ -744,6 +754,20 @@ def open_terminal(terminal, argv, inner, worktree):
 # ------------------------------------------------------------------- actions
 
 
+def register_trust(worktree, repo):
+    """Pre-register the worktree a claude session starts in; refuse a launch that would wait at the trust question.
+    Returns [worktree, main checkout] as registered."""
+    try:
+        # without a repo the worktree names its own project: its main checkout is found from it
+        return list(fc_claude_trust.register("worktree", worktree, repo or worktree))
+    except fc_claude_trust.Refused as error:
+        raise LaunchError(
+            EXIT_TRUST,
+            "could not pre-register Claude workspace trust for %s; refusing to launch a claude worker that would wedge "
+            "on the trust dialog: %s; nothing was launched" % (worktree, error),
+        )
+
+
 def written_after_launch(result, state_dir, repo, name, slug, brief, worktree):
     """Write the crewmate's pointer and Crew row and say so in result; a failure is a note, never a refusal."""
     result["pointer"] = None
@@ -793,7 +817,8 @@ def spawn(
     dry_run=False,
 ):
     """Open a terminal running the crewmate. preflight=True runs every check that can
-    refuse, opens nothing and writes nothing; relaunch calls it before it stops anything.
+    refuse, opens nothing and writes nothing but the worktree's trust; relaunch calls it
+    before it stops anything.
     dry_run=True runs every check, writes the pointer and the Crew row as a launch does,
     and returns the exact command and terminal command it would have started; it opens
     no terminal, starts no session and writes no pid record.
@@ -851,6 +876,9 @@ def spawn(
         raise LaunchError(
             EXIT_NO_TERMINAL, "no terminal found on %s; nothing was launched" % platform
         )
+    trusted = None
+    if not dry_run and program_kind((argv or parse_command(command))[0]) == "claude":
+        trusted = register_trust(worktree, repo)
     if preflight:
         return {"preflight": True, "slug": slug, "cap": counted}
 
@@ -885,6 +913,8 @@ def spawn(
         "terminal": None,
         "requested": now(),
         "launches": number,
+        # a new terminal may not inherit it, and the session must read the store the trust was written to
+        "claude_config_dir": os.environ.get("CLAUDE_CONFIG_DIR") or None,
         "pid": None,
         "child_pid": None,
     }
@@ -944,6 +974,7 @@ def spawn(
                     "record": record_path(state_dir, slug),
                     "pointer": None,
                     "cap": counted,
+                    "trusted": trusted,
                 }
                 return written_after_launch(result, state_dir, repo, name, slug, brief, worktree)
             time.sleep(0.25)
@@ -1094,7 +1125,10 @@ def run_wrapper(state_dir, slug, pause=15, number=None):
         try:
             argv = wrapper_argv(record)
             os.chdir(record["worktree"])
-            child = subprocess.Popen(argv, shell=False)
+            env = dict(os.environ)
+            if record.get("claude_config_dir"):
+                env["CLAUDE_CONFIG_DIR"] = record["claude_config_dir"]
+            child = subprocess.Popen(argv, shell=False, env=env)
         except LaunchError as error:
             problem, code = error.message, EXIT_BAD_INPUT
             print("fc_launch: nothing started, " + problem)
@@ -1133,7 +1167,7 @@ def build_parser():
         description="Start, check, stop and relaunch a firstclaude crewmate terminal.",
         epilog="Exit codes: 0 done, 2 bad input, 3 no terminal, 4 launch unconfirmed, "
         "5 no pid record, 6 stop failed, 7 slug conflict, 8 the crewmate holds another open task, "
-        "9 launch cap reached or none set.",
+        "9 launch cap reached or none set, 10 the worktree could not be registered as trusted.",
     )
     sub = parser.add_subparsers(
         dest="action", required=True, metavar="{spawn,status,stop,relaunch}"

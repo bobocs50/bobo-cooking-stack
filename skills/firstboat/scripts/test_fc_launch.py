@@ -35,6 +35,15 @@ def refused(label, code, call):
     check(label, False, "no refusal")
 
 
+def make_worktree(state, path):
+    """A real linked worktree of the repo that holds the state dir: a launch of claude registers it as trusted first."""
+    repo = os.path.dirname(state)
+    for args in (["init", "-q", "-b", "main", repo], ["-C", repo, "commit", "-q", "--allow-empty", "-m", "init"],
+                 ["-C", repo, "worktree", "add", "-q", "-b", "fc/" + os.path.basename(path), path]):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false"] + args,
+                       stdin=subprocess.DEVNULL, capture_output=True, check=True)
+
+
 def which_from(table):
     return lambda name: table.get(name)
 
@@ -245,7 +254,7 @@ def test_refusals(tmp):
     state = os.path.join(tmp, "refuse", ".firstclaude")
     work = os.path.join(tmp, "work")
     other = os.path.join(tmp, "other")
-    os.makedirs(work)
+    make_worktree(state, work)
     os.makedirs(other)
     brief = os.path.join(tmp, "brief.md")
     open(brief, "w").write("# t\n")
@@ -304,7 +313,7 @@ def test_wrapper(tmp):
     print("-- wrapper, status, stop, relaunch on a real sleeping process (no terminal)")
     state = os.path.join(tmp, "live", ".firstclaude")
     work = os.path.join(tmp, "livework")
-    os.makedirs(work)
+    make_worktree(state, work)
     brief = os.path.join(tmp, "brief2.md")
     open(brief, "w").write("# t\n")
     sleeper = '"%s" -c "import time; time.sleep(60)"' % sys.executable
