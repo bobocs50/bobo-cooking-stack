@@ -801,6 +801,28 @@ class Tell(Case):
         self.assertEqual((lost, self.lines(), self.waiting()), ([True], ["say once"], []))
         self.assertEqual(glob.glob(self.home("firstboat", "message-*")), [])
 
+    def test_the_watcher_rings_again_until_it_is_read(self):
+        """The whole way: the crewmate sees the doorbell and does not read, the watcher rings, the move into handled/ ends it."""
+        import fb_watch
+        self.switch("no-ack")
+        with mock.patch.dict(os.environ, FM_TASK_INBOX_GRACE_SECS="0"):
+            fb_crew.tell("boat-1", "say hello")
+            self.assertEqual((self.waiting(), len(self.bells())), (["001.msg"], 1))
+            watcher = fb_watch.Watcher(30, 15)
+            self.assertNotIn("unread", watcher.sample()[0])
+            self.assertEqual(len(self.bells()), 2)
+            os.remove(self.home(".fake_claude", "no-ack"))
+            self.type("-l 'a half-typed draft'")
+            self.assertNotIn("unread", watcher.sample()[0])
+            self.assertIn("a half-typed draft", fb_crew.read("boat-1"), "a draft is not touched by a re-ring")
+            self.assertEqual(len(self.bells()), 2)
+            self.type("C-u")
+            watcher.sample()
+            self.until(lambda: self.waiting() == [], "read")
+            self.assertEqual(self.lines(), ["say hello"])
+            watcher.sample()
+            self.assertEqual(len(self.bells()), 3, "an acknowledged message rings no more")
+
     def test_left_text_is_cleared_first(self):
         self.type("-l /login")
         told = fb_crew.tell("boat-1", "say hello")

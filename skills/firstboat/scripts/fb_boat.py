@@ -472,6 +472,7 @@ if [ -n "$D" ]; then
   say elsewhere "$o"
 else say dirty 0; say elsewhere 0; fi
 sum report.md; sum question.md
+say inbox "$(ls "$R"inbox/@TASK@/*.msg 2>/dev/null | grep -c '')"
 g=0
 for f in "$HOME/.config/gh/hosts.yml" "$HOME/.git-credentials" "$HOME"/.ssh/id_*; do if [ -e "$f" ]; then g=1; fi; done
 if [ -n "${GH_TOKEN:-}${GITHUB_TOKEN:-}" ]; then g=1; fi
@@ -487,7 +488,7 @@ def probe(client, boat):
     program in the pane has ended and tmux kept the pane) or none. Raises Unreachable."""
     work = boat.get("work") or {}
     script = PROBE
-    for key, value in (("@NAME@", boat["name"]), ("@DIR@", work.get("dir") or ""), ("@REMOTE@", REMOTE)):
+    for key, value in (("@NAME@", boat["name"]), ("@DIR@", work.get("dir") or ""), ("@REMOTE@", REMOTE), ("@TASK@", boat.get("task") or "-")):
         script = script.replace(key, shlex.quote(value))
     _, out, _ = client.exec(boat["id"], script)
     seen = dict(line[3:].partition(" ")[::2] for line in out.splitlines() if line.startswith("fb:"))
@@ -502,6 +503,7 @@ def probe(client, boat):
     pane = "\n".join(line.rstrip() for line in fb_common.scrub(fb_common.plain(pane)).rstrip().splitlines()[-60:])
     return {"session": seen["session"], "head": seen.get("head") or None, "dirty": dirty, "elsewhere": elsewhere,
             "report": seen.get("report.md"), "question": seen.get("question.md"), "pane": pane,
+            "inbox": int(seen["inbox"]) if seen.get("inbox", "").isdigit() else 0,    # messages the crewmate has not handled (fb_send.py)
             "pane_hash": hashlib.sha256(pane.encode("utf-8")).hexdigest(),
             "github": seen["github"] != "0", "claude_login": seen["claude"] == "1"}
 

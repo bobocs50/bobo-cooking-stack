@@ -26,8 +26,11 @@ import fb_common
 import fb_crew
 import fb_fake_boat
 import fb_fake_claude
+import fb_inbox_watch
 import fb_land
+import fb_send
 import fb_task
+import fb_task_inbox
 import fb_wake
 import fb_watch
 from fb_common import FirstboatError
@@ -804,6 +807,67 @@ class TellAgain(StandIn):
         self.change_boat(work={"fetched_report": "r"})
         self.again()
         self.assertEqual([self.see(), self.see()], [{}, {}], "it is fetched")
+
+    def inbox(self):
+        """A message in a real inbox, on this machine, with the ladder's clock on the test's."""
+        root = os.path.join(self.home, "inbox")
+        self.rings, self.ring_code = [], fb_send.RUNG
+
+        class Local(fb_task_inbox.Inbox):
+            def __init__(inbox, client, boat, task):
+                super().__init__(root, task, self.now)
+
+            def doorbell(inbox):
+                return "the line"
+
+        def ring(client, boat, line):
+            self.rings.append(line)
+            return self.ring_code, "" if self.ring_code == fb_send.RUNG else "typing failed"
+        self.patch(mock.patch.object(fb_send, "BoatInbox", Local))
+        self.patch(mock.patch.object(fb_crew, "ring_again", ring))
+        self.patch(mock.patch.dict(os.environ, FM_WEDGE_ALARM_EXEC="discard", FM_CONFIG_OVERRIDE=self.home))
+        self.patch(mock.patch.object(fb_inbox_watch.fb_wedge_alarm, "LAST_EPOCH", [0.0]))
+        record = fb_task_inbox.write(root, "one", "go on")
+        os.utime(record, (self.now, self.now))
+        return record
+
+    def test_an_unread_message_is_rung_and_then_told_once(self):
+        record = self.inbox()
+        seen = [self.see(pane=IDLE, inbox=1) for _ in range(12)]
+        told = [line for line in seen if line]
+        self.assertEqual((len(self.rings), [line["event"] for line in told]), (3, ["unread"]))
+        self.assertEqual(self.code, 24 if not self.see(inbox=1) else None)
+        self.assertEqual(told[0]["evidence"]["boat-1"]["record"], record)
+        self.assertIn("after 3 doorbell delivery attempts", told[0]["evidence"]["boat-1"]["reason"])
+        self.assertIn("unread", [row["kind"] for row in fb_wake.read_rows(fb_common.home())])
+
+    def test_a_wake_that_could_not_be_queued_is_told_again(self):
+        self.inbox()
+        self.looks["boat-1"] = look(session="dead", inbox=1)
+        self.now += 100
+        self.assertIn("unread", self.watcher.sample()[0])
+        self.assertFalse(os.path.exists(os.path.join(self.home, "inbox", "one", ".escalated")), "the marker waits for the queue")
+        self.assertIn("unread", self.watcher.sample()[0])
+
+    def test_an_open_question_is_not_rung_over(self):
+        self.inbox()
+        for _ in range(6):
+            self.see(pane=IDLE, inbox=1, question="q1")
+        self.assertEqual(self.rings, [])
+
+    def test_a_message_held_for_five_minutes_raises_the_alarm(self):
+        self.inbox()
+        self.ring_code = fb_send.FAILED
+        marker = os.path.join(self.home, ".steer-wedged")
+        for _ in range(8):
+            self.see(pane=IDLE, inbox=1)
+        self.assertFalse(os.path.exists(marker))
+        for _ in range(8):
+            self.see(inbox=1)
+        self.assertTrue(os.path.exists(marker))
+        self.assertTrue(any("undelivered" in row.get("text", "") for row in self.logged()))
+        self.see(inbox=0)
+        self.assertFalse(os.path.exists(marker), "read: the alarm is over")
 
     def test_an_open_question(self):
         self.see(question="q")
