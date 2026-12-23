@@ -48,6 +48,10 @@ refuses and changes nothing.
 Every command takes --time "YYYY-MM-DD HH:MM" (default: now, local) and prints
 one JSON line.
 
+In a secondmate's home state and set also publish what they wrote on the parent channel
+(reported, landed, dropped, a pull request); "parent" says it when that failed, and the
+watcher tries again.
+
 The moves (SKILL.md step 1.7, landing.md step 9):
   sent        -> working, orphaned, taken back, dropped
   working     -> reported, orphaned, taken back, dropped
@@ -725,6 +729,14 @@ def emit(record):
     sys.stdout.flush()
 
 
+def told_parent(repo, record):
+    """In a secondmate's home an outcome this call wrote (reported, landed, dropped, a pull request) goes to the parent channel
+    here and now (fc_inactive_reconcile.py); "parent" is there only when it did not arrive."""
+    import fc_inactive_reconcile  # it reads this file's tables, so not at the top
+    why = fc_inactive_reconcile.published(repo, record["task"]["task"])
+    return dict(record, parent=why) if why else record
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="firstclaude: change the Tasks, Backlog and History of a repo's crew.md in one call.",
                                      epilog="The moves, the file's shape and the exit codes: see the top of this file.")
@@ -804,9 +816,9 @@ def main(argv=None):
         if args.command == "add":
             emit(add(repo, args.slug, args.kind, args.crewmate, args.worktree, args.branch, args.from_backlog, stamp, args.note))
         elif args.command == "state":
-            emit(state(repo, args.slug, args.to, args.note, args.kind, args.crewmate, args.worktree, args.branch, args.pr, stamp, args.sheet, args.no_sheet, parse_opener(args.opener), args.shows))
+            emit(told_parent(repo, state(repo, args.slug, args.to, args.note, args.kind, args.crewmate, args.worktree, args.branch, args.pr, stamp, args.sheet, args.no_sheet, parse_opener(args.opener), args.shows)))
         elif args.command == "set":
-            emit(set_cells(repo, args.slug, args.crewmate, args.worktree, args.branch, args.pr, args.note, stamp))
+            emit(told_parent(repo, set_cells(repo, args.slug, args.crewmate, args.worktree, args.branch, args.pr, args.note, stamp)))
         elif args.command == "history":
             emit(history(repo, args.slug, args.line, stamp))
         elif args.command == "backlog-add":

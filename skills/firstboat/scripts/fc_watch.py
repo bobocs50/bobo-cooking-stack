@@ -83,6 +83,9 @@ Files it writes under <repo>/.firstclaude/ (it never writes anywhere else):
   waits/<slug>.json removed when the task reports after declaring the wait
   watch-state.json  last sample and what was already reported, per task
   watch.lock        pid of the running watcher, removed on exit
+  terminal-outcomes/, .inactive-outcome-reconcile
+                    fc_inactive_reconcile.py, which each poll runs once; in a secondmate's home
+                    they lie in its state/
   wake-told.json    the highest row number a `note` event has told, so that a row wakes once
 
 --home <home> watches a secondmate's home, or the home of a firstboat that has secondmates, in place of a
@@ -1506,6 +1509,12 @@ def told(fc_dir, evidence):
     save_json(os.path.join(fc_dir, TOLD), {"seq": max(row["seq"] for row in evidence["rows"])})
 
 
+def reconcile(repo):
+    """Every poll: what the crewmates of a secondmate owe the parent channel, and old ends nobody acted on."""
+    import fc_inactive_reconcile  # it uses this module, so not at the top
+    fc_inactive_reconcile.quietly(repo)
+
+
 def takeover(fc_dir):
     """Nobody heard the watcher before this one: its rows are shown again, and their notes wake again."""
     fb_wake.release(fc_dir)
@@ -1879,6 +1888,8 @@ def run_watch(args, repo, fc_dir, lock_path):
                 emit(problem)
                 return EXIT_ERROR
             open_prs = pr_rows(rows)
+            if args.test_clock is None:
+                reconcile(repo)
             letters = mail(fc_dir)
             if rows is not None and not watched and not open_prs and not letters and not args.mailbox:
                 rec = {"event": "no-tasks", "time": stamp(now), "slugs": [], "evidence": {}}
@@ -1964,6 +1975,8 @@ def run_watch(args, repo, fc_dir, lock_path):
                 save_json(state_path, state)
                 if letters:
                     told(fc_dir, letters)
+                if fired.get("pr") and args.test_clock is None:
+                    reconcile(repo)  # a merge just seen goes up before this watcher ends
 
             if fired:
                 order = [n for n in PRIORITY if n in fired]
@@ -2017,6 +2030,8 @@ def run_home(args, home):
             if not lock_is_mine(lock_path):
                 emit({"event": "superseded", "time": stamp(time.time())})
                 return EXIT_SUPERSEDED
+            if os.path.lexists(os.path.join(home, ".fc-secondmate-home")):
+                reconcile(home)
             letters = mail(fc_dir)
             if letters:
                 told(fc_dir, letters)

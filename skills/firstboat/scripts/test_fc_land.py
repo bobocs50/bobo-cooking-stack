@@ -405,11 +405,49 @@ def test_protected(tmp):
     check("the command line exits 7 for it", proc.returncode == 7 and "refused" in json.loads(proc.stdout.decode("utf-8")), str(proc.returncode))
 
 
+def test_secondmate(tmp):
+    print("-- a secondmate's home: nothing goes while the outcome has not reached the parent")
+    import fc_mate_testing
+    import fc_parent_channel
+    bench = fc_mate_testing.Bench(os.path.join(tmp, "homes"))
+    mate = bench.mate("ios")
+    repo = os.path.join(mate, "projects", "app")
+    os.environ["FIRSTBOAT_HOME"] = os.path.join(tmp, "no-boats")
+    new_repo(repo)
+    line = row("login")
+    line[3], line[5] = "../app-fc-login", "landed"
+    setup_state(repo, "local-only", [line])
+    worktree = branch_with_worktree(repo, "login", [("login.txt", "x\n")])
+    g(repo, "merge", "-q", "--no-edit", "--no-ff", "fc/login")
+    status = os.path.join(bench.main, "state", "ios.status")
+    os.makedirs(status)
+    before = snapshot(repo)
+    out, code = fc.cleanup(repo, "login")
+    check("undelivered: cleanup refuses with firstmate's words", code == fc.EXIT_REFUSED and out["refused"].startswith(
+        "login's final outcome has not reached the parent channel; retaining every durable task record"), out)
+    check("nothing was removed", snapshot(repo) == before and os.path.isdir(worktree))
+    import fc_clean
+    import fc_sweep
+    swept = fc_sweep.sweep(repo, here=tmp)
+    check("the sweep leaves it too and says why", swept["removed"] == [] and "outcome not yet at the parent" in swept["line"], swept)
+    g(repo, "update-ref", "refs/remotes/origin/main", "main")
+    offered = fc_clean.old_worktrees(repo)[0]
+    check("and fc_clean.py does not offer it", offered["suggested"] == [] and "parent channel" in offered["left"][0]["reason"], offered)
+    out, code = fc.cleanup(repo, "login", dry_run=True)
+    check("a dry run writes nothing and refuses nothing", code in (fc.EXIT_OK, fc.EXIT_BRANCH_KEPT) and os.listdir(status) == [], out)
+    os.rmdir(status)
+    out, code = fc.cleanup(repo, "login")
+    check("the channel is back: cleanup delivers the line, then removes", code == fc.EXIT_OK and not os.path.isdir(worktree), out)
+    lines = [fc_parent_channel.untimed(one) for one in fc_mate_testing.get(status).splitlines()]
+    check("one line, once", len(lines) == 1 and "child login done: landed" in lines[0], lines)
+
+
 def main():
     with tempfile.TemporaryDirectory() as tmp:
         test_local(tmp)
         test_remote(tmp)
         test_protected(tmp)
+        test_secondmate(tmp)
     print("\n%s" % ("FAILED: %d" % len(FAILED) if FAILED else "all checks passed"))
     return 1 if FAILED else 0
 

@@ -201,7 +201,7 @@ def belongs(repo, tree, row, prefix):
     return bool(slug) and (tree["branch"] == prefix + slug or os.path.basename(path) == "%s-fc-%s" % (os.path.basename(os.path.abspath(repo)), slug))
 
 
-def why_it_stays(repo, tree, prefix, named, open_tasks, refs, here, dry_run=False):
+def why_it_stays(repo, tree, prefix, named, open_tasks, refs, here, dry_run=False, rows=()):
     """(why the worktree stays, byte code to delete first); why is None when it goes."""
     path = tree["path"]
     if not ours(repo, tree, prefix, named):
@@ -221,6 +221,11 @@ def why_it_stays(repo, tree, prefix, named, open_tasks, refs, here, dry_run=Fals
     not_landed = landed(repo, tree, refs)
     if not_landed:
         return not_landed, []
+    if not dry_run:
+        for row in rows:
+            owed = fc_land.undelivered(repo, row.get("task", "")) if belongs(repo, tree, row, prefix) else None
+            if owed:
+                return owed, []
     return (None if dry_run else held(path)), byte_code
 
 
@@ -270,7 +275,7 @@ def sweep(repo, base=None, dry_run=False, here=None):
     here = os.getcwd() if here is None else here
     record = {"command": "sweep", "repo": repo, "base": base, "dry_run": bool(dry_run), "removed": [], "stays": []}
     for tree in worktrees(repo):
-        why, byte_code = why_it_stays(repo, tree, prefix, named, open_tasks, refs, here, dry_run)
+        why, byte_code = why_it_stays(repo, tree, prefix, named, open_tasks, refs, here, dry_run, rows)
         item = {"path": tree["path"], "branch": tree["branch"]}
         if why:
             record["stays"].append(dict(item, why=why))
@@ -300,6 +305,8 @@ def short(why):
         return "open task"
     if why.startswith("a program holds the folder"):
         return "a program holds the folder"
+    if "has not reached the parent channel" in why:
+        return "outcome not yet at the parent"
     return why.split(";")[0].split(" (")[0]
 
 

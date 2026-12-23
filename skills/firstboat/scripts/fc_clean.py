@@ -854,6 +854,8 @@ def old_worktrees(repo):
                 entry["reason"] = "%d uncommitted files" % len(status.splitlines())
             elif not base:
                 entry["reason"] = "no origin branch to compare with"
+            elif any(fc_land.undelivered(root, r["task"]) for r in mine):
+                entry["reason"] = "the outcome of %s has not reached the parent channel" % ", ".join(r["task"] for r in mine)
             else:
                 rule, detail = fc_land.landed_on(root, head, base)
                 if rule:

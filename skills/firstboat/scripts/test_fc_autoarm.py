@@ -232,6 +232,7 @@ def home_part(tmp, config):
     print("-- the home of a secondmate")
     home, main = os.path.join(tmp, "mate-home"), os.path.join(config, "firstclaude")
     write(os.path.join(home, ".fc-secondmate-home"), "ios\n")
+    write(os.path.join(home, ".fc-secondmate-parent"), "schema=fc-secondmate-parent.v1\nroute=local\nparent_home=%s\n" % main)
     write(os.path.join(config, "sessions", "3.json"), json.dumps({"sessionId": "s-ios", "name": "fc-ios"}))
     write(os.path.join(config, "sessions", "4.json"), json.dumps({"sessionId": "s-hand", "name": "fc-login"}))
     project = make_repo(home, os.path.join("projects", "app"), [("login", "working", "")], False, "fc-ios")

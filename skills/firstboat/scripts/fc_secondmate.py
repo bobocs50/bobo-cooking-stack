@@ -70,6 +70,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import fc_config  # type: ignore[import-not-found]  # noqa: E402
 import fc_home  # type: ignore[import-not-found]  # noqa: E402
+import fc_inactive_reconcile  # type: ignore[import-not-found]  # noqa: E402
 import fc_install  # type: ignore[import-not-found]  # noqa: E402
 import fc_launch  # type: ignore[import-not-found]  # noqa: E402
 import fc_parent_channel as channel  # type: ignore[import-not-found]  # noqa: E402
@@ -211,7 +212,8 @@ Never start a survey, audit, or "find improvements" sweep on your own initiative
 Nobody reads this chat: the captain and the main firstboat see only what is appended to {status}, and a captain-facing sentence that is not appended there has not been sent.
 That file is your parent channel, and in this home it IS the captain: every sentence you would say to the captain, and every outcome the skill tells a firstboat to bring to the captain, is one appended line there, never chat.
 The scripts publish the durable facts that they record for the captain themselves (`fc_parent_channel.py`): a task you hold for the captain and its answer reach the parent channel from `fc_captain_hold.py`, whether or not you append anything.
-What only you can append is judgement, and in this version also the outcome of a crewmate's task, because the landing scripts do not publish it yet: the answer to a marked request below, a finished, failed or landed task with its PR, a recommendation or caveat, a blocker or failure of your own, and anything else you would otherwise say to the captain.
+The outcome of a crewmate's task goes the same way: when you write it with `fc_task.py` (reported, landed, dropped, a pull request) or land it with `fb_land.py`, that script publishes it, and your watcher repeats what did not arrive. Do not append it a second time.
+What only you can append is judgement: the answer to a marked request below, a recommendation or caveat, a blocker or failure of your own, and anything else you would otherwise say to the captain.
 
 # Requests from the main firstboat
 You are a firstboat in your own home, so an incoming message reaches you in your own chat or in your inbox (`fb_inbox.py`).
@@ -963,6 +965,11 @@ def _retire(home, mate, force):
             check_tree(home, mate, path)
         elif found["open"]:
             raise Refused("secondmate %s still has in-flight work: %s. Let that home finish or explicitly discard with --force" % (mate, "; ".join(found["open"])))
+        elif os.path.isdir(os.path.join(path, "state")):
+            left = fc_inactive_reconcile.scan(path, wait=fc_inactive_reconcile.LOCK_WAIT)
+            if left.get("busy") or left["owed"]:
+                raise Refused("%s's final outcome has not reached the parent channel; retaining every durable task record so a rerun can retry the delivery"
+                              % (", ".join(left.get("owed") or [mate])))
     if owed and not force:
         raise Refused("secondmate %s still has an unresolved routed reply: %s" % (mate, ", ".join(owed)))
     stop_session(home.state, mate)
