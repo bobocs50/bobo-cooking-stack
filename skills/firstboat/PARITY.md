@@ -11,7 +11,7 @@ Reading the laptop crew column:
 - `not possible`: needs something those tools cannot do.
 - `not applicable`: only exists because of tmux, other harnesses, or firstmate's own repository and install.
 
-Counts over the 133 rows below: 23 `same`, 30 `this round`, 22 `partly`, 45 `not yet`, 7 `not possible`, 6 `not applicable`.
+Counts over the 133 rows below: 23 `same`, 34 `this round`, 32 `partly`, 31 `not yet`, 7 `not possible`, 6 `not applicable`.
 
 Every row marked `same`, `this round` or `partly` was checked on 2026-12-08 against firstmate's files (default branch of that day) and the laptop crew's pages. In firstmate most of these behaviours are scripts that refuse; in the laptop crew most are instructions firstboat follows. Where that difference matters to the user, the row says so. Nothing was run for the check: firstmate was read, not started. The three rows on several projects (one under Tasks and briefs, two under Scale) were moved to `partly` later the same day from the laptop crew's pages and scripts only; firstmate's side of them was not read again. The rows on model rules, quota arrays and the standing text were checked again on 2026-12-23 against firstmate commit ed7ea46, when its code for them was ported. The rows on trusted worker folders and on a checkout left on a task branch were built and checked on 2026-12-23 against firstmate's commit ed7ea46. The cost row and the row on the rest of the away contract were read again on 2026-12-23, against firstmate at ed7ea46.
 
