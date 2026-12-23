@@ -21,7 +21,9 @@ text on Claude's screen WITHOUT spinner lines ("esc to interrupt"), retries ("at
 durations and token counts. So a long command that shows only a running clock does stall, and the pane lines in
 the evidence tell which it is. A commit is a change, never an event.
 Each event is also one row in the wake queue (wake-queue.tsv in the boats' folder, fb_wake.py): the row stays until firstboat has
-handled it and acknowledged it. --takeover gives every shown row back, so the next drain shows the unhandled ones again.
+handled it and acknowledged it. While the owner is away (fb_afk_contract.py) a task that waits for
+their open decision is not told as stalled: it is silent until they return. Each sample also delivers the escalations of the away
+session when their batch is due (fb_afk_start.py tick). --takeover gives every shown row back, so the next drain shows the unhandled ones again.
 A new report or question is told when a second look 3 seconds later shows the same text (it may be half written).
 
 Before a new report of a boat is told, the watcher fetches it as `fb_crew.py fetch` does, which also stops the boat of finished work:
@@ -56,6 +58,8 @@ import signal
 import sys
 import time
 
+import fb_afk_contract
+import fb_afk_start
 import fb_boat
 import fb_common
 import fb_crew
@@ -369,6 +373,7 @@ class Watcher:
         self.skip_gap(now)
         listed, fell = self.sync()
         state = steady(fb_common.load)
+        self.held = {row["task"] for row in state["decisions"] if row["state"] == "open"} if fb_afk_contract.away_present() else set()
         rows = [(task, boat, self.entry(task, boat, now)) for task, boat in crew(state)]
         running = [row for row in rows if row[1]["state"] == "running"]
         looks = ask([boat for _, boat, _ in running], self.client, self.beat)
@@ -521,7 +526,7 @@ class Watcher:
             entry["reported"]["usedup"] = line
             self.add("usedup", boat, task=task["slug"], line=fb_common.scrub(line), model=fb_task.model_of(task),
                      pane=last_lines(look))
-        if alive and task["state"] in BUSY and not writing and now - entry["quiet"] >= self.stall:
+        if alive and task["state"] in BUSY and not writing and now - entry["quiet"] >= self.stall and task["slug"] not in self.held:
             entry["stalls"] += 1
             entry["quiet"] = now
             self.add("stalled", boat, task=task["slug"], repeat=entry["stalls"], head=look.get("head"), dirty=look.get("dirty"),
@@ -632,6 +637,7 @@ def watch(args):
         end = time.time() + args.max_minutes * 60
         while True:
             lock.beat()
+            fb_afk_start.tick()
             events, left = watcher.sample()
             if not events and not left:
                 events = {"nothing": {}}
