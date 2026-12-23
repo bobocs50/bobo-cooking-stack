@@ -20,7 +20,7 @@ What counts as a change (it restarts the quiet clock): the branch head, the numb
 text on Claude's screen WITHOUT spinner lines ("esc to interrupt"), retries ("attempt 3/10"), tips, the leading bullet, clock times,
 durations and token counts. So a long command that shows only a running clock does stall, and the pane lines in
 the evidence tell which it is. A commit is a change, never an event.
-Each event is also one row in the wake queue (wake-queue.tsv in the boats' folder, fb_wake.py): the row stays until the captain has
+Each event is also one row in the wake queue (wake-queue.tsv in the boats' folder, fb_wake.py): the row stays until firstboat has
 handled it and acknowledged it. --takeover gives every shown row back, so the next drain shows the unhandled ones again.
 A new report or question is told when a second look 3 seconds later shows the same text (it may be half written).
 
