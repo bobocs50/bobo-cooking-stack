@@ -110,7 +110,7 @@ class Stop:
 
     @classmethod
     def arrived(cls, number, _frame=None):
-        cls.code = 128 + number
+        cls.code = 128 + (signal.SIGTERM if number == getattr(signal, "SIGBREAK", None) else number)
         if cls.waiting:
             cls.waiting = False     # a second signal does not disturb the cleanup
             raise SystemExit(cls.code)
@@ -711,7 +711,7 @@ def main(argv=None):
     fc_lease_lib.fm_lease_forbid_branch("fc_supervision_host.py park")
     repo = os.path.abspath(args.repo) if args.repo else None
     target = fc_autoarm.Target("crew", os.path.join(repo, ".firstclaude"), repo) if repo else fc_autoarm.Target("boats", fb_common.home())
-    for name in ("SIGTERM", "SIGHUP", "SIGINT"):
+    for name in ("SIGTERM", "SIGHUP", "SIGINT", "SIGBREAK"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), Stop.arrived)
     lines, code = Host(target, args.park_seconds, args.owner, args.takeover).park()
