@@ -659,8 +659,18 @@ def board_lines(state, now):
 
 def cmd_board(args):
     state = fb_common.load()
-    print("\n".join(board_lines(state, time.time()) + sweep_lines(state)), flush=True)
+    print("\n".join(tangle_lines(state) + board_lines(state, time.time()) + sweep_lines(state)), flush=True)
     return 0
+
+
+def tangle_lines(state, more=()):
+    """The warning of each main checkout left on a task branch (fc_tangle_lib.py): the allowed projects, the laptop crew's, and
+    the folders in more. Reads only; a folder that is gone or no git repo gives no line."""
+    folders = [row["path"] for row in state["projects"].values() if row.get("path")]
+    folders += [project["path"] for project in laptop_projects(state)] + list(more)
+    once = {os.path.normcase(os.path.realpath(folder)): folder for folder in reversed(folders)}
+    import fc_tangle_lib
+    return [line for line in map(fc_tangle_lib.tangle_line, reversed(list(once.values()))) if line]
 
 
 def sweep_lines(state):

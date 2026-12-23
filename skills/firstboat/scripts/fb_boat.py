@@ -53,7 +53,6 @@ import webbrowser
 
 import fb_common
 import fb_task
-import fc_tangle_lib
 from fb_common import (BAD_INPUT, LIMIT_REACHED, MAX_REACHED, RATE_LIMITED, REFUSED, UNREACHABLE,
                        FirstboatError, find_boat, find_task)
 
@@ -1832,14 +1831,12 @@ def check_worktree(repo, path, base):
 
 
 def tangles(state):
-    """The warning of each main checkout left on a task branch: the allowed projects, and the repo this command runs in (at a
-    first order it is not allowed yet). Reads only; a project that cannot be read is no reason to stop an order."""
-    folders = [row["path"] for row in state["projects"].values() if isinstance(row, dict) and row.get("path")]
-    with contextlib.suppress(FirstboatError, OSError):
-        here = main_checkout(fb_common.git(os.getcwd(), "rev-parse", "--show-toplevel"))
-        if not any(_same_path(here, folder) for folder in folders):
-            folders.append(here)
-    return [line for line in map(fc_tangle_lib.tangle_line, folders) if line]
+    """The warning of each main checkout left on a task branch: the projects of both crews, and the repo this command runs in
+    (at a first order it is not allowed yet)."""
+    here = []
+    with contextlib.suppress(FirstboatError, OSError):   # no repo here: nothing more to look at
+        here = [main_checkout(fb_common.git(os.getcwd(), "rev-parse", "--show-toplevel"))]
+    return fb_task.tangle_lines(state, here)
 
 
 def allow(repo, words, name=None):
