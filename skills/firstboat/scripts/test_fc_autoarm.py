@@ -213,6 +213,12 @@ def boats_part(tmp, config):
     check("it names watch.md", " as watch.md says" in err)
     silent("the next Stop: the event is not told again, nothing is left to watch, silence", end(begin(config, "boats", event_for(tmp))))
 
+    write(os.path.join(home, "state.json"), json.dumps(dict(fb_common.empty_state(), tasks=[dict(task, state="waiting", boat=None)])))
+    check("a waiting task alone starts no watcher", targets_in(config, "boats", event_for(tmp)) == [])
+    write(os.path.join(home, "config", "progress-sweep"), "")
+    check("with config/progress-sweep it does: idle work is watched", [target.kind for target in targets_in(config, "boats", event_for(tmp))] == ["boats"])
+    os.remove(os.path.join(home, "config", "progress-sweep"))
+
     write(os.path.join(home, "state.json"), "{ broken")
     code, _, err = end(begin(config, "boats", event_for(tmp)))
     check("a state file that cannot be read: told once with the reason", code == 2 and "exit 4" in err and "does not run" in err, err[:200])

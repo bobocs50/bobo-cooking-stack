@@ -74,6 +74,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 import fb_common  # noqa: E402
+import fb_watch_ticks  # noqa: E402
 import fc_watch  # noqa: E402
 import fc_watch_guard  # noqa: E402
 
@@ -139,7 +140,7 @@ def mine(repos, name):
 def crew_open(repo):
     """True when fc_watch.py has something to watch in this repo, or a row to complain about."""
     rows, watched = fc_watch.read_watched(repo, os.path.join(repo, ".firstclaude"))
-    return bool(watched or fc_watch.pr_rows(rows) or fc_watch.refused_slugs(rows))
+    return bool(watched or fc_watch.pr_rows(rows) or fc_watch.refused_slugs(rows) or fb_watch_ticks.crew_keep(repo))
 
 
 def copilot_open(rows):
@@ -153,7 +154,7 @@ def boats_open():
         state = fb_common.load()
     except (fb_common.FirstboatError, OSError):
         return True      # the watcher ends with exit 4 and says what is wrong; the hook tells that once
-    return not fb_common.night_row(state) and bool(fb_watch.crew(state))
+    return not fb_common.night_row(state) and bool(fb_watch.crew(state) or fb_watch_ticks.boats_keep())
 
 
 def targets(kind, event):
