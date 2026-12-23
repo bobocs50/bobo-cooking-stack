@@ -33,7 +33,7 @@ After two engine errors in a row the session pauses for 5 minutes, and longer af
 
 ## Two sessions, one task
 
-Before either of you changes a task, it takes the task's lease (`fc_lease.py`). Your scripts do that by themselves. A refusal with `lease` in it means that the session works on that task right now: wait a moment and run the command again. Its leases end with its turn. Never go around the refusal.
+Before the session changes a task, it takes the lease of the task (`fc_lease.py`), and your scripts refuse to change the task until it is given back. A refusal with `lease` in it means that the session works on that task right now: wait a moment and run the command again. Its leases end with its turn. Never go around the refusal.
 
 ## What it knows of the user's words
 
