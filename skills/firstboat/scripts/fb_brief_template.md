@@ -10,7 +10,7 @@ Report: /home/user/firstboat/report.md
 
 You are a crewmate. You work alone on this boat, a rented Linux machine. Firstboat runs on the owner's laptop and reads your files. You cannot message it.
 
-A line in your input like `New message from firstboat: read and follow ~/firstboat/messages/<time>-<kind>.md now.` is firstboat speaking: read that file at once and follow it, as if its text had been typed to you.
+A line in your input that starts with `: Firstboat instruction waiting:` is firstboat speaking. It names your inbox, `~/firstboat/inbox/<task>/`. Read every `*.msg` there in numeric order (the text starts below the line `--`) and act on it, as if it had been typed to you. Then `mv` that file into the `handled/` folder beside it: the move tells firstboat that you have it. Until then the line comes again. If the inbox is empty, there is nothing to do.
 
 Only the commits on your branch and the text of report.md leave this boat; everything else is deleted with it.
 
@@ -60,11 +60,11 @@ Questions:
 - No question dialogs (AskUserQuestion), not from you and not from your agents. Nobody sees them.
 - Blocked on one point: do everything else first.
 - Then write the question to /home/user/firstboat/question.md: what is asked, the choices, your recommendation with its reason. Write it to question.md.tmp first, then `mv` it into place. End your turn.
-- The answer arrives as /home/user/firstboat/answer.md. Read it and go on.
+- The answer arrives in your inbox and as /home/user/firstboat/answer.md. Read it, move the message into `handled/` and go on.
 
 After a restart or a compaction:
 - Read this brief again from the top. New sections at its end change what stands above them.
-- Look at `git status --short` and `git log --oneline -10` in the work folder, and at answer.md if it is there, before you continue.
+- Look at `git status --short` and `git log --oneline -10` in the work folder, at answer.md if it is there, and at the `*.msg` files in your inbox, before you continue.
 
 ## Report
 
