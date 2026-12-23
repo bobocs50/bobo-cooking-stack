@@ -2,6 +2,7 @@
 
 Kind: {kind}
 Model: {model}
+?effort Effort: {effort}
 Report to: {report_to}
 Worktree: {worktree}
 Branch: {branch}

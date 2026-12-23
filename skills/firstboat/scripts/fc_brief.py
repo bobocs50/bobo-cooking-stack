@@ -15,8 +15,8 @@ and the briefs cannot drift apart.
       (a ship in a repo with the glendonize harness may leave --proof out: its own
       free gate is the proof and the brief names the rule for the targeted drills;
       a --proof that is not one of its own test commands is refused, exit 3)
-                         [--model <model>] [--report-file <abs path>]
-                         [--expect-minutes <n>]
+                         [--model <model>] [--effort <level>] [--rule <n>|default]
+                         [--report-file <abs path>] [--expect-minutes <n>]
       writes the brief. --expect-minutes, the time you say at dispatch, becomes the
       header line "Expected minutes: <n>": fc_task.py add copies it into the
       History line, and the watcher's stalled, long-running and timeout evidence
@@ -34,6 +34,9 @@ and the briefs cannot drift apart.
       Refused (exit 6, nothing written) when <repo>/.firstclaude/crew.md or
       config.md is missing: the error names the file and the fc_init.py call.
       A brief that is already there is never overwritten: exit 5.
+      Without --model the user's rules file picks model and effort (fb_crew_dispatch.py):
+      --rule names the rule that fits; when neither says, exit 3 with the rules, nothing
+      written. No rules file: sonnet for a ship, opus for a scout, Claude's own effort.
       The user's standing text, when there is one, is its last section
       (fb_brief_include.py); a standing text that cannot be used is exit 2.
   python fc_brief.py check --repo <root> --slug <slug>   (or --file <path>)
@@ -93,6 +96,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 import fb_brief_include  # noqa: E402
+import fb_crew_dispatch  # noqa: E402
 import fb_harness  # noqa: E402
 import fc_config  # type: ignore[import-not-found]  # noqa: E402
 import fc_text  # type: ignore[import-not-found]  # noqa: E402
@@ -107,8 +111,8 @@ EXIT_NOT_SET_UP = 6
 
 SAFE_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$")
-MODELS = ("sonnet", "opus", "fable")    # the aliases `claude --model` takes (claude --help)
-CONDITIONS = ("ship", "scout", "ship-command", "no-ship-command", "validate", "model", "expect", "harness")
+MODELS, EFFORTS = fb_crew_dispatch.MODELS, fb_crew_dispatch.EFFORTS    # what `claude --model` and `--effort` take (claude --help)
+CONDITIONS = ("ship", "scout", "ship-command", "no-ship-command", "validate", "model", "effort", "expect", "harness")
 AGENTS_LINE = "Read AGENTS.md and CLAUDE.md in "
 REREAD_LINE = "read this brief again from the top"
 DIALOG_LINE = "only the user can answer"
@@ -117,10 +121,11 @@ READ_BACK_NOTE = ("Put this line, word for word, in the same message to the user
 
 
 class BriefError(Exception):
-    def __init__(self, code, message):
+    def __init__(self, code, message, **extra):
         Exception.__init__(self, message)
         self.code = code
         self.message = message
+        self.extra = extra    # goes into the JSON line
 
 
 def one_line(label, value):
@@ -310,7 +315,6 @@ def new(args):
             raise BriefError(EXIT_BAD_INPUT if error.code == fb_harness.BAD_INPUT else EXIT_REFUSED, str(error))
     elif proof is None:
         raise BriefError(EXIT_BAD_INPUT, "give --proof: for a scout, how the report shows it is complete")
-    model = args.model or ("opus" if kind == "scout" else "sonnet")
     expect = args.expect_minutes
     if expect is not None and not 1 <= expect <= 9999:
         raise BriefError(EXIT_BAD_INPUT, "--expect-minutes must be 1 to 9999, got %r" % expect)
@@ -337,8 +341,6 @@ def new(args):
     validate = found.get("validate") or []
     if validate and kind == "ship":
         conditions.add("validate")
-    if model:
-        conditions.add("model")
     if expect:
         conditions.add("expect")
     if proof_rule:
@@ -365,7 +367,6 @@ def new(args):
         "proof_rule": proof_rule,
         "ship_command": ship_command or "",
         "validate": "; ".join("`%s`" % v for v in validate),
-        "model": model or "",
         "expect_minutes": str(expect or ""),
         "repo": repo,
         "skill": slash(SKILL_DIR),
@@ -374,6 +375,13 @@ def new(args):
         include = fb_brief_include.read_brief_include(repo)
     except fb_brief_include.IncludeError as error:
         raise BriefError(EXIT_BAD_INPUT, str(error))
+    try:
+        chosen = fb_crew_dispatch.choose(kind, os.path.basename(repo), repo, lambda: "\n".join(render(template_lines(), conditions, dict(fields, model="-"))),
+                                         args.model, args.effort, args.rule)
+    except fb_harness.FirstboatError as error:
+        raise BriefError(EXIT_BAD_INPUT if error.code == fb_harness.BAD_INPUT else EXIT_REFUSED, str(error), **error.extra)
+    conditions.update({"model"} | ({"effort"} if chosen["effort"] else set()))
+    fields.update(model=chosen["model"], effort=chosen["effort"] or "")
     text = "\n".join(render(template_lines(), conditions, fields)) + "\n"
     result = check_text(text)
     if not result["ok"]:
@@ -382,6 +390,7 @@ def new(args):
     text = fb_brief_include.append_brief_include(text, include)
     write_new(path, text)
     record = {"command": "new", "file": slash(path), "kind": kind, "branch": branch,
+              "model": chosen["model"], "effort": chosen["effort"], "picked_by": chosen["dispatch"],
               "ship_command": bool(ship_command), "validate": len(validate) if kind == "ship" else 0}
     if config_note:
         record["config_note"] = config_note
@@ -569,8 +578,10 @@ def main(argv=None):
     part.add_argument("--proof", help="the proving command; a ship in a project with the glendonize harness may leave it out (fb_harness.py)")
     part.add_argument("--worktree", help="absolute; required for a ship")
     part.add_argument("--branch")
-    part.add_argument("--model", choices=MODELS, help="the model of the crewmate and its agents; default sonnet for a ship, opus for a scout "
-                      "(name opus or fable for a look or design task)")
+    part.add_argument("--model", choices=MODELS, help="the model of the crewmate and its agents; default: the user's rules file, else sonnet for a ship, "
+                      "opus for a scout (name opus or fable for a look or design task)")
+    part.add_argument("--effort", choices=EFFORTS, help="the effort of the crewmate; default: the user's rules file, else Claude's own")
+    part.add_argument("--rule", help="the rule of the user's rules file that fits this task best: its number, or default")
     part.add_argument("--report-file", help="absolute; a scout's report")
     part.add_argument("--expect-minutes", type=int, help="the time said at dispatch, in minutes; the watcher says when the task is past it")
 
@@ -614,7 +625,7 @@ def main(argv=None):
         emit(record)
         return EXIT_OK
     except BriefError as error:
-        emit({"command": args.command, "error": error.message, "exit": error.code})
+        emit(dict(error.extra, command=args.command, error=error.message, exit=error.code))
         return error.code
 
 

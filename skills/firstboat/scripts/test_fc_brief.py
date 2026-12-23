@@ -130,11 +130,32 @@ def standing_text(tmp):
     os.remove(home_file)
 
 
+def model_rules(tmp):
+    """Without --model the user's rules file picks model and effort (fb_crew_dispatch.py)."""
+    for name in ("TYPESAFE_API_KEY", "FM_DISPATCH_PROVIDER"):
+        os.environ.pop(name, None)
+    repo = make_repo(tmp, "ruled")
+    write(os.path.join(repo, ".firstclaude", "crew-dispatch.json"), json.dumps({
+        "rules": [{"when": "A typo fix.", "use": {"harness": "claude", "model": "opus", "effort": "low"}}], "default": {"harness": "claude", "effort": "high"}}))
+    code, data = new_ship(repo, "r1")
+    check("rules and no --rule: exit 3 with the rules, nothing written", code == 3 and [row["rule"] for row in data.get("rules", [])] == ["1", "default"]
+          and not os.path.exists(brief_file(repo, "r1")), data)
+    code, data = new_ship(repo, "r1", "--rule", "1")
+    check("--rule 1: its model and effort stand in the header", code == 0 and "\nModel: opus\nEffort: low\nReport to:" in read(brief_file(repo, "r1")), data)
+    code, data = new_ship(repo, "r2", "--rule", "default")
+    check("--rule default: the default's effort, the kind's model", (data.get("model"), data.get("effort")) == ("sonnet", "high"), data)
+    code, data = new_ship(repo, "r3", "--model", "fable")
+    check("a named model wins, with no effort line", code == 0 and "\nModel: fable\nReport to:" in read(brief_file(repo, "r3")), data)
+    code, data = new_ship(repo, "r4", "--rule", "7")
+    check("a rule that is not there: exit 2", code == 2, data)
+
+
 def main():
     skill_says_swarm()
     with tempfile.TemporaryDirectory() as tmp:
         os.environ["FIRSTBOAT_HOME"] = os.path.join(tmp, "firstboat")    # never the user's own standing text or model rules
         standing_text(tmp)
+        model_rules(tmp)
         # --- new, plain ship, no config.md
         repo = make_repo(tmp, "plain")
         code, data = new_ship(repo, "dates")
