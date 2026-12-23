@@ -46,6 +46,8 @@ says which one, "watch_hook_reason" why: "start" is scripts/fc_autoarm.py, which
 the watcher itself (two entries, boats and crew, with asyncRewake); "remind" is the
 plain scripts/fc_watch_guard.py, for a Claude Code older than 2.1.287 or one whose
 version cannot be read. --watch-hook names one. One replaces the other, never both.
+"start" also registers the dialog mirror of the supervision host (scripts/fc_host_mirror.py,
+under UserPromptSubmit and Stop); the host is on by default, see supervision.md for its off file.
 Other keys and hooks are kept; a backup settings.json.fc-backup-<time> is written
 before a change; a settings.json that is not valid JSON or has an unexpected
 hooks/Stop shape is left alone. With --to the file is the config dir's only when
@@ -210,7 +212,8 @@ def rewrite_old_hooks(hooks):
 # An older version does not know the word and would hold every turn until the watcher ends.
 REWAKE_SINCE = (2, 1, 287)
 HOOK_TIMEOUT = 28800     # fc_autoarm.HOOK_SECONDS
-OURS = re.compile(r"fc_(?:watch_guard|autoarm)\.py")
+OURS = re.compile(r"fc_(?:watch_guard|autoarm|host_mirror)\.py")
+MIRROR_TIMEOUT = 15
 
 
 def claude_version():
@@ -238,22 +241,33 @@ def choose_hook(asked="auto"):
     return ("start", said) if version >= REWAKE_SINCE else ("remind", said + " is older than %d.%d.%d and has no asyncRewake" % REWAKE_SINCE)
 
 
+def mirror_hook(target):
+    """Copies what the user and firstboat say to the file that the supervision host reads."""
+    return {"type": "command", "command": python_word() + ' "%s" hook' % os.path.join(target, "firstboat", "scripts", "fc_host_mirror.py"), "timeout": MIRROR_TIMEOUT}
+
+
+def usual_shape(items):
+    return isinstance(items, list) and all(isinstance(item, dict) and isinstance(item.get("hooks", []), list) and all(isinstance(hook, dict) for hook in item.get("hooks", []))
+                                           for item in items)
+
+
 def wanted_hooks(target, kind, old):
     """The hook entries this install wants in settings.json; the plain guard keeps what the user changed on it."""
     script = python_word() + ' "%s"' % os.path.join(target, "firstboat", "scripts", "fc_autoarm.py" if kind == "start" else "fc_watch_guard.py")
     if kind == "start":
-        return [{"type": "command", "command": script + " " + what, "asyncRewake": True, "timeout": HOOK_TIMEOUT} for what in ("boats", "crew")]
+        return [{"type": "command", "command": script + " " + what, "asyncRewake": True, "timeout": HOOK_TIMEOUT} for what in ("boats", "crew")] + [mirror_hook(target)]
     guard = next((hook for hook in old if "fc_watch_guard.py" in hook["command"]), {"type": "command", "timeout": 10})
     return [dict(guard, command=script)]
 
 
-def put_hooks(stops, target, kind):
-    """Put our Stop hooks into the list, in the place of the old ones: "added", "updated" or "present". Every other hook stays."""
+def put_hooks(stops, wanted):
+    """Put our hooks (wanted(the old ones)) into the list of one event, in the place of the old ones: "added", "updated" or "present".
+    Every other hook stays."""
     def ours(hook):
         return bool(OURS.search(str(hook.get("command", ""))))
 
     old = [hook for item in stops for hook in item.get("hooks", []) if ours(hook)]
-    wanted = wanted_hooks(target, kind, old)
+    wanted = wanted(old)
     if old == wanted:
         return "present"
     if not old:
@@ -285,14 +299,25 @@ def sync_settings(target, guard=True, kind="remind"):
                 settings = json.load(handle)
         hooks = settings.get("hooks", {}) if isinstance(settings, dict) else None
         stops = hooks.get("Stop", []) if isinstance(hooks, dict) else None
-        if not isinstance(stops, list) or any(not isinstance(item, dict) or not isinstance(item.get("hooks", []), list) or any(not isinstance(hook, dict) for hook in item.get("hooks", [])) for item in stops):
+        prompts = hooks.get("UserPromptSubmit", []) if isinstance(hooks, dict) else None
+        if not usual_shape(stops):
             return "skipped", "%s has no hooks/Stop list of the usual shape" % path, 0
         rewritten = rewrite_old_hooks(hooks)
-        state = put_hooks(stops, target, kind) if guard else "off"
+        state, mirror = "off", "present"
+        if guard:
+            state = put_hooks(stops, lambda old: wanted_hooks(target, kind, old))
+            if usual_shape(prompts):
+                mirror = put_hooks(prompts, lambda old: [mirror_hook(target)] if kind == "start" else [])
+                if mirror != "present":
+                    hooks["UserPromptSubmit"] = prompts
+                    if not prompts:
+                        del hooks["UserPromptSubmit"]
+                    state = "updated" if state == "present" else state
         if state in ("present", "off") and not rewritten:
             return state, "", 0
         if state == "added":
-            settings.setdefault("hooks", {})["Stop"] = stops
+            hooks["Stop"] = stops
+            settings["hooks"] = hooks
         if os.path.exists(path):
             shutil.copyfile(path, "%s.fc-backup-%s" % (path, time.strftime("%Y%m%d-%H%M%S")))
         write_file(path, (json.dumps(settings, indent=2) + "\n").encode("utf-8"))

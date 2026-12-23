@@ -379,22 +379,36 @@ def main():
         base = os.path.join(tmp, "start-word")
         script = os.path.join(base, "skills", "firstboat", "scripts", "fc_autoarm.py")
         entries = [{"type": "command", "command": '%s "%s" %s' % (word, script, what), "asyncRewake": True, "timeout": 28800} for what in ("boats", "crew")]
+        mirror = {"type": "command", "command": '%s "%s" hook' % (word, script.replace("fc_autoarm", "fc_host_mirror")), "timeout": 15}
+        entries.append(mirror)
+        prompts = [{"hooks": [mirror]}]
         settings_file = os.path.join(base, "settings.json")
         code, data, out = guard_run(base, "--watch-hook", "start")
-        check("start: two entries, boats and crew, with asyncRewake and eight hours", code == 0 and data.get("guard") == "added" and data.get("watch_hook") == "start"
-              and json.loads(read(settings_file)) == {"hooks": {"Stop": [{"hooks": entries}]}}, out[-300:] + read(settings_file))
+        check("start: two entries, boats and crew, with asyncRewake and eight hours, and the dialog mirror under both events", code == 0 and data.get("guard") == "added" and data.get("watch_hook") == "start"
+              and json.loads(read(settings_file)) == {"hooks": {"Stop": [{"hooks": entries}], "UserPromptSubmit": prompts}}, out[-300:] + read(settings_file))
         once = read(settings_file)
         code, data, out = guard_run(base, "--watch-hook", "start")
         check("a second install changes nothing", data.get("guard") == "present" and read(settings_file) == once and backups(base) == [])
         stranger = {"type": "command", "command": "echo mine"}
+        write(settings_file, json.dumps({"hooks": {"Stop": [{"hooks": entries[:2]}], "UserPromptSubmit": [{"hooks": [stranger]}]}}))
+        code, data, out = guard_run(base, "--watch-hook", "start")
+        check("an install from before the host gets the mirror, the user's own prompt hook stays", data.get("guard") == "updated"
+              and json.loads(read(settings_file))["hooks"] == {"Stop": [{"hooks": entries}], "UserPromptSubmit": [{"hooks": [stranger]}] + prompts}, read(settings_file))
+        for backup in backups(base):
+            os.remove(os.path.join(base, os.path.basename(str(backup))))
+        write(settings_file, json.dumps({"hooks": {"UserPromptSubmit": "odd"}}))
+        guard_run(base, "--watch-hook", "start")
+        check("a UserPromptSubmit of an odd shape is left alone", json.loads(read(settings_file))["hooks"]["UserPromptSubmit"] == "odd")
+        for backup in backups(base):
+            os.remove(os.path.join(base, os.path.basename(str(backup))))
         write(settings_file, json.dumps({"hooks": {"Stop": [{"hooks": [stranger, {"type": "command", "command": 'python "C:\\\\old\\\\firstboat\\\\scripts\\\\fc_watch_guard.py"', "timeout": 10}]}]}}))
         code, data, out = guard_run(base, "--watch-hook", "start")
         check("the plain guard with a Windows path is replaced in its place, the user's own hook stays", data.get("guard") == "updated" and len(backups(base)) == 1
-              and json.loads(read(settings_file))["hooks"]["Stop"] == [{"hooks": [stranger] + entries}], read(settings_file))
+              and json.loads(read(settings_file))["hooks"]["Stop"] == [{"hooks": [stranger] + entries}] and json.loads(read(settings_file))["hooks"]["UserPromptSubmit"] == prompts, read(settings_file))
         code, data, out = guard_run(base)
         check("remind takes the two entries out again: never both", data.get("guard") == "updated" and data.get("watch_hook") == "remind"
               and stop_commands(json.loads(read(settings_file))) == ["echo mine", word + ' "%s"' % script.replace("fc_autoarm", "fc_watch_guard")]
-              and "asyncRewake" not in read(settings_file), read(settings_file))
+              and "asyncRewake" not in read(settings_file) and "host_mirror" not in read(settings_file), read(settings_file))
         real_version = fc_install.claude_version
         try:
             for version, kind in (((2, 1, 357), "start"), ((2, 1, 287), "start"), ((3, 0, 0), "start"), ((2, 1, 286), "remind"), ((1, 9, 999), "remind"), (None, "remind")):
