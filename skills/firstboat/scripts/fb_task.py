@@ -211,9 +211,13 @@ def dep_status(state, task, dep, cache=None):
 
 
 def free_places(state):
-    """The night boat's boat stands on top of the maximum."""
+    """The night boat's boat stands on top of the maximum. While the owner is away, the cap of the away record holds too."""
+    import fb_afk_contract
     running = sum(1 for boat in state["boats"] if boat["state"] in COUNTS_AS_RUNNING and boat.get("kind") != "captain")
-    return max(0, state["settings"]["max"] - running)
+    free, caps = state["settings"]["max"] - running, fb_afk_contract.away_caps()
+    if caps:
+        free = min(free, caps["workers"] - fb_afk_contract.live_ordinary_workers(state))
+    return max(0, free)
 
 
 def set_state(state, task, to, note=""):

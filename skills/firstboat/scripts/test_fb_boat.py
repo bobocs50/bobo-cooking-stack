@@ -17,10 +17,12 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import fb_afk_contract   # noqa: E402
 import fb_boat   # noqa: E402
 import fb_common   # noqa: E402
 import fb_fake_boat   # noqa: E402
 import fb_land   # noqa: E402
+import fb_task   # noqa: E402
 import run_tests   # noqa: E402
 
 FAKE = os.path.join(HERE, "fb_fake_boat.py")
@@ -813,6 +815,68 @@ class Start(Case):
 
 
 # ---------------------------------------------------------------- a boat with work
+
+class Away(Case):
+    """The caps of the away record at the start and the waking of a boat (firstmate: tests/fm-branch-supervision.test.sh, the spend cap)."""
+
+    def away(self, *more):
+        fb_afk_contract.command("enter", ["--words", "go on without me"] + list(more))
+
+    def test_a_new_boat_is_refused_at_the_cap_and_allowed_after_the_return(self):
+        self.add_tasks("a", "b", "c")
+        self.away("--spend", "2")
+        fb_boat.start_boat("a")
+        self.assertEqual(1, fb_task.free_places(fb_common.load()), "the cap is below the maximum of 3")
+        fb_boat.start_boat("b")
+        self.assertEqual([], fb_task.plan(fb_common.load())["next"])
+        code, out = self.cli("start", "--task", "c")
+        self.assertEqual(8, code)
+        self.assertIn("caps concurrent workers at 2 and 2 ordinary task(s) are live; task c stays queued", out["error"])
+        self.assertEqual(2, len(self.calls("new")), "nothing was paid for")
+        self.assertEqual(2, len(fb_common.load()["boats"]))
+        fb_boat.extend_boat("boat-1")     # work that runs goes on
+        fb_afk_contract.command("archive", [])
+        fb_boat.start_boat("c")
+
+    def test_waking_a_boat_needs_room_under_the_cap(self):
+        self.add_tasks("a", "b")
+        self.away("--spend", "1")
+        fb_boat.start_boat("a")
+        fb_boat.stop_boat("boat-1")
+        fb_boat.start_boat("b")
+        self.assertIn("caps concurrent workers at 1", self.refused(8, fb_boat.resume_boat, "boat-1"))
+        self.assertEqual("stopped", self.row("boat-1")["state"])
+        fb_boat.stop_boat("boat-2")
+        fb_boat.resume_boat("boat-1")
+
+    def test_the_dollars_of_the_away_period_stop_new_boats_only(self):
+        self.add_tasks("a", "b")
+        self.away("--limit", "0.10")      # a large boat for its hour: $0.072
+        fb_boat.start_boat("a")
+        said = self.refused(9, fb_boat.start_boat, "b")
+        self.assertIn("caps the boat time of this away period at $0.10", said)
+        self.assertEqual(1, len(fb_common.load()["boats"]))
+        fb_boat.stop_boat("boat-1")
+        fb_boat.start_boat("b")
+
+    def test_what_ran_before_the_away_period_does_not_count_in_its_dollars(self):
+        self.add_tasks("a", "b")
+        fb_boat.start_boat("a")
+        self.age(1800)
+        fb_boat.stop_boat("boat-1")
+        self.away("--limit", "0.08")
+        fb_boat.start_boat("b")
+
+    def test_a_quiet_or_damaged_record_and_the_night_boats_boat_are_not_capped(self):
+        self.add_tasks("a", "b")
+        with mock.patch.dict(os.environ, FB_AFK_MODE="quiet"):
+            self.away("--spend", "1")
+        fb_boat.start_boat("a")
+        fb_boat.start_boat("b")
+        self.away("--spend", "1")
+        fb_boat.start_captain()
+        self.assertEqual("2\n", fb_afk_contract.command("live-workers", []))
+
 
 class OnBoat(Case):
     """boat-1 runs with a project of task a on it."""
