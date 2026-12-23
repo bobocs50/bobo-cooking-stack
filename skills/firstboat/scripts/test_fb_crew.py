@@ -464,6 +464,7 @@ class Claude(Case):
         self.start()
         argv = self.log("start")[-1]["argv"]
         self.assertEqual(argv[argv.index("--model") + 1], "sonnet")
+        self.assertNotIn("--effort", argv)
         self.assertEqual(argv[:4], ["--permission-mode", "auto", "--name", "boat-1"])
 
     def test_claude_starts_and_restarts_on_the_model_named_for_the_task(self):
@@ -482,6 +483,17 @@ class Claude(Case):
         fb_crew.restart("boat-1")
         argv = self.log("start")[-1]["argv"]
         self.assertEqual(argv[argv.index("--model") + 1], "fable")
+
+    def test_claude_starts_and_restarts_on_the_effort_of_the_task(self):
+        with fb_common.change() as state:
+            state["tasks"][0]["effort"] = "xhigh"
+        self.start()
+        fb_boat.stop_boat("boat-1")
+        fb_boat.resume_boat("boat-1")
+        fb_crew.restart("boat-1")
+        for start in self.log("start"):
+            self.assertEqual(start["argv"][start["argv"].index("--effort") + 1], "xhigh")
+        self.assertEqual(len(self.log("start")), 2)
 
     def test_a_scout_without_a_model_starts_on_opus(self):
         with fb_common.change() as state:

@@ -253,7 +253,7 @@ def run(argv):
     view = Screen()
     view.draw()
     signal.signal(signal.SIGWINCH, lambda *_: view.draw())
-    with_value = ("--permission-mode", "--name", "--model", "--append-system-prompt-file")
+    with_value = ("--permission-mode", "--name", "--model", "--effort", "--append-system-prompt-file")
     words = [word for index, word in enumerate(argv)
              if not word.startswith("--") and (index == 0 or argv[index - 1] not in with_value)]
     if words:
