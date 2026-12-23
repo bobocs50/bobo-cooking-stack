@@ -664,7 +664,11 @@ def cmd_board(args):
 
 
 def sweep_lines(state):
-    """With the board the finished worktrees of every laptop project go (fc_sweep.py): one line per project. A failure is that line."""
+    """With the board the finished worktrees of every laptop project go (fc_sweep.py): one line per project. A failure is that line.
+    A second firstboat session only looks: nothing is swept, and the line says why."""
+    second = fb_common.second_session()
+    if second:
+        return ["", "This session is read-only: " + second]
     lines = []
     for project in laptop_projects(state):
         try:
@@ -842,6 +846,7 @@ def main(argv=None):
     fb_common.claim_session()
     if args.command not in ("next", "list", "board"):
         fb_common.refuse_at_night("fb_task.py " + args.command)
+        fb_common.refuse_second_session("fb_task.py " + args.command)
     return args.function(args)
 
 

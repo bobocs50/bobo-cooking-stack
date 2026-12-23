@@ -2,7 +2,8 @@
 """fb_boat.py - start, stop, renew and delete the rented boats. The only script that runs the `boat` program.
 
   order --max N [--limit D] [--hours H]   the most boats at once (1 to 30), dollars in any 24 hours, hours until a
-                                     boat stops by itself; not named: 5 dollars and 1 hour, whatever the last order said
+                                     boat stops by itself; not named: 5 dollars and 1 hour, whatever the last order said.
+                                     Takes the session lock first (fc_session_lock.py); refused, exit 3, for a second session
   ready                              is the boat program found and a template known: {"ready", "boat", "template", "why"}; reads
                                      only, never starts the program (with ready false, firstboat orders no boat)
   set <key> <value> | settings       one setting (boat max limit ttl size template from mode view) | show them
@@ -2048,7 +2049,10 @@ def run(args):
     command = args.command
     if command not in READ_ONLY:
         fb_common.refuse_at_night("fb_boat.py " + command)
+        if command != "order":   # an order takes the session lock itself
+            fb_common.refuse_second_session("fb_boat.py " + command)
     if command == "order":
+        fb_common.take_session_lock("fb_boat.py order")
         values = {"max": args.max, "limit": str(fb_common.DEFAULT_SETTINGS["limit"]) if args.limit is None else args.limit}
         values["ttl"] = str(fb_common.DEFAULT_SETTINGS["ttl"]) if args.hours is None else hours_to_ttl(args.hours)
         before = fb_common.load()

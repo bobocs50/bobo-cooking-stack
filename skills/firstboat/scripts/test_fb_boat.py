@@ -19,6 +19,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import fb_boat   # noqa: E402
 import fb_common   # noqa: E402
+import fc_lock_fixture  # noqa: E402
 import fb_fake_boat   # noqa: E402
 import fb_land   # noqa: E402
 import run_tests   # noqa: E402
@@ -47,7 +48,7 @@ class Case(unittest.TestCase):
         # window on this machine's display (shared with every other test and the person at it): a stand-in that only writes it down
         self.write(self.path("stand-ins", "gnome-terminal"), "#!/bin/sh\necho \"$*\" >> \"$HOME/gnome-terminal.log\"\n")
         os.chmod(self.path("stand-ins", "gnome-terminal"), 0o755)
-        env["PATH"] = self.path("stand-ins") + os.pathsep + env.get("PATH", "")
+        env["PATH"] = fc_lock_fixture.path_with_claude(self.path("stand-ins"))
         env.update(FIRSTBOAT_HOME=self.home, FAKE_BOAT_DIR=self.fake, BOAT_BIN=FAKE, FIRSTBOAT_PAUSE="0.01", HOME=self.path("user"), USERPROFILE=self.path("user"),
                    GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", PYTHONDONTWRITEBYTECODE="1")
         patched = mock.patch.dict(os.environ, env, clear=True)

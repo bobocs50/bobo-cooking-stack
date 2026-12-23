@@ -1533,6 +1533,8 @@ def main(argv=None):
         return page()
     if args.command == "serve":
         return captain(args.interval, args.steps)
+    if args.command in ("give", "take"):
+        fb_common.refuse_second_session("fb_night.py " + args.command)
     if args.command == "give":
         result = give(args.hours, args.wait)
     elif args.command == "take":

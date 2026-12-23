@@ -12,7 +12,9 @@ to the session's context. The digest holds: the line to read SKILL.md again afte
 compaction (Claude Code keeps only the start of a long skill), open tasks with state and age, the
 scouts that reported (their end state) as one line, the
 Backlog count, open or held decisions, away mode, whether a watcher lives, and the
-crewmates whose recorded fill is at or above fresh-at or fresh-hard.
+crewmates whose recorded fill is at or above fresh-at or fresh-hard. Before that the
+session takes the home's session lock (fc_session_lock.py); refused, the
+diagnostic and what a read-only session may do stand below the line about SKILL.md.
 
 The crew is the repo's own Crew table, or, when its crew.md holds none, the one crew
 across all projects in <config dir>/firstclaude/crew.md (fc_fill.py).
@@ -370,6 +372,23 @@ def first_mate_of(lines):
     return None
 
 
+def lock_lines():
+    """The session starts: this firstboat takes the home's session lock (fc_session_lock.py). [] when it has it, else the exact
+    diagnostic and what a session without the lock may do."""
+    try:
+        import fb_common  # type: ignore[import-not-found]
+        import fc_session_lock  # type: ignore[import-not-found]
+
+        done, text = fc_session_lock.fm_lock_acquire(fb_common.home())
+    except Exception as error:
+        done, text = False, "error: cannot verify session lock ownership (%s); operate read-only until resolved" % flat(error)
+    if done:
+        return []
+    return ["Session lock: %s" % text,
+            "Tell the user this line as it is. Until it is resolved this session is read-only: the board, /firstboat help and /firstboat cost "
+            "work; start, send, change, land and delete nothing (laptop.md step 8)."]
+
+
 def registry_message(event, now=None):
     """The digest of a firstboat session that sits outside every repo: one part per project of
     the registry (fc_projects.py) whose crew.md names this session as its firstboat.
@@ -413,7 +432,7 @@ def registry_message(event, now=None):
     if not parts:
         return None
     out = ["firstclaude: you are firstboat %s for %d registered project(s): %s. Name the project in every message to the user and pass --repo on every script call.%s"
-           % (me, len(parts), ", ".join(name for name, _ in parts), version_note()), reread_line()]
+           % (me, len(parts), ", ".join(name for name, _ in parts), version_note()), reread_line()] + lock_lines()
     for name, text in parts:
         out.append("")
         out.append("Project %s" % name)
@@ -451,12 +470,11 @@ def message(event, now=None):
         return None
     me = session_name(event)
     if me and me == first_mate:
-        text = digest(repo, me, lines, now or datetime.datetime.now())
+        parts = lines_of(digest(repo, me, lines, now or datetime.datetime.now()))
+        parts[2:2] = lock_lines()   # below the line to read SKILL.md again
         if event.get("source") == "fork":
-            parts = lines_of(text)
             parts.insert(1, FORK_LINE)
-            text = "\n".join(parts)
-        return text
+        return "\n".join(parts)
     if event.get("source") == "fork":
         return None
     crew = crew_of(lines)
