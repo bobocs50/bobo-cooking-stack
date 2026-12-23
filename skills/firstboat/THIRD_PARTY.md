@@ -28,6 +28,7 @@ Parts of firstboat are ported from [firstmate](https://github.com/kunchenguid/fi
 | `scripts/fb_pipeline_spend.py` | bin/fm-pipeline-spend.sh |
 | `scripts/fb_progress_sweep.py` | bin/fm-progress-sweep.sh, bin/fm-classify-lib.sh (the declared wait) |
 | `scripts/fb_usage_warner.py` | bin/fm-usage-warner.sh, bin/fm-timeout-lib.sh (`fm_run_timed`) |
+| `scripts/fb_watch_ticks.py` | bin/fm-watch.sh (the open-decision and captain-hold ticks, the heartbeat, the check cadence) |
 
 Each file above also carries the licence notice in its own header. The test files beside them (`test_fb_*.py` and `test_fc_*.py` of the same names, including `test_fc_launch_trust.py`) are ported from the matching firstmate tests and carry the same notice.
 

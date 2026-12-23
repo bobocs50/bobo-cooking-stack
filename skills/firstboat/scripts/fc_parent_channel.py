@@ -174,11 +174,28 @@ def kind_of(status_file):
     return kind if kind in ("ship", "scout", "secondmate") else "unknown"
 
 
+def until_date(line):
+    """The [until=YYYY-MM-DD] of the line's head: the date, "-" when absent, "?" when malformed. A date in the note never counts."""
+    head, colon, _ = unstamped(line).partition(":")
+    if not colon or "[until=" not in head:
+        return "-"
+    found = re.findall(r"\[until=([^\]]*)\]", head)
+    return found[0] if head.count("[until=") == 1 and found and re.fullmatch(r"[0-9]{4}-[01][0-9]-[0-3][0-9]", found[0]) else "?"
+
+
 def fold(status_file, kind=None):
     """The decisions still open, oldest first: [(key, verb, note, the line)].
 
     needs-decision and blocked open their key; resolved and captain-held close it; a ship's or scout's own done or
     failed clears all. A secondmate's done may be about other work and closes nothing."""
+    return [row[:4] for row in fold_timed(status_file, kind)]
+
+
+def fold_timed(status_file, kind=None):
+    """fold() with two more columns: when the key was opened (None: unknown) and until_date() of its newest line.
+
+    Without a stated key or a time the age is unknown. A republish of a still open key with the same verb and note keeps the
+    first time; a changed one, or a reopen after a resolution, takes its own."""
     if not fc_home.regular(status_file):
         return []
     kind = kind or kind_of(status_file)
@@ -196,9 +213,13 @@ def fold(status_file, kind=None):
         slug, text = key(line), note(line)
         if slug is None or not transition_allowed(slug, text):
             continue
+        before = [row for row in held if row[0] == slug]
         held = [row for row in held if row[0] != slug]
         if word in ("needs-decision", "blocked"):
-            held.append((slug, word, text, line))
+            opened = at_epoch(line) if key(line, "") else None
+            if before and before[0][1:3] == (word, text) and before[0][4] is not None:
+                opened = before[0][4]
+            held.append((slug, word, text, line, opened, until_date(line)))
     return held
 
 
