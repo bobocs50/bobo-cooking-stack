@@ -114,6 +114,18 @@ class Pages(unittest.TestCase):
             for name in mine:
                 self.assertIn("`%s`" % name, line, page)
 
+    def test_a_user_who_wants_to_look_gets_the_live_window(self):
+        """Not the boat's desktop: that is only for what needs the desktop itself."""
+        view = read(os.path.join(os.path.dirname(SKILL), "firstboat-view", "SKILL.md"))
+        step = next(line for line in read(os.path.join(SKILL, "SKILL.md")).splitlines() if line.startswith("3. **The user wants to look**"))
+        for text in (step, view):
+            for asked in ("I want to look", "show me boat-2", "open the view"):
+                self.assertIn(asked, text)
+            self.assertIn("`Alt+2` in WezTerm, `2` in the normal terminal", text)
+            self.assertIn("only for what needs the desktop itself: a login, a dialog, the template, a browser running on the boat, "
+                          "the night boat's page, or when the user says the word desktop", text)
+        self.assertLess(step.index("`fb_view.py`"), step.index("`fb_boat.py view"))
+
     def test_links(self):
         for page in PAGES:
             for target in re.findall(r"\]\((?!https?:)([^)#]+)", read(page)):

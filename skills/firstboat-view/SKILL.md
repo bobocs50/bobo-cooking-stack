@@ -1,6 +1,6 @@
 ---
 name: firstboat-view
-description: firstboat's live window on demand. Use when the user types /firstboat-view or asks the firstboat session to "show me the boats", "open the live view" or "where is the window". Opens one window with a pane per running boat, by default in a normal terminal with Python alone, in WezTerm when the user's setting says so, or brings the open one to the front.
+description: firstboat's live window on demand. Use when the user types /firstboat-view or asks the firstboat session "I want to look", "show me the boats", "show me boat-2", "open the view" or "where is the window". Opens one window with a pane per running boat, by default in a normal terminal with Python alone, in WezTerm when the user's setting says so, or brings the open one to the front.
 ---
 
 # /firstboat-view
@@ -43,4 +43,8 @@ In a small normal terminal one boat is large and the others are one row each.
 
 It shows boats only; the laptop's terminals are not in it. It starts and stops no boat and changes nothing on one but the size of Claude's window and the text the user types into a pane's line (that goes through `fb_crew.py tell`, and the watcher says `told`); closing the window stops none.
 
-The whole desktop of one boat is something else: `fb_boat.py view --boat <boat>` opens it in the browser ([firstboat](../firstboat/SKILL.md) step 4).
+## One boat, and the desktop
+
+This window is what the user gets when they want to look, also at one boat. `fb_view.py` cannot put one named boat in front: after "show me boat-2", say the key, `Alt+2` in WezTerm, `2` in the normal terminal. A boat without a pane (switched off, or past six) is one row on the board: say that instead.
+
+The boat's desktop is something else: `fb_boat.py view --boat <boat>` opens it in the browser, only for what needs the desktop itself: a login, a dialog, the template, a browser running on the boat, the night boat's page, or when the user says the word desktop ([firstboat](../firstboat/SKILL.md) step 4).
