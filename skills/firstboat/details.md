@@ -36,9 +36,11 @@ The WezTerm window is tested on Windows 11 only; its input line (Enter in a pane
 
 ## How to look at a boat
 
-The live view's input line sends text only, never single keys. To type keys to a boat's Claude, for example to answer a dialog:
+Say "I want to look" or "show me boat-2", or type `/firstboat-view`: you get the live window. It cannot put one named boat in front by itself: press `Alt+2` in WezTerm, `2` in the normal terminal.
 
-- **Ask firstboat** to show you `boat-2`. It opens the boat's desktop in your browser, where a terminal shows Claude live but only looks, with a font that follows the window's size. Open a new terminal there to type.
+The boat's desktop is only for what needs the desktop itself: a login, a dialog, the template, a browser running on the boat, the night boat's page, or when you say the word desktop. The live view's input line sends text only, never single keys, so to type keys to a boat's Claude, for example to answer a dialog:
+
+- **Ask firstboat** for the desktop of `boat-2`. It opens the boat's desktop in your browser, where a terminal shows Claude live but only looks, with a font that follows the window's size. Open a new terminal there to type.
 - **On Boat's own web page**, open a terminal on the boat. It goes to that boat's Claude by itself. So does any other new terminal there, on its desktop or over SSH.
 - What you type there goes to Claude. To leave without stopping it, press Ctrl-B, then D: you get a normal shell on the boat, and `tmux attach` takes you back. Closing the tab does no harm either.
 - "Claude does not run on this boat now" means that the boat was resumed or is still starting. Ask firstboat.

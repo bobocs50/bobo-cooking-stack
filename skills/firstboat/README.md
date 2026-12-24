@@ -80,7 +80,7 @@ $ python skills/firstboat/scripts/fc_sweep.py --repo . --base main
 | `/afk` | Away mode: the crew keeps working, decisions wait, and you get a return brief |
 | `/quiet` | Fewer routine updates; `/quiet off` ends it |
 | `/stow` | Saves what exists only in the chat, before a reset or the end of a session |
-| `/firstboat-view` | Opens the live window with one pane per running boat |
+| `/firstboat-view` | Opens the live window with one pane per running boat; "I want to look" or "show me boat-2" does the same (for boat-2, then press `Alt+2` in WezTerm, `2` in a normal terminal) |
 | `/firstboat cost` | What the boats cost: the last 24 hours against the limit, what runs, this order per task, 30 days, the night; beside Boat's own count |
 | `/firstboat max 3 as pull requests: <order>` | Each task lands as a pull request on GitHub that you merge there, pushed from your laptop; "pull requests on for <project>" makes it that project's way ([landing.md](landing.md)) |
 | `/firstboat help` | One short page: the commands, what runs and what waits for you right now, and the next step (`/firstboat` alone shows it too) |
@@ -107,8 +107,8 @@ $ python skills/firstboat/scripts/fc_sweep.py --repo . --base main
 | Firstboat | Your session: splits the order, checks, merges; never builds |
 | Crew | Laptop terminals you have open, and boats; one task each, only as many as useful |
 | Watcher | Runs in the background, costs no tokens; wakes firstboat on a report, a question, a stall, a used-up limit or a stopped boat, and keeps working boats alive |
-| Live window | One pane per working boat, showing Claude's screen exactly as Claude draws it: a plain Python window, or WezTerm (a terminal app) when switched on |
-| Boat's desktop | Each boat's desktop (its livestream at Boat) shows Claude live in a terminal that only looks, its font following the window; the night boat's shows a page of the night |
+| Live window | One pane per working boat, showing Claude's screen exactly as Claude draws it: a plain Python window, or WezTerm (a terminal app) when switched on. This is what you get when you want to look |
+| Boat's desktop | Each boat's desktop (its livestream at Boat) shows Claude live in a terminal that only looks, its font following the window; the night boat's shows a page of the night. Opened only for a login, a dialog, the template, a browser running on the boat, the night boat's page, or when you say the word desktop |
 | Writing to a boat | In the live window, Enter in a boat's pane opens a line: what you type there goes to that boat's Claude (A on the board: to all working boats, after one question). Firstboat sees each message and checks the work against it too |
 | Landing | Boat: tests on its own boat, then merges exactly the version that passed, after your yes; your laptop runs no tests. Laptop: a local merge or a pull request, your way, `yolo` too ([laptop-landing.md](laptop-landing.md)) |
 | Night boat | A script on one small boat, with one Claude that only reads and answers ([one night](#one-night)); your laptop is locked until `/ahoy` ([night.md](night.md)) |

@@ -59,9 +59,9 @@ Four Claude Code skills for building real software with AI agents.
 - `/firstboat cost`: what the boats cost, this order and the last 24 hours
 - `/firstboat help`: the commands, what runs now and the next step
 - `/night-boat [hours]`: the crew works on while the laptop is off; `/ahoy` takes the night back; `/night-boat help` explains it
-- `/firstboat-view`: all running boats live in one window; Enter in a boat's pane opens a line, and what you type goes to that boat's Claude
+- `/firstboat-view` (or say "I want to look"): all running boats live in one window; Enter in a boat's pane opens a line, and what you type goes to that boat's Claude
 - Pull requests: only when you ask for them (`/firstboat ... as pull requests: <order>`); nothing is pushed unasked
-- Each boat's desktop shows its Claude live in a terminal that only looks
+- Each boat's desktop shows its Claude live in a terminal that only looks; it opens for what needs the desktop itself, such as a login or a dialog, or when you say desktop
 
 ## Install
 

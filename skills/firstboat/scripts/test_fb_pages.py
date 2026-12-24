@@ -126,6 +126,19 @@ class Pages(unittest.TestCase):
                           "the night boat's page, or when the user says the word desktop", text)
         self.assertLess(step.index("`fb_view.py`"), step.index("`fb_boat.py view"))
 
+    def test_the_readmes_and_details_say_the_same_about_looking(self):
+        details = read(os.path.join(SKILL, "details.md")).split("## How to look at a boat\n")[1].split("\n## ")[0]
+        self.assertLess(details.index("live window"), details.index("desktop"))
+        self.assertIn("`Alt+2` in WezTerm, `2` in the normal terminal", details)
+        self.assertIn("only for what needs the desktop itself", details)
+        self.assertNotIn("to show you `boat-2`. It opens the boat's desktop", details)
+        readme = read(os.path.join(SKILL, "README.md"))
+        self.assertIn("This is what you get when you want to look", readme)
+        self.assertIn("or when you say the word desktop", readme)
+        root = read(os.path.join(os.path.dirname(os.path.dirname(SKILL)), "README.md"))
+        self.assertIn("I want to look", root)
+        self.assertIn("or when you say desktop", root)
+
     def test_links(self):
         for page in PAGES:
             for target in re.findall(r"\]\((?!https?:)([^)#]+)", read(page)):
