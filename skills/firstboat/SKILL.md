@@ -13,7 +13,7 @@ It follows [firstmate](https://github.com/kunchenguid/firstmate) (MIT, see [READ
 | Page | Read it |
 |---|---|
 | [laptop.md](laptop.md) | for every task that runs on the laptop: follow it for that task |
-| [boats.md](boats.md) | at the first start (the template), and when a start, stop, resume or delete is refused |
+| [boats.md](boats.md) | at the first start ("Onboarding"), when `fb_boat.py ready` says false, and when a start, stop, resume or delete is refused |
 | [watch.md](watch.md) | when the watcher wakes you |
 | [supervision.md](supervision.md) | when a line begins with `supervision-host:`, or a script refuses because of a `lease` |
 | [landing.md](landing.md) | when a report is in |
@@ -59,7 +59,7 @@ A task that needs content that only the owner's GitHub Copilot may read goes to 
 
 Say the place of each task in the message that sends them, for example "boat-2: the parser; laptop (edat-72): the login fix".
 
-**No boats.** Before any boat call, ask `fb_boat.py ready` (it only reads). `"ready": false` (no `boat` program or no template; `why` says which), or a project the user did not allow for boats: every task runs on the laptop, say so once. **No terminals.** With no `ListAgents` or `SendMessage` in this session, every task goes to a boat: say so once. With neither, say so and stop.
+**No boats.** Before any boat call, ask `fb_boat.py ready` (it only reads). `"ready": false` and the user asked for boats, VMs or firstboat on boats: the work does not move to the laptop. Lead with the setup, one step at a time ([boats.md](boats.md#onboarding) "Onboarding"): `step` names the next one, `say` says it in words for the user. Tell them what they do with their own hands (the sign-in, the plan, the Claude login on the template) and what you do, run `ready` again after each step, and ask nothing else until boats are ready. The laptop is used only when the user says so or the order named it. The order did not ask for boats: its tasks run on the laptop, say so once and name the setup's next step. A project the user did not allow for boats runs on the laptop, say so once. **No terminals.** With no `ListAgents` or `SendMessage` in this session, every task goes to a boat: say so once. With neither, say so and lead with the setup.
 
 For a laptop task, read [laptop.md](laptop.md) and follow it for that task: its brief, worktree, watcher and landing. The rest of this page is for boat tasks.
 
@@ -76,7 +76,7 @@ Boat tasks are kept by `fb_task.py`, laptop tasks in the project's `.firstclaude
 
 1. `/firstboat max 5 boats: <order>` (or `max 5:`) means at most 5 boats at once. No number means 3. The maximum is a ceiling, never a target. `fb_boat.py order --max <N>` with `--limit <dollars>` when the user names one (otherwise 5 dollars in any 24 hours) and `--hours <n>` when they name a time ("for the night, 10 hours"). The hours are how long a boat runs on without the laptop: 1 unless named. Limit and hours count for this order only; the next `order` starts from 5 dollars and 1 hour. Its answer holds `cleaned`: what was deleted, and under `lines` every boat that is there. Tell the user about those that are left over, with the reason, and about anything under `lost_work`. Then name the boats in one plain line: how many at most, their size (`fb_boat.py settings`) and how long each runs without the laptop, for example "Up to 3 boats, size default, 1 hour each without the laptop." A `warning` (boats of another session run, and `previous` holds the values this order replaced): tell the user before you go on. `tangles`: a main checkout was left on a task branch, and a boat would get that branch; tell the user each line before you send a task from it, and leave the checkout to them, as [laptop.md](laptop.md) step 8.6 says.
 2. `fb_task.py board`. If earlier work is there, do Step 6 first.
-3. First use on this laptop: there must be a template ([boats.md](boats.md) "The template").
+3. First use on this laptop: `fb_boat.py ready` must say true. If not, do the setup first ([boats.md](boats.md#onboarding) "Onboarding"). A template that is on the account already is always used again.
 4. The project: `fb_boat.py projects`. Not in it: ask, as above. Nothing is sent before the yes. A boat gets the branch that the main checkout is on, never a worktree's: compare `base` and `commit` in the output of `allow` with what the order needs, and tell the user a `warning`.
 
 ## Step 2: Split the order

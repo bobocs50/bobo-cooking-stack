@@ -60,7 +60,7 @@ One dialog needs nobody: when a crewmate wants to run a dynamic workflow, Claude
 
 ## Plans, sizes and the template
 
-The `boat` program must be signed in, with a Boat plan of $20 or more and a template with Claude logged in ([boats.md](boats.md)). The $20 plan gives the sizes `small` and `default` and no saved snapshot: boats are copied from the stopped template boat. The $100 plan also gives saved snapshots and the size `large`, $0.072 an hour. `/firstboat make the template` opens a boat's desktop; the session checks the Claude login and saves the template, as a snapshot on the $100 plan, else it keeps that boat, stopped. A task gets its own boat when it gains from one; small related tasks share one. Python 3.8 or newer and git, no other packages.
+The `boat` program must be signed in, with a Boat plan of $20 or more and a template with Claude logged in. The first-time setup, step by step: [boats.md](boats.md#onboarding). The $20 plan gives the sizes `small` and `default` and no saved snapshot: boats are copied from the stopped template boat. The $100 plan also gives saved snapshots and the size `large`, $0.072 an hour. `/firstboat make the template` opens a boat's desktop (of the template that is on your account already, if there is one); the session checks the Claude login and saves the template, as a snapshot on the $100 plan, else it keeps that boat, stopped. A task gets its own boat when it gains from one; small related tasks share one. Python 3.8 or newer and git, no other packages.
 
 ## Where it was tried
 

@@ -14,6 +14,25 @@
 | 8 | the maximum is reached | after a sleep of the laptop `fb_boat.py sync` first: boats that stopped meanwhile still count until then. Otherwise the task waits; send it when a place is free |
 | 9 | the spending limit is reached | after a sleep of the laptop `fb_boat.py sync` first, then the same call again. Still refused: tell the user what is spent and ask for a new limit |
 
+## Onboarding
+
+The first-time setup of a computer, in one place. When the user asks for boats and `fb_boat.py ready` says `"ready": false`, lead with this, one step at a time. `step` names the step that is next and `say` says it in words for the user. After each step run `ready` again, until `step` is empty and `ready` is true. Until then ask nothing else and do not move the work to the laptop.
+
+| `step` | The user, with their own hands | Firstboat |
+|---|---|---|
+| `install` | runs the install command below in a terminal of their own, signs in in the browser and takes a plan | gives them the command and waits |
+| `sign-in` | runs `boat onboard` in a terminal of their own | gives them the command and waits |
+| `adopt` | nothing | runs `fb_boat.py template-adopt`: the template of another computer is on the account already and is taken over |
+| `template` | logs Claude in on the desktop that opens, with `claude` and `/login`, and installs what the projects need | runs `fb_boat.py template-make`, and when they are done `fb_boat.py template-save` |
+
+1. **Install.** macOS and Linux: `curl -fsSL https://boat.dev/install | sh`. Windows, in PowerShell: `irm https://boat.dev/install.ps1 | iex`. Never run it yourself. Run by an agent it installs the program, but its sign-in cannot run without a terminal of the user's own.
+2. **Sign-in.** The installer signs in at its end. If that did not happen, the user runs `boat onboard`. On a second computer they sign in the same way as on the first (GitHub, Google or email). Another way can open a second account that is empty, and the old template is then not found.
+3. **Plan.** Boat needs a plan of $20 a month or more. Its free trial is not enough for firstboat. The user chooses and pays it in the browser. What each plan gives: "The plans" below.
+4. **Template.** An old one is always used again, and a second one is never made. `template-adopt` writes the boat `firstboat-template` into this computer's list, switches it on, looks that a Claude login is there and no GitHub login is, and stops it (about a cent). When the Claude login is missing it says so: then `template-make` switches the same boat on for the login, and `template-save` checks it. `template-make` takes an old one over too. A boat of that name without firstboat's label is refused, because firstboat did not make it: the user gives it another name.
+5. **The first boat is the proof.** Start one task on one boat. Only when Claude works there is the login in the copy, and still good. An expired login shows here (`login`, [watch.md](watch.md)): renew it as "The template" says.
+
+When Boat does not answer, `ready` has no `step` and `why` says it. That is no missing setup: try again.
+
 ## The maximum and the numbers
 
 - The maximum counts every boat that may cost money now: starting, running, stopping, and one whose answer was lost. A stopped boat costs nothing and does not count, so waking one needs a free place.
@@ -51,17 +70,17 @@ Boat's docs, quoted: "`large` needs the $100 plan or higher." (pricing, limits).
 
 ## The template
 
-Made once, by the user's hand where a login is needed:
+The first time on a computer starts with "Onboarding" above. The template is made once for each Boat account, by the user's hand where a login is needed:
 
-1. `fb_boat.py template-make` starts an empty boat and opens its desktop, with a terminal open on it.
+1. `fb_boat.py template-make` starts an empty boat and opens its desktop, with a terminal open on it. When a `firstboat-template` is on the account already, also one that another computer made, it switches that one on instead.
 2. In that terminal the user runs `claude`, logs in with `/login`, and installs what their projects need. They do not log in to GitHub there.
-3. `fb_boat.py template-save` checks that a Claude login is present and no GitHub login is. Then, on the $100 plan, it saves the snapshot `firstboat` and deletes the template boat (one that was named as kept is stopped). On the $20 plan, where Boat refuses the snapshot, it names the boat as kept and stops it: this boat, `firstboat-template`, is the template. `set from boat` does that on any plan.
+3. `fb_boat.py template-save` checks that a Claude login is present and no GitHub login is. Then, on the $100 plan, it saves the snapshot `firstboat` and deletes the template boat (one that was named as kept is stopped, and one that was taken over is always kept, because another computer may copy its boats from it). On the $20 plan, where Boat refuses the snapshot, it names the boat as kept and stops it: this boat, `firstboat-template`, is the template. `set from boat` does that on any plan.
 
 The template boat is firstboat's own, never `boat-1` or another boat of the user. While boats are copied from it, the cleaner and `delete` leave it alone (`delete` needs `--discard` with the owner's words). A stopped boat costs nothing, but Boat keeps its data only for at least 14 days. So when it was not switched on for 10 days, the next start says so (`said`), switches it on and off again (about a cent) and goes on.
 
 Whoever can start a boat from the snapshot or the template boat can use that Claude login. Never share either.
 
-**The `boat` program and the price.** The program and its sign-in are Boat's: https://docs.boat.dev/quickstart . The 100-dollar plan is 100 dollars a month, and Boat's free trial is not enough for firstboat.
+**The `boat` program and the price.** The program and its sign-in are Boat's: https://docs.boat.dev/quickstart . The 100-dollar plan is 100 dollars a month.
 
 **Remove it.** The saved snapshot holds a Claude login. When you are done with firstboat, run it yourself: `boat snapshot rm firstboat`. The kept template boat: `boat delete <its name>` (`fb_boat.py list` shows it). Then sign out of that Claude login at claude.ai if you want it gone for good.
 
@@ -77,7 +96,7 @@ Why no copy is started with `--no-env`: Boat's docs say that flag removes Claude
 - Work nobody wants: `--discard "<the user's words>"`, only after the user said so for this boat. It cannot be undone.
 - "Changes that were not fetched" with everything committed: the crewmate left commits on another branch, in a stash or in another worktree (`elsewhere` in `fb_crew.py look`). Tell the crewmate to merge or remove them and to write a new report, then fetch again.
 - `fb_boat.py sync` compares the list with what Boat says. A boat that is gone is named there, with the task that lost its work. One that comes back into the list is taken up again.
-- `not_in_the_ledger` in its output: boats with this skill's label that this laptop does not know, for example after `state.json.bak` was copied back. They cost money and are not counted. Tell the user; they stop or delete them themselves (`boat list`).
+- `not_in_the_ledger` in its output: boats with this skill's label that this laptop does not know, for example after `state.json.bak` was copied back. They cost money and are not counted. Tell the user; they stop or delete them themselves (`boat list`). A `firstboat-template` among them is an old template: `fb_boat.py template-adopt` takes it over.
 - A stopped boat is resumed only through the skill. If the user resumed one by hand, run `fb_boat.py sync` while it runs, so that its new work counts.
 - Never change the Boat account or organization (`boat org switch`) while boats are out: the list then shows other boats, and these look gone while they still cost money.
 
