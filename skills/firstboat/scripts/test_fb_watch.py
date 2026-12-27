@@ -620,6 +620,16 @@ class Accepted(StandIn):
         self.see(pane=WORKFLOW % "another one")
         self.assertEqual(len(self.pressed), 2)
 
+    def test_a_dialog_that_stayed_and_that_the_owner_answered_is_not_logged_as_accepted(self):
+        self.gone = False
+        self.see(pane=WORKFLOW % "audit")
+        self.quiet(1)
+        self.see(pane=IDLE)
+        self.assertEqual((len(self.pressed), self.lines()), (1, []), "it may have been a No")
+        self.gone = True
+        self.see(pane=WORKFLOW % "audit")
+        self.assertEqual((len(self.pressed), len(self.lines())), (2, 1), "the next one is accepted as ever")
+
     def test_a_lost_answer_is_looked_up_and_not_pressed_again(self):
         self.error = FirstboatError(5, "cut")
         self.assertEqual(self.see(pane=WORKFLOW % "audit"), {})

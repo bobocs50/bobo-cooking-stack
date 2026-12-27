@@ -189,7 +189,8 @@ def last_lines(look, count=15):
 
 FRESH = {"task": "", "reported": {}, "seen": {}, "mark": None, "changed": 0.0, "quiet": 0.0, "stalls": 0,
          "misses": 0, "dead": "", "over": "", "login": "", "refused": 0.0, "pressed": ""}
-# pressed: "<name> <words>" of the dialog that got its key and was not yet seen to be gone
+# pressed: "<name> <words>" of the dialog that got its key and was not yet seen to be gone; the name is STAYS when it was seen to stay
+STAYS = "stays"
 
 
 def fresh(task, now):
@@ -460,7 +461,7 @@ class Watcher:
                 if dialog and fb_crew.same_dialog(words, dialog["text"]):
                     continue
                 entry["pressed"] = ""
-                if look["session"] == "alive":
+                if look["session"] == "alive" and name != STAYS:    # after STAYS somebody else answered it, perhaps with No
                     self.accepted(task, boat, name)
             if not dialog or not dialog["ready"]:
                 continue
@@ -478,6 +479,8 @@ class Watcher:
                 if done["gone"]:
                     entry["pressed"] = ""
                     self.accepted(task, boat, done["name"])
+                else:
+                    entry["pressed"] = STAYS + " " + entry["pressed"].partition(" ")[2]
 
     def accepted(self, task, boat, name):
         """One line in events.log and one routine outcome for firstboat's next drain. No event of the sample: nobody is woken."""
