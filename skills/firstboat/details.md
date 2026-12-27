@@ -47,7 +47,7 @@ The boat's desktop is only for what needs the desktop itself: a login, a dialog,
 
 This works on a boat from the moment its Claude was started (or started again) by this version. Only a new terminal that you type into is taken there: scripts, single commands, a tmux inside and Claude's own shells are left alone. It needs `bash`, the shell a boat has.
 
-One dialog needs nobody: when a crewmate wants to run a dynamic workflow, Claude Code's confirmation is accepted by itself. Every other dialog comes to you within seconds.
+One dialog needs nobody: when a crewmate wants to run a dynamic workflow, Claude Code's confirmation is accepted by itself. Every other dialog comes to you about half a minute after it opened.
 
 ## What it guards
 
