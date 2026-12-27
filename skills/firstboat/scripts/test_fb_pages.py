@@ -139,6 +139,30 @@ class Pages(unittest.TestCase):
         self.assertIn("I want to look", root)
         self.assertIn("or when you say desktop", root)
 
+    def test_no_boats_leads_with_the_setup_and_not_with_the_laptop(self):
+        """2026-12-27: the user asked for boats, ready was false, and firstboat opened terminals on the laptop."""
+        rule = next(line for line in read(os.path.join(SKILL, "SKILL.md")).splitlines() if line.startswith("**No boats.**"))
+        asked = rule.split("The order did not ask for boats")[0]
+        for words in ("`fb_boat.py ready`", "does not move to the laptop", "one step at a time", "`step`", "with their own hands", "ask nothing else",
+                      "only when the user says so or the order named it", '"Onboarding"'):
+            self.assertIn(words, asked)
+        self.assertNotIn("every task runs on the laptop", asked)
+
+    def test_the_setup_stands_in_one_place_and_the_pages_point_to_it(self):
+        import fb_boat
+        setup = read(os.path.join(SKILL, "boats.md")).split("## Onboarding\n")[1].split("\n## ")[0]
+        for step in ("install", "sign-in", "adopt", "template"):
+            self.assertIn("| `%s` |" % step, setup)
+        for system in ("posix", "nt"):
+            self.assertIn(fb_boat.install_command(system), setup)
+        for words in ("terminal of their own", "`boat onboard`", "/login", "$20", "`fb_boat.py template-adopt`", "`fb_boat.py template-make`", "first boat"):
+            self.assertIn(words, setup)
+        self.assertFalse(set(";") & set(setup))
+        link = '[boats.md](boats.md#onboarding)'
+        self.assertIn(link, next(line for line in read(os.path.join(SKILL, "SKILL.md")).splitlines() if line.startswith("3. First use on this laptop")))
+        self.assertIn(link, read(os.path.join(SKILL, "README.md")).split("## Install\n")[1])
+        self.assertIn(link, read(os.path.join(SKILL, "details.md")))
+
     def test_links(self):
         for page in PAGES:
             for target in re.findall(r"\]\((?!https?:)([^)#]+)", read(page)):

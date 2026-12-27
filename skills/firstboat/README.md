@@ -71,7 +71,7 @@ $ python skills/firstboat/scripts/fc_sweep.py --repo . --base main
 
 | Command | What it does |
 |---|---|
-| `/firstboat make the template` | Once, before the first order: firstboat makes the template, the boat that every other boat is copied from ([boats.md](boats.md)) |
+| `/firstboat make the template` | Once, before the first order: firstboat makes the template, the boat that every other boat is copied from, or takes over the one on your account ([boats.md](boats.md)) |
 | `/firstboat <order>` | Starts the crew; firstboat picks the place of each task (see below). |
 | `/firstboat max 5 boats: <order>` | At most 5 boats at once (without a number 3; the old `max 5:` still works). Add a time ("for the night, 10 hours") or a spending limit in dollars if you want one |
 | `/ahoy` (`/firstboat ahoy` works too) | For laptop and boats: where every task stands, then the open questions one by one |
@@ -89,7 +89,7 @@ $ python skills/firstboat/scripts/fc_sweep.py --repo . --base main
 
 | You type | What happens |
 |---|---|
-| `/firstboat <order>` | Firstboat picks. Laptop: Windows or macOS, your own logins or browser, files not in git, a quick task with an idle terminal. Boat: long or heavy work, many tasks at once, work that goes on while the laptop is off. Else the laptop if a terminal is idle, else a boat. No boat program: all on the laptop. No other terminals: all on boats |
+| `/firstboat <order>` | Firstboat picks. Laptop: Windows or macOS, your own logins or browser, files not in git, a quick task with an idle terminal. Boat: long or heavy work, many tasks at once, work that goes on while the laptop is off. Else the laptop if a terminal is idle, else a boat. Boats not set up: if you asked for boats, firstboat leads you through the setup first, else all on the laptop. No other terminals: all on boats |
 | `/firstboat <order> on the laptop` | Every task in your other terminals, no boat |
 | `/firstboat <order> on boats` | Every task on a boat |
 | `/firstboat login on the laptop, the rest on boats: <order>` | Your split wins |
@@ -133,9 +133,11 @@ $ python skills/firstboat/scripts/fc_sweep.py --repo . --base main
 npx skills@latest add bobocs50/bobo-cooking-stack --skill firstboat
 ```
 
+Boats need one setup: [boats.md](boats.md#onboarding).
+
 ![The live window in WezTerm with six boats](pictures/view_live_six_boats.png)
 
-Each pane is one rented cloud VM, the live window shows what each of them is doing right now, and the line below the panes counts the boats and the money spent today.
+Each pane is one rented cloud VM, the live window shows what each is doing, and the line below the panes counts the boats and the money spent today.
 
 Firstboat runs up to 3 boats at once unless you name a number, at most 30 per order. Boat's own limit is 100 on the $20 plan and 330 on the $100 plan ([boats.md](boats.md)). Really run: six and eight, as pictured.
 
