@@ -33,6 +33,14 @@ It also watches the laptop's Copilots in the same sample ([copilot.md](copilot.m
 | 4 | the state file cannot be read. The hook says it once: `the watcher does not run (exit 4: ...)` | [boats.md](boats.md) exit 4 |
 | 5 | another watcher took over | If you did not start it, another session took over: tell the user. Otherwise nothing |
 
+## The dialog that is accepted by itself
+
+One dialog of Claude Code is answered without you: the confirmation of a dynamic workflow ("Dynamic workflows can use a lot of tokens", `1. Yes, run it`). The owner's words for it are "always auto accept". Normally it does not come at all, because each start and restart of a boat's Claude gives it the setting that this Yes would save. When it comes all the same, the watcher presses Enter once, only while the cursor stands on option 1, and looks that the dialog is gone. Then it writes `accepted` with the boat and the dialog's name to `events.log`, and one routine line that your next drain shows under `branch_outcomes`. That is no exit and no wake-up. Say nothing about it unless the user asks.
+
+It never presses twice for one dialog. When the dialog stays after the key, or the cursor stands on another option, it goes to the owner like every other dialog.
+
+Every other dialog goes to the owner: a permission question for a command, a login, the trust question for an unknown folder, a question of the crewmate, and every dialog that firstboat does not know. What is accepted is the table `ACCEPTED` in `scripts/fb_crew.py`, one row for each dialog. Add a row only on the owner's words. While the night boat is on duty no watcher runs, and there only the setting keeps the dialog away.
+
 ## The wake queue
 
 Every event the watcher prints is also one row in a queue on disk (`wake-queue.tsv` in the boats' folder), with a number. Your chat can lose a wake-up (a compaction, a restart); the queue cannot. A row leaves it only when you say you handled it.

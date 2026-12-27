@@ -213,7 +213,7 @@ class Screen(unittest.TestCase):
             kind = name.split("_")[0]
             self.assertEqual({"trust": ("trust", False), "trust20": ("trust", False), "trustfolder": ("trust", False),
                               "trustfolder20": ("trust", False), "dialog": ("other", False),
-                              "dialog20": ("other", False)}.get(kind, ("ready", False)), fb_crew.screen(styled), name)
+                              "dialog20": ("other", False), "workflow": ("other", False), "workflow20": ("other", False)}.get(kind, ("ready", False)), fb_crew.screen(styled), name)
             if does == fb_common.ASKS:
                 self.assertIsNone(fb_crew.input_box(styled), name)
             else:
@@ -223,6 +223,108 @@ class Screen(unittest.TestCase):
             if kind in ("trust", "trustfolder"):   # the mark moved to yes, as Down does it
                 yes = fb_common.plain(styled).replace("❯ No, exit", "  No, exit").replace("  Yes, I trust", "❯ Yes, I trust")
                 self.assertEqual(("trust", True), fb_crew.screen(yes), name)
+
+class OpenDialog(unittest.TestCase):
+    """Which dialog a screen shows, and whether the cursor stands on the option that the watcher may take."""
+    WORKFLOW = ("─" * 60 + "\n Run a dynamic workflow?\n\n  One agent says ok\n\n  Dynamic workflows can use a lot of tokens quickly by running many\n"
+                "  subagents in parallel. Stop a running workflow at any time with /workflows.\n\n  ❯ 1. Yes, run it\n    2. View raw script\n    3. No\n\n"
+                "  tab to amend · ctrl+x r to report unwanted prompt · esc to cancel\n")
+
+    def seen(self, pane):
+        found = fb_crew.open_dialog(pane)
+        return found and (found["name"], found["ready"])
+
+    def test_the_measured_screens(self):
+        import screens_fixture
+        for name, does, width, rows in screens_fixture.measured():
+            expected = None if does != fb_common.ASKS else ("workflow", "second" not in name) if name.startswith("workflow") else ("other", False)
+            self.assertEqual(expected, self.seen("\n".join(rows)), name)
+
+    def test_the_words_the_owner_saw(self):
+        self.assertEqual(("workflow", True), self.seen(self.WORKFLOW))
+        saved = self.WORKFLOW.replace("    2. View raw script\n    3. No", "    2. Yes, and don't ask again for audit in\n       /home/user/work/demo\n    3. View raw script\n    4. No")
+        self.assertEqual(("workflow", True), self.seen(saved), "a saved workflow has one option more")
+
+    def test_a_cursor_on_another_option_is_not_ready(self):
+        off = self.WORKFLOW.replace("❯ 1.", "  1.")
+        for option in ("  2. View", "  3. No"):
+            self.assertEqual(("workflow", False), self.seen(off.replace(option, "❯ " + option.strip())), option)
+        self.assertEqual(("workflow", False), self.seen(off), "no cursor at all")
+
+    def test_words_that_are_only_quoted(self):
+        box = "─" * 60 + "\n❯ %s\n" + "─" * 60 + "\n  ⏵⏵ auto mode on (shift+tab to cycle)\n"
+        self.assertIsNone(self.seen(self.WORKFLOW + box % ""), "in the talk")
+        self.assertIsNone(self.seen(box % self.WORKFLOW.replace("─", "").strip().replace("\n", "\n  ")), "in the input box")
+        quoted = "─" * 60 + "\n Bash command\n\n   echo '" + self.WORKFLOW.replace("─", "").strip()
+        for end in ("'\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n esc to cancel", "'\n\n Do you want to proceed?\n   1. Yes\n ❯ 2. No\n\n esc to cancel",
+                    "'\n\n Do you want to proceed?\n   1. Yes\n   2. No\n\n esc to cancel"):
+            self.assertEqual(("other", False), self.seen(quoted + end), "in a permission question")
+        for gone in ("Dynamic workflows can use a lot of tokens", "1. Yes, run it", "3. No"):
+            self.assertNotEqual(("workflow", True), self.seen(self.WORKFLOW.replace(gone, "")), "without " + gone)
+
+
+class Accept(Case):
+    """The key goes to the boat's own screen (fb_crew.accept), through the fake boat."""
+
+    def setUp(self):
+        super().setUp()
+        fb_boat.start_boat("fix", fb_boat.Client())
+        os.makedirs(self.home(".fake_claude"), exist_ok=True)
+        self.put(self.home(".fake_claude", "no-setting"), "")
+        self.start()
+        self.saved = []
+
+    def accept(self):
+        return fb_crew.accept(fb_boat.Client(), self.boat(), self.saved.append)
+
+    def answers(self):
+        return [row["answer"] for row in self.log("dialog") if row["dialog"] != "trust"]
+
+    def keys(self, *names):
+        for name in names:
+            fb_crew.press(fb_boat.Client(), self.boat(), name)
+            time.sleep(0.3)
+
+    def test_enter_is_pressed_once_and_the_dialog_is_gone(self):
+        fb_crew.tell("boat-1", "workflow")
+        done = self.accept()
+        self.assertEqual((done["pressed"], done["gone"], self.answers()), (True, True, ["1. Yes, run it"]))
+        self.assertEqual(len(self.saved), 1, "noted before the key")
+        self.assertIn("workflow runs", done["pane"])
+        self.assertFalse(self.accept()["pressed"], "nothing is open now")
+        self.assertEqual((self.answers(), self.log("line")[-1]["text"]), (["1. Yes, run it"], "workflow"))
+
+    def test_a_cursor_on_another_option_gets_no_key(self):
+        fb_crew.tell("boat-1", "workflow")
+        for down in (1, 2):
+            self.keys("Down")
+            self.assertEqual((self.accept()["pressed"], self.answers(), self.saved), (False, [], []), down)
+
+    def test_another_dialog_gets_no_key(self):
+        fb_crew.tell("boat-1", "dialog")
+        self.assertEqual((self.accept()["pressed"], self.answers(), self.saved), (False, [], []))
+
+    def test_a_cursor_that_moves_between_the_look_and_the_key_gets_no_key(self):
+        fb_crew.tell("boat-1", "workflow")
+        client, moved = fb_boat.Client(), []
+        real = client.exec
+
+        def exec_(ident, script, **more):
+            if "send-keys" in script and not moved:
+                moved.append(1)
+                self.keys("Down")
+            return real(ident, script, **more)
+        client.exec = exec_
+        done = fb_crew.accept(client, self.boat(), self.saved.append)
+        self.assertEqual((moved, done["pressed"], self.answers()), ([1], False, []))
+
+    def test_a_key_that_is_lost_is_not_pressed_again(self):
+        fb_crew.tell("boat-1", "workflow")
+        self.put(self.home(".fake_claude", "lost-enter"), "")
+        with mock.patch.object(fb_crew, "GONE_TRIES", 2):
+            done = self.accept()
+        self.assertEqual((done["pressed"], done["gone"], self.answers()), (True, False, []))
+
 
 class Send(Case):
     needs_screen = False

@@ -1,0 +1,50 @@
+
+[38;5;174m ▐[48;5;16m▛███▛█[39m[49m   [1mClaude Code[0m [38;5;248mv2.1.358[39m
+[38;5;174m▝▜[48;5;16m█████[49m█▀[39m  [38;5;248mSonnet 5.6 · API Usage Billing[39m
+[38;5;174m ▝▝   ▝▝ [39m  [38;5;248m/home/user/work/demo[39m
+
+
+[38;5;248m[48;5;236m❯ [38;5;231mUse a workflow (the Workflow tool) for [39m
+  [38;5;231mthis, I ask for it explicitly: one agent [39m
+  [38;5;231mthat answers with the word ok. Call the [39m
+  [38;5;231mWorkflow tool right away with a script of [39m
+  [38;5;231mone agent() call, model haiku. Do nothing [39m
+  [38;5;231melse.[39m
+
+[38;5;248m[49m●[39m [1mWorkflow[0m(One agent says ok)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[38;5;153m──────────────────────────────────────────────
+[39m [1m[38;5;153mRun a dynamic workflow?[0m
+
+  [1mOne agent says ok[0m
+
+  [38;5;248mPhases:[39m
+    1. Say
+  [38;5;248m     · "Answer with the word ok."[39m
+
+  [38;5;220mDynamic workflows can use a lot of tokens [39m
+  [38;5;220mquickly by running many subagents in [39m
+  [38;5;220mparallel — which counts against your usage[39m
+  [38;5;220mlimit. Stop a running workflow at any [39m
+  [38;5;220mtime with /workflows, or disable dynamic [39m
+  [38;5;220mworkflows in /config.[39m
+
+  [38;5;153m❯[39m [38;5;248m1. [38;5;153mYes, run it[39m
+    [38;5;248m2. [39mView raw script
+    [38;5;248m3. [39mNo
+
+  [38;5;248mtab to amend · esc to cancel[39m
+  [38;5;248mctrl+g to edit script in $EDITOR[39m

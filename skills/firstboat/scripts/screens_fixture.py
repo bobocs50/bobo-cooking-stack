@@ -12,6 +12,8 @@ auto mode, 2026-12-17, the folder's path replaced by another of the same length)
   work_1shell, work_2shells, work_agents  a turn with 1 or 2 shells or 2 agents in the background: the footer is cut with …
   idle_start, idle_1shell, idle_2shells, idle_agents  no turn; done_long, done_minutes  after a turn ("Churned for 1m 17s")
   typed  a message typed in the input box; trust, trust20  the trust question; trustfolder, trustfolder20  its newer wording "Trust this folder?" (made after the report of 2026-12-21, not captured); dialog, dialog20  a permission question
+  workflow, workflow20  the confirmation of a dynamic workflow (2.1.358, 2026-12-27, a local stand-in for the API); workflow_second: the
+  same with the cursor on "2. View raw script"
 Also real, 46 columns and 20 rows (2.1.355, 2026-12-22): draftlong, draftmid  a typed draft of 57 words, too tall for the input box, with
   the cursor at its end ("─── ↑ 5 more ───" above, no mark) and at its start ("─── ↓ 5 more ───" below)
 """
@@ -19,7 +21,7 @@ Also real, 46 columns and 20 rows (2.1.355, 2026-12-22): draftlong, draftmid  a 
 import os
 import fb_common
 
-MEASURED = ("work", "idle", "done", "typed", "trust", "trust20", "trustfolder", "trustfolder20", "dialog", "dialog20")
+MEASURED = ("work", "idle", "done", "typed", "trust", "trust20", "trustfolder", "trustfolder20", "dialog", "dialog20", "workflow", "workflow20")
 
 
 def measured():
@@ -30,7 +32,7 @@ def measured():
         if kind in MEASURED:
             does = {"work": fb_common.WORKS, "trust": fb_common.ASKS, "trust20": fb_common.ASKS, "trustfolder": fb_common.ASKS,
                     "trustfolder20": fb_common.ASKS, "dialog": fb_common.ASKS,
-                    "dialog20": fb_common.ASKS}.get(kind, fb_common.IDLE)
+                    "dialog20": fb_common.ASKS, "workflow": fb_common.ASKS, "workflow20": fb_common.ASKS}.get(kind, fb_common.IDLE)
             with open(os.path.join(HERE, "screens", name), encoding="utf-8") as handle:
                 rows = handle.read().split("\n")
             out.append((name[:-4], does, int(name[:-4].rsplit("_", 1)[1]), rows))

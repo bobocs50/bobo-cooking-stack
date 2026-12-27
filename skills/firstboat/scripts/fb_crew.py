@@ -19,8 +19,8 @@
 
 Every command but read and question prints one JSON line. Exit codes are in fb_common.py: 3 refused by a rule, 5 the boat did
 not answer or Claude did not start ("pane" shows its screen, "dialog": true when it waits at an unknown question).
-Only the two start questions are ever answered (trust this folder, accept bypass mode), and Enter is pressed only
-while the mark stands on the Yes line. Nothing that comes from a boat is run or checked out on the laptop.
+Only the two start questions (KNOWN: trust this folder, accept bypass mode) and the dialogs of the table ACCEPTED (the watcher, accept)
+are ever answered, and a key is pressed only while the mark stands on that option. Nothing that comes from a boat is run or checked out on the laptop.
 Python 3, standard library only.
 """
 
@@ -192,6 +192,15 @@ OPTION = re.compile(r"^[\s│]*(❯)?\s*(?:\d+[.)]\s*)?((?:Yes|No)\b.*?)[\s│]*
 # (the older wording of the trust question says "Accessing workspace", the newer one "Trust this folder?")
 KNOWN = {"trust": (("accessing workspace", "trust this folder?"), "Yes, I trust this folder"),
          "bypass": (("bypass permissions",), "Yes, I accept")}
+# The dialogs of a Claude at work that the watcher answers by itself, on the owner's words "always auto accept" (2026-12-27). Every other
+# one goes to the owner. One row for each: name -> says, the words its last paragraph starts with; option, the line the mark has to stand
+# on; last, its last option; key, what is pressed.
+ACCEPTED = {"workflow": {"says": "Dynamic workflows can use a lot of tokens", "option": "1. Yes, run it", "last": "No", "key": "Enter"}}
+SAYS_ROWS = 12       # rows between the first word of says and the option, at most (7 in a window of 46 columns)
+FOOTER_ROWS = 3      # rows below the last option, at most
+GONE_TRIES = 8       # looks, half a second apart, for the end of a dialog after its key
+NUMBERED = re.compile(r"([0-9]+)[.)] +(.*)")
+MORE_ROWS = re.compile(r"[↑↓] [0-9]+ more ")
 
 
 def cut_at(rule):
@@ -225,6 +234,92 @@ def screen(pane):
         if any(word in shown for word in words) and yes in [text for _, text in options]:
             return name, [text for mark, text in options if mark] == [yes]
     return "other", False
+
+
+def bare(row):
+    """A row of a dialog without its border and the mark."""
+    return re.sub(r"^❯\s*", "", row.strip(" │\t\xa0"))
+
+
+def options_end(rows, at, row):
+    """The index after the last option when the options of this row of ACCEPTED start at `at` and nothing but a footer follows, else 0."""
+    numbers = [(index, NUMBERED.fullmatch(bare(rows[index]))) for index in range(at, len(rows))]
+    numbers = [(index, found.group(1), found.group(2)) for index, found in numbers if found]
+    if [int(number) for _, number, _ in numbers] != list(range(1, len(numbers) + 1)) or len(numbers) < 2 or numbers[-1][2] != row["last"]:
+        return 0
+    end = numbers[-1][0] + 1
+    return end if len(rows) - end <= FOOTER_ROWS and any(FOOTER.search(line) for line in rows[end:]) else 0
+
+
+def open_dialog(pane):
+    """The dialog that a screen shows, or None: {"name": its row in ACCEPTED or "other", "ready": the mark stands on the option to take,
+    "text": its words, to tell one dialog from the next}. A text that only quotes such a dialog has other rows after its options."""
+    lines = [line.rstrip() for line in fb_common.plain(pane).splitlines() if line.strip()]
+    if fb_common.claude_now(lines) != fb_common.ASKS:
+        return None
+    rules = [index for index, line in enumerate(lines) if fb_common.SCREEN_RULE.match(line)]
+    rows = lines[rules[-1] + 1:] if rules else lines
+    marked = [index for index, line in enumerate(rows) if line.strip(" │\t").startswith("❯")]
+    for name, row in ACCEPTED.items():
+        at = max([index for index, line in enumerate(rows) if bare(line) == row["option"]], default=None)
+        end = options_end(rows, at, row) if at is not None else 0
+        above = [squeezed("".join(rows[index:at])) for index in range(max(0, at - SAYS_ROWS), at)] if end else []
+        if any(words.startswith(squeezed(row["says"])) for words in above):
+            return {"name": name, "ready": bool(marked) and marked[-1] == at, "text": words_of(rows[:end])}
+    return {"name": "other", "ready": False, "text": words_of([line for line in rows if not FOOTER.search(line)])}
+
+
+def words_of(rows):
+    return squeezed("".join(bare(line) for line in rows if not MORE_ROWS.match(line.strip())))
+
+
+def same_dialog(one, other):
+    """The words of two looks are of the same dialog. A low window cuts rows off its top, so one may be the end of the other."""
+    return bool(one and other) and (one.endswith(other) or other.endswith(one))
+
+
+# The screen, and a mark of its rows from the dialog's own words on. With a mark given, the key is pressed only while they are still the same.
+DIALOG_SHOT = r"""sleep @PAUSE@; screen=$(tmux capture-pane -p -t @PANE@) || exit 1; pressed=no
+mark=$(printf '%s\n' "$screen" | awk -v says=@SAYS@ '{ row[NR] = $0; if (index($0, says)) at = NR }
+END { for (i = at ? at : 1; i <= NR; i++) print row[i] }' | cksum | tr ' ' -)
+if [ -n @MARK@ ] && [ "$mark" = @MARK@ ]; then tmux send-keys -t @PANE@ @KEY@ && pressed=yes; fi
+printf '%s %s\n%s\n' "$pressed" "$mark" "$screen"
+"""
+
+
+def dialog_shot(client, boat, name, mark="", pause=0.0):
+    """(pressed, mark, the screen). The look and the key are one script on the boat, so what changes between two calls gets no key."""
+    row, script = ACCEPTED[name], DIALOG_SHOT
+    for key, value in (("@PAUSE@", str(pause)), ("@PANE@", quote("=%s:" % boat["name"])), ("@SAYS@", quote(" ".join(row["says"].split()[:2]))),
+                       ("@MARK@", quote(mark)), ("@KEY@", row["key"])):
+        script = script.replace(key, value)
+    first, _, pane = run(client, boat, script, "answering a dialog").partition("\n")
+    pressed, _, mark = first.partition(" ")
+    return pressed == "yes", mark, pane
+
+
+def accept(client, boat, note):
+    """Answer the dialog of ACCEPTED that stands on the boat's screen with its key, once, and look whether it is gone. note(words) is called
+    before the key, so that the caller can keep them and never answers the same dialog twice; note("") takes that back when no key was
+    pressed. Returns {"name", "pressed", "gone", "pane"}. An error after note() leaves open whether the key arrived."""
+    for name in ACCEPTED:
+        _, mark, pane = dialog_shot(client, boat, name)
+        for _ in range(KEY_TRIES):
+            dialog = open_dialog(pane)
+            if not dialog or dialog["name"] != name or not dialog["ready"]:
+                break
+            note(dialog["text"])
+            pressed, mark, pane = dialog_shot(client, boat, name, mark)
+            if not pressed:
+                note("")
+                continue
+            for _ in range(GONE_TRIES):
+                pane = dialog_shot(client, boat, name, pause=0.5)[2]
+                now = open_dialog(pane)
+                if not now or not same_dialog(now["text"], dialog["text"]):
+                    return {"name": name, "pressed": True, "gone": True, "pane": pane}
+            return {"name": name, "pressed": True, "gone": False, "pane": pane}
+    return {"name": "", "pressed": False, "gone": False, "pane": pane}
 
 
 def pane_of(client, boat):

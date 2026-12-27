@@ -26,6 +26,9 @@ Each event is also one row in the wake queue (wake-queue.tsv in the boats' folde
 handled it and acknowledged it. While the owner is away (fb_afk_contract.py) a task that waits for
 their open decision is not told as stalled: it is silent until they return. Each sample also delivers the escalations of the away
 session when their batch is due (fb_afk_start.py tick). --takeover gives every shown row back, so the next drain shows the unhandled ones again.
+One kind of dialog it answers by itself: those of the table fb_crew.ACCEPTED (now only the confirmation of a dynamic workflow, on the
+owner's words "always auto accept"). It presses the key once, looks that the dialog is gone, and writes "accepted" with the boat and the
+dialog's name to events.log and as a routine outcome, which firstboat's next drain shows once. That ends no watcher and wakes nobody.
 A new report or question is told when a second look 3 seconds later shows the same text (it may be half written).
 
 Before a new report of a boat is told, the watcher fetches it as `fb_crew.py fetch` does, which also stops the boat of finished work:
@@ -69,6 +72,7 @@ import fb_inbox_watch
 import fb_task
 import fb_wake
 import fb_watch_ticks
+import fc_branch_outcome
 from fb_common import FirstboatError
 
 EXIT = {"report": 10, "question": 11, "gone": 12, "stopped": 13, "stalled": 14, "unreachable": 15, "limit": 16,
@@ -180,7 +184,8 @@ def last_lines(look, count=15):
 # ---------------------------------------------------------------- what was already reported
 
 FRESH = {"task": "", "reported": {}, "seen": {}, "mark": None, "changed": 0.0, "quiet": 0.0, "stalls": 0,
-         "misses": 0, "dead": "", "over": "", "login": "", "refused": 0.0}
+         "misses": 0, "dead": "", "over": "", "login": "", "refused": 0.0, "pressed": ""}
+# pressed: "<name> <words>" of the dialog that got its key and was not yet seen to be gone
 
 
 def fresh(task, now):
@@ -189,7 +194,7 @@ def fresh(task, now):
 
 def sane(entry):
     """Every field there and of its kind; a damaged entry is dropped, so that boat starts over."""
-    if not isinstance(entry, dict) or set(entry) != set(FRESH):
+    if not isinstance(entry, dict) or set(entry) | {"pressed"} != set(FRESH):    # pressed: not there before 2026-12-27
         return False
     return all(value is None or isinstance(value, list) if key == "mark"
                else isinstance(value, (int, float)) if isinstance(FRESH[key], float)
@@ -212,7 +217,7 @@ def read_memory():
     """(seconds of the last sample, {boat id: entry}); a missing or damaged file is an empty one."""
     try:
         data = json.loads(fb_common.retry_permission(lambda: fb_common.read_text(memory_path())))
-        return float(data["last"]), {key: entry for key, entry in data["boats"].items() if sane(entry)}
+        return float(data["last"]), {key: dict(FRESH, **entry) for key, entry in data["boats"].items() if sane(entry)}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return 0.0, {}
 
@@ -382,6 +387,9 @@ class Watcher:
             with contextlib.suppress(FirstboatError, OSError, fb_inbox_watch.NotWritten):
                 wake.mark()    # not marked: it is told once more, never lost
         self.steers = []
+        self.remember()
+
+    def remember(self):
         fb_common.write_text(memory_path(), json.dumps({"last": self.last, "boats": self.boats, "told": sorted(self.told)}, indent=1) + "\n")
 
     def skip_gap(self, now):
@@ -414,6 +422,7 @@ class Watcher:
         running = [row for row in rows if row[1]["state"] == "running"]
         looks = ask([boat for _, boat, _ in running], self.client, self.beat)
         self.beat()
+        self.answer_dialogs(running, looks)
         for task, boat, entry in rows:
             if boat["state"] == "running":
                 self.judge(task, boat, entry, looks[boat["id"]], now)
@@ -433,6 +442,47 @@ class Watcher:
         there = {boat.get("id") for boat in state["boats"] if boat["state"] != "deleted"}
         self.boats = {ident: entry for ident, entry in self.boats.items() if ident in there}
         return self.events, len([1 for _, boat, _ in rows if boat["state"] not in ENDED]) + copilots
+
+    def answer_dialogs(self, running, looks):
+        """Press the key of each dialog of fb_crew.ACCEPTED, once. It stands before anything of this sample is judged: what is kept on the
+        disk before the key holds nothing yet that was not told. A dialog that stays after its key is left to the owner."""
+        for task, boat, entry in running:
+            look = looks[boat["id"]]
+            if isinstance(look, Exception):
+                continue
+            dialog = fb_crew.open_dialog(look.get("pane") or "") if look["session"] == "alive" else None
+            name, _, words = entry["pressed"].partition(" ")
+            if name:
+                if dialog and fb_crew.same_dialog(words, dialog["text"]):
+                    continue
+                entry["pressed"] = ""
+                if look["session"] == "alive":
+                    self.accepted(task, boat, name)
+            if not dialog or not dialog["ready"]:
+                continue
+
+            def note(words, name=dialog["name"], entry=entry):
+                entry["pressed"] = "%s %s" % (name, words) if words else ""
+                self.remember()
+            try:
+                done = fb_crew.accept(self.client, boat, note)
+            except (FirstboatError, OSError):
+                continue    # whether the key arrived is not known: the next look tells
+            self.beat()
+            if done["pressed"]:
+                looks[boat["id"]] = dict(look, pane=fb_common.scrub(fb_common.plain(done["pane"])).rstrip())
+                if done["gone"]:
+                    entry["pressed"] = ""
+                    self.accepted(task, boat, done["name"])
+
+    def accepted(self, task, boat, name):
+        """One line in events.log and one routine outcome for firstboat's next drain. No event of the sample: nobody is woken."""
+        option = fb_crew.ACCEPTED[name]["option"] if name in fb_crew.ACCEPTED else ""
+        fb_common.log_event({"ok": True, "event": "accepted", "boats": [boat["name"]],
+                             "evidence": {boat["name"]: {"task": task["slug"], "dialog": name, "option": option}}})
+        with contextlib.suppress(FirstboatError, OSError):    # a damaged store: events.log has it
+            fc_branch_outcome.append(fb_common.home(), task["slug"], "routine", "%s: the dialog '%s' was accepted by itself (%s)"
+                                     % (boat["name"], name, option), wake="accepted")
 
     def copilots(self):
         """The Copilots of the laptop in the same sample (fb_copilot.peek): their events, and how many still work. A Copilot that

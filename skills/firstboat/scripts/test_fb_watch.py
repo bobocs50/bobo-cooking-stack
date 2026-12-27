@@ -36,6 +36,7 @@ import fb_task_inbox
 import fb_wake
 import fb_watch
 import fb_watch_ticks
+import fc_branch_outcome
 from fb_common import FirstboatError
 
 WATCH = os.path.join(HERE, "fb_watch.py")
@@ -559,6 +560,92 @@ class UsedUp(StandIn):
         self.assertLess(fb_watch.URGENCY.index("usedup"), fb_watch.URGENCY.index("report"))
         self.assertLess(fb_watch.URGENCY.index("question"), fb_watch.URGENCY.index("usedup"))
         self.assertEqual(fb_watch.EXIT["usedup"], 20)
+
+
+WORKFLOW = ("● Workflow(One agent says ok)\n" + "─" * 60 + "\n Run a dynamic workflow?\n\n  %s\n\n  Dynamic workflows can use a lot of tokens quickly by running many\n"
+            "  subagents in parallel.\n\n  ❯ 1. Yes, run it\n    2. View raw script\n    3. No\n\n  tab to amend · esc to cancel")
+
+
+class Accepted(StandIn):
+    """The confirmation of a workflow is answered by the watcher itself. fb_crew.accept is a stand-in here: what it does on a boat is
+    tested in test_fb_crew.py and in Program below."""
+
+    def setUp(self):
+        super().setUp()
+        self.pressed, self.gone, self.error = [], True, None
+        self.patch(mock.patch.object(fb_crew, "accept", self.accept))
+
+    def accept(self, client, boat, note):
+        words = fb_crew.open_dialog(self.looks[boat["name"]]["pane"])["text"]
+        note(words)
+        kept = json.loads(fb_common.read_text(fb_watch.memory_path()))["boats"][boat["id"]]["pressed"]
+        self.assertIn(words, kept, "kept on the disk before the key")
+        self.pressed.append(boat["name"])
+        if self.error:
+            raise self.error
+        if self.gone:
+            self.looks[boat["name"]] = look(pane=IDLE)
+        return {"name": "workflow", "pressed": True, "gone": self.gone, "pane": self.looks[boat["name"]]["pane"]}
+
+    def lines(self):
+        return [line for line in self.logged() if line["event"] == "accepted"]
+
+    def test_it_is_pressed_and_logged_and_wakes_nobody(self):
+        self.assertEqual(self.see(pane=WORKFLOW % "audit"), {}, "no event ends the watcher")
+        self.assertEqual((self.pressed, self.left), (["boat-1"], 1))
+        line, = self.lines()
+        self.assertEqual((line["boats"], line["evidence"]["boat-1"]), (["boat-1"], {"task": "one", "dialog": "workflow", "option": "1. Yes, run it"}))
+        self.assertEqual(fb_wake.read_rows(self.home), [], "no row that waits for somebody")
+        shown, _ = fc_branch_outcome.for_drain(self.home)
+        self.assertEqual(([row["task"] for row in shown["routine"]], "captain" in shown), (["one"], False))
+        self.assertIn("boat-1", shown["routine"][0]["summary"])
+        self.assertIn("workflow", shown["routine"][0]["summary"])
+        self.assertEqual(self.quiet(3), [])
+        self.assertEqual((len(self.pressed), len(self.lines())), (1, 1))
+
+    def test_the_next_dialog_is_a_new_one(self):
+        self.see(pane=WORKFLOW % "audit")
+        self.see(pane=WORKFLOW % "audit")
+        self.assertEqual((len(self.pressed), len(self.lines())), (2, 2))
+
+    def test_never_twice_for_one_dialog(self):
+        self.gone = False
+        self.see(pane=WORKFLOW % "audit")
+        self.quiet(3)
+        self.restart()
+        self.watcher.tell_again()
+        self.quiet(3, pane=(WORKFLOW % "audit").split("\n", 3)[3])   # a lower window: its first rows are cut off
+        self.assertEqual((len(self.pressed), self.lines()), (1, []))
+        self.gone = True
+        self.see(pane=WORKFLOW % "another one")
+        self.assertEqual(len(self.pressed), 2)
+
+    def test_a_lost_answer_is_looked_up_and_not_pressed_again(self):
+        self.error = FirstboatError(5, "cut")
+        self.assertEqual(self.see(pane=WORKFLOW % "audit"), {})
+        self.assertEqual((len(self.pressed), self.lines()), (1, []))
+        self.see(pane=IDLE)
+        self.assertEqual((len(self.pressed), len(self.lines())), (1, 1), "it is gone, so the key had arrived")
+
+    def test_what_is_not_pressed(self):
+        off = (WORKFLOW % "audit").replace("❯ 1.", "  1.")
+        for pane in (off.replace("  2. View", "❯ 2. View"), off.replace("  3. No", "❯ 3. No"), WORKFLOW % "audit" + "\n" + IDLE,
+                     "─" * 60 + "\n Bash command\n\n   rm -rf build\n\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n esc to cancel"):
+            self.see(pane=pane)
+            self.assertEqual((self.pressed, self.lines()), ([], []), pane)
+
+    def test_a_damaged_outcome_store_stops_nothing(self):
+        fb_common.write_text(os.path.join(self.home, fc_branch_outcome.STORE), "x")
+        self.assertEqual(self.see(pane=WORKFLOW % "audit"), {})
+        self.assertEqual(len(self.lines()), 1)
+
+    def test_a_memory_from_before_is_kept(self):
+        self.see()
+        old = json.loads(fb_common.read_text(fb_watch.memory_path()))
+        del old["boats"]["bx_boat-1"]["pressed"]
+        old["boats"]["bx_boat-1"]["login"] = "kept"
+        fb_common.write_text(fb_watch.memory_path(), json.dumps(old))
+        self.assertEqual({key: fb_watch.read_memory()[1]["bx_boat-1"][key] for key in ("login", "pressed")}, {"login": "kept", "pressed": ""})
 
 
 class Told(StandIn):
@@ -1191,6 +1278,20 @@ class Program(Home):
         code, line = self.watch("--stall", "0.02")
         self.assertEqual((code, line["event"]), (14, "stalled"))
         self.assertIn("Do you want to proceed?", "\n".join(line["evidence"]["boat-1"]["pane"]))
+
+    def test_a_workflow_is_accepted_while_the_watcher_runs_on(self):
+        switches = os.path.join(self.fake, "boxes", list(self.fakes())[0], "home", ".fake_claude")
+        fb_common.write_text(os.path.join(switches, "no-setting"), "")
+        child = self.running_watcher()
+        fb_crew.tell("boat-1", "workflow")
+        self.until(lambda: "accepted" in [line["event"] for line in self.logged()] or child.poll() is not None)
+        self.assertIsNone(child.poll(), "it wakes nobody")
+        self.assertIn("workflow runs", fb_crew.read("boat-1"))
+        fb_crew.tell("boat-1", "write-report all good")
+        self.assertEqual(self.end(child)[0], 10)
+        with open(os.path.join(os.path.dirname(switches), "claude.log"), encoding="utf-8") as handle:
+            answers = [row["answer"] for row in map(json.loads, handle) if row.get("dialog") == "workflow"]
+        self.assertEqual(answers, ["1. Yes, run it"])
 
     def test_expired_login_and_the_way_on(self):
         switch = os.path.join(self.fake, "boxes", list(self.fakes())[0], "home", ".fake_claude", "expired")
