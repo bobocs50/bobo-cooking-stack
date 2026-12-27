@@ -23,6 +23,8 @@
   template-make | template-save      make the template every boat is copied from: a saved snapshot ($100 plan), or the stopped
                                      template boat itself (boat fork, any plan); template-make also renews it, and takes over one
                                      that another computer made on this account
+  template-adopt                     take over the template boat that is on the account already: switch it on, check its logins, stop it;
+                                     then boats are copied from it, without a new login
 
 While the owner is away (fb_afk_contract.py) start and resume also refuse over the caps of the away record: exit 8 for its number of
 boats, exit 9 for its dollars.
@@ -1750,7 +1752,8 @@ def survey(state, lives, stay=None, waits=None):
             continue
         group, why = NOT_OURS, NOT_MINE
         if mark:
-            why = "started by firstboat, but not known on this laptop: you decide about it (stop or delete it with `boat`)"
+            why = ("an old template of firstboat, not known on this laptop: `fb_boat.py template-adopt` takes it over" if live["name"] == TEMPLATE_BOAT
+                   else "started by firstboat, but not known on this laptop: you decide about it (stop or delete it with `boat`)")
         if live["id"] in state.get("kept", {}):
             group, why = KEPT, "named as kept: it stays until you say `fb_boat.py keep --boat %s --off`" % (live["name"] or live["id"])
         found.append({"group": group, "boat": live["name"], "id": live["id"], "task": None, "state": live["state"], "age": "age not known",
@@ -2073,6 +2076,55 @@ def template_make(client=None):
     return row
 
 
+def template_adopt(client=None):
+    """Take over the template that is on the account already, and check it as template_save does: switch it on, look, stop it. Then boats
+    are copied from it (boat fork) without a new login. A template that the ledger knows as good is left as it is."""
+    client = client or Client()
+    state = fb_common.load()
+    row, way = _template_row(state), (state.get("template") or {}).get("way")
+    if row and way:
+        return {"template": row["name"] if way == "boat" else state["settings"]["template"], "way": way, "known": True, "boat": shown(row),
+                "said": "This laptop knows its template already; nothing was changed."}
+    row = row or _take_over(client)
+    if row is None:
+        raise FirstboatError(REFUSED, "there is no old template named %s on this Boat account. If you made one, look whether you are signed in the same way "
+                             "as then (another way of signing in can be another account). Else make one: `fb_boat.py template-make`" % TEMPLATE_BOAT)
+    if row["state"] != "stopped":
+        raise FirstboatError(REFUSED, "%s is not stopped, it %s: somebody may be logging Claude in on it, so it is left alone. Finish it with "
+                             "`fb_boat.py template-make` (it opens its desktop) and `fb_boat.py template-save`, or let it stop, run `fb_boat.py sync` and "
+                             "then the same command again" % (row["name"], "runs now" if row["state"] == "running" else "is " + row["state"]), boat=shown(row))
+    try:
+        row = resume_boat(row["name"], client)
+        seen = probe(client, row)
+    except FirstboatError:
+        with contextlib.suppress(FirstboatError):   # it must not run on for nothing; the first error is the one to tell
+            now = _row(fb_common.load(), row["token"])
+            if now["state"] == "running":
+                _stop_now(client, now, clean=False)
+        raise
+    stopped = _stop_now(client, row, clean=False)
+    again = "Run `fb_boat.py template-make` (it switches it on and opens its desktop), %s, then `fb_boat.py template-save`"
+    if seen["github"]:
+        raise FirstboatError(REFUSED, "the old template %s holds a GitHub login, so no boat is copied from it. %s" % (
+            row["name"], again % "remove the GitHub login there (`gh auth logout`)"), boat=shown(stopped))
+    if not seen["claude_login"]:
+        raise FirstboatError(REFUSED, "Claude is not logged in on the old template %s, so no boat is copied from it yet. %s" % (
+            row["name"], again % "log in there (`claude`, then `/login`)"), boat=shown(stopped))
+    said = "The old template is taken over and boats are copied from it. Its Claude login is there; the first boat shows whether it still works."
+    if state["settings"]["from"] == "snapshot":
+        said += " The setting from is snapshot, so boats still come from the saved snapshot: `fb_boat.py set from auto` ends that."
+    return {"template": row["name"], "way": "boat", "kept": True, "known": False, "said": said, "boat": shown(_boat_is_template(stopped))}
+
+
+def _boat_is_template(row):
+    """From now on boats are copied from this template boat, and nothing deletes it by itself."""
+    _keep(row["id"], row["name"])
+    with fb_common.change() as state:
+        state["template"] = {"way": "boat", "saved": fb_common.stamp()}
+    fb_common.log_event({"event": "template saved", "template": row["name"], "way": "boat"})
+    return row
+
+
 def _keep(ident, name):
     with fb_common.change() as state:
         state.setdefault("kept", {})[ident] = name
@@ -2109,10 +2161,7 @@ def template_save(client=None):
             if row["id"] in fb_common.load().get("kept", {}):
                 return {"template": name, "way": "snapshot", "boat": shown(_stop_now(client, row, clean=False)), "kept": True}
             return {"template": name, "way": "snapshot", "boat": shown(_delete_now(client, row, "saved as the template %s" % name))}
-    _keep(row["id"], row["name"])
-    with fb_common.change() as state:
-        state["template"] = {"way": "boat", "saved": fb_common.stamp()}
-    fb_common.log_event({"event": "template saved", "template": row["name"], "way": "boat"})
+    _boat_is_template(row)
     return {"template": row["name"], "way": "boat", "kept": True, "said": said or "The template boat is kept and boats are copied from it.",
             "boat": shown(_stop_now(client, row, clean=False))}
 
@@ -2135,7 +2184,7 @@ def build_parser():
     sub = add("set")
     sub.add_argument("key")
     sub.add_argument("value")
-    for name in ("settings", "projects", "sync", "spend", "cost", "template-make", "template-save", "ready"):
+    for name in ("settings", "projects", "sync", "spend", "cost", "template-make", "template-save", "template-adopt", "ready"):
         add(name)
     add("allow", "--repo", "--words", optional=("--name",))
     add("disallow", "--name")
@@ -2238,6 +2287,8 @@ def run(args):
         return {"boat": shown(template_make()), "next": "log Claude in on the desktop that opened (an old template may have the login already), then run template-save"}
     if command == "template-save":
         return template_save()
+    if command == "template-adopt":
+        return template_adopt()
     if command == "delete":
         return {"boat": shown(delete_boat(args.boat, args.discard))}
     return {"boat": shown({"stop": stop_boat, "extend": extend_boat}[command](args.boat))}
