@@ -21,7 +21,8 @@
   cost                               plain text for /firstboat cost: the last 24 hours, what runs, this order per task, 30 days,
                                      the night (fb_money.py); reads only
   template-make | template-save      make the template every boat is copied from: a saved snapshot ($100 plan), or the stopped
-                                     template boat itself (boat fork, any plan); template-make also renews it
+                                     template boat itself (boat fork, any plan); template-make also renews it, and takes over one
+                                     that another computer made on this account
 
 While the owner is away (fb_afk_contract.py) start and resume also refuse over the caps of the away record: exit 8 for its number of
 boats, exit 9 for its dollars.
@@ -308,7 +309,7 @@ class Client:
         self._call(["files", "get", check_id(ident), remote, os.path.abspath(local), "--json"], 600)
 
     def list(self, token=None):
-        """[{id, name, state, labels}] of all boats of the account, or of those with our label. state is one of
+        """[{id, name, state, labels, ends, size}] of all boats of the account, or of those with our label (ends, size: None when not said). state is one of
         running, stopping, stopped, error, unknown. An answer that is not understood is an error, never "no boats"."""
         which = ["--label", "%s=%s" % (LABEL, token)] if token else ["--all"]
         try:
@@ -326,7 +327,8 @@ class Client:
                 break
             if not token or labels.get(LABEL) == token:
                 found.append({"id": row["id"], "name": str(row.get("name") or ""), "labels": labels or {},
-                              "state": LIVE_STATES.get(row["state"], "unknown"), "ends": _epoch(row.get("archiveAfter"))})
+                              "state": LIVE_STATES.get(row["state"], "unknown"), "ends": _epoch(row.get("archiveAfter")),
+                              "size": row.get("type")})
         if not good:
             raise Unreachable("the answer of boat list was not understood or not complete; it does not count as \"no boats\"")
         return found
@@ -1999,11 +2001,64 @@ def _open_secret(url, name):
         raise FirstboatError(UNREACHABLE, "no browser could be opened for the desktop of %s; the address is a login and is not shown" % name)
 
 
+def old_templates(state, lives):
+    """(with, without): the live boats named like the template that the ledger does not know, with this skill's label and without it.
+    One with the label was made by firstboat on another computer, or its ledger was lost."""
+    rows = [row for row in state["boats"] if row["state"] not in OVER]
+    ids, tokens = {row["id"] for row in rows}, {row["token"] for row in rows}
+    named = [live for live in lives if live["name"] == TEMPLATE_BOAT and live["id"] not in ids and live["labels"].get(LABEL) not in tokens]
+    return [live for live in named if live["labels"].get(LABEL)], [live for live in named if not live["labels"].get(LABEL)]
+
+
+def _take_over(client):
+    """The template that is on the account and not in the ledger, written into the ledger as one made here, and named as kept: another
+    computer may copy its boats from it. Switches nothing on. Returns its row, or None when the account has none. A boat of that name
+    without the label is refused: firstboat did not make it."""
+    lives = client.list()
+    ours, others = old_templates(fb_common.load(), lives)
+    if len(ours) > 1:
+        raise FirstboatError(REFUSED, "%d old templates named %s are on the account: %s. Keep the one with your Claude login, give the others another "
+                             "name (`boat rename <id> <name>`), then run the same command again"
+                             % (len(ours), TEMPLATE_BOAT, ", ".join("%s (%s)" % (live["id"], live["state"]) for live in ours)))
+    if not ours:
+        if others:
+            raise FirstboatError(REFUSED, "a boat named %s is on the account (%s), but it does not carry firstboat's label: firstboat did not make it, so it "
+                                 "is not taken over. Give it another name yourself (`boat rename %s <name>`), then run the same command again"
+                                 % (TEMPLATE_BOAT, others[0]["id"], others[0]["id"]))
+        return None
+    live = ours[0]
+    if live["state"] not in ("stopped", "running"):
+        raise FirstboatError(REFUSED, "the old template %s (%s) is %s now, so it is not taken over yet: %s" % (
+            TEMPLATE_BOAT, live["id"], live["state"], "wait a minute, then run the same command again" if live["state"] == "stopping" else
+            "look at it at Boat (`boat list --all`), then run the same command again when it is stopped"))
+    if any(row["token"] == live["labels"][LABEL] and row["id"] in (None, live["id"]) for row in fb_common.load()["boats"]):
+        sync(client)   # the ledger gave it up, and it is there again: its own row is opened again
+        return _template_row(fb_common.load())
+    now = now_epoch()
+    with fb_common.change() as state:
+        row = _template_row(state)
+        if row is None:   # else another call took it over meanwhile
+            stopped, ends = live["state"] == "stopped", live["ends"]
+            run = _new_run(now, state["settings"]["ttl"])
+            if stopped:   # it cost nothing here; the end counts for TEMPLATE_DAYS
+                run["from"] = run["until"] = run["deadline"] = min(now, ends or now)
+            else:
+                run["deadline"] = ends or run["deadline"]
+            row = {"name": TEMPLATE_BOAT, "number": None, "id": live["id"], "token": live["labels"][LABEL], "kind": "template", "state": live["state"],
+                   "size": live["size"] if live["size"] in PRICES else "default", "task": None, "project": None, "runs": [run],
+                   "created": fb_common.stamp(now), "note": "it was on the account already and was taken over", "work": None, "claude": None,
+                   "since": now, "call": None, "checked": True, "copied_from": None}
+            state["boats"].append(row)
+            state.setdefault("kept", {})[row["id"]] = row["name"]
+    fb_common.log_event({"event": "template taken over", "boat": row["name"], "id": row["id"], "state": row["state"]})
+    return row
+
+
 def template_make(client=None):
-    """A new empty boat with its desktop. Where the template boat is kept already (stopped), it is switched on instead: that renews
-    Claude's login or the tools on it."""
+    """A new empty boat with its desktop. Where there is a template boat already, it is switched on instead: that renews Claude's login
+    or the tools on it. One on the account that the ledger does not know is taken over first; a second one is never made."""
     client = client or Client()
-    old = _template_row(fb_common.load())
+    old = _template_row(fb_common.load()) or _take_over(client)
     if old is not None and old["state"] == "stopped":
         row = resume_boat(old["name"], client)
     elif old is not None and old["state"] == "running":
@@ -2180,7 +2235,7 @@ def run(args):
     if command == "view":
         return view_boat(args.boat)
     if command == "template-make":
-        return {"boat": shown(template_make()), "next": "log Claude in on the desktop that opened, then run template-save"}
+        return {"boat": shown(template_make()), "next": "log Claude in on the desktop that opened (an old template may have the login already), then run template-save"}
     if command == "template-save":
         return template_save()
     if command == "delete":
