@@ -10,6 +10,8 @@
 
 The setting `view` (python or wezterm) is in firstboat's state file, never in the project. A broken or unknown value means
 python, and the JSON line says so under "setting". With wezterm set but not installed: python and a hint.
+Its input line sends text only: the live view cannot answer a dialog of Claude. For that the owner opens a new terminal on the boat's
+desktop (fb_boat.py view) or on Boat's own web page, and presses the key there. The terminal that shows Claude there already only looks.
 A window of the other kind that is open already stays the only one: a call without --wezterm or --plain opens no second.
 
 The view follows the boats by itself (../view/board.py, ../view/plain.py). It only reads: closing it stops no boat.
@@ -339,7 +341,9 @@ def view(way=None):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="fb_view.py", description="Open the live view of the boats, or bring it to the front. "
-                                     "Python alone is the standard; WezTerm only when the setting (--set wezterm) says so.")
+                                     "Python alone is the standard; WezTerm only when the setting (--set wezterm) says so. "
+                                     "The live view cannot answer a dialog of Claude: for that the owner opens a new terminal on the boat's desktop "
+                                     "(fb_boat.py view) and presses the key there.")
     way = parser.add_mutually_exclusive_group()
     way.add_argument("--plain", action="store_true", help="Python in a normal terminal window, for this call, although the setting says wezterm")
     way.add_argument("--wezterm", action="store_true", help="WezTerm for this call only, although the setting says python")

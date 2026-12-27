@@ -1041,8 +1041,9 @@ def from_owner(name, text, client=None):
     except FirstboatError as error:
         extra = error.extra
         if extra.get("dialog"):
-            message = ("Claude on %s shows a question on its screen; Enter would answer it, so nothing was sent. Answer it on the boat "
-                       "itself (firstboat opens it)" % name)
+            message = ("Claude on %s shows a question on its screen; Enter would answer it, so nothing was sent. To answer it: "
+                       "firstboat opens the boat's desktop, you open a new terminal there and press the key in it (the terminal that is "
+                       "there already only looks)" % name)
         elif extra.get("question"):
             message = "%s has asked firstboat a question; firstboat answers it first, so nothing was sent" % name
         elif "session" in extra:

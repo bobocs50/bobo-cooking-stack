@@ -126,6 +126,15 @@ class Pages(unittest.TestCase):
                           "the night boat's page, or when the user says the word desktop", text)
         self.assertLess(step.index("`fb_view.py`"), step.index("`fb_boat.py view"))
 
+    def test_the_pages_say_how_a_dialog_is_answered(self):
+        """Neither the live window nor the desktop's own terminal takes a key: a new terminal on the boat does."""
+        watch, details = read(os.path.join(SKILL, "watch.md")), read(os.path.join(SKILL, "details.md"))
+        for text in (watch.split("## A dialog for the user\n")[1].split("\n## ")[0], details.split("## How to look at a boat\n")[1].split("\n## ")[0], help_of("fb_view")):
+            text = " ".join(text.split())
+            self.assertRegex(text, r"live (window|view)('s input line)? (cannot answer a dialog|sends text only)")
+            self.assertRegex(text, r"(?i)opens? a new terminal")
+        self.assertRegex(watch.split("## A refused login\n")[1].split("\n## ")[0], "new terminal")
+
     def test_the_readmes_and_details_say_the_same_about_looking(self):
         details = read(os.path.join(SKILL, "details.md")).split("## How to look at a boat\n")[1].split("\n## ")[0]
         self.assertLess(details.index("live window"), details.index("desktop"))

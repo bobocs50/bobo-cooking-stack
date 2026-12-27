@@ -88,7 +88,7 @@ An orphan that stays one is told again at each look. A warning about usage also 
 `fb_boat.py` only sees that a login file is there, not that it expired. So the first sign is this event, and every boat from the same template can have the same fault. No boat is deleted for it.
 
 1. Dispatch nothing new until the user has signed in.
-2. A running boat: `fb_boat.py view --boat <boat>`, and the user types `/login` there. When they say it is done: `fb_crew.py tell --boat <boat> --text "You are signed in again. Read ~/firstboat/brief.md and go on."`
+2. A running boat: `fb_boat.py view --boat <boat>`, and the user types `/login` in a new terminal there (the one that shows Claude only looks). When they say it is done: `fb_crew.py tell --boat <boat> --text "You are signed in again. Read ~/firstboat/brief.md and go on."`
 3. A stopped boat: `fb_boat.py resume --boat <boat>`, then `fb_crew.py restart --boat <boat>` (`view` needs its session), then as in 2.
 4. A boat with an open question: sign in first, then `fb_crew.py answer`.
 5. The template: make it again ([boats.md](boats.md) "The template"). Boats that exist keep their own login, so each one needs 2 or 3.

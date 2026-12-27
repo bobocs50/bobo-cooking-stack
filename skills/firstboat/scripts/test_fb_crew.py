@@ -841,6 +841,22 @@ class Terminal(Case):
             self.assertEqual(handle.read().count("firstboat/shell.sh\" ]"), 1)
         self.shows(self.open()[1], "auto mode on")
 
+    def test_a_dialog_is_answered_in_a_new_terminal_and_not_in_the_one_that_only_looks(self):
+        """2026-12-27: the owner pressed Enter in the desktop's terminal and nothing happened. It is attached read only."""
+        self.start()
+        fb_crew.tell("boat-1", "dialog")
+        answers = lambda: [row["answer"] for row in self.log("dialog") if row["dialog"] == "other"]
+        self.assertIn("attach-session -r ", fb_crew.DESKTOP_LOOP)
+        looks = self.open("bash", "-c", "tmux attach-session -r -f ignore-size -t =boat-1", CLAUDECODE="1")[1]
+        self.shows(looks, "Do you want to proceed?")
+        os.write(looks, b"\r")
+        time.sleep(1)
+        self.assertEqual(answers(), [], "tmux throws the key away")
+        types_ = self.open()[1]
+        self.shows(types_, "Do you want to proceed?")
+        os.write(types_, b"\r")
+        self.until(lambda: answers() == ["1. Yes"], "the dialog is answered")
+
     def test_scripts_and_claudes_own_shells_are_left_alone(self):
         self.start()
         self.assertTrue(os.path.isfile(self.home("firstboat", "shell.sh")))
@@ -1237,7 +1253,9 @@ class Owner(Case):
         self.put(self.home("dialog"), "─" * 60 + "\n Bash command\n   rm -rf build\n Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel\n")
         asks = "cat %s; read -rsn1 key; echo got > %s; exec sleep 100" % (self.home("dialog"), self.home("got"))
         fb_boat.Client().exec(self.boat()["id"], "tmux respawn-pane -k -t =boat-1: bash -c %s; sleep 0.5" % shlex.quote(asks))
-        self.refusal("say yes", "shows a question on its screen")
+        said = self.refusal("say yes", "shows a question on its screen")
+        for words in ("firstboat opens the boat's desktop", "open a new terminal", "only looks"):
+            self.assertIn(words, str(said))
         self.assertFalse(os.path.exists(self.home("got")), "no key reached the dialog")
 
     def test_an_open_question_of_the_crewmate_is_refused(self):
