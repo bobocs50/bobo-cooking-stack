@@ -13,6 +13,9 @@ Usage: the setting "boat" (or BOAT_BIN) names this file; FAKE_BOAT_DIR names its
                  `billing status` sums up as limits.last24hUsageSeconds, with "others": the seconds of boats that are not firstboat's
   plan           a file holding 20: the $20 plan, which refuses `snapshot` (403 plan_required) and the sizes large and xlarge
                  (403 machine_class_plan_required); without it the $100 plan
+  signed-out     nobody is signed in: every command but `status` fails. It holds 401 (the API's documented no: status 401, code
+                 unauthorized) or anything else (an error of the program itself, without status and code). How the real program
+                 words it was never seen here; `status --json` says account.signedIn, as documented
   boxes/<id>/    the boat's disk: /home/user on the boat is boxes/<id>/home
 
 Faults: 429 (rate_limited, nothing created), limit (429 limit_reached), lost (the command is done, its answer
@@ -405,6 +408,16 @@ def main(argv):
     rest = rest[1:]
     if command == "files":
         command, rest = "files " + rest[0], rest[1:]
+    signed_out = os.path.exists(path("signed-out"))
+    if command == "status":
+        say({"account": {"signedIn": not signed_out}})
+        sys.exit(0)
+    if signed_out:
+        with open(path("signed-out"), encoding="utf-8") as handle:
+            if handle.read().strip() == "401":
+                fail(401, "unauthorized", "Send a valid bearer token.")
+        say({"event": "error", "error": "no session on this computer"})
+        sys.exit(1)
     key = check_key(command, rest)
     if command == "api-key":
         if os.environ.get("BOAT_API_KEY"):

@@ -4,8 +4,9 @@
   order --max N [--limit D] [--hours H]   the most boats at once (1 to 30), dollars in any 24 hours, hours until a
                                      boat stops by itself; not named: 5 dollars and 1 hour, whatever the last order said.
                                      Takes the session lock first (fc_session_lock.py); refused, exit 3, for a second session
-  ready                              is the boat program found and a template known: {"ready", "boat", "template", "why"}; reads
-                                     only, never starts the program (with ready false, firstboat orders no boat)
+  ready                              can boats be ordered: {"ready", "boat", "template", "why"}, and the next step of the setup:
+                                     {"step": install | sign-in | adopt | template | null, "say": that step for the user}; reads
+                                     only: it lists the boats (with ready false, firstboat orders no boat)
   set <key> <value> | settings       one setting (boat max limit ttl size template from mode view) | show them
   allow --repo P --words W [--name N] | disallow --name N | projects
   pull-requests --name P --to on|off --words W   land this project's tasks as pull requests on GitHub (fb_pull.py); off by default
@@ -233,13 +234,62 @@ def template_known(state):
     return any(row.get("kind") == "crew" and row.get("id") for row in state.get("boats", []))
 
 
+def install_command(system=os.name):
+    return "irm https://boat.dev/install.ps1 | iex" if system == "nt" else "curl -fsSL https://boat.dev/install | sh"
+
+
+MAKE_IT = ("firstboat runs `fb_boat.py template-make`, which opens the desktop of a boat. In the terminal there you type `claude`, log in with `/login` and install "
+           "what your projects need. Do not log in to GitHub there. Say when you are done, then firstboat runs `fb_boat.py template-save`.")
+SAY = {
+    "install": "Install the boat program: run `%s` in a terminal of your own, not through Claude. It also signs you in, in your browser, and an agent has no "
+               "terminal for that. Boat needs a plan of $20 a month or more, and its free trial is not enough. If the program is there already, "
+               "name its place: `fb_boat.py set boat <path>`. Say when you are done.",
+    "sign-in": "Sign in to Boat: run `boat onboard` in a terminal of your own, not through Claude (it opens your browser). If you used Boat before, sign in the same "
+               "way as then: another way can open a second, empty account. Boat needs a plan of $20 a month or more. Say when you are done.",
+    "adopt": "Your template is on the Boat account already. You do nothing: firstboat runs `fb_boat.py template-adopt`, which switches it on, looks for its Claude "
+             "login and stops it again (about a cent).",
+    "template": "There is no template yet, the boat that every other boat is copied from. " + MAKE_IT,
+    "begun": "The template boat is there, but it is not checked and saved yet. " + MAKE_IT,
+    "in the way": "A boat named %s is on the account, but without firstboat's label, so firstboat does not touch it. Give it another name first: "
+                  "`boat rename %s <name>`. Then: " + MAKE_IT,
+}
+
+
+def _signed_out(client, error):
+    """Is this failed call the want of a sign-in? 401 is the API's documented no. How the program words it without a session is not in the
+    docs, so for any other failure it is asked: `boat status --json` says account.signedIn."""
+    return getattr(error, "status", None) == 401 or client.signed_in() is False
+
+
 def ready():
-    """Can firstboat order a boat on this laptop? The boat program is found and a template is known. Reads only."""
-    program, why = program_found()
-    template = template_known(fb_common.load())
-    if program and not template:
-        why = "there is no template yet: /firstboat make the template, once, before the first order"
-    return {"ready": bool(program and template), "boat": program, "template": template, "why": why or "the boat program and a template are there"}
+    """Can firstboat order a boat on this laptop, and if not, which step of the setup is next: step is install, sign-in, adopt, template or
+    None, say is that step in words for the user. Reads only: it lists the boats, and starts and changes nothing. When Boat does not answer,
+    the ledger alone decides and there is no step."""
+    state, (program, why) = fb_common.load(), program_found()
+    template = template_known(state)
+
+    def answer(step, why, say, good=False):
+        return {"ready": good, "boat": program, "template": template, "why": why, "step": step, "say": say}
+
+    if not program:
+        return answer("install", why, SAY["install"] % install_command())
+    client = Client(program)
+    try:
+        lives = client.list()
+    except FirstboatError as error:
+        if _signed_out(client, error):
+            return answer("sign-in", "nobody is signed in to Boat on this computer: %s" % error, SAY["sign-in"])
+        if not template:
+            return answer(None, "Boat did not answer, so it is not known whether there is a template: %s" % error,
+                          "Boat did not answer. Look at your connection, then firstboat runs `fb_boat.py ready` again.")
+        lives = []
+    if template:
+        return answer(None, "the boat program and a template are there", "Boats are ready.", good=True)
+    ours, others = old_templates(state, lives)
+    if ours:
+        return answer("adopt", "the template %s is on the Boat account already, and this laptop does not know it" % TEMPLATE_BOAT, SAY["adopt"])
+    say = SAY["begun"] if _template_row(state) else SAY["in the way"] % (TEMPLATE_BOAT, others[0]["id"]) if others else SAY["template"]
+    return answer("template", "there is no template yet: /firstboat make the template, once, before the first order", say)
 
 
 class Client:
@@ -291,6 +341,16 @@ class Client:
             kind = RateLimited if status == 429 and reason in ("rate_limited", "IP_RATE_LIMIT_EXCEEDED") else Declined
         after = last.get("retryAfterSeconds", last.get("retryAfter"))
         return kind(message, status, reason, after if isinstance(after, (int, float)) and not isinstance(after, bool) else None, records)
+
+    def signed_in(self):
+        """account.signedIn of `boat status`, True or False, or None when it does not say. The rest is account data: never kept or printed."""
+        try:
+            records = self._call(["status", "--json"], ASK_TIMEOUT, secret=True)
+        except FirstboatError as error:
+            records = getattr(error, "records", ())
+        account = records[-1].get("account") if records else None
+        said = account.get("signedIn") if isinstance(account, dict) else None
+        return said if isinstance(said, bool) else None
 
     def exec(self, ident, command, timeout=60):
         """(exit code, stdout, stderr) of one shell line on the boat. A bad exit code is a result, not an error."""

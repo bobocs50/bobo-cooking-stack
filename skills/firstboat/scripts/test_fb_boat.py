@@ -229,18 +229,18 @@ class Pure(Case):
         self.assertIn("no-boat-here", out["why"])   # before: cleaned held {"error": "not cleaned: the boat program is not at ..."}
         self.assertFalse(os.path.exists(os.path.join(self.fake, "calls.jsonl")), "the boat program was never run")
 
-    def test_ready_needs_the_program_and_a_template_and_never_runs_the_program(self):
-        with mock.patch.object(fb_boat, "Client", side_effect=AssertionError("ready builds no Client")):
-            out = fb_boat.ready()
-            self.assertEqual((False, FAKE, False), (out["ready"], out["boat"], out["template"]))
-            self.assertIn("make the template", out["why"])
-            with fb_common.change() as state:
-                state["template"] = {"way": "snapshot", "saved": "x"}
-            self.assertEqual((True, FAKE, True), (lambda out: (out["ready"], out["boat"], out["template"]))(fb_boat.ready()))
+    def test_ready_needs_the_program_and_a_template_and_only_lists(self):
+        out = fb_boat.ready()
+        self.assertEqual((False, FAKE, False), (out["ready"], out["boat"], out["template"]))
+        self.assertIn("make the template", out["why"])
+        with fb_common.change() as state:
+            state["template"] = {"way": "snapshot", "saved": "x"}
+        self.assertEqual((True, FAKE, True), (lambda out: (out["ready"], out["boat"], out["template"]))(fb_boat.ready()))
         with fb_common.change() as state:
             state["night"] = {"status": "on", "number": 1, "since": "x", "date": "x"}
         self.assertEqual(0, self.cli("ready")[0], "ready reads only, also while the night boat has the crew")
-        self.assertFalse(os.path.exists(os.path.join(self.fake, "calls.jsonl")))
+        with open(os.path.join(self.fake, "calls.jsonl"), encoding="utf-8") as handle:
+            self.assertEqual({"list"}, {json.loads(line)[0] for line in handle})
 
     def test_ready_knows_the_template_from_a_crew_boat_that_was_started(self):
         """A state from before the template row: a crew boat that was really started (also a deleted one) proves the snapshot; a

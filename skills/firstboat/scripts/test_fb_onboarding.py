@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Tests of the first-time setup in fb_boat.py, against the fake boat program: an old template on the account is taken over, never
-made twice. Run: python test_fb_onboarding.py"""
+made twice, and `ready` names the next step. Run: python test_fb_onboarding.py"""
 
 import json
 import os
@@ -194,6 +194,73 @@ class Adopt(Setup):
     def test_the_list_of_boats_says_what_to_do_with_an_old_template(self):
         self.on_account()
         self.assertIn("template-adopt", fb_boat.clean(look=True)["boats"][0]["why"])
+
+
+class Ready(Setup):
+    """`ready` leads through the setup: one step at a time, in words for the user."""
+
+    def step(self, step, *words):
+        code, out = self.cli("ready")
+        self.assertEqual((0, step, step is None), (code, out["step"], out["ready"]), out)
+        self.assertEqual({"ok", "ready", "boat", "template", "why", "step", "say"}, set(out))
+        for word in words:
+            self.assertIn(word, out["say"])
+        return out
+
+    def test_install_names_the_command_and_the_users_own_terminal(self):
+        os.environ["BOAT_BIN"] = self.path("no-boat-here")
+        out = self.step("install", "terminal of your own", "signs you in", "$20")
+        self.assertIn("https://boat.dev/install", out["say"])
+        self.assertIsNone(out["boat"])
+        self.assertEqual([], self.calls("list"))
+        for name, command in (("posix", "curl -fsSL https://boat.dev/install | sh"), ("nt", "irm https://boat.dev/install.ps1 | iex")):
+            self.assertIn(command, fb_boat.install_command(name))
+
+    def test_sign_in_when_boat_refuses_the_call_or_the_program_has_no_session(self):
+        self.on_account()
+        for kind in ("401", "local"):
+            self.write(os.path.join(self.fake, "signed-out"), kind)
+            self.step("sign-in", "`boat onboard`", "terminal of your own")
+        with fb_common.change() as state:
+            state["template"] = {"way": "boat", "saved": "x"}
+        out = self.step("sign-in")
+        self.assertTrue(out["template"], "the template is known, but no boat can be started")
+        os.remove(os.path.join(self.fake, "signed-out"))
+        self.step(None)
+
+    def test_adopt_when_an_old_template_is_on_the_account(self):
+        self.on_account()
+        self.step("adopt", "template-adopt")
+        self.assertEqual([], fb_common.load()["boats"])
+        self.assertEqual({"list"}, {json.loads(line)[0] for line in open(os.path.join(self.fake, "calls.jsonl"), encoding="utf-8")}, "ready only reads")
+
+    def test_template_when_there_is_none(self):
+        self.step("template", "template-make", "/login", "template-save")
+
+    def test_template_says_that_a_boat_without_the_label_is_in_the_way(self):
+        self.on_account(label=None)
+        self.step("template", "boat rename")
+
+    @test_fb_boat.needs_bash
+    def test_an_old_template_without_a_login_leads_to_the_login(self):
+        self.on_account(claude=False)
+        self.refused(3, fb_boat.template_adopt)
+        self.step("template", "template-make", "/login")
+
+    def test_none_when_ready(self):
+        with fb_common.change() as state:
+            state["template"] = {"way": "snapshot", "saved": "x"}
+        self.step(None)
+
+    def test_boat_that_does_not_answer_is_no_step_of_the_setup(self):
+        """No net is no missing sign-in: a laptop that is set up stays ready, another one is asked to try again."""
+        self.fault("list", "cut", times=9)
+        code, out = self.cli("ready")
+        self.assertEqual((0, False, None), (code, out["ready"], out["step"]))
+        self.assertIn("ready` again", out["say"])
+        with fb_common.change() as state:
+            state["template"] = {"way": "snapshot", "saved": "x"}
+        self.step(None)
 
 
 if __name__ == "__main__":
