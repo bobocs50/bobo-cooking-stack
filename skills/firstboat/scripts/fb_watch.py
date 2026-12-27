@@ -9,7 +9,8 @@ It prints one JSON line {"ok": true, "event", "boats", "evidence": {boat: {...}}
 it to events.log. Several events in one sample: the most urgent is "event", the rest are under "other".
 
 Exit codes: 10 report, 11 question, 12 gone (the boat vanished or is broken, or Claude ended without a report),
-13 stopped (by itself: the files are safe, resume it), 14 stalled, 15 unreachable (5 samples in a row),
+13 stopped (by itself: the files are safe, resume it), 14 stalled (nothing changed for 15 minutes, or a dialog is on the screen that
+only the owner may answer: that is told at the second look, "dialog" in the evidence), 15 unreachable (5 samples in a row),
 16 limit (a renewal was refused for money), 17 timeout, 18 nothing to watch, 19 login (Claude's account was refused),
 20 usedup (the boat's own Claude prints "You've hit your Fable limit, resets ...": firstboat restarts it on the next model,
 Fable by Opus, Opus by Sonnet), 21 told (the owner typed a message to a boat in the live view and it arrived there: the evidence
@@ -95,6 +96,9 @@ TURN_LOOKS = 40          # looks, LOOK_AGAIN seconds apart, that wait for the en
 BACKGROUND = 1800        # seconds without any change after which programs in the background no longer count as work
 JUMP = 300               # seconds between two samples, at least, that mean the laptop slept
 SUPERSEDED = 5
+ANSWER = ("Claude on {0} waits at a dialog. The user answers it on the boat: `fb_boat.py view --boat {0}` opens its desktop. The terminal "
+          "that shows Claude there only looks and takes no key, so they open a new terminal on that desktop. It goes to Claude by itself, "
+          "and the key pressed there answers the dialog. Ctrl-B, then D leaves it.")
 STATE_TRIES = 3
 
 # ---------------------------------------------------------------- what is on the screen
@@ -614,11 +618,32 @@ class Watcher:
             entry["reported"]["usedup"] = line
             self.add("usedup", boat, task=task["slug"], line=fb_common.scrub(line), model=fb_task.model_of(task),
                      pane=last_lines(look))
-        if alive and task["state"] in BUSY and not writing and now - entry["quiet"] >= self.stall and task["slug"] not in self.held:
+        waits = alive and task["state"] in BUSY and not writing and task["slug"] not in self.held
+        dialog = self.dialog(entry, look if waits else {})
+        if waits and (dialog.get("new") or now - entry["quiet"] >= self.stall):
             entry["stalls"] += 1
             entry["quiet"] = now
             self.add("stalled", boat, task=task["slug"], repeat=entry["stalls"], head=look.get("head"), dirty=look.get("dirty"),
-                     minutes_quiet=round((now - entry["changed"]) / 60), pane=last_lines(look))
+                     minutes_quiet=round((now - entry["changed"]) / 60), pane=last_lines(look),
+                     **({"dialog": dialog["name"], "say": ANSWER.format(boat["name"])} if dialog else {}))
+
+    def dialog(self, entry, look):
+        """The dialog on the screen that waits for the owner, {} without one. "new": it stood there at the look before too, and was not
+        told yet. The first look alone does not count: it may be a start question that a restart answers in this moment."""
+        found = fb_crew.open_dialog(look.get("pane") or "")
+        if not found:
+            entry["seen"].pop("dialog", None)
+            entry["reported"].pop("dialog", None)
+            return {}
+        words = NOISE_PART.sub("", found["text"])
+        if fb_crew.same_dialog(entry["reported"].get("dialog"), words):
+            return found
+        if not fb_crew.same_dialog(entry["seen"].get("dialog"), words):
+            entry["seen"]["dialog"] = words
+            self.second = True
+            return found
+        entry["reported"]["dialog"] = words
+        return dict(found, new=True)
 
     def file(self, name, task, boat, entry, look, alive):
         """Tell a new report or question once it is whole. Returns True while a new one is there."""

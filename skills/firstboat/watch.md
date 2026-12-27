@@ -18,7 +18,7 @@ It also watches the laptop's Copilots in the same sample ([copilot.md](copilot.m
 | 11 | `question` | [SKILL.md](SKILL.md) step 4.2 |
 | 12 | `gone`: the boat vanished, or Claude ended on it | Boat still there: `fb_crew.py restart --boat <boat>`, once. Boat vanished: its commits since the last fetch are lost; `fb_task.py state --task <name> --to waiting --note "boat lost"` (also from `question`), tell the user. If work of this task was fetched before, the branch `fb/<name>` exists in the project and would make the next fetch refuse the new boat's work as someone else's: first `git -C "<project>" branch -m fb/<name> fb/<name>-lost-1`. Then send it again. What was fetched before stays in the project under `refs/firstboat/<name>.<commit>` once the new work is fetched |
 | 13 | `stopped`: the boat stopped by itself (the stop after a fetch is no event) | Its files are safe. Task still `sent`, `working` or `question`: `fb_boat.py resume --boat <boat>`, then `fb_crew.py restart --boat <boat>`. Waiting for the user: leave it |
-| 14 | `stalled`: nothing changed for 15 minutes | Read `evidence`. A dialog on the screen: tell the user, who answers it through `fb_boat.py view --boat <boat>`. Claude idle with no report: one line: `fb_crew.py tell --boat <boat> --text "Are you blocked? If so write question.md."` The second time: tell the user |
+| 14 | `stalled`: a dialog is on the screen (told within seconds, `dialog` in `evidence`), or nothing changed for 15 minutes | Read `evidence`. A dialog on the screen: tell the user at once what it asks, with your recommendation, and how to answer it ("A dialog for the user" below). Claude idle with no report: one line: `fb_crew.py tell --boat <boat> --text "Are you blocked? If so write question.md."` The second time: tell the user |
 | 15 | `unreachable`: no answer for five looks | `"network": true`: the laptop is offline, start the watcher again. Otherwise the boat itself hangs: `fb_boat.py sync`; if it still runs and `fb_crew.py look` gets no answer, tell the user: it is not renewed, stops by itself and keeps its files |
 | 16 | `limit`: a renewal was refused for money | Tell the user which boats stop and when, and ask for a new limit. Their files stay |
 | 19 | `login`: Claude's account was refused on this boat | Tell the user what `say` says, then "A refused login" below |
@@ -40,6 +40,16 @@ One dialog of Claude Code is answered without you: the confirmation of a dynamic
 It never presses twice for one dialog. When the dialog stays after the key, or the cursor stands on another option, it goes to the owner like every other dialog.
 
 Every other dialog goes to the owner: a permission question for a command, a login, the trust question for an unknown folder, a question of the crewmate, and every dialog that firstboat does not know. What is accepted is the table `ACCEPTED` in `scripts/fb_crew.py`, one row for each dialog. Add a row only on the owner's words. While the night boat is on duty no watcher runs, and there only the setting keeps the dialog away.
+
+## A dialog for the user
+
+The live window cannot answer a dialog: its input line sends only text, and it refuses that while a dialog is open. The terminal that shows Claude on the boat's desktop cannot either. It is attached read only, so tmux throws each key away. This is the way:
+
+1. `fb_boat.py view --boat <boat>` opens the boat's desktop in the user's browser.
+2. The user opens a new terminal on that desktop, or on Boat's own web page. It goes to that boat's Claude by itself and takes keys.
+3. The user presses the key that answers the dialog. Ctrl-B, then D leaves Claude without stopping it.
+
+Never answer it yourself. The event comes once for each dialog, and again after every 15 minutes in which it still stands there.
 
 ## The wake queue
 

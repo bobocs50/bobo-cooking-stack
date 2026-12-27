@@ -648,6 +648,66 @@ class Accepted(StandIn):
         self.assertEqual({key: fb_watch.read_memory()[1]["bx_boat-1"][key] for key in ("login", "pressed")}, {"login": "kept", "pressed": ""})
 
 
+class DialogAtOnce(StandIn):
+    """A dialog the watcher does not answer goes to the owner at the second look, not after 15 quiet minutes."""
+    BASH = "● Bash(rm -rf %s)\n" + "─" * 60 + "\n Bash command\n\n   rm -rf %s\n\n Do you want to proceed?\n %s 1. Yes\n %s 2. No\n\n esc to cancel"
+
+    def dialog(self, what="build", second=False):
+        return self.BASH % ((what, what) + ((" ", "❯") if second else ("❯", " ")))
+
+    def test_an_unknown_dialog_is_told_at_the_second_look(self):
+        self.see()
+        self.assertEqual((self.see(pane=self.dialog()), self.watcher.second), ({}, True), "it may be answered already: look again soon")
+        line = self.see(3)
+        self.assertEqual((line["event"], self.code, line["boats"]), ("stalled", 14, ["boat-1"]))
+        told = line["evidence"]["boat-1"]
+        self.assertEqual((told["dialog"], told["repeat"], told["minutes_quiet"]), ("other", 1, 0))
+        self.assertIn("Do you want to proceed?", "\n".join(told["pane"]))
+        self.assertIn("open a new terminal", told["say"])
+        self.assertIn("fb_boat.py view --boat boat-1", told["say"])
+
+    def test_once_for_a_dialog_then_after_each_quiet_span(self):
+        self.see(pane=self.dialog())
+        self.assertEqual(self.see(3)["event"], "stalled")
+        self.assertEqual(self.quiet(14), [])
+        self.assertEqual(self.see(3, pane=self.dialog(second=True)), {}, "the owner moves the cursor")
+        line, = self.quiet(2)
+        self.assertEqual((line["event"], line["evidence"]["boat-1"]["dialog"]), ("stalled", "other"))
+
+    def test_the_next_dialog_is_told_at_once_too(self):
+        self.quiet(1, pane=self.dialog())
+        self.assertEqual(self.see(pane=self.dialog("dist")), {})
+        self.assertEqual(self.see(3)["event"], "stalled")
+        self.see(pane=IDLE)
+        self.assertEqual(self.see(pane=self.dialog("dist")), {})
+        self.assertEqual(self.see(3)["event"], "stalled", "the same one again, after it was gone")
+
+    def test_a_dialog_that_is_answered_at_the_second_look_is_silent(self):
+        self.see(pane=self.dialog())
+        self.assertEqual((self.see(3, pane=WORKING), self.quiet(2)), ({}, []))
+
+    def test_a_workflow_that_the_watcher_does_not_answer_is_told_at_once(self):
+        self.see(pane=(WORKFLOW % "audit").replace("❯ 1.", "  1.").replace("  3. No", "❯ 3. No"))
+        line = self.see(3)
+        self.assertEqual((line["event"], line["evidence"]["boat-1"]["dialog"]), ("stalled", "workflow"))
+
+    def test_a_workflow_that_stays_after_the_key_is_told_at_once(self):
+        stays = lambda client, boat, note: note(fb_crew.open_dialog(WORKFLOW % "audit")["text"]) or {
+            "name": "workflow", "pressed": True, "gone": False, "pane": WORKFLOW % "audit"}
+        with mock.patch.object(fb_crew, "accept", stays):
+            self.assertEqual((self.see(pane=WORKFLOW % "audit"), self.see(3)["event"]), ({}, "stalled"))
+
+    def test_after_a_takeover_it_is_told_again(self):
+        self.quiet(1, pane=self.dialog())
+        self.watcher.tell_again()
+        self.assertEqual([line["event"] for line in self.quiet(1)], ["stalled"])
+
+    def test_an_ended_task_and_a_quoted_dialog_are_silent(self):
+        self.assertEqual(self.quiet(1, pane=self.dialog() + "\n" + IDLE), [])
+        self.change_task("reported")
+        self.assertEqual(self.quiet(1, pane=self.dialog()), [])
+
+
 class Told(StandIn):
     """What the owner typed to a boat in the live view is its own event, once, until firstboat has read it."""
 
@@ -1275,7 +1335,7 @@ class Program(Home):
 
     def test_stalled_at_a_dialog(self):
         fb_crew.tell("boat-1", "dialog")
-        code, line = self.watch("--stall", "0.02")
+        code, line = self.watch()    # the 15 minutes are not waited for
         self.assertEqual((code, line["event"]), (14, "stalled"))
         self.assertIn("Do you want to proceed?", "\n".join(line["evidence"]["boat-1"]["pane"]))
 
