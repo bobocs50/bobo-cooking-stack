@@ -49,6 +49,9 @@ WORK = "/home/user/work"
 PROJECT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 SHA = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
 MODES = ("auto", "bypassPermissions")
+# In auto mode Claude asks once before the first dynamic workflow, and "Yes, run it" writes this key into its user settings. Given at every
+# start, the question does not come. The key is in no documentation: found in Claude Code 2.1.358 and tried there on 2026-12-27.
+SETTINGS = '{"skipWorkflowUsageWarning":true}'
 START_WAIT = 90.0    # seconds until Claude must show its screen
 POLL = 0.7
 CLEAR_TRIES = 8
@@ -472,9 +475,9 @@ def launch(client, boat, mode, prompt, resume, model="sonnet", effort=None):
         raise FirstboatError(BAD_INPUT, "the model is %r; it must be one of %s" % (model, ", ".join(fb_task.MODELS)))
     if effort is not None and effort not in fb_task.EFFORTS:
         raise FirstboatError(BAD_INPUT, "the effort is %r; it must be one of %s" % (effort, ", ".join(fb_task.EFFORTS)))
-    claude = "exec claude %s--permission-mode %s --name %s --model %s %s%s%s" % (
+    claude = "exec claude %s--permission-mode %s --name %s --model %s %s--settings %s %s%s" % (
         "--continue " if resume else "", quote(mode), quote(boat["name"]), quote(model), "--effort %s " % quote(effort) if effort else "",
-        style_option(client, boat), quote(prompt))
+        quote(SETTINGS), style_option(client, boat), quote(prompt))
     name, folder = quote("=" + boat["name"]), quote(sent_work(boat)["dir"])
     # A dead session is filled again, never killed: the server ends with its last session, and a new one can hit the ending server.
     script = ("test -d {folder} || {{ echo 'the work folder is gone' >&2; exit 1; }}; "

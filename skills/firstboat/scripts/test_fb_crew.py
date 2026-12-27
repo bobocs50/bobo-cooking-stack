@@ -542,6 +542,19 @@ class Claude(Case):
         fb_crew.work("fix")
         self.assertIsNone(self.styled())
 
+    def test_the_workflow_dialog_does_not_come_after_a_start_and_a_restart(self):
+        self.start()
+        for starts in (1, 2):
+            argv = self.log("start")[-1]["argv"]
+            self.assertEqual((len(self.log("start")), json.loads(argv[argv.index("--settings") + 1])), (starts, {"skipWorkflowUsageWarning": True}))
+            fb_crew.tell("boat-1", "workflow")
+            self.until(lambda: "workflow runs" in fb_crew.read("boat-1"), "the workflow runs")
+            self.assertNotIn("workflow", [row["dialog"] for row in self.log("dialog")], "Claude did not ask")
+            if starts == 1:
+                fb_crew.tell("boat-1", "die 4")
+                self.until(lambda: fb_boat.probe(fb_boat.Client(), self.boat())["session"] == "dead", "claude is dead")
+                fb_crew.restart("boat-1")
+
     def test_the_bypass_warning_is_accepted(self):
         with fb_common.change() as state:
             state["settings"]["mode"] = "bypassPermissions"

@@ -104,7 +104,7 @@ For every boat that stays, `why` says in plain words why, and the one thing that
 
 ## Claude's permission mode on a boat
 
-`auto` by default, so nobody has to click. `fb_boat.py set mode bypassPermissions` is freer and only on the user's word: the boat holds a copy of the project and a Claude login, and nothing else of theirs. Only Claude's own question about the new folder is answered by the script. Any other dialog is shown to you, never answered by it.
+`auto` by default, so nobody has to click. `fb_boat.py set mode bypassPermissions` is freer and only on the user's word: the boat holds a copy of the project and a Claude login, and nothing else of theirs. At a start only Claude's own question about the new folder is answered by the script. Any other dialog there is shown to you, never answered by it. The confirmation of a dynamic workflow does not come at all: each start and restart gives Claude the setting `skipWorkflowUsageWarning`, the one that "Yes, run it" would save.
 
 ## How a crewmate writes
 

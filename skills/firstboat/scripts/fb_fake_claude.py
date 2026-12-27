@@ -16,6 +16,7 @@ It needs a terminal (tmux). Its memory is $HOME/.fake_claude/:
   busy, shell     the footer of a Claude that works, or that has a program in the background
   hint            the empty input line shows a grey hint, with the cursor on its first letter
   expired         every message is refused ("Login expired"), until /login is typed
+  no-setting      a Claude that does not know the setting skipWorkflowUsageWarning: its workflow dialog always comes
   no-ack          a doorbell is seen and its messages stay unread
   logged-out      `claude -p` answers "Not logged in · Please run /login" (exit 1), also with a login there
 
@@ -25,7 +26,7 @@ ${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json nor CLAUDE_CODE_OAUTH_TOKE
 
 $HOME/claude.log gets one JSON line per event: {"event": "start", "argv": [...], "cwd": ..., "pid": n},
 {"event": "print", "argv": [...], "env": {name: value}, "logged_in": bool} for `claude -p`,
-{"event": "dialog", "dialog": "trust"|"bypass"|"other", "answer": ...}, {"event": "line", "text": ...},
+{"event": "dialog", "dialog": "trust"|"bypass"|"workflow"|"other", "answer": ...}, {"event": "line", "text": ...},
 {"event": "done", "text": ...} once that line was handled.
 
 The prompt in argv and every line typed (Enter ends a line) may be one of these commands:
@@ -33,6 +34,7 @@ The prompt in argv and every line typed (Enter ends a line) may be one of these 
   commit [file]         change the file and commit it  dirty [file]          leave an untracked file
   sh <command>          run it in the work folder      say <text>            print it
   dialog                show an unknown dialog         die [code]            exit
+  workflow              start a workflow: its dialog comes first, unless Claude was started with skipWorkflowUsageWarning
 Any other line is only logged and shown.
 A doorbell (": Firstboat instruction waiting: ...") is logged as {"event": "doorbell", "text": ...}; then each message in that
 inbox is moved to handled/ and run like a typed line, in numeric order, with its own "line" and "done".
@@ -50,6 +52,7 @@ import time
 HOME = os.path.expanduser("~")
 MEMORY = os.path.join(HOME, ".fake_claude")
 LEFT_TEXT = "/login"
+SETTINGS = {}    # what --settings gave at the start
 EXPIRED = "∷ Login expired · Please run /login"
 
 
@@ -131,15 +134,17 @@ def rule(arrow="", hidden=0):
     return ("─── %s %d more " % (arrow, hidden) if hidden else "").ljust(size()[0], "─")
 
 
-def choose(typed, name, lines, options):
+def choose(typed, name, lines, options, footer=" enter to confirm · esc to cancel"):
     """A dialog: the first option is marked at the start. Returns the option that Enter took, or None for Escape."""
     marked = 0
     while True:
         write("\x1b[2J\x1b[H" + rule() + "\n" + "\n".join(lines) + "\n\n")
         for index, option in enumerate(options):
             write(" %s %s\n" % ("❯" if index == marked else " ", option))
-        write("\n enter to confirm · esc to cancel\n")
+        write("\n" + footer + "\n")
         key = next(typed, "escape")
+        if key == "enter" and has("lost-enter"):
+            continue
         if key == "down":
             marked = min(marked + 1, len(options) - 1)
         elif key == "up":
@@ -152,6 +157,15 @@ def choose(typed, name, lines, options):
 
 def unknown_dialog(typed):
     choose(typed, "other", [" Bash command", "   rm -rf build", " Do you want to proceed?"], ["1. Yes", "2. No"])
+
+
+def workflow_dialog(typed):
+    """As the real one showed it on 2026-12-27 (Claude Code 2.1.358, screens/workflow_*.ans)."""
+    choose(typed, "workflow", [
+        " Run a dynamic workflow?", "", "  One agent says ok", "", "  Phases:", "    1. Say", "       · \"Answer with the word ok.\"", "",
+        "  Dynamic workflows can use a lot of tokens quickly by running many subagents in parallel \u2014 which counts against your usage limit. Stop a",
+        "  running workflow at any time with /workflows, or disable dynamic workflows in /config."],
+        ["1. Yes, run it", "2. View raw script", "3. No"], "  tab to amend · esc to cancel\n  ctrl+g to edit script in $EDITOR")
 
 
 def servers_dialog(typed):
@@ -222,6 +236,10 @@ def obey(line, typed):
         return rest
     elif word == "dialog":
         unknown_dialog(typed)
+    elif word == "workflow":
+        if has("no-setting") or not SETTINGS.get("skipWorkflowUsageWarning"):
+            workflow_dialog(typed)
+        return "workflow runs"
     elif word == "die":
         log(event="exit", code=int(rest or 1))
         sys.exit(int(rest or 1))
@@ -257,6 +275,8 @@ def run(argv):
     folder = os.path.realpath(os.getcwd())
     os.makedirs(MEMORY, exist_ok=True)
     log(event="start", argv=argv, cwd=folder, pid=os.getpid())
+    if "--settings" in argv:
+        SETTINGS.update(json.loads(argv[argv.index("--settings") + 1]))
     if os.path.exists(os.path.join(MEMORY, "start-exit")):
         with open(os.path.join(MEMORY, "start-exit"), encoding="utf-8") as handle:
             write("claude: cannot start\n")
@@ -286,7 +306,7 @@ def run(argv):
     view = Screen()
     view.draw()
     signal.signal(signal.SIGWINCH, lambda *_: view.draw())
-    with_value = ("--permission-mode", "--name", "--model", "--effort", "--append-system-prompt-file")
+    with_value = ("--permission-mode", "--name", "--model", "--effort", "--append-system-prompt-file", "--settings")
     words = [word for index, word in enumerate(argv)
              if not word.startswith("--") and (index == 0 or argv[index - 1] not in with_value)]
     if words:
